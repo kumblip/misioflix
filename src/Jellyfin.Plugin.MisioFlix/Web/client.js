@@ -20,8 +20,10 @@
   let mixedReady=false;
   let mixedProbePending=false;
   function mixedCardRoot() {
-    for(const list of document.querySelectorAll('.itemsContainer')) {
-      if(!list.isConnected || !list.querySelector('.card[data-id]'))continue;
+    const mixedPage=document.getElementById?.('mixed');
+    const lists=mixedPage&&mixedPage.getClientRects?.().length?mixedPage.querySelectorAll('.itemsContainer'):document.querySelectorAll('.itemsContainer');
+    for(const list of lists) {
+      if(!list.isConnected || list.closest?.('#mf-home-0412,.mf-home-search-overlay,.mf-native-play-container,.mf-library-extra-deck,.hide,[hidden]') || !list.querySelector('.card[data-id]'))continue;
       if(typeof list.getClientRects==='function' && !list.getClientRects().length)continue;
       return list;
     }
@@ -340,7 +342,7 @@
   }
   function detailPlayIdentity(card){
     const type=card.getAttribute('data-type'),id=card.getAttribute('data-id');
-    const server=card.getAttribute('data-serverid'),active=mfServerId();
+    const active=mfServerId(),server=card.getAttribute('data-serverid')||active;
     return ['Movie','Series','Season','Episode'].includes(type)&&mfValid(id)&&mfValid(server)&&
       (!active||mfCompact(server)===active)?{type,id,server}:null;
   }
@@ -348,15 +350,17 @@
     return surface.querySelector('button.itemAction[data-action="resume"]:not(.mf-detail-added-play),button.itemAction[data-action="play"]:not(.mf-detail-added-play)');
   }
   function decorateDetailPlay(card){
-    if(!card.closest('#itemDetailPage')||card.closest('.mf-native-play-card'))return;
+    if(card.closest('.mf-native-play-card'))return;
+    if(!card.closest('#itemDetailPage')&&!mfLibraryRoute()&&!/^#\/search(?:[?&#]|$)/i.test(window.location?.hash||''))return;
     const surface=card.querySelector('.cardScalable');
     if(!surface)return;
     const added=surface.querySelector('.mf-detail-added-play');
     const identity=detailPlayIdentity(card);
-    if(!identity||(!detailPlayContainerReady(card)&&!detailOriginalPlay(surface))){
+    if(!identity||(!detailPlayContainerReady(card)&&!detailOriginalPlay(surface)&&typeof window.MisioFlixNativeCardResume!=='function')){
       added?.remove();surface.classList.remove('mf-detail-play-surface');return;
     }
     const folder=identity.type==='Series'||identity.type==='Season';
+    if(!card.hasAttribute('data-serverid'))card.setAttribute('data-serverid',identity.server);
     if(!card.hasAttribute('data-isfolder'))card.setAttribute('data-isfolder',String(folder));
     if(!card.hasAttribute('data-mediatype'))card.setAttribute('data-mediatype',folder?'Unknown':'Video');
     if(!card.hasAttribute('data-context'))card.setAttribute('data-context','home');
@@ -384,7 +388,15 @@
       // A client with a real original action but no recognizable registry can
       // use that existing handler synchronously, never a details redirect.
       stop();
-      detailOriginalPlay(surface)?.click();
+      const original=detailOriginalPlay(surface);
+      if(original&&!card.hasAttribute('data-mf-library-infinite-card')){original.click();return;}
+      const current=detailPlayIdentity(card);
+      if(!current)return;
+      const ticks=Number(card.getAttribute('data-positionticks')||0);
+      if(!window.MisioFlixNativeCardResume?.({...current,ticks})) {
+        const warning=makeEl('div','mf-home-play-warning','Natywne odtwarzanie z kafelka jest niedostępne. Otwórz szczegóły i kliknij Odtwórz.');
+        warning.setAttribute('role','status');document.body.append(warning);window.setTimeout(()=>warning.remove(),6000);
+      }
     });
     surface.appendChild(button);
   }
@@ -406,7 +418,7 @@
     }
     let n=0;
     for(const card of candidates){
-      if(card.closest('.dialog,#dashboardPage,[role="dialog"]'))continue;
+      if(card.closest('.dialog,#dashboardPage,[role="dialog"],.mf-native-play-container'))continue;
       // Virtualized #/mixed slots can be reused for a DIFFERENT anime.
       resetCardIfReused(card);
       if(!card.querySelector(IMAGE))continue;

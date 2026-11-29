@@ -509,7 +509,8 @@
   function nativeItemsContainer(cls){
     const node=createNativeElement('div','emby-itemscontainer');
     node.setAttribute('is','emby-itemscontainer');
-    node.className=cls+' itemsContainer mf-native-play-container';
+    // Keep our layout out of Jellyfin's generic native grid discovery.
+    node.className=cls+' mf-native-play-container';
     return node;
   }
   function nativeContainerReady(node){
@@ -544,7 +545,7 @@
     if(!validId(id)||!['Movie','Episode','Series','Season'].includes(type))return null;
     const api=window.ApiClient||window.ConnectionManager?.getApiClient?.();
     const active=typeof api?.serverId==='function'?api.serverId():api?.serverId;
-    const server=validId(item.serverId)?compactId(item.serverId):validId(active)?compactId(active):'';
+    const server=validId(item.serverId)?compactId(item.serverId):validId(active)?compactId(active):typeof libraryServerId==='function'?libraryServerId():'';
     if(!server||(validId(active)&&server!==compactId(active)))return null;
     return {id:compactId(id),server,type,ticks:Number.isSafeInteger(Number(ticks))&&Number(ticks)>0?Number(ticks):0};
   }
@@ -590,6 +591,28 @@
     });
     return button;
   }
+  // A non-native/virtualized library card has no delegated itemscontainer.
+  // Dispatch through the same customized element + card + Resume action as Home,
+  // without changing the library's React tree, routes, or scroll controller.
+  function nativeCardResume(identity){
+    const token=currentToken();
+    if(!token||!identity||Date.now()<nativePlayUntil)return false;
+    const current=nativePlayIdentity({serverId:identity.server},identity.id,identity.type,identity.ticks);
+    if(!current)return false;
+    const container=nativeItemsContainer('mf-native-play-bridge');
+    container.hidden=true;container.setAttribute('aria-hidden','true');
+    const card=own('div','');stampNativePlayCard(card,current);
+    const button=createNativeElement('button','paper-icon-button-light');
+    button.type='button';button.setAttribute('is','paper-icon-button-light');
+    button.className='itemAction cardOverlayButton cardOverlayFab-primary paper-icon-button-light';
+    button.setAttribute('data-action','resume');
+    const wrap=own('div','mf-home-play-poster-wrap');wrap.appendChild(button);card.appendChild(wrap);container.appendChild(card);
+    document.body.appendChild(container);
+    if(!nativeContainerReady(container)||currentToken()!==token){container.remove();return false;}
+    nativePlayUntil=Date.now()+1800;
+    try{button.click();}finally{window.setTimeout(()=>container.remove(),2000);}
+    return true;
+  }
   function posterWithNativePlay(card,poster,identity,label,details){
     if(!identity)return poster;
     stampNativePlayCard(card,identity);
@@ -623,6 +646,35 @@
     const threshold = 7;
     let gesture = null;
     let suppressClickUntil = 0;
+    let momentum=0;
+    function stopMomentum(){
+      if(momentum)cancelAnimationFrame(momentum);
+      momentum=0;scroll.classList.remove('mf-home-coasting');
+    }
+    function coast(speed){
+      if(Math.abs(speed)<.08)return;
+      if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
+      speed=Math.max(-2.8,Math.min(2.8,speed));
+      let previous=performance.now(),position=scroll.scrollLeft;
+      scroll.classList.add('mf-home-coasting');
+      const tick=now=>{
+        if(!scroll.isConnected){stopMomentum();return;}
+        const dt=Math.min(32,Math.max(1,now-previous));previous=now;
+        speed*=Math.exp(-dt/260);
+        position+=speed*dt;
+        const max=Math.max(0,scroll.scrollWidth-scroll.clientWidth);
+        if(position<=0||position>=max||Math.abs(speed)<.035){
+          scroll.scrollLeft=Math.max(0,Math.min(max,position));stopMomentum();return;
+        }
+        scroll.scrollLeft=position;
+        momentum=requestAnimationFrame(tick);
+      };
+      momentum=requestAnimationFrame(tick);
+    }
+    scroll.addEventListener('wheel',stopMomentum,{passive:true});
+    scroll.addEventListener('pointerdown',stopMomentum,{passive:true});
+    // Arrow clicks must interrupt a previous coast as well.
+    for(const button of [row.prev,row.next])button?.addEventListener('click',stopMomentum,true);
     scroll.addEventListener('dragstart', event => {
       // Prevent browser-native link/image ghost dragging, not navigation.
       if (event.target.closest?.('a, img')) event.preventDefault();
@@ -631,7 +683,7 @@
       if (event.button !== 0 || (event.pointerType !== 'mouse' && event.pointerType !== 'pen')) return;
       if (event.target.closest?.('button, input, textarea, select, [contenteditable="true"]')) return;
       gesture = {id:event.pointerId, startX:event.clientX, startY:event.clientY,
-        scrollStart:scroll.scrollLeft, moved:false};
+        scrollStart:scroll.scrollLeft, moved:false,lastX:event.clientX,lastAt:performance.now(),velocity:0};
     });
     scroll.addEventListener('pointermove', event => {
       const g=gesture;
@@ -648,6 +700,10 @@
       if (event.cancelable) event.preventDefault();
       // Faster mouse/stylus dragging without hijacking native touch scrolling.
       // PointerType touch is deliberately left to browser-native kinetic scrolling.
+      const now=performance.now(),dt=Math.max(1,now-g.lastAt);
+      const instant=(g.lastX-event.clientX)*1.35/dt;
+      g.velocity=dt>120?0:(g.velocity*.25+instant*.75);
+      g.lastX=event.clientX;g.lastAt=now;
       scroll.scrollLeft = g.scrollStart - dx * 1.35;
     }, {passive:false});
     function endDrag(event) {
@@ -658,7 +714,10 @@
       if (scroll.hasPointerCapture?.(event.pointerId)) {
         try {scroll.releasePointerCapture(event.pointerId);} catch (_) {}
       }
-      if (g.moved) suppressClickUntil=performance.now()+300;
+      if(g.moved){
+        suppressClickUntil=performance.now()+300;
+        if(event.type==='pointerup'&&performance.now()-g.lastAt<100)coast(g.velocity);
+      }
     }
     scroll.addEventListener('pointerup',endDrag);
     scroll.addEventListener('pointercancel',endDrag);
@@ -2033,7 +2092,7 @@
     scroll.setAttribute('aria-label','Wszystkie pozycje Oglądaj dalej');
     scroll.appendChild(own('p','mf-home-empty','Ładowanie oglądanych…'));
     // Reuse the tested carousel drag/touch behavior without any pagination trigger.
-    enableShelfDrag(scroll,{busy:true,hasMore:false,mode:'resume'});
+    enableShelfDrag(scroll,{prev,next,busy:true,hasMore:false,mode:'resume'});
     toggle.addEventListener('click',()=>{showHiddenResume=!showHiddenResume;paintResume();});
     prev.addEventListener('click',()=>scroll.scrollBy({left:-Math.max(460,scroll.clientWidth*1.12),behavior:'smooth'}));
     next.addEventListener('click',()=>scroll.scrollBy({left:Math.max(480,scroll.clientWidth*1.15),behavior:'smooth'}));
@@ -2983,6 +3042,7 @@
     if(homeRoot?.isConnected&&isCurrent(epoch)&&recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();
   });
   function start(){
+    window.MisioFlixNativeCardResume=nativeCardResume;
     if(!normalizeLibraryRoute())reconcile();
     document.addEventListener('keydown',event=>{
       if(event.key==='Escape' && cardInfoModal){event.preventDefault();closeCardInfo();}

@@ -21,8 +21,8 @@ class Node {
 }
 class Legacy extends Node {attachedCallback(){} detachedCallback(){}}
 class Native extends Node {}
-let active=S;
-const context={window:{customElements:{get:()=>Native}},document:{createElement:t=>new Node(t)},makeEl:(t,c)=>new Node(t,c),mfValid:x=>/^[a-f0-9]{32}$/i.test(x||''),mfCompact:x=>x.toLowerCase(),mfServerId:()=>active};
+let active=S,library=false;
+const context={window:{customElements:{get:()=>Native},location:{hash:'#/home'}},mfLibraryRoute:()=>library,document:{createElement:t=>new Node(t)},makeEl:(t,c)=>new Node(t,c),mfValid:x=>/^[a-f0-9]{32}$/i.test(x||''),mfCompact:x=>x.toLowerCase(),mfServerId:()=>active};
 vm.createContext(context);vm.runInContext(code,context);
 function fixture(type='Season',Container=Legacy){const page=new Node();page.id='itemDetailPage';const rail=page.appendChild(new Container());rail.setAttribute('is','emby-itemscontainer');const card=rail.appendChild(new Node('div','card'));card.setAttribute('data-type',type);card.setAttribute('data-id',A);card.setAttribute('data-serverid',S);const surface=card.appendChild(new Node('div','cardScalable'));return {page,rail,card,surface};}
 {
@@ -46,3 +46,24 @@ for(const Container of [Legacy,Native]){
  const {card,surface}=fixture('Season',Node);const overlay=surface.appendChild(new Node('div','cardOverlayContainer'));const original=overlay.appendChild(new Node('button','itemAction cardOverlayButton'));original.setAttribute('data-action','resume');context.decorateDetailPlay(card);const play=surface.querySelector('.mf-detail-added-play');assert(play);assert.equal(play.parent,surface);assert.equal(original.parent,overlay);const event={preventDefault(){this.stopped=true},stopImmediatePropagation(){this.stopped=true}};play.listener(event);assert(event.stopped);assert.equal(original.clicks,1);play.listener(event);assert.equal(original.clicks,1);
 }
 console.log('PASS 164: independent detail button, native bubbling, original-action fallback, no duplicates or collection actions');
+
+// 166: ordinary native library/search cards and appended non-React cards.
+{
+ library=true;
+ const {page,card,surface}=fixture('Movie');page.id='moviesPage';
+ context.decorateDetailPlay(card);assert(surface.querySelector('.mf-detail-added-play'));
+ assert(surface.hasClass('mf-detail-play-surface'));
+ library=false;
+}
+{
+ const {page,card,surface}=fixture('Episode',Node);page.id='searchPage';
+ context.window.location.hash='#/search';const actions=[];
+ context.window.MisioFlixNativeCardResume=id=>{actions.push(id);return true};
+ card.setAttribute('data-positionticks','512');
+ context.decorateDetailPlay(card);const play=surface.querySelector('.mf-detail-added-play');assert(play);
+ const event={preventDefault(){this.stopped=true},stopImmediatePropagation(){this.stopped=true}};
+ play.listener(event);assert(event.stopped);assert.equal(actions.length,1);assert.equal(actions[0].id,A);assert.equal(actions[0].type,'Episode');assert.equal(actions[0].ticks,512);
+ play.listener(event);assert.equal(actions.length,1);
+ delete context.window.MisioFlixNativeCardResume;context.window.location.hash='#/home';
+}
+console.log('PASS 166: library and search, missing native overlay, exact resume and no double invocation');

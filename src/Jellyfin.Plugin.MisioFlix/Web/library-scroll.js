@@ -35,7 +35,7 @@
     const legacy=document.querySelector('.libraryPage:not(.hide)');
     if(!pageRoot && !legacy)return null;
     const candidates=[...(pageRoot||legacy).querySelectorAll('.itemsContainer')];
-    return candidates.find(node => visible(node) && node.querySelector('.card[data-id]:not([data-mf-library-infinite-card])')) || null;
+    return candidates.find(node => visible(node) && !node.closest?.('#mf-home-0412,.mf-home-search-overlay,.mf-native-play-container,.mf-library-extra-deck') && node.querySelector('.card[data-id]:not([data-mf-library-infinite-card])')) || null;
   }
   const cards = container => [...container.querySelectorAll('.card[data-id]:not([data-mf-library-infinite-card])')];
   const id = item => guid(item?.getAttribute?.('data-id') || item?.Id);
@@ -234,6 +234,7 @@
     node.setAttribute('data-type',item.Type||'');
     node.setAttribute('data-isfolder',String(!!item.IsFolder));
     for(const stale of ['data-positionticks','data-enddate','data-prefix','data-context','data-mediatype'])node.removeAttribute(stale);
+    node.querySelector('.mf-detail-play-surface')?.classList.remove('mf-detail-play-surface');
     node.setAttribute('data-mf-library-infinite-card','1');
     node.setAttribute('data-mf-card','1');
     node.setAttribute('data-mf-item-id',newId);
