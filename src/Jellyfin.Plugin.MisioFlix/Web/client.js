@@ -330,6 +330,51 @@
     // Same v0.4.29 overlay is used for every Jellyfin anime card.
     if(card.getAttribute('data-mf-anime')==='1')attachOverlay(card);
   }
+  // 161: detail-page Seasons / Similar / other real media cards. Reuse
+  // Jellyfin's actual action, not a cloned button or a separate player API.
+  function decorateDetailPlay(card){
+    if(!card.closest('#itemDetailPage')||card.closest('.mf-native-play-card'))return;
+    const surface=card.querySelector('.cardScalable');
+    if(!surface)return;
+    const type=card.getAttribute('data-type');
+    const id=card.getAttribute('data-id');
+    const allowed=['Movie','Series','Season','Episode'].includes(type)&&mfValid(id);
+    const added=surface.querySelector('.mf-detail-added-play');
+    if(!allowed){added?.remove();surface.querySelector('.mf-native-detail-play')?.classList.remove('mf-native-detail-play');return;}
+    const original=surface.querySelector('button.itemAction[data-action="resume"]:not(.mf-detail-added-play),button.itemAction[data-action="play"]:not(.mf-detail-added-play)');
+    if(original){
+      added?.remove();
+      original.classList.add('mf-native-detail-play');
+      return;
+    }
+    // Only add a missing action to the real upgraded legacy items container.
+    // A bare DIV with an is attribute (or a React clone) is not enough.
+    const container=card.closest('[is="emby-itemscontainer"]');
+    const ctor=window.customElements?.get('emby-itemscontainer');
+    const ready=container&&((ctor&&container instanceof ctor)||
+      (typeof container.attachedCallback==='function'&&typeof container.detachedCallback==='function'));
+    const server=card.getAttribute('data-serverid');
+    const active=mfServerId();
+    if(!ready||!mfValid(server)||(active&&mfCompact(server)!==active)){
+      added?.remove();return;
+    }
+    if(added)return;
+    // Preserve the live item identity and native resume ticks, if supplied.
+    const folder=type==='Series'||type==='Season';
+    if(!card.hasAttribute('data-isfolder'))card.setAttribute('data-isfolder',String(folder));
+    if(!card.hasAttribute('data-mediatype'))card.setAttribute('data-mediatype',folder?'Unknown':'Video');
+    if(!card.hasAttribute('data-context'))card.setAttribute('data-context','home');
+    const holder=document.createElement('div');
+    holder.innerHTML='<button is="paper-icon-button-light"></button>';
+    const button=holder.firstElementChild||document.createElement('button');
+    button.type='button';button.setAttribute('is','paper-icon-button-light');
+    button.className='mf-native-detail-play mf-detail-added-play cardOverlayButton cardOverlayFab-primary itemAction paper-icon-button-light';
+    button.setAttribute('data-action','resume');
+    button.setAttribute('aria-label','Odtwarzaj / wznów');button.title='Odtwarzaj / wznów';
+    const icon=makeEl('span','material-icons play_arrow');icon.setAttribute('aria-hidden','true');
+    button.appendChild(icon);
+    surface.appendChild(button);
+  }
   function markCards(){
     document.documentElement.classList.toggle('mf-modern-mixed-route',modernMixedRoute());
     document.documentElement.classList.toggle('mf-native-library-route',mfLibraryRoute());
@@ -372,6 +417,7 @@
       }
       // v0.4.29's exact paw/genre/year badge DOM, pointer-events:none.
       if(n++<220 || card.hasAttribute('data-mf-library-infinite-card'))attachOverlay(card);
+      decorateDetailPlay(card);
       if(mfLibraryRoute())makeNativeLibraryInfo(card);
     }
   }

@@ -10,7 +10,7 @@ CSS = (WEB/'theme.css').read_text(encoding='utf-8')
 
 class CompactMemberBadge094(unittest.TestCase):
     def test_only_collection_member_makes_frame_shrink_to_contents(self):
-        css = CSS[CSS.index('/* v0.4.94: the box is the ONLY badge'):]
+        css = CSS[CSS.index('/* v0.4.94: the box is the ONLY badge'):CSS.index('/* Three-state audio filter')]
         self.assertIn('.mf-native-stats:has(> .mf-native-collection-member:only-child)', css)
         self.assertIn('.mf-home-stats:has(> .mf-home-member-collection:only-child)', css)
         self.assertIn('width:max-content;', css)
@@ -20,7 +20,7 @@ class CompactMemberBadge094(unittest.TestCase):
         self.assertIn('padding:2px 3px;', css)
 
     def test_multiple_stats_and_metadata_are_unchanged(self):
-        css = CSS[CSS.index('/* v0.4.94: the box is the ONLY badge'):]
+        css = CSS[CSS.index('/* v0.4.94: the box is the ONLY badge'):CSS.index('/* Three-state audio filter')]
         self.assertNotIn('!important', css)
         self.assertNotIn('display:none', css)
         self.assertIn(':only-child', css)

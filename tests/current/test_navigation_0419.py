@@ -25,7 +25,8 @@ class Navigation0419(unittest.TestCase):
         self.assertIn('const details=nativeDetails(item.id,item.serverId)',JS)
         self.assertIn("own('a','mf-home-resume-info','i')",JS)
         self.assertIn("nativePlayIdentity(item,entry.resumeId,type,entry.nextUp?0:entry.positionTicks)",JS)
-        self.assertIn("window.location.hash=details",JS)
+        self.assertIn("const info=set(own('a','mf-home-resume-info','i'),'href',details)",JS)
+        self.assertNotIn("window.location.hash=details",JS)
     def test_hide_remains_reversible_and_delete_is_separate(self):
         self.assertIn("`/resume/${hidden?'restore':'hide'}`",JS)
         self.assertIn("if(hidden){",JS)

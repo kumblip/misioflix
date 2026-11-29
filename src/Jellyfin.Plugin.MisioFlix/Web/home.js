@@ -837,14 +837,14 @@
     // Read-only language badge must describe the exact resumable movie/episode.
     if(validId(entry.resumeId))card.setAttribute('data-mf-language-id',compactId(entry.resumeId));
     card.setAttribute('tabindex','0');
-    card.setAttribute('aria-label',`Szczegóły: ${item.title||''}`);
+    card.setAttribute('role','group');
+    card.setAttribute('aria-label',`Odtwarzaj / wznów: ${item.title||''}`);
     const details=nativeDetails(item.id,item.serverId); // series root, or movie root
-    const link=set(own('a','mf-home-resume-poster'),'href',details);
-    link.setAttribute('aria-label','Szczegóły: '+(item.title||''));
+    const link=own('div','mf-home-resume-poster');
     const image=imageFor(item);
     if(image){const img=own('img','');img.src=image;img.loading='lazy';img.alt='';link.appendChild(img);}
     const body=own('div','mf-home-resume-content');
-    append(body,set(own('a','mf-home-resume-title',item.title||''),'href',details));
+    append(body,own('div','mf-home-resume-title',item.title||''));
     const label=entry.season!=null&&entry.episode!=null?`S${entry.season}:E${entry.episode}`:entry.nextUp?'Następny odcinek':'Film';
     body.appendChild(own('div','mf-home-resume-subtitle',label));
     if(Number(entry.progress)>0){
@@ -890,15 +890,20 @@
       });
       actions.appendChild(remove);
     }
-    append(card,posterWithNativePlay(card,link,identity,item.title||'',details),body,info,actions);
-    // Clicks on the body open details; Play, Info, Hide and Remove stay independent.
+    // Use the exact same visible, verified 160 native action for all ordinary
+    // clicks, never a details route or a second independent playback request.
+    const poster=posterWithNativePlay(card,link,identity,item.title||'',details);
+    const play=identity?poster.querySelector('.mf-home-native-play'):null;
+    append(card,poster,body,info,actions);
+    const activate=()=>{if(play)play.click();else showNativePlaybackWarning();};
     card.addEventListener('click',event=>{
-      if(event.target.closest('a,button,.mf-home-resume-card-actions'))return;
-      window.location.hash=details;
+      if(event.target.closest('a,button,input,select,textarea,[role="button"],.mf-home-resume-card-actions'))return;
+      if(event.defaultPrevented)return;
+      event.preventDefault();event.stopImmediatePropagation();activate();
     });
     card.addEventListener('keydown',event=>{
       if(event.target===card&&(event.key==='Enter'||event.key===' ')){
-        event.preventDefault();window.location.hash=details;
+        event.preventDefault();if(!event.repeat)activate();
       }
     });
     return card;

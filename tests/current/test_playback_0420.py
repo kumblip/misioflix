@@ -1,4 +1,4 @@
-"""v0.4.20 regression contracts: separate native Play/Resume and details links (159)."""
+"""v0.4.20 regression contracts: full-card native Play/Resume and separate details controls (161)."""
 import unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
@@ -6,15 +6,16 @@ JS=(ROOT/'src/Jellyfin.Plugin.MisioFlix/Web/home.js').read_text(encoding='utf8')
 CSS=(ROOT/'src/Jellyfin.Plugin.MisioFlix/Web/theme.css').read_text(encoding='utf8')
 
 class Playback0420(unittest.TestCase):
-    def test_posters_and_titles_are_details_links(self):
-        self.assertIn("const link=set(own('a','mf-home-resume-poster'),'href',details)",JS)
-        self.assertIn("own('a','mf-home-resume-title'",JS)
+    def test_resume_poster_and_title_are_not_details_links(self):
+        self.assertIn("const link=own('div','mf-home-resume-poster')",JS)
+        self.assertIn("own('div','mf-home-resume-title'",JS)
+        self.assertIn("if(play)play.click()",JS)
         self.assertIn("button.setAttribute('data-action','resume')",JS)
         self.assertIn("append(wrap,poster,nativePlayButton(",JS)
     def test_info_still_opens_root(self):
         self.assertIn('const details=nativeDetails(item.id,item.serverId)',JS)
         self.assertIn("own('a','mf-home-resume-info','i')",JS)
-        self.assertIn("if(event.target.closest('a,button,.mf-home-resume-card-actions'))return;",JS)
+        self.assertIn(".mf-home-resume-card-actions'))return;",JS)
     def test_exact_id_and_native_player(self):
         self.assertIn('function nativeContainerReady(node)',JS)
         self.assertIn("typeof node.attachedCallback==='function'",JS)
