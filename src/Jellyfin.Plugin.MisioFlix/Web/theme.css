@@ -2764,43 +2764,38 @@ html.misioflix-skin .mf-home-resume-card .mf-home-native-play .play_arrow{font-s
   html.misioflix-skin .mf-home-card .mf-home-play-poster-wrap{--mf-home-play-size:30px;--mf-home-play-inset:5px}
 }
 
-/* 0.4.161: the original detail cards retain their native event handlers.
-   Only the Play control is permanently visible, not the other hover actions. */
-html.misioflix-skin #itemDetailPage .card[data-mf-card="1"] .cardScalable:has(.mf-native-detail-play){
+/* 0.4.164: own detail Play, same visual geometry as Home. The native overlay
+   never participates in rendering; only its delegated playback action remains. */
+html.misioflix-skin #itemDetailPage .cardScalable.mf-detail-play-surface{
   --mf-detail-play-size:34px;--mf-detail-play-inset:6px;
 }
-html.misioflix-skin #itemDetailPage .cardScalable .cardOverlayContainer:has(.mf-native-detail-play){
-  position:absolute;inset:0;display:flex!important;opacity:1!important;visibility:visible!important;pointer-events:none!important;
+html.misioflix-skin #itemDetailPage .cardScalable.mf-detail-play-surface .cardOverlayContainer{
+  display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;background:none!important;
 }
-html.misioflix-skin #itemDetailPage .cardScalable .cardOverlayContainer:has(.mf-native-detail-play) .cardOverlayButton{pointer-events:auto}
-html.misioflix-skin #itemDetailPage .cardScalable:has(.mf-native-detail-play) .cardOverlayButton-br{
-  right:calc(var(--mf-detail-play-size,34px) + var(--mf-detail-play-inset,6px) + 4px);
-}
-html.misioflix-skin #itemDetailPage .cardScalable .cardOverlayContainer:has(.mf-native-detail-play) .cardOverlayButton:not(.mf-native-detail-play){
-  display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;
-}
-html.misioflix-skin #itemDetailPage .cardScalable .cardOverlayContainer:has(.mf-native-detail-play) .cardOverlayButton-br,
-html.misioflix-skin #itemDetailPage .cardScalable .cardOverlayContainer:has(.mf-native-detail-play) .cardOverlayButton-tl{
-  display:none!important;
-}
-html.misioflix-skin #itemDetailPage .cardScalable .cardOverlayContainer:has(.mf-native-detail-play)::before,
-html.misioflix-skin #itemDetailPage .cardScalable .cardOverlayContainer:has(.mf-native-detail-play)::after{
-  display:none!important;content:none!important;
+html.misioflix-skin #itemDetailPage .cardScalable.mf-detail-play-surface .cardOverlayButton:not(.mf-native-detail-play){
+  display:none!important;visibility:hidden!important;pointer-events:none!important;
 }
 html.misioflix-skin #itemDetailPage .cardScalable .mf-native-detail-play{
   position:absolute!important;left:auto!important;top:auto!important;right:var(--mf-detail-play-inset,6px)!important;bottom:var(--mf-detail-play-inset,6px)!important;z-index:12;
-  display:grid!important;place-items:center;box-sizing:border-box;width:var(--mf-detail-play-size,34px)!important;height:var(--mf-detail-play-size,34px)!important;
+  display:grid!important;place-items:center!important;align-items:center!important;justify-content:center!important;box-sizing:border-box;width:var(--mf-detail-play-size,34px)!important;height:var(--mf-detail-play-size,34px)!important;
   min-width:0;min-height:0;margin:0!important;padding:0!important;border:1px solid #efc5df!important;border-radius:50%!important;
   background:rgba(35,17,34,.86)!important;color:#fff;cursor:pointer;line-height:1;opacity:1!important;visibility:visible!important;pointer-events:auto!important;transform:none!important;
 }
 html.misioflix-skin #itemDetailPage .cardScalable .mf-native-detail-play:hover{background:#74334f!important}
 html.misioflix-skin #itemDetailPage .cardScalable .mf-native-detail-play:focus-visible{outline:2px solid #fff;outline-offset:2px}
-html.misioflix-skin #itemDetailPage .mf-native-detail-play .play_arrow{font-size:22px;line-height:1;pointer-events:none}
-html.misioflix-skin #itemDetailPage .mf-detail-added-play .play_arrow::before{content:"";display:block;width:0;height:0;border-top:7px solid transparent;border-bottom:7px solid transparent;border-left:11px solid currentColor;margin-left:2px}
-html.misioflix-skin #itemDetailPage .cardScalable:has(.mf-native-detail-play) .mf-native-genres{
+html.misioflix-skin #itemDetailPage .mf-native-detail-play .play_arrow{
+  position:static!important;display:block!important;box-sizing:content-box!important;width:0!important;height:0!important;min-width:0!important;min-height:0!important;
+  font-size:0!important;line-height:0!important;margin:0 0 0 2px!important;padding:0!important;transform:none!important;pointer-events:none!important;
+  border-top:7px solid transparent!important;border-bottom:7px solid transparent!important;border-left:11px solid currentColor!important;border-right:0!important;
+}
+html.misioflix-skin #itemDetailPage .mf-native-detail-play .play_arrow::before,
+html.misioflix-skin #itemDetailPage .mf-native-detail-play .play_arrow::after{content:none!important;display:none!important}
+html.misioflix-skin #itemDetailPage .cardScalable.mf-detail-play-surface .mf-native-genres{
   padding-right:calc(var(--mf-detail-play-size,34px) + var(--mf-detail-play-inset,6px) + 4px);
 }
-html.misioflix-skin #itemDetailPage .cardScalable:has(.mf-native-detail-play) .mf-native-genre{max-width:100%;overflow-wrap:anywhere;white-space:normal}
+html.misioflix-skin #itemDetailPage .cardScalable.mf-detail-play-surface .mf-native-genre{
+  box-sizing:border-box;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal;white-space:nowrap;
+}
 @media(max-width:920px){
-  html.misioflix-skin #itemDetailPage .card[data-mf-card="1"] .cardScalable:has(.mf-native-detail-play){--mf-detail-play-size:30px;--mf-detail-play-inset:5px}
+  html.misioflix-skin #itemDetailPage .cardScalable.mf-detail-play-surface{--mf-detail-play-size:30px;--mf-detail-play-inset:5px}
 }

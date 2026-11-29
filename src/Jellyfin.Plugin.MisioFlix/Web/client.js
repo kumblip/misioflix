@@ -330,40 +330,40 @@
     // Same v0.4.29 overlay is used for every Jellyfin anime card.
     if(card.getAttribute('data-mf-anime')==='1')attachOverlay(card);
   }
-  // 161: detail-page Seasons / Similar / other real media cards. Reuse
-  // Jellyfin's actual action, not a cloned button or a separate player API.
+  // 164: the visible detail Play is independent of Jellyfin's hover overlay.
+  // Like Home, use a standalone itemAction inside the real native container.
+  function detailPlayContainerReady(card){
+    const container=card.closest('[is="emby-itemscontainer"]');
+    const ctor=window.customElements?.get('emby-itemscontainer');
+    return Boolean(container&&((ctor&&container instanceof ctor)||
+      (typeof container.attachedCallback==='function'&&typeof container.detachedCallback==='function')));
+  }
+  function detailPlayIdentity(card){
+    const type=card.getAttribute('data-type'),id=card.getAttribute('data-id');
+    const server=card.getAttribute('data-serverid'),active=mfServerId();
+    return ['Movie','Series','Season','Episode'].includes(type)&&mfValid(id)&&mfValid(server)&&
+      (!active||mfCompact(server)===active)?{type,id,server}:null;
+  }
+  function detailOriginalPlay(surface){
+    return surface.querySelector('button.itemAction[data-action="resume"]:not(.mf-detail-added-play),button.itemAction[data-action="play"]:not(.mf-detail-added-play)');
+  }
   function decorateDetailPlay(card){
     if(!card.closest('#itemDetailPage')||card.closest('.mf-native-play-card'))return;
     const surface=card.querySelector('.cardScalable');
     if(!surface)return;
-    const type=card.getAttribute('data-type');
-    const id=card.getAttribute('data-id');
-    const allowed=['Movie','Series','Season','Episode'].includes(type)&&mfValid(id);
     const added=surface.querySelector('.mf-detail-added-play');
-    if(!allowed){added?.remove();surface.querySelector('.mf-native-detail-play')?.classList.remove('mf-native-detail-play');return;}
-    const original=surface.querySelector('button.itemAction[data-action="resume"]:not(.mf-detail-added-play),button.itemAction[data-action="play"]:not(.mf-detail-added-play)');
-    if(original){
-      added?.remove();
-      original.classList.add('mf-native-detail-play');
-      return;
+    const identity=detailPlayIdentity(card);
+    if(!identity||(!detailPlayContainerReady(card)&&!detailOriginalPlay(surface))){
+      added?.remove();surface.classList.remove('mf-detail-play-surface');return;
     }
-    // Only add a missing action to the real upgraded legacy items container.
-    // A bare DIV with an is attribute (or a React clone) is not enough.
-    const container=card.closest('[is="emby-itemscontainer"]');
-    const ctor=window.customElements?.get('emby-itemscontainer');
-    const ready=container&&((ctor&&container instanceof ctor)||
-      (typeof container.attachedCallback==='function'&&typeof container.detachedCallback==='function'));
-    const server=card.getAttribute('data-serverid');
-    const active=mfServerId();
-    if(!ready||!mfValid(server)||(active&&mfCompact(server)!==active)){
-      added?.remove();return;
-    }
-    if(added)return;
-    // Preserve the live item identity and native resume ticks, if supplied.
-    const folder=type==='Series'||type==='Season';
+    const folder=identity.type==='Series'||identity.type==='Season';
     if(!card.hasAttribute('data-isfolder'))card.setAttribute('data-isfolder',String(folder));
     if(!card.hasAttribute('data-mediatype'))card.setAttribute('data-mediatype',folder?'Unknown':'Video');
     if(!card.hasAttribute('data-context'))card.setAttribute('data-context','home');
+    // Keep the native controls in the DOM (watch-state detection and handlers),
+    // but never make their overlay visible. The new button is a sibling of it.
+    surface.classList.add('mf-detail-play-surface');
+    if(added)return;
     const holder=document.createElement('div');
     holder.innerHTML='<button is="paper-icon-button-light"></button>';
     const button=holder.firstElementChild||document.createElement('button');
@@ -373,6 +373,19 @@
     button.setAttribute('aria-label','Odtwarzaj / wznów');button.title='Odtwarzaj / wznów';
     const icon=makeEl('span','material-icons play_arrow');icon.setAttribute('aria-hidden','true');
     button.appendChild(icon);
+    let until=0;
+    button.addEventListener('click',event=>{
+      const stop=()=>{event.preventDefault();event.stopImmediatePropagation();};
+      const now=Date.now();
+      if(now<until||!detailPlayIdentity(card)){stop();return;}
+      until=now+1800;
+      // Same native event delegation as Home: no navigation or player API.
+      if(detailPlayContainerReady(card))return;
+      // A client with a real original action but no recognizable registry can
+      // use that existing handler synchronously, never a details redirect.
+      stop();
+      detailOriginalPlay(surface)?.click();
+    });
     surface.appendChild(button);
   }
   function markCards(){
