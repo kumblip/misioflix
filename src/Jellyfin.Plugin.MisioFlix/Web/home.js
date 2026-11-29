@@ -728,24 +728,75 @@
       row.busy=false;row.shuffle.disabled=false;row.reset.disabled=false;
     }
   }
-  // v0.4.140: One canonical playback path: navigate to the EXACT playable
-  // movie/episode and click Jellyfin's own Resume/Play button. The old proxy
-  // shortcuts and their long confirmation wait caused unnecessary delay and duplicate
-  // route attempts. Playback lives in details.js, which is injected on Home.
-  let resumePlaySerial = 0;
-  async function playResume(entry){
-    if(!validId(entry?.resumeId))return;
-    const serial=++resumePlaySerial;
-    const nativePlay=window.MisioFlixPlayItem;
-    if(typeof nativePlay==='function'){
-      const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('playHandoff');
-      try{
-        const started=await nativePlay(entry.resumeId);
-        if(started&&serial===resumePlaySerial)diagEnd?.();
-        if(started||serial!==resumePlaySerial)return;
-      }catch(error){console.warn('[MisioFlix] Native playback failed',error);}
+  // v0.4.158: only use an EXISTING native Jellyfin action for the exact
+  // playable item. No synthetic shortcuts, guessed globals, or remote sessions.
+  // Native Home slots can be disabled; then immediately use the verified 140 path.
+  function existingNativeResumeAction(entry){
+    if(!homeHost?.isConnected||!isCurrent(epoch)||!validId(entry?.resumeId))return null;
+    const target=compactId(entry.resumeId),type=entry.resumeType;
+    if(!['Movie','Episode'].includes(type))return null;
+    const api=window.ApiClient||window.ConnectionManager?.getApiClient?.();
+    const rawServer=typeof api?.serverId==='function'?api.serverId():api?.serverId;
+    if(!validId(rawServer)||!validId(entry.item?.serverId)||compactId(rawServer)!==compactId(entry.item.serverId))return null;
+    const server=compactId(rawServer),ticks=entry.positionTicks;
+    if(!Number.isSafeInteger(ticks)||ticks<0||(!ticks&&entry.nextUp!==true))return null;
+    const action=ticks>0?'resume':'play';
+    const candidates=homeHost.querySelectorAll('.card[data-action="'+action+'"],.card button[data-action="'+action+'"]');
+    for(const button of candidates){
+      const card=button.closest('.card');
+      if(!card||homeRoot?.contains(button)||!button.isConnected||button.disabled||
+         button.closest('.hide,[hidden],[aria-hidden="true"]')||!button.getClientRects().length)continue;
+      if(window.getComputedStyle(button).visibility==='hidden')continue;
+      if(compactId(card.getAttribute('data-id'))!==target||
+         compactId(card.getAttribute('data-serverid'))!==server||card.getAttribute('data-type')!==type)continue;
+      // If a nested native action declares its own identity, it must agree.
+      if(button.hasAttribute('data-id')&&compactId(button.getAttribute('data-id'))!==target)continue;
+      if(button.hasAttribute('data-serverid')&&compactId(button.getAttribute('data-serverid'))!==server)continue;
+      if(button.hasAttribute('data-type')&&button.getAttribute('data-type')!==type)continue;
+      if(button.getAttribute('aria-disabled')==='true')continue;
+      const rawPosition=button.getAttribute('data-positionticks')??card.getAttribute('data-positionticks');
+      if(ticks>0&&(rawPosition===null||!/^\d+$/.test(rawPosition)||Number(rawPosition)!==ticks))continue;
+      if(ticks===0&&rawPosition!==null&&(!/^\d+$/.test(rawPosition)||Number(rawPosition)!==0))continue;
+      return button;
     }
-    if(serial!==resumePlaySerial)return;
+    return null;
+  }
+  let resumePlaySerial = 0;
+  let resumePlayBusy = false;
+  let resumePlayHoldUntil = 0;
+  function resumePlaybackHasPriority(){return resumePlayBusy||Date.now()<resumePlayHoldUntil;}
+  async function playResume(entry){
+    if(!validId(entry?.resumeId)||resumePlaybackHasPriority()||!isCurrent(epoch))return;
+    const serial=++resumePlaySerial;
+    const playEpoch=epoch,playToken=currentToken();
+    const stillCurrent=()=>isCurrent(playEpoch)&&currentToken()===playToken;
+    const nativePlay=window.MisioFlixPlayItem;
+    const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('playHandoff');
+    resumePlayBusy=true;
+    let dispatched=false;
+    try{
+      let direct=null;
+      try{direct=existingNativeResumeAction(entry);}catch{/* No native action dispatched; safe fallback. */}
+      if(!stillCurrent())return;
+      if(direct){
+        // Once dispatched, never try a second playback route on a timeout or
+        // error: a native click may already have initiated playback.
+        dispatched=true;
+        direct.click();
+        diagEnd?.();
+        return;
+      }
+      if(typeof nativePlay==='function'){
+        const started=await nativePlay(entry.resumeId);
+        if(started&&serial===resumePlaySerial){dispatched=true;diagEnd?.();}
+        if(started||serial!==resumePlaySerial)return;
+      }
+    }catch(error){console.warn('[MisioFlix] Native playback failed',error);}
+    finally{
+      if(dispatched)resumePlayHoldUntil=Date.now()+2000;
+      resumePlayBusy=false;
+    }
+    if(serial!==resumePlaySerial||currentToken()!==playToken)return;
     const warning=own('div','mf-home-play-warning',
       'Nie udało się uruchomić filmu. Otwórz jego szczegóły i kliknij Odtwórz.');
     warning.setAttribute('role','status');document.body.appendChild(warning);
@@ -1034,7 +1085,7 @@
     // One speculative scope at a time; explicit search shares the existing promise.
     const advance=async()=>{
       if(!alive()||next>=ids.length)return;
-      if(document.hidden||activeSearch||recommendationCardInFlight.size||recommendationWatchPending){
+      if(document.hidden||activeSearch||recommendationCardInFlight.size||recommendationWatchPending||resumePlaybackHasPriority()){
         window.setTimeout(advance,500);return;
       }
       const id=ids[next++];
