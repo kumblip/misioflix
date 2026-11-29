@@ -45,4 +45,4 @@ class FullCatalog144(unittest.TestCase):
         self.assertIn("catalogSchemaVersion = 'v10-confirmed-library-roles'", HOME)
         self.assertIn("compactId(serverId) + ':' + compactId(userId) + ':' + catalogSchemaVersion + ':' + libraryPathsRevision", HOME)
         self.assertIn("capturedToken===currentToken() && fullKey===catalogFullKey(libraryId)", HOME)
-        self.assertIn('const data=await getCatalogForSearch()', HOME)
+        self.assertIn('const data=await getRecommendationCatalog()', HOME)

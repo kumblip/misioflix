@@ -70,7 +70,7 @@
   }
   function catalogFullKey(libraryId){
     const scope = catalogScope();
-    const lib = validId(libraryId) ? compactId(libraryId) : 'all';
+    const lib = libraryId==='proposals' ? 'proposals' : validId(libraryId) ? compactId(libraryId) : 'all';
     return scope ? scope + ':' + lib : '';
   }
   function openCatalogDatabase(){
@@ -957,8 +957,8 @@
       malId:item.malId??item.mal_id??null
     };
   }
-  // CATALOG LOADS ONLY AFTER THE USER OPENS SEARCH. Never on initial Home.
-  // The search catalogue is fetched on demand, not during Home mounting.
+  // CATALOG LOADS ONLY AFTER library identity is known; Home uses lightweight rows.
+  // Full scoped search catalogs warm only after Home proposals are initialized.
   // Cached entries are immediately available after revisiting Home, and persist
   // across normal browser reloads when IndexedDB is available. A fresh network
   // request remains the source of truth and never receives a cached HTTP response.
@@ -972,11 +972,11 @@
   async function fetchCurrentCatalog(libraryId=''){
     const fullKey=catalogFullKey(libraryId);
     const key=validId(libraryId)?compactId(libraryId):'all';
-    const path='/catalog'+(key==='all'?'':'?libraryId='+encodeURIComponent(key));
+    const path=libraryId==='proposals'?'/catalog?light=true':'/catalog'+(key==='all'?'':'?libraryId='+encodeURIComponent(key));
     // Without an identity, do not coalesce requests across token changes.
     if(!fullKey)return normalizeCatalogResponse(await request(path,'GET',undefined,90000));
     const capturedToken=currentToken();
-    const networkKey=fullKey;
+    const networkKey=fullKey+'|'+capturedToken;
     if(catalogRequests.has(networkKey))return catalogRequests.get(networkKey);
     const pending=request(path,'GET',undefined,90000).then(raw=>{
       const normalized=normalizeCatalogResponse(raw);
@@ -987,8 +987,9 @@
         catalogFetchedAt.set(fullKey,at);
         catalogCache.set(fullKey,Promise.resolve(normalized));
         void writeCatalogSnapshot(fullKey,normalized,at);
+        return normalized;
       }
-      return normalized;
+      throw Error('Zmieniono użytkownika Jellyfin');
     }).finally(()=>{if(catalogRequests.get(networkKey)===pending)catalogRequests.delete(networkKey);});
     catalogRequests.set(networkKey,pending);
     return pending;
@@ -999,9 +1000,10 @@
     if(!fullKey)return fetchCurrentCatalog(libraryId);
     if(force)return fetchCurrentCatalog(libraryId);
     if(!catalogCache.has(fullKey)){
+      const capturedToken=currentToken();
       const pending=(async()=>{
         const stored=await readCatalogSnapshot(fullKey);
-        if(fullKey!==catalogFullKey(libraryId))throw Error('Zmieniono użytkownika Jellyfin');
+        if(capturedToken!==currentToken()||fullKey!==catalogFullKey(libraryId))throw Error('Zmieniono użytkownika Jellyfin');
         if(stored){
           catalogFetchedAt.set(fullKey,stored.savedAt);
           return stored.data;
@@ -1015,6 +1017,31 @@
       catalogCache.set(fullKey,guarded);
     }
     return catalogCache.get(fullKey);
+  }
+  function getRecommendationCatalog(){
+    return getCatalogForSearch('proposals');
+  }
+  let catalogWarmupSerial=-1;
+  function scheduleCatalogWarmup(serial){
+    if(catalogWarmupSerial===serial)return;
+    const scope=catalogScope(),token=currentToken();
+    if(!scope)return;
+    catalogWarmupSerial=serial;
+    const ids=[...new Set(librariesCache.filter(lib=>
+      ['anime','movies','series','mixed'].includes(lib.category)&&validId(lib.id)).map(lib=>compactId(lib.id)))];
+    const alive=()=>isCurrent(serial)&&token===currentToken()&&scope===catalogScope();
+    let next=0;
+    // One speculative scope at a time; explicit search shares the existing promise.
+    const advance=async()=>{
+      if(!alive()||next>=ids.length)return;
+      if(document.hidden||activeSearch||recommendationCardInFlight.size||recommendationWatchPending){
+        window.setTimeout(advance,500);return;
+      }
+      const id=ids[next++];
+      try{await getCatalogForSearch(id);}catch{/* Search can retry normally. */}
+      if(alive()&&next<ids.length)window.setTimeout(advance,200);
+    };
+    window.setTimeout(advance,600);
   }
   // Library/type choices are mutually exclusive per title. Multiple green
   // choices are therefore OR within the group; red choices exclude. Genre
@@ -2626,7 +2653,7 @@
       area.replaceChildren(own('p','mf-home-empty','Wczytywanie katalogu propozycji…'));
       if(librariesReadyPromise)await librariesReadyPromise;
       if(!isCurrent(serial)||!area.isConnected)return;
-      const data=await getCatalogForSearch();
+      const data=await getRecommendationCatalog();
       if(!isCurrent(serial)||!area.isConnected)return;
       const all=Array.isArray(data?.items)?data.items:[];
       recommendationAnimeIds=new Set(librariesCache.filter(lib=>lib.category==='anime').map(lib=>compactId(lib.id)));
@@ -2647,6 +2674,7 @@
         return [compactId(item.id),genres];
       }));
       paintRecommendationSets();
+      scheduleCatalogWarmup(serial);
       diagEnd?.();
     }catch(e){
       if(!isCurrent(serial))return;

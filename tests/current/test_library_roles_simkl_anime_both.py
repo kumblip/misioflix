@@ -53,11 +53,12 @@ class LibraryRoles(unittest.TestCase):
         self.assertIn('mal_id = local?.MalId', CATALOG)
         self.assertIn('var mapped = settings?.LibraryPathsConfigured == true',CATALOG)
 
-    def test_search_catalog_is_cached_and_not_fetched_on_home(self):
+    def test_search_catalog_is_cached_and_warmed_after_proposals(self):
         self.assertIn("const SEARCH_CATALOG_DB = 'misioflix-search-catalog-v1'",HOME)
         self.assertIn('readCatalogSnapshot(fullKey)',HOME)
         self.assertIn('getCatalogForSearch(lib.id,force)',HOME)
-        self.assertIn('CATALOG LOADS ONLY AFTER THE USER OPENS SEARCH',HOME)
+        self.assertIn('scheduleCatalogWarmup(serial)',HOME)
+        self.assertIn("return getCatalogForSearch('proposals')",HOME)
         self.assertIn('const SEARCH_CATALOG_FRESH_MS = 24 * 60 * 60 * 1000',HOME)
 
     def test_jellyfin_paths_not_modified(self):

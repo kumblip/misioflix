@@ -313,12 +313,18 @@ public sealed class MisioFlixController : ControllerBase
     [HttpGet("api/catalog")]
     [MisioFlixMeasure("catalog")]
     [Authorize]
-    public async Task<IActionResult> Catalog([FromQuery] Guid? libraryId, CancellationToken cancellationToken)
+    public async Task<IActionResult> Catalog([FromQuery] Guid? libraryId, CancellationToken cancellationToken, [FromQuery] bool light = false)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
         try
         {
-            return Ok(await _catalog.ReadForAuthenticatedUserAsync(Request, cancellationToken, libraryId).ConfigureAwait(false));
+            Response.Headers.CacheControl = "private, no-store";
+            var catalog = await _catalog.ReadForAuthenticatedUserAsync(Request, cancellationToken, libraryId, light).ConfigureAwait(false);
+            if (!light) return Ok(catalog);
+            return Ok(new { items = catalog.items.Select(item => new {
+                item.id, item.library_ids, item.anime, item.type, item.parent_series_id,
+                item.genres, item.date_added, item.pl_audio, item.pl_subtitles, item.en_subtitles
+            }), catalog.genres });
         }
         catch (UnauthorizedAccessException)
         {

@@ -1,0 +1,29 @@
+from pathlib import Path
+import unittest
+ROOT=Path(__file__).resolve().parents[2]/'src/Jellyfin.Plugin.MisioFlix'
+S=(ROOT/'Services/MisioFlixCatalogService.cs').read_text()
+C=(ROOT/'Controllers/MisioFlixController.cs').read_text()
+H=(ROOT/'Web/home.js').read_text()
+class CatalogWarmup157(unittest.TestCase):
+ def test_light_and_full_share_authorization_paging_roles_and_nfo(self):
+  b=S.split('public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(',1)[1].split('// An unknown/incomplete index',1)[0]
+  for f in ['Users/Me','GetHomeLibrariesAsync(origin, auth, userId, cancel)','Requested library is not accessible','while (true)','start = checked(start + received)','AnimeSourceForLibraryMembership(libraryIds, mediaPath)','_library.GetCollectionFolders(originalItem)']:
+   self.assertIn(f,b)
+  light=b.split('if (light)',1)[1].split('if (isAnime)',1)[0]
+  for f in ['ReadNfo(mediaPath, itemType)','NormalizeCatalogGuid(Get(json, "SeriesId"), Get(json, "ParentId"))','KnownPolishAudio(itemId)','KnownSubtitles(itemId, "pl")','KnownSubtitles(itemId, "en")','DateCreated']:
+   self.assertIn(f,light)
+  self.assertIn('Genres,DateCreated,ParentId&EnableUserData=false&EnableImages=false',b)
+  self.assertIn('Genres,Overview,DateCreated,ChildCount,RecursiveItemCount,ParentId&EnableUserData=true',b)
+  self.assertIn('ParsedNfoCache.TryGetValue(file',S)
+ def test_wire_projection_contains_only_required_fields(self):
+  b=C.split('[HttpGet("api/catalog")]',1)[1].split('[HttpGet("api/resume")]',1)[0]
+  self.assertIn('[Authorize]',b);self.assertIn('private, no-store',b);self.assertIn('if (!light) return Ok(catalog)',b)
+  projection=b.split('items = catalog.items.Select(item => new {',1)[1].split('}), catalog.genres',1)[0]
+  import re
+  self.assertEqual(set(re.findall(r'item\.(\w+)',projection)),{'id','library_ids','anime','type','parent_series_id','genres','date_added','pl_audio','pl_subtitles','en_subtitles'})
+ def test_home_loads_light_then_schedules_warmup_without_redraw(self):
+  b=H.split('async function initializeRecommendations(serial){',1)[1].split('async function loadLibraries',1)[0]
+  self.assertLess(b.index('await getRecommendationCatalog()'),b.index('paintRecommendationSets()'))
+  self.assertLess(b.index('paintRecommendationSets()'),b.index('scheduleCatalogWarmup(serial)'))
+  warm=H.split('function scheduleCatalogWarmup(serial){',1)[1].split('// Library/type choices',1)[0]
+  self.assertNotIn('paintRecommendationSets',warm);self.assertNotIn('recommendationCandidates',warm)

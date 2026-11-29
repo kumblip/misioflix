@@ -55,7 +55,7 @@ public sealed class MisioFlixCatalogService
         _languageFlagsPath = Path.Combine(applicationPaths.DataPath, "misioflix", "language-flags-index.json");
     }
 
-    public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, Guid? libraryId = null)
+    public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, Guid? libraryId = null, bool light = false)
     {
         var auth = caller.Headers.Authorization.ToString();
         if (string.IsNullOrWhiteSpace(auth))
@@ -117,8 +117,10 @@ public sealed class MisioFlixCatalogService
                        (libraryId.HasValue ? $"&ParentId={libraryId.Value:N}" : string.Empty) +
                        "&Recursive=true&IncludeItemTypes=Movie,Series,Season" +
                        (includeAnimeFolders ? ",Folder" : string.Empty) +
-                       "&Fields=Genres,Overview,DateCreated,ChildCount,RecursiveItemCount,ParentId" +
-                       "&EnableUserData=true&EnableTotalRecordCount=false" +
+                       (light
+                           ? "&Fields=Genres,DateCreated,ParentId&EnableUserData=false&EnableImages=false"
+                           : "&Fields=Genres,Overview,DateCreated,ChildCount,RecursiveItemCount,ParentId&EnableUserData=true") +
+                       "&EnableTotalRecordCount=false" +
                        "&SortBy=SortName&SortOrder=Ascending" +
                        $"&StartIndex={start}&Limit={pageSize}";
             using var doc = await GetJsonAsync(origin, path, auth, cancel).ConfigureAwait(false);
@@ -163,6 +165,23 @@ public sealed class MisioFlixCatalogService
                     if (!isAnime) continue;
                     itemType = AnimeFolderMediaType(mediaPath);
                     if (itemType.Length == 0) continue;
+                }
+                if (light)
+                {
+                    // Same authorized pool, without search-only metadata.
+                    if (!isAnime && itemType == "Season") continue;
+                    var local = isAnime ? ReadNfo(mediaPath, itemType) : null;
+                    result.Add(new CatalogItem
+                    {
+                        id = itemId, library_ids = libraryIds, anime = isAnime, type = itemType,
+                        parent_series_id = isAnime && itemType == "Season"
+                            ? NormalizeCatalogGuid(Get(json, "SeriesId"), Get(json, "ParentId")) : string.Empty,
+                        genres = isAnime ? local?.Genres ?? new List<string>() : Strings(Get(json, "Genres")),
+                        date_added = Text(Get(json, "DateCreated")),
+                        pl_audio = KnownPolishAudio(itemId), pl_subtitles = KnownSubtitles(itemId, "pl"),
+                        en_subtitles = KnownSubtitles(itemId, "en")
+                    });
+                    continue;
                 }
                 if (isAnime)
                 {

@@ -27,7 +27,7 @@ class TestSearch0415(unittest.TestCase):
         self.assertIn("function openSearch(kind,initialGenre=",HOME)
         self.assertIn('document.body.appendChild(state.overlay)',HOME)
         self.assertNotIn('void primeSearchGenres()',HOME)
-        self.assertIn("const path='/catalog'+(key==='all'?'':'?libraryId='+encodeURIComponent(key))",HOME)
+        self.assertIn("'/catalog'+(key==='all'?'':'?libraryId='+encodeURIComponent(key))",HOME)
         self.assertIn('.mf-home-search-overlay',CSS)
 
     def test_canonical_52_anime_genres(self):

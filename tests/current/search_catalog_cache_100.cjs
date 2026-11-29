@@ -11,7 +11,7 @@ function cut(begin,end){
   return source.slice(a,b);
 }
 const cacheBlock=cut('  const catalogCache = new Map();','  const rows = new Map();');
-const getBlock=cut('  // The search catalogue is fetched on demand','  // Library/type choices');
+const getBlock=cut('  // CATALOG LOADS ONLY AFTER library identity' ,'  // Library/type choices');
 const scopedBlock=cut('  async function loadScopedCatalog(state){','  function closeSearch(){');
 const loadBlock=cut('  function displaySearchCatalog(state,data,preserveFilters=false){','  function openSearch(kind,initialGenre=');
 assert.match(source,/if\(!token \|\| token!==owner\)/,'SPA navigation keeps cached catalogue when auth unchanged');

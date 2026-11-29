@@ -56,7 +56,7 @@ class GenreRecommendations107(unittest.TestCase):
         self.assertNotIn('RANDOM_LIMIT',HOME.split('async function loadRecommendationPage(',1)[1].split('function paintRecommendationSets(',1)[0])
 
     def test_card_layout_and_genres_from_actual_source(self):
-        self.assertIn("const data=await getCatalogForSearch()",HOME)
+        self.assertIn("const data=await getRecommendationCatalog()",HOME)
         self.assertIn('parent_series_id',HOME)
         self.assertIn('item.genres',HOME)
         self.assertIn('makeCard(item)',HOME)

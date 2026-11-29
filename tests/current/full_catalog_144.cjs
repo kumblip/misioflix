@@ -22,7 +22,7 @@ test('real Home initialization retains candidates beyond 16000 and inherits anim
     recommendationAnimeIds:new Set(),recommendationGenresById:new Map(),
     librariesCache:[{id:lib,category:'anime'}],librariesReadyPromise:Promise.resolve(),
     validId,compactId,normalized:x=>String(x).toLowerCase(),own:()=>({}),isCurrent:()=>true,
-    request:async()=>({proposals:[{genres:['Fantasy']}]}),getCatalogForSearch:async()=>({items}),
+    request:async()=>({proposals:[{genres:['Fantasy']}]}),getRecommendationCatalog:async()=>({items}),scheduleCatalogWarmup:()=>{},
     paintRecommendationSets:()=>paints++};
   vm.createContext(ctx);
   vm.runInContext(extract('  function recommendationIsAnime(item){','  // Filter the existing authorized catalog'),ctx);
