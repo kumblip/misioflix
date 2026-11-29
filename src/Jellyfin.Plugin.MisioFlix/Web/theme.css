@@ -2799,3 +2799,54 @@ html.misioflix-skin #itemDetailPage .cardScalable.mf-detail-play-surface .mf-nat
 @media(max-width:920px){
   html.misioflix-skin #itemDetailPage .cardScalable.mf-detail-play-surface{--mf-detail-play-size:30px;--mf-detail-play-inset:5px}
 }
+
+/* 0.4.165: Home carousels use the native itemscontainer only for delegated
+   Play/Resume. Its native layout must not take over the MisioFlix scrollport.
+   A definite inline size keeps percentage card widths independent of pagination. */
+html.misioflix-skin .mf-home-0412{
+  width:100%;min-width:0;max-width:100%;
+}
+html.misioflix-skin .mf-home-0412 :is(.mf-home-rows,.mf-home-shelf,.mf-home-resume-shelf){
+  width:100%;min-width:0;max-width:100%;
+}
+html.misioflix-skin .mf-home-0412 :is(.mf-home-shelf-scroll,.mf-home-resume-items).mf-native-play-container{
+  display:flex!important;flex-flow:row nowrap!important;justify-content:flex-start!important;
+  align-self:stretch!important;flex:0 0 auto!important;box-sizing:border-box!important;
+  width:100%!important;min-width:0!important;max-width:100%!important;
+  contain:inline-size;overflow-x:auto!important;overflow-y:hidden!important;
+  transform:none!important;touch-action:pan-x pan-y!important;
+}
+html.misioflix-skin .mf-home-0412 .mf-home-shelf-scroll.mf-native-play-container > .mf-home-card{
+  --mf-shelf-card-width:clamp(162px,11.4vw,218px);
+  flex:0 0 var(--mf-shelf-card-width)!important;width:var(--mf-shelf-card-width)!important;
+  max-width:var(--mf-shelf-card-width)!important;min-width:0!important;
+  box-sizing:border-box!important;
+}
+html.misioflix-skin .mf-home-0412 .mf-home-resume-items.mf-native-play-container > .mf-home-resume-card{
+  --mf-resume-card-width:245px;
+  flex:0 0 var(--mf-resume-card-width)!important;width:var(--mf-resume-card-width)!important;
+  max-width:var(--mf-resume-card-width)!important;min-width:0!important;
+}
+html.misioflix-skin .mf-home-0412 .mf-home-shelf-scroll.mf-native-play-container > .mf-home-card > .mf-home-play-poster-wrap{
+  width:100%;max-width:100%;min-width:0;flex:0 0 auto;
+}
+@media(max-width:920px){
+  html.misioflix-skin .mf-home-0412 .mf-home-shelf-scroll.mf-native-play-container > .mf-home-card{--mf-shelf-card-width:172px}
+  html.misioflix-skin .mf-home-0412 .mf-home-resume-items.mf-native-play-container > .mf-home-resume-card{--mf-resume-card-width:220px}
+}
+@media(max-width:680px){
+  /* Also outrank the older library-specific three-column rule. */
+  html.misioflix-skin .mf-home-0412 .mf-home-rows > .mf-home-shelf > .mf-home-shelf-scroll.mf-native-play-container > .mf-home-card,
+  html.misioflix-skin .mf-home-0412 .mf-home-shelf-scroll.mf-native-play-container > .mf-home-card{
+    --mf-shelf-card-width:calc((100% - 8px)/3);
+    flex:0 0 var(--mf-shelf-card-width)!important;width:var(--mf-shelf-card-width)!important;
+    max-width:var(--mf-shelf-card-width)!important;min-width:0!important;
+  }
+  /* Only the main detail poster, not the quick-resume or MAL/SIMKL rail. */
+  html.misioflix-skin #itemDetailPage.mf-detail-compact .detailPagePrimaryContainer > .detailImageContainer{
+    max-width:min(70%,189px)!important;margin-inline:auto!important;
+  }
+  html.misioflix-skin #itemDetailPage.mf-detail-compact .mf-detail-poster-rail > .detailImageContainer{
+    max-width:min(70%,189px)!important;margin-inline:auto!important;
+  }
+}
