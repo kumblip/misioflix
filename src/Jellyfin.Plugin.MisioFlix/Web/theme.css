@@ -2776,8 +2776,16 @@ html.misioflix-skin #itemDetailPage .cardScalable .cardOverlayContainer:has(.mf-
 html.misioflix-skin #itemDetailPage .cardScalable:has(.mf-native-detail-play) .cardOverlayButton-br{
   right:calc(var(--mf-detail-play-size,34px) + var(--mf-detail-play-inset,6px) + 4px);
 }
-html.misioflix-skin #itemDetailPage .card:not(:hover):not(:focus-within) .cardOverlayContainer:has(.mf-native-detail-play) .cardOverlayButton:not(.mf-native-detail-play){
-  opacity:0;pointer-events:none;
+html.misioflix-skin #itemDetailPage .cardScalable .cardOverlayContainer:has(.mf-native-detail-play) .cardOverlayButton:not(.mf-native-detail-play){
+  display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;
+}
+html.misioflix-skin #itemDetailPage .cardScalable .cardOverlayContainer:has(.mf-native-detail-play) .cardOverlayButton-br,
+html.misioflix-skin #itemDetailPage .cardScalable .cardOverlayContainer:has(.mf-native-detail-play) .cardOverlayButton-tl{
+  display:none!important;
+}
+html.misioflix-skin #itemDetailPage .cardScalable .cardOverlayContainer:has(.mf-native-detail-play)::before,
+html.misioflix-skin #itemDetailPage .cardScalable .cardOverlayContainer:has(.mf-native-detail-play)::after{
+  display:none!important;content:none!important;
 }
 html.misioflix-skin #itemDetailPage .cardScalable .mf-native-detail-play{
   position:absolute!important;left:auto!important;top:auto!important;right:var(--mf-detail-play-inset,6px)!important;bottom:var(--mf-detail-play-inset,6px)!important;z-index:12;
