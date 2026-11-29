@@ -13,7 +13,6 @@
   let timer = 0;
   let generation = 0;
   let playbackGeneration = 0;
-  let playbackHandoff = null;
   let lastItem = '';
   let lastPage = null;
   let observer;
@@ -322,62 +321,39 @@
     }
     return null;
   }
-  // The verified native-button fallback remains the canonical path when
-  // a direct native Home action is unavailable. Suspend ONLY MisioFlix's
-  // detail layout/enrichment while the exact native button is being prepared.
+  // v0.4.140: single, default playback path for Home resume and episode
+  // clicks. No hidden shortcut proxies and no unconditional delay.
+  // The exact playable ID and current hash must match before a native click.
   async function playEpisode(id) {
     if (!valid(id)) return false;
     const target = compact(id);
     const playSerial = ++playbackGeneration;
-    const auth = token(), uid = userId(), sid = serverId();
-    const sameIdentity = () => token() === auth && userId() === uid && serverId() === sid;
     const oldPage = activeDetailsPage();
-    const handoff = {target, until: Infinity};
-    playbackHandoff = handoff;
-    let dispatched = false;
-    try {
-      if (itemRoute() !== target) window.location.hash = detailsRoute(target);
-      const start = Date.now();
-      while (Date.now() - start < 10000 && playSerial === playbackGeneration) {
-        if (itemRoute() !== target) return false;
-        if (!sameIdentity()) return false;
-        const page = activeDetailsPage(target);
-        const button = page && nativePlayButton(page, true);
-        // Jellyfin reuses SPA details DOM. Never click the previous title's
-        // native play control even when it is still visible during navigation.
-        const nativeId = compact(page?.querySelector('.mainDetailButtons .btnPlaystate[data-id]')?.dataset.id ||
-          page?.querySelector('.mainDetailButtons .btnUserRating[data-id]')?.dataset.id || '');
-        // When Jellyfin has not stamped the native item ID yet, require a
-        // newly mounted page. Reused/old SPA DOM must never start the wrong item.
-        if (button && (nativeId === target || (!valid(nativeId) && page !== oldPage))) {
-          dispatched = true;
-          button.click();
-          return true;
-        }
-        await new Promise(resolve => window.setTimeout(resolve, 60));
+    if (itemRoute() !== target) window.location.hash = detailsRoute(target);
+    const start = Date.now();
+    while (Date.now() - start < 10000 && playSerial === playbackGeneration) {
+      if (itemRoute() !== target) return false;
+      const page = activeDetailsPage(target);
+      const button = page && nativePlayButton(page, true);
+      // Jellyfin reuses SPA details DOM. Never click the previous title's
+      // native play control even when it is still visible during navigation.
+      const nativeId = compact(page?.querySelector('.mainDetailButtons .btnPlaystate[data-id]')?.dataset.id ||
+        page?.querySelector('.mainDetailButtons .btnUserRating[data-id]')?.dataset.id || '');
+      // When Jellyfin has not stamped the native item ID yet, require a
+      // newly mounted page. Reused/old SPA DOM must never start the wrong item.
+      if (button && (nativeId === target || (!valid(nativeId) && page !== oldPage))) {
+        button.click();
+        return true;
       }
-      console.warn('[MisioFlix] Nie znaleziono gotowego przycisku odtwarzania dla właściwego tytułu.');
-      return false;
-    } finally {
-      if (playbackHandoff === handoff) {
-        // Never block normal details forever, even if playback is cancelled.
-        // If playback has been handed off, allow the native player a short head start.
-        const grace = dispatched ? 1200 : 0;
-        handoff.until = Date.now() + grace;
-        if (!playbackOnly) window.setTimeout(() => {
-          if (playbackHandoff !== handoff) return;
-          playbackHandoff = null;
-          if (itemRoute() === target) schedule();
-        }, grace);
-        else playbackHandoff = null;
-      }
+      await new Promise(resolve => window.setTimeout(resolve, 60));
     }
+    console.warn('[MisioFlix] Nie znaleziono gotowego przycisku odtwarzania dla właściwego tytułu.');
+    return false;
   }
   // Expose the already verified native-button path to the homepage carousel.
   window.MisioFlixPlayItem = playEpisode;
   // Home still uses the native Play/Resume handoff when the details layout is off.
-  const playbackOnly = document.currentScript?.getAttribute('data-mf-playback-only') === 'true';
-  if (playbackOnly) return;
+  if (document.currentScript?.getAttribute('data-mf-playback-only') === 'true') return;
   async function getItem(id) {
     const api = client();
     const uid = userId();
@@ -715,9 +691,6 @@
     // asynchronously creates and owns a modal dialog.
     if(nativeEditSuspended) return;
     const id=itemRoute();
-    // Keep native details fully available, but do not build our overlay/quick
-    // episode panel or launch its metadata requests during the playback handoff.
-    if(playbackHandoff?.target===id && Date.now()<playbackHandoff.until)return;
     const page=id?activeDetailsPage(id):null;
     if(lastPage && (!id || (page && lastPage!==page))){
       restoreLayout(lastPage);

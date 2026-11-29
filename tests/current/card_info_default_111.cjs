@@ -23,6 +23,7 @@ const ctx={
   own:(tag,cls='',text='')=>new Node(tag,cls,text),
   append:(node,...items)=>{for(const item of items)node.appendChild(item);return node;},
   set:(node,k,v)=>{node.setAttribute(k,v);return node},
+  validId:id=>/^[a-f0-9]{32}$/.test(id||''),compactId:id=>String(id),window:{},
   nativeDetails:(id)=>'#/details?id='+id,
   makePoster:()=>new Node('a','mf-home-poster'),
   imageFor:(item)=>item.hasPrimary?'/Items/'+item.id+'/Images/Primary?maxHeight=480&quality=84':'',
@@ -33,7 +34,7 @@ vm.createContext(ctx);
 const modalSrc=src.slice(src.indexOf('  let cardInfoModal = null;'),src.indexOf('  function sortCatalog('));
 assert(modalSrc.includes('function openCardInfo('));
 vm.runInContext(modalSrc,ctx);
-const cardSrc=src.slice(src.indexOf('  function makeCard(item){'),src.indexOf('  function enableShelfDrag('));
+const cardSrc=src.slice(src.indexOf('  function nativeItemsContainer(cls){'),src.indexOf('  function enableShelfDrag('));
 vm.runInContext(cardSrc,ctx);
 const item={id:'a'.repeat(32),title:'Pełny i bardzo długi tytuł',
   type:'Series',anime:true,hasPrimary:true,description:'Cały opis, bez skracania i pomijania akapitów.',

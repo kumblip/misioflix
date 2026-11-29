@@ -21,8 +21,6 @@ async function scenario({old='',display=A,id=A,same=false}){
     itemRoute:()=>hash.startsWith('#/details?')?hash.split('id=')[1].slice(0,32):'',
     activeDetailsPage:target=>target?(same?prior:page):(old?prior:null),
     nativePlayButton:()=>({click(){clicks++}}),
-    token:()=> 'token', userId:()=>A, serverId:()=>B,
-    playbackOnly:true, playbackHandoff:null,
     console:{warn(){}},
   };
   vm.createContext(ctx);

@@ -21,11 +21,8 @@ class Hotfix0423(unittest.TestCase):
         self.assertIn('if (itemRoute() !== target) return false;',D)
         self.assertIn('nativeId === target',D)
         self.assertNotIn('tryNativeResume(',H)
-        # 158 may READ the existing native card position to verify the target,
-        # but must never manufacture a synthetic shortcut or overwrite it.
-        self.assertIn("button.getAttribute('data-positionticks')",H)
-        self.assertNotRegex(H, r"(?:setAttribute|set)\([^\n]*['\"]data-positionticks['\"]")
-        self.assertNotIn('mf-home-native-play-proxy',H)
+        self.assertIn("card.setAttribute('data-positionticks',String(identity.ticks))",H)
+        self.assertIn("if(container&&ctor&&container instanceof ctor)return;",H)
     def test_details_restore_when_leaving(self):
         self.assertIn('restoreLayout(lastPage)',D)
         self.assertIn("page.querySelector('.mf-detail-poster-rail')?.remove()",D)

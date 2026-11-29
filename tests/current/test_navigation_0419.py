@@ -24,7 +24,8 @@ class Navigation0419(unittest.TestCase):
     def test_info_targets_root_not_resume_episode(self):
         self.assertIn('const details=nativeDetails(item.id,item.serverId)',JS)
         self.assertIn("own('a','mf-home-resume-info','i')",JS)
-        self.assertIn("void playResume(entry)",JS)
+        self.assertIn("nativePlayIdentity(item,entry.resumeId,type,entry.nextUp?0:entry.positionTicks)",JS)
+        self.assertIn("window.location.hash=details",JS)
     def test_hide_remains_reversible_and_delete_is_separate(self):
         self.assertIn("`/resume/${hidden?'restore':'hide'}`",JS)
         self.assertIn("if(hidden){",JS)

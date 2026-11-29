@@ -505,10 +505,82 @@
     }
     return link;
   }
+  // 159: use the actual customized built-in, not an inert is= attribute.
+  // No synthetic clicks, copied handlers or PlaybackManager globals.
+  function nativeItemsContainer(cls){
+    let node;
+    try{node=document.createElement('div',{is:'emby-itemscontainer'});}catch{node=document.createElement('div');}
+    node.setAttribute('is','emby-itemscontainer');
+    node.className=cls+' itemsContainer mf-native-play-container';
+    return node;
+  }
+  function nativePlayIdentity(item,id,type,ticks){
+    if(!validId(id)||!['Movie','Episode','Series','Season'].includes(type))return null;
+    const api=window.ApiClient||window.ConnectionManager?.getApiClient?.();
+    const active=typeof api?.serverId==='function'?api.serverId():api?.serverId;
+    const server=validId(item.serverId)?compactId(item.serverId):validId(active)?compactId(active):'';
+    if(!server||(validId(active)&&server!==compactId(active)))return null;
+    return {id:compactId(id),server,type,ticks:Number.isSafeInteger(Number(ticks))&&Number(ticks)>0?Number(ticks):0};
+  }
+  function stampNativePlayCard(card,identity){
+    card.classList.add('card','mf-native-play-card');
+    const folder=['Series','Season'].includes(identity.type);
+    for(const [name,value] of Object.entries({'data-id':identity.id,'data-serverid':identity.server,
+      'data-type':identity.type,'data-mediatype':folder?'Unknown':'Video',
+      'data-isfolder':String(folder),'data-context':'home'}))card.setAttribute(name,value);
+    if(identity.ticks>0&&!folder)card.setAttribute('data-positionticks',String(identity.ticks));
+    else card.removeAttribute('data-positionticks');
+  }
+  let nativePlayUntil=0;
+  function nativePlayButton(card,identity,label,details){
+    let button;
+    try{button=document.createElement('button',{is:'paper-icon-button-light'});}catch{button=document.createElement('button');}
+    button.setAttribute('is','paper-icon-button-light');
+    button.className='mf-home-native-play cardOverlayButton cardOverlayFab-primary itemAction paper-icon-button-light';
+    button.type='button';button.setAttribute('data-action','resume');
+    button.setAttribute('aria-label','Odtwarzaj: '+label);button.title='Odtwarzaj / wznów';
+    const icon=own('span','material-icons play_arrow','');icon.setAttribute('aria-hidden','true');
+    // Scoped CSS renders the triangle even if the native icon font is missing.
+    button.appendChild(icon);
+    const renderToken=currentToken();
+    button.addEventListener('click',event=>{
+      const now=Date.now();
+      const stop=()=>{event.preventDefault();event.stopImmediatePropagation();};
+      if(now<nativePlayUntil||!renderToken||currentToken()!==renderToken||renderToken!==owner){stop();return;}
+      const current=nativePlayIdentity({serverId:identity.server},identity.id,identity.type,identity.ticks);
+      if(!current){stop();return;}
+      // Fresh resume data wins over a rendered card snapshot, when available.
+      if(!['Series','Season'].includes(identity.type)){
+        const saved=[...resumeData.items,...resumeData.hidden].find(e=>compactId(e.resumeId)===identity.id);
+        if(saved){current.ticks=!saved.nextUp&&Number.isSafeInteger(Number(saved.positionTicks))?Math.max(0,Number(saved.positionTicks)):0;}
+      }
+      stampNativePlayCard(card,current);
+      nativePlayUntil=now+1800;
+      const container=button.closest('[is="emby-itemscontainer"]');
+      const ctor=window.customElements?.get('emby-itemscontainer');
+      // A genuine upgraded native container may receive this REAL click.
+      // Do not dispatch a second click, or infer playback success from preventDefault.
+      if(container&&ctor&&container instanceof ctor)return;
+      stop();
+      // Unsupported WebView: explicit play keeps the proven exact-ID fallback.
+      if(['Movie','Episode'].includes(identity.type))void playResume({resumeId:identity.id});
+      else window.location.hash=details; // let Jellyfin choose an episode on details
+    });
+    return button;
+  }
+  function posterWithNativePlay(card,poster,identity,label,details){
+    if(!identity)return poster;
+    stampNativePlayCard(card,identity);
+    const wrap=own('div','mf-home-play-poster-wrap');
+    append(wrap,poster,nativePlayButton(card,identity,label,details));
+    return wrap;
+  }
   function makeCard(item){
     const nonAnimeMedia=!item.anime&&!item.simklExcluded&&['Movie','Series','Season'].includes(item.type);
-    const card=own('article','mf-home-card'+(item.type==='BoxSet'?' mf-home-collection-card':'')+(nonAnimeMedia?' mf-simkl-media-card':''));
-    append(card,makePoster(item));
+    const identity=['Movie','Series','Season'].includes(item.type)?nativePlayIdentity(item,item.id,item.type,item.positionTicks):null;
+    const card=own(identity?'div':'article','mf-home-card'+(item.type==='BoxSet'?' mf-home-collection-card':'')+(nonAnimeMedia?' mf-simkl-media-card':''));
+    const poster=makePoster(item);
+    append(card,posterWithNativePlay(card,poster,identity,item.title||'Brak tytułu',nativeDetails(item.id,item.serverId)));
     const content=own('div','mf-home-card-body');
     const titleRow=own('div','mf-home-card-title-row');
     const title=set(own('a','mf-home-card-title'+(nonAnimeMedia?' mf-simkl-media-title':''),item.title||'Brak tytułu'), 'href',nativeDetails(item.id,item.serverId));
@@ -614,7 +686,7 @@
     const next=own('button','mf-home-nav','›');next.type='button';next.setAttribute('aria-label',`Przewiń ${lib.name} w prawo`);
     append(tools,shuffle,reset,prev,next);
     append(top,head,tools);
-    const scroll=own('div','mf-home-shelf-scroll');
+    const scroll=nativeItemsContainer('mf-home-shelf-scroll');
     scroll.setAttribute('aria-label',lib.name);
     const message=own('p','mf-home-empty','Ładowanie pozycji…');
     scroll.appendChild(message);
@@ -728,75 +800,24 @@
       row.busy=false;row.shuffle.disabled=false;row.reset.disabled=false;
     }
   }
-  // v0.4.158: only use an EXISTING native Jellyfin action for the exact
-  // playable item. No synthetic shortcuts, guessed globals, or remote sessions.
-  // Native Home slots can be disabled; then immediately use the verified 140 path.
-  function existingNativeResumeAction(entry){
-    if(!homeHost?.isConnected||!isCurrent(epoch)||!validId(entry?.resumeId))return null;
-    const target=compactId(entry.resumeId),type=entry.resumeType;
-    if(!['Movie','Episode'].includes(type))return null;
-    const api=window.ApiClient||window.ConnectionManager?.getApiClient?.();
-    const rawServer=typeof api?.serverId==='function'?api.serverId():api?.serverId;
-    if(!validId(rawServer)||!validId(entry.item?.serverId)||compactId(rawServer)!==compactId(entry.item.serverId))return null;
-    const server=compactId(rawServer),ticks=entry.positionTicks;
-    if(!Number.isSafeInteger(ticks)||ticks<0||(!ticks&&entry.nextUp!==true))return null;
-    const action=ticks>0?'resume':'play';
-    const candidates=homeHost.querySelectorAll('.card[data-action="'+action+'"],.card button[data-action="'+action+'"]');
-    for(const button of candidates){
-      const card=button.closest('.card');
-      if(!card||homeRoot?.contains(button)||!button.isConnected||button.disabled||
-         button.closest('.hide,[hidden],[aria-hidden="true"]')||!button.getClientRects().length)continue;
-      if(window.getComputedStyle(button).visibility==='hidden')continue;
-      if(compactId(card.getAttribute('data-id'))!==target||
-         compactId(card.getAttribute('data-serverid'))!==server||card.getAttribute('data-type')!==type)continue;
-      // If a nested native action declares its own identity, it must agree.
-      if(button.hasAttribute('data-id')&&compactId(button.getAttribute('data-id'))!==target)continue;
-      if(button.hasAttribute('data-serverid')&&compactId(button.getAttribute('data-serverid'))!==server)continue;
-      if(button.hasAttribute('data-type')&&button.getAttribute('data-type')!==type)continue;
-      if(button.getAttribute('aria-disabled')==='true')continue;
-      const rawPosition=button.getAttribute('data-positionticks')??card.getAttribute('data-positionticks');
-      if(ticks>0&&(rawPosition===null||!/^\d+$/.test(rawPosition)||Number(rawPosition)!==ticks))continue;
-      if(ticks===0&&rawPosition!==null&&(!/^\d+$/.test(rawPosition)||Number(rawPosition)!==0))continue;
-      return button;
-    }
-    return null;
-  }
+  // v0.4.140: One canonical playback path: navigate to the EXACT playable
+  // movie/episode and click Jellyfin's own Resume/Play button. The old proxy
+  // shortcuts and their long confirmation wait caused unnecessary delay and duplicate
+  // route attempts. Playback lives in details.js, which is injected on Home.
   let resumePlaySerial = 0;
-  let resumePlayBusy = false;
-  let resumePlayHoldUntil = 0;
-  function resumePlaybackHasPriority(){return resumePlayBusy||Date.now()<resumePlayHoldUntil;}
   async function playResume(entry){
-    if(!validId(entry?.resumeId)||resumePlaybackHasPriority()||!isCurrent(epoch))return;
+    if(!validId(entry?.resumeId))return;
     const serial=++resumePlaySerial;
-    const playEpoch=epoch,playToken=currentToken();
-    const stillCurrent=()=>isCurrent(playEpoch)&&currentToken()===playToken;
     const nativePlay=window.MisioFlixPlayItem;
-    const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('playHandoff');
-    resumePlayBusy=true;
-    let dispatched=false;
-    try{
-      let direct=null;
-      try{direct=existingNativeResumeAction(entry);}catch{/* No native action dispatched; safe fallback. */}
-      if(!stillCurrent())return;
-      if(direct){
-        // Once dispatched, never try a second playback route on a timeout or
-        // error: a native click may already have initiated playback.
-        dispatched=true;
-        direct.click();
-        diagEnd?.();
-        return;
-      }
-      if(typeof nativePlay==='function'){
+    if(typeof nativePlay==='function'){
+      const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('playHandoff');
+      try{
         const started=await nativePlay(entry.resumeId);
-        if(started&&serial===resumePlaySerial){dispatched=true;diagEnd?.();}
+        if(started&&serial===resumePlaySerial)diagEnd?.();
         if(started||serial!==resumePlaySerial)return;
-      }
-    }catch(error){console.warn('[MisioFlix] Native playback failed',error);}
-    finally{
-      if(dispatched)resumePlayHoldUntil=Date.now()+2000;
-      resumePlayBusy=false;
+      }catch(error){console.warn('[MisioFlix] Native playback failed',error);}
     }
-    if(serial!==resumePlaySerial||currentToken()!==playToken)return;
+    if(serial!==resumePlaySerial)return;
     const warning=own('div','mf-home-play-warning',
       'Nie udało się uruchomić filmu. Otwórz jego szczegóły i kliknij Odtwórz.');
     warning.setAttribute('role','status');document.body.appendChild(warning);
@@ -804,18 +825,20 @@
   }
   function resumeTile(entry,hidden=false){
     const item=entry.item;
-    const card=own('article',hidden?'mf-home-resume-card mf-home-resume-card-hidden':'mf-home-resume-card');
+    const type=entry.resumeType==='Episode'||entry.resumeType==='Movie'?entry.resumeType:null;
+    const identity=nativePlayIdentity(item,entry.resumeId,type,entry.nextUp?0:entry.positionTicks);
+    const card=own(identity?'div':'article',hidden?'mf-home-resume-card mf-home-resume-card-hidden':'mf-home-resume-card');
     // Read-only language badge must describe the exact resumable movie/episode.
     if(validId(entry.resumeId))card.setAttribute('data-mf-language-id',compactId(entry.resumeId));
     card.setAttribute('tabindex','0');
-    card.setAttribute('aria-label',`Odtwarzaj: ${item.title||''}`);
+    card.setAttribute('aria-label',`Szczegóły: ${item.title||''}`);
     const details=nativeDetails(item.id,item.serverId); // series root, or movie root
-    const link=own('button','mf-home-resume-poster');link.type='button';
-    link.setAttribute('aria-label','Odtwarzaj: '+(item.title||''));
+    const link=set(own('a','mf-home-resume-poster'),'href',details);
+    link.setAttribute('aria-label','Szczegóły: '+(item.title||''));
     const image=imageFor(item);
     if(image){const img=own('img','');img.src=image;img.loading='lazy';img.alt='';link.appendChild(img);}
     const body=own('div','mf-home-resume-content');
-    append(body,own('span','mf-home-resume-title',item.title||''));
+    append(body,set(own('a','mf-home-resume-title',item.title||''),'href',details));
     const label=entry.season!=null&&entry.episode!=null?`S${entry.season}:E${entry.episode}`:entry.nextUp?'Następny odcinek':'Film';
     body.appendChild(own('div','mf-home-resume-subtitle',label));
     if(Number(entry.progress)>0){
@@ -861,16 +884,16 @@
       });
       actions.appendChild(remove);
     }
-    append(card,link,body,info,actions);
+    append(card,posterWithNativePlay(card,link,identity,item.title||'',details),body,info,actions);
+    // Clicks on the body open details; Play, Info, Hide and Remove stay independent.
     card.addEventListener('click',event=>{
-      if(event.target.closest('.mf-home-resume-info,.mf-home-resume-card-actions'))return;
-      event.preventDefault();
-      event.stopPropagation();
-      void playResume(entry);
+      if(event.target.closest('a,button,.mf-home-resume-card-actions'))return;
+      window.location.hash=details;
     });
     card.addEventListener('keydown',event=>{
-      if(event.target!==card)return;
-      if(event.key==='Enter'||event.key===' '){event.preventDefault();void playResume(entry);}
+      if(event.target===card&&(event.key==='Enter'||event.key===' ')){
+        event.preventDefault();window.location.hash=details;
+      }
     });
     return card;
   }
@@ -1085,7 +1108,7 @@
     // One speculative scope at a time; explicit search shares the existing promise.
     const advance=async()=>{
       if(!alive()||next>=ids.length)return;
-      if(document.hidden||activeSearch||recommendationCardInFlight.size||recommendationWatchPending||resumePlaybackHasPriority()){
+      if(document.hidden||activeSearch||Date.now()<nativePlayUntil||recommendationCardInFlight.size||recommendationWatchPending){
         window.setTimeout(advance,500);return;
       }
       const id=ids[next++];
@@ -1638,7 +1661,7 @@
     const genres=own('div','mf-home-genre-filters');
     const status=own('p','mf-home-search-status','Ładowanie katalogu…');
     status.setAttribute('role','status');
-    const grid=own('div','mf-home-search-grid'+(kind==='media'?' mf-simkl-media-grid':''));
+    const grid=nativeItemsContainer('mf-home-search-grid'+(kind==='media'?' mf-simkl-media-grid':''));
     const feed=own('div','mf-home-search-feed','Przewiń niżej, aby wczytać kolejne wyniki…');
     feed.hidden=true;feed.setAttribute('role','status');
     main.append(tool,choicesWrap,genresHead,summary,help,genres,status,grid,feed);
@@ -1995,7 +2018,7 @@
     const next=own('button','mf-home-nav','›');next.type='button';next.setAttribute('aria-label','Przewiń Oglądaj dalej w prawo');
     append(actions,toggle,prev,next);
     append(header,title,actions);
-    const scroll=own('div','mf-home-resume-items');
+    const scroll=nativeItemsContainer('mf-home-resume-items');
     scroll.setAttribute('aria-label','Wszystkie pozycje Oglądaj dalej');
     scroll.appendChild(own('p','mf-home-empty','Ładowanie oglądanych…'));
     // Reuse the tested carousel drag/touch behavior without any pagination trigger.
@@ -2351,7 +2374,7 @@
     const scroller=own('div','mf-home-search-modal-main');
     const summary=own('p','mf-home-search-summary',
       'Wszystkie pasujące tytuły · '+(row.mode==='random'?'Losowo':'Ostatnio dodane'));
-    const grid=own('div','mf-home-search-grid mf-home-recommendation-grid');
+    const grid=nativeItemsContainer('mf-home-search-grid mf-home-recommendation-grid');
     const status=own('p','mf-home-search-status','Ładowanie propozycji…');
     const more=own('button','mf-home-button','Wczytaj kolejne');more.type='button';
     append(scroller,summary,grid,status,more);append(dialog,header,scroller);overlay.appendChild(dialog);
@@ -2435,7 +2458,7 @@
     const prev=own('button','mf-home-nav','‹');prev.type='button';prev.setAttribute('aria-label','Przewiń '+genre+' w lewo');
     const next=own('button','mf-home-nav','›');next.type='button';next.setAttribute('aria-label','Przewiń '+genre+' w prawo');
     append(tools,shuffle,reset,prev,next);append(top,heading,tools);
-    const scroll=own('div','mf-home-shelf-scroll');scroll.setAttribute('aria-label','Propozycje: '+genre);
+    const scroll=nativeItemsContainer('mf-home-shelf-scroll');scroll.setAttribute('aria-label','Propozycje: '+genre);
     scroll.appendChild(own('p','mf-home-empty','Wczytywanie pozycji…'));
     append(section,top,scroll);
     const base=[...items].sort((a,b)=>String(b.date_added||'').localeCompare(String(a.date_added||'')));
@@ -2821,6 +2844,7 @@
       homeRoot.appendChild(hero(discoveryRefs.section));
       paintFolderButtons();
       showHiddenResume=false;
+      resumeData={items:[],hidden:[]};nativePlayUntil=0;
       homeRoot.appendChild(resumeShelf());
       recommendationIncludeAnime=true; // ON by default on every Home mount.
       recommendationAudioMode='pl'; // First mode: only confirmed Polish audio.

@@ -1,79 +1,49 @@
 'use strict';
-const {test}=require('node:test');
-const assert=require('node:assert/strict');
-const fs=require('node:fs'),vm=require('node:vm');
-const home=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
-const details=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/details.js'),'utf8');
-function cut(src,a,b){const i=src.indexOf(a),j=src.indexOf(b,i+a.length);assert.ok(i>=0&&j>i);return src.slice(i,j);}
-const A='a'.repeat(32),B='b'.repeat(32),C='c'.repeat(32);
-const ticks=735000000;
-const entry={resumeId:A,resumeType:'Episode',positionTicks:ticks,nextUp:false,item:{id:C,serverId:B}};
-function harness({card={},button={},hidden=false,owned=false,throwClick=false}={}){
-  let clock=10000,token='auth',clicks=0,warning=0,diagnostics=0,visible=true;
-  const fallback=[],pending=[];
-  const cardAttrs={'data-id':A,'data-serverid':B,'data-type':'Episode','data-positionticks':String(ticks),...card};
-  const btnAttrs={'data-action':'resume',...button};
-  function node(attrs){return {getAttribute:k=>attrs[k]??null,hasAttribute:k=>attrs[k]!=null};}
-  const c=node(cardAttrs),b={...node(btnAttrs),isConnected:true,disabled:false,
-    closest:selector=>selector==='.card'?c:hidden?{}:null,getClientRects:()=>visible?[{}]:[],
-    click(){clicks++;if(throwClick)throw Error('native click failed');}};
-  const context={window:{ApiClient:{serverId:()=>B},getComputedStyle:()=>({visibility:'visible'}),setTimeout(){},
-      MisioFlixDiagnosticSession:{start:()=>()=>diagnostics++},
-      MisioFlixPlayItem:id=>{fallback.push(id);return new Promise(resolve=>pending.push(resolve));}},
-    homeHost:{isConnected:true,querySelectorAll:sel=>sel.includes('data-action="'+btnAttrs['data-action']+'"')?[b]:[]},
-    homeRoot:{contains:()=>owned},epoch:1,isCurrent:s=>s===1,currentToken:()=>token,
-    validId:x=>typeof x==='string'&&/^[a-f0-9]{32}$/i.test(x),compactId:x=>String(x||'').replace(/-/g,'').toLowerCase(),
-    Date:{now:()=>clock},console:{warn(){}},document:{body:{appendChild(){warning++}}},own:()=>({setAttribute(){},remove(){}})};
-  vm.createContext(context);vm.runInContext(cut(home,'  function existingNativeResumeAction(entry){','  function resumeTile('),context);
-  return {context,b,c,fallback,pending,get clicks(){return clicks},get warning(){return warning},get diagnostics(){return diagnostics},
-    time:n=>{clock+=n},hide:()=>{visible=false},changeUser:()=>{token='other'}};
+// Updated in 159: use real visible card action, not synthetic controls or event heuristics.
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const src=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/home.js','utf8');
+const cut=(a,b)=>src.slice(src.indexOf(a),src.indexOf(b,src.indexOf(a)+a.length));
+const A='a'.repeat(32),B='b'.repeat(32),S='c'.repeat(32),X='d'.repeat(32);
+class El {
+ constructor(tag,cls='',txt=''){this.tag=tag;this.className=cls;this.textContent=txt;this.attrs={};this.children=[];this.listeners={};this.style={};this.classList={add:(...names)=>{this.className=[...new Set([...this.className.split(' '),...names])].join(' ')}};}
+ setAttribute(k,v){this.attrs[k]=String(v)}
+ removeAttribute(k){delete this.attrs[k]}
+ appendChild(c){this.children.push(c);c.parent=this;return c}
+ addEventListener(k,v){this.listeners[k]=v}
+ closest(selector){let e=this;while(e){if(selector==='[is="emby-itemscontainer"]'&&e.attrs.is==='emby-itemscontainer')return e;if(selector==='a,button,.mf-home-resume-card-actions'&&(['a','button'].includes(e.tag)||e.className.includes('mf-home-resume-card-actions')))return e;e=e.parent;}return null;}
 }
-test('only a matching native resume action is handed off directly; no duplicate dispatch',async()=>{
-  const h=harness();await h.context.playResume(entry);await h.context.playResume(entry);
-  assert.equal(h.clicks,1);assert.deepEqual(h.fallback,[]);assert.equal(h.diagnostics,1);
-  assert.equal(h.context.resumePlaybackHasPriority(),true);h.time(2000);
-  assert.equal(h.context.resumePlaybackHasPriority(),false);
-});
-test('direct native action is refused for wrong ID, server, type, position, owned, hidden or missing DOM',async()=>{
-  for(const options of [
-    {card:{'data-id':C}},{card:{'data-serverid':C}},{card:{'data-type':'Series'}},
-    {card:{'data-positionticks':'100'}},{card:{'data-positionticks':null}},
-    {button:{'data-id':C}},{button:{'data-serverid':C}},{button:{'data-type':'Movie'}},
-    {button:{'aria-disabled':'true'}},{hidden:true},{owned:true},{button:{'data-action':'play'}}]){
-    const h=harness(options);const job=h.context.playResume(entry);
-    assert.deepEqual(h.fallback,[A]);assert.equal(h.clicks,0);assert.equal(h.context.resumePlaybackHasPriority(),true);
-    await h.context.playResume(entry);assert.deepEqual(h.fallback,[A]);h.pending[0](true);await job;
-    assert.equal(h.diagnostics,1);h.time(2000);assert.equal(h.context.resumePlaybackHasPriority(),false);
-  }
-  const h=harness();h.hide();const job=h.context.playResume(entry);assert.deepEqual(h.fallback,[A]);h.pending[0](false);await job;assert.equal(h.warning,1);assert.equal(h.context.resumePlaybackHasPriority(),false);
-});
-test('next-up plays only an exact native play action with no resume position',async()=>{
-  const h=harness({button:{'data-action':'play'},card:{'data-positionticks':'0'}});
-  await h.context.playResume({...entry,positionTicks:0,nextUp:true});assert.equal(h.clicks,1);
-  const h2=harness({button:{'data-action':'play'}});const job=h2.context.playResume({...entry,positionTicks:0,nextUp:true});assert.deepEqual(h2.fallback,[A]);h2.pending[0](false);await job;
-});
-test('after ambiguous native click failure no automatic second attempt is sent',async()=>{
-  const h=harness({throwClick:true});await h.context.playResume(entry);assert.equal(h.clicks,1);assert.equal(h.warning,1);assert.deepEqual(h.fallback,[]);
-  assert.equal(h.context.resumePlaybackHasPriority(),true);
-});
-test('fallback waits for exact native controls without launching details decoration; identity changes cancel',async()=>{
-  function make(){
-    let hash='#/home',clock=0,token='token',clicks=0,scheduled=0,ready=false;
-    const timers=[];
-    const page={querySelector:()=>({dataset:{id:A}})};
-    const ctx={window:{location:{get hash(){return hash},set hash(v){hash=v}},setTimeout(fn,ms){timers.push({fn,ms});}},
-      token:()=>token,userId:()=>A,serverId:()=>B,playbackOnly:false,playbackHandoff:null,
-      Date:{now:()=>clock},valid:x=>/^[a-f0-9]{32}$/i.test(x),compact:x=>String(x||''),
-      detailsRoute:id=>'#/details?id='+id,itemRoute:()=>hash.startsWith('#/details?')?hash.slice(13):'',
-      activeDetailsPage:()=>ready?page:null,nativePlayButton:()=>({click(){clicks++}}),schedule:()=>scheduled++,console:{warn(){}}};
-    // Avoid relying on hash string length in the fake router.
-    ctx.itemRoute=()=>hash.startsWith('#/details?id=')?hash.split('id=')[1]:'';
-    vm.createContext(ctx);vm.runInContext('let playbackGeneration=0;'+cut(details,'  async function playEpisode(id) {','  // Expose the already verified native-button path'),ctx);
-    return {ctx,timers,get clicks(){return clicks},get scheduled(){return scheduled},ready:()=>{ready=true},switchUser:()=>{token='other'},step:()=>{const t=timers.shift();assert.ok(t);clock+=t.ms;t.fn()}};
-  }
-  const h=make(),job=h.ctx.playEpisode(A);
-  assert.equal(h.ctx.playbackHandoff.target,A);assert.equal(h.ctx.playbackHandoff.until,Infinity);assert.equal(h.clicks,0);
-  h.ready();h.step();assert.equal(await job,true);assert.equal(h.clicks,1);assert.equal(h.timers[0].ms,1200);assert.equal(h.scheduled,0);
-  h.step();assert.equal(h.ctx.playbackHandoff,null);assert.equal(h.scheduled,1);
-  const h2=make(),job2=h2.ctx.playEpisode(A);h2.switchUser();h2.ready();h2.step();assert.equal(await job2,false);assert.equal(h2.clicks,0);h2.step();assert.equal(h2.ctx.playbackHandoff,null);
-});
+class Native extends El{}
+function harness(upgraded=true){
+ let now=10000,token='token',server=S;
+ const fallback=[],actions=[];
+ const ctx={window:{ApiClient:{serverId:()=>server},customElements:{get:()=>upgraded?Native:undefined},location:{hash:'#/home'}},
+   owner:'token',currentToken:()=>token,Date:{now:()=>now},resumeData:{items:[],hidden:[]},
+   validId:id=>/^[a-f0-9]{32}$/i.test(String(id||'')),compactId:id=>String(id||'').toLowerCase(),
+   document:{createElement:(tag,options)=>options?.is==='emby-itemscontainer'&&upgraded?new Native(tag):new El(tag)},
+   own:(...v)=>new El(...v),set:(e,k,v)=>(e.setAttribute(k,v),e),append:(e,...children)=>(children.forEach(c=>e.appendChild(c)),e),
+   nativeDetails:id=>'#/details?id='+id,imageFor:()=>'',makePoster:item=>{const a=new El('a','mf-home-poster');a.setAttribute('href','#/details?id='+item.id);return a},
+   openCardInfo:()=>actions.push('info'),request:async()=>{},paintResume:()=>{},playResume:e=>fallback.push(e.resumeId)};
+ vm.createContext(ctx);vm.runInContext(cut('  function nativeItemsContainer(cls){','  // Pointer-driven mouse / stylus drag')+cut('  function resumeTile(entry,hidden=false){','  function paintResume(){'),ctx);
+ function click(target){let stopped=false,prevented=false;const event={target,preventDefault(){prevented=true},stopImmediatePropagation(){stopped=true}};let n=target;while(n&&!stopped){n.listeners.click?.(event);if(n instanceof Native&&!stopped&&target.attrs['data-action']==='resume')actions.push({id:target.parent.parent.attrs['data-id'],type:target.parent.parent.attrs['data-type'],ticks:target.parent.parent.attrs['data-positionticks']});n=n.parent;}return {stopped,prevented};}
+ return {ctx,fallback,actions,click,advance:()=>{now+=2000},token:t=>{token=t},server:s=>{server=s}};
+}
+const series={id:A,serverId:S,type:'Series',title:'Test'},episode={item:series,resumeId:B,resumeType:'Episode',positionTicks:9278574560,progress:47};
+{
+ const h=harness(),c=h.ctx,rail=c.nativeItemsContainer('mf-home-resume-items'),card=c.resumeTile(episode);rail.appendChild(card);
+ const [poster,play]=card.children[0].children;assert.equal(card.tag,'div');assert.equal(rail.attrs.is,'emby-itemscontainer');assert(rail instanceof Native);assert.equal(card.attrs['data-id'],B);assert.equal(card.attrs['data-serverid'],S);assert.equal(card.attrs['data-type'],'Episode');assert.equal(card.attrs['data-isfolder'],'false');assert.equal(card.attrs['data-positionticks'],'9278574560');assert.equal(play.attrs['data-action'],'resume');assert.equal(play.attrs['data-id'],undefined);assert.equal(poster.attrs.href,'#/details?id='+A);
+ h.click(poster);assert.equal(h.actions.length,0);assert.equal(h.fallback.length,0);
+ h.click(card.children[1]);assert.equal(c.window.location.hash,'#/details?id='+A);assert.equal(h.actions.length,0);
+ c.window.location.hash='#/home';h.click(play);assert.deepEqual(h.actions,[{id:B,type:'Episode',ticks:'9278574560'}]);assert.equal(c.window.location.hash,'#/home');assert.equal(h.fallback.length,0);
+ h.click(play);assert.equal(h.actions.length,1);h.advance();c.resumeData.items=[{...episode,positionTicks:456}];h.click(play);assert.equal(h.actions[1].ticks,'456');
+ h.advance();h.token('changed');h.click(play);assert.equal(h.actions.length,2);h.token('token');h.server(X);h.click(play);assert.equal(h.actions.length,2);
+}
+{
+ const h=harness(),c=h.ctx,rail=c.nativeItemsContainer('mf-home-shelf-scroll');const card=c.makeCard(series);rail.appendChild(card);
+ const [poster,play]=card.children[0].children;assert.equal(poster.tag,'a');assert.equal(play.tag,'button');assert.equal(card.attrs['data-isfolder'],'true');assert.equal(card.attrs['data-positionticks'],undefined);h.click(poster);assert.equal(h.actions.length,0);h.click(play);assert.equal(h.actions[0].id,A);assert.equal(h.actions[0].type,'Series');
+ const collection=c.makeCard({...series,type:'BoxSet'});assert.equal(collection.children[0].tag,'a');assert.equal(collection.attrs['data-id'],undefined);
+}
+{
+ const h=harness(false),c=h.ctx,rail=c.nativeItemsContainer('mf-home-resume-items'),card=c.resumeTile({...episode,nextUp:true});rail.appendChild(card);
+ assert.equal(card.attrs['data-positionticks'],undefined);h.click(card.children[0].children[1]);assert.deepEqual(h.fallback,[B]);assert.equal(h.actions.length,0);
+}
+console.log('PASS 159: dedicated native Resume action; correct episode identity/ticks, separate links, duplicate and account/server guards, fallback, collections excluded');

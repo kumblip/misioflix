@@ -30,7 +30,7 @@ function harness(withObserver=false){
     recommendationCardCache:cache,recommendationCardInFlight:new Map(),recommendationCardGeneration:0,
     RECOMMENDATION_CARD_TTL_MS:45000,RECOMMENDATION_CARD_CACHE_LIMIT:500,SHELF_LIMIT:10,SHELF_MORE_LIMIT:25,
     recommendationHasRequestedAudio:i=>ctx.recommendationAudioMode==='all'||i.pl_audio===(ctx.recommendationAudioMode==='pl'),recommendationHasRequestedSubtitles:()=>true,
-    own:(...x)=>new El(...x),append:(p,...nodes)=>nodes.forEach(n=>p.appendChild(n)),
+    nativeItemsContainer:cls=>new El('div',cls),own:(...x)=>new El(...x),append:(p,...nodes)=>nodes.forEach(n=>p.appendChild(n)),
     enableShelfDrag:()=>{},compactId:x=>x,validId:x=>typeof x==='string'&&x.length===32,
     Date:{now:()=>now},Math:{floor:Math.floor,random:()=>random},IntersectionObserver:withObserver?Observer:undefined,
     makeCard:i=>{created++;const n=new El('article','mf-home-card');n.item=i;return n;},

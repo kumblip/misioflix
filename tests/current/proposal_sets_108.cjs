@@ -81,7 +81,7 @@ assert(!created.some(x=>x.genre.includes('Propozycja')));
 // full untruncated candidate list; latest is optional.
 const s1=src.indexOf('  function randomizeRecommendations(');
 const s2=src.indexOf('  async function loadRecommendationPage(',s1);
-const more={...ctx,Math,enableShelfDrag:()=>{},loadRecommendationPage:async()=>{}};
+const more={...ctx,Math,nativeItemsContainer:cls=>new El('div',cls),enableShelfDrag:()=>{},loadRecommendationPage:async()=>{}};
 vm.createContext(more);
 vm.runInContext(src.slice(s1,s2),more);
 const shelf=more.recommendationShelf('Akcja',Array.from({length:83},(_,i)=>({id:id(i+1),date_added:String(i)})));

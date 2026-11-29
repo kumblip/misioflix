@@ -644,6 +644,7 @@ public sealed class MisioFlixCatalogService
             episodes = type == "Series" ? PositiveInt(Get(item, "RecursiveItemCount")) : null,
             collectionCount = collection ? PositiveInt(Get(item, "ChildCount")) : null,
             userRating = PersonalRating(item),
+            positionTicks = Math.Max(0L, (long)Number(Get(Get(item, "UserData"), "PlaybackPositionTicks"))),
             watchStatus = WatchStatus(item),
             simklExcluded = isAnime || ((type == "Movie" || type == "Series") &&
                 local is not null && IsSimklAnime(_library, local,type,item,libraryIds)),
@@ -690,6 +691,7 @@ public sealed class MisioFlixCatalogService
             seasons = type == "Series" ? PositiveInt(Get(item, "ChildCount")) : null,
             episodes = type == "Series" ? PositiveInt(Get(item, "RecursiveItemCount")) : null,
             userRating = PersonalRating(item),
+            positionTicks = Math.Max(0L, (long)Number(Get(Get(item, "UserData"), "PlaybackPositionTicks"))),
             watchStatus = WatchStatus(item),
             simklExcluded = anime || IsSimklAnime(_library, local, type, item),
             malId = anime ? nfo?.MalId ?? FirstSeasonMalId(local.Path) : null
@@ -2596,6 +2598,7 @@ public sealed class OverlayInfo
     public string? malSeriesId { get; set; }
     public int? malSeasonNumber { get; set; }
     public double? userRating { get; set; }
+    public long positionTicks { get; set; }
     public string watchStatus { get; set; } = string.Empty;
     public int? malId { get; set; }
     public int? memberCollectionCount { get; set; }
@@ -2625,6 +2628,7 @@ public sealed class HomeTile
     public int? memberCollectionCount { get; set; }
     public string? memberCollectionName { get; set; }
     public double? userRating { get; set; }
+    public long positionTicks { get; set; }
     public string watchStatus { get; set; } = string.Empty;
     public int? malId { get; set; }
 }
