@@ -14,9 +14,9 @@ INJECT=(P/'Services/ScriptInjection.cs').read_text(encoding='utf8')
 
 class Navigation0419(unittest.TestCase):
     def test_play_exact_resume_id_with_single_native_path(self):
-        self.assertIn('async function playResume(entry)',JS)
-        self.assertIn('const nativePlay=window.MisioFlixPlayItem;',JS)
-        self.assertIn('await nativePlay(entry.resumeId)',JS)
+        self.assertIn('function nativeContainerReady(node)',JS)
+        self.assertIn("typeof node.attachedCallback==='function'",JS)
+        self.assertIn('showNativePlaybackWarning();',JS)
         self.assertNotIn('tryNativeResume(',JS)
         self.assertNotIn('playViaItemDetails(',JS)
         self.assertIn('position_ticks = (long)Number(Get(data, "PlaybackPositionTicks"))',SVC)

@@ -16,13 +16,13 @@ class Hotfix0423(unittest.TestCase):
         self.assertIn("document.addEventListener('click',interceptLibraryNavigation,true)",H)
         self.assertIn('normalizeLibraryRoute()',H)
     def test_single_resume_path_guards_exact_media_id(self):
-        self.assertIn('const nativePlay=window.MisioFlixPlayItem;',H)
-        self.assertIn('await nativePlay(entry.resumeId)',H)
+        self.assertNotIn('const nativePlay=window.MisioFlixPlayItem;',H)
+        self.assertIn('if(nativeContainerReady(container))return;',H)
         self.assertIn('if (itemRoute() !== target) return false;',D)
         self.assertIn('nativeId === target',D)
         self.assertNotIn('tryNativeResume(',H)
         self.assertIn("card.setAttribute('data-positionticks',String(identity.ticks))",H)
-        self.assertIn("if(container&&ctor&&container instanceof ctor)return;",H)
+        self.assertIn("if(nativeContainerReady(container))return;",H)
     def test_details_restore_when_leaving(self):
         self.assertIn('restoreLayout(lastPage)',D)
         self.assertIn("page.querySelector('.mf-detail-poster-rail')?.remove()",D)

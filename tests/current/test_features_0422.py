@@ -20,8 +20,8 @@ class Features0422(unittest.TestCase):
         self.assertRegex(json.loads((ROOT/'meta.json').read_text())['version'],r'^0\.4\.\d+\.0$')
         self.assertIn(json.loads((ROOT/'meta.json').read_text())['version'],(P/'Jellyfin.Plugin.MisioFlix.csproj').read_text())
     def test_home_uses_one_native_detail_button_for_resume(self):
-        self.assertIn('const nativePlay=window.MisioFlixPlayItem;',HOME)
-        self.assertIn('await nativePlay(entry.resumeId)',HOME)
+        self.assertNotIn('const nativePlay=window.MisioFlixPlayItem;',HOME)
+        self.assertIn('if(nativeContainerReady(container))return;',HOME)
         self.assertIn('window.MisioFlixPlayItem = playEpisode;',DETAILS)
         self.assertIn('const page = activeDetailsPage(target)',DETAILS)
         self.assertIn('button.click();',DETAILS)

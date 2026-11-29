@@ -505,14 +505,40 @@
     }
     return link;
   }
-  // 159: use the actual customized built-in, not an inert is= attribute.
-  // No synthetic clicks, copied handlers or PlaybackManager globals.
+  // 160: support the legacy Jellyfin webcomponents registration as well as v1.
   function nativeItemsContainer(cls){
-    let node;
-    try{node=document.createElement('div',{is:'emby-itemscontainer'});}catch{node=document.createElement('div');}
+    const node=createNativeElement('div','emby-itemscontainer');
     node.setAttribute('is','emby-itemscontainer');
     node.className=cls+' itemsContainer mf-native-play-container';
     return node;
+  }
+  function nativeContainerReady(node){
+    if(!node)return false;
+    const ctor=window.customElements?.get('emby-itemscontainer');
+    return Boolean((ctor&&node instanceof ctor)||
+      (typeof node.attachedCallback==='function'&&typeof node.detachedCallback==='function'));
+  }
+  function createNativeElement(tag,name){
+    let node;
+    // The original Home builder constructs its customized elements as HTML.
+    try{
+      const wrapper=document.createElement('div');
+      wrapper.innerHTML=`<${tag} is="${name}"></${tag}>`;
+      node=wrapper.firstElementChild;
+    }catch{}
+    if(name==='emby-itemscontainer'&&nativeContainerReady(node))return node;
+    // Legacy v0 accepts a string; v1 accepts an options object.
+    try{
+      const candidate=document.createElement(tag,name);
+      if(name==='emby-itemscontainer'&&nativeContainerReady(candidate))return candidate;
+      if(!node)node=candidate;
+    }catch{}
+    try{
+      const candidate=document.createElement(tag,{is:name});
+      if(name==='emby-itemscontainer'&&nativeContainerReady(candidate))return candidate;
+      if(!node)node=candidate;
+    }catch{}
+    return node||document.createElement(tag);
   }
   function nativePlayIdentity(item,id,type,ticks){
     if(!validId(id)||!['Movie','Episode','Series','Season'].includes(type))return null;
@@ -533,8 +559,7 @@
   }
   let nativePlayUntil=0;
   function nativePlayButton(card,identity,label,details){
-    let button;
-    try{button=document.createElement('button',{is:'paper-icon-button-light'});}catch{button=document.createElement('button');}
+    const button=createNativeElement('button','paper-icon-button-light');
     button.setAttribute('is','paper-icon-button-light');
     button.className='mf-home-native-play cardOverlayButton cardOverlayFab-primary itemAction paper-icon-button-light';
     button.type='button';button.setAttribute('data-action','resume');
@@ -557,14 +582,11 @@
       stampNativePlayCard(card,current);
       nativePlayUntil=now+1800;
       const container=button.closest('[is="emby-itemscontainer"]');
-      const ctor=window.customElements?.get('emby-itemscontainer');
-      // A genuine upgraded native container may receive this REAL click.
-      // Do not dispatch a second click, or infer playback success from preventDefault.
-      if(container&&ctor&&container instanceof ctor)return;
+      // A missing v1 registry does not imply a missing legacy component.
+      if(nativeContainerReady(container))return;
       stop();
-      // Unsupported WebView: explicit play keeps the proven exact-ID fallback.
-      if(['Movie','Episode'].includes(identity.type))void playResume({resumeId:identity.id});
-      else window.location.hash=details; // let Jellyfin choose an episode on details
+      // Explicit Play must never silently navigate to details.
+      showNativePlaybackWarning();
     });
     return button;
   }
@@ -800,26 +822,10 @@
       row.busy=false;row.shuffle.disabled=false;row.reset.disabled=false;
     }
   }
-  // v0.4.140: One canonical playback path: navigate to the EXACT playable
-  // movie/episode and click Jellyfin's own Resume/Play button. The old proxy
-  // shortcuts and their long confirmation wait caused unnecessary delay and duplicate
-  // route attempts. Playback lives in details.js, which is injected on Home.
-  let resumePlaySerial = 0;
-  async function playResume(entry){
-    if(!validId(entry?.resumeId))return;
-    const serial=++resumePlaySerial;
-    const nativePlay=window.MisioFlixPlayItem;
-    if(typeof nativePlay==='function'){
-      const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('playHandoff');
-      try{
-        const started=await nativePlay(entry.resumeId);
-        if(started&&serial===resumePlaySerial)diagEnd?.();
-        if(started||serial!==resumePlaySerial)return;
-      }catch(error){console.warn('[MisioFlix] Native playback failed',error);}
-    }
-    if(serial!==resumePlaySerial)return;
+  // Details remain available through the ordinary poster/title links.
+  function showNativePlaybackWarning(){
     const warning=own('div','mf-home-play-warning',
-      'Nie udało się uruchomić filmu. Otwórz jego szczegóły i kliknij Odtwórz.');
+      'Natywne odtwarzanie z kafelka jest niedostępne. Otwórz szczegóły i kliknij Odtwórz.');
     warning.setAttribute('role','status');document.body.appendChild(warning);
     window.setTimeout(()=>warning.remove(),6000);
   }

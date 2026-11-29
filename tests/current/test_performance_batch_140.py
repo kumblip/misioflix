@@ -31,7 +31,7 @@ class Performance140(unittest.TestCase):
         self.assertIn('recommendationGenresById=new Map(',H)
     def test_one_play_method(self):
         self.assertIn('window.MisioFlixPlayItem = playEpisode;',D)
-        self.assertIn('await nativePlay(entry.resumeId)',H)
+        self.assertIn('if(nativeContainerReady(container))return;',H)
         self.assertNotIn('tryNativeResume(',H)
         self.assertNotIn('playViaItemDetails(',H)
         self.assertNotIn('Date.now() - start >= 750',D)

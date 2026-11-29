@@ -13,18 +13,19 @@ class El {
  closest(selector){let e=this;while(e){if(selector==='[is="emby-itemscontainer"]'&&e.attrs.is==='emby-itemscontainer')return e;if(selector==='a,button,.mf-home-resume-card-actions'&&(['a','button'].includes(e.tag)||e.className.includes('mf-home-resume-card-actions')))return e;e=e.parent;}return null;}
 }
 class Native extends El{}
+class Legacy extends El{attachedCallback(){} detachedCallback(){}}
 function harness(upgraded=true){
  let now=10000,token='token',server=S;
  const fallback=[],actions=[];
- const ctx={window:{ApiClient:{serverId:()=>server},customElements:{get:()=>upgraded?Native:undefined},location:{hash:'#/home'}},
+ const ctx={window:{ApiClient:{serverId:()=>server},customElements:{get:()=>upgraded===true?Native:undefined},location:{hash:'#/home'}},
    owner:'token',currentToken:()=>token,Date:{now:()=>now},resumeData:{items:[],hidden:[]},
    validId:id=>/^[a-f0-9]{32}$/i.test(String(id||'')),compactId:id=>String(id||'').toLowerCase(),
-   document:{createElement:(tag,options)=>options?.is==='emby-itemscontainer'&&upgraded?new Native(tag):new El(tag)},
+   document:{createElement:(tag,options)=>{if(upgraded==='legacy'&&options&&typeof options==='object')throw new TypeError('toLowerCase');if(upgraded==='legacy'&&options==='emby-itemscontainer')return new Legacy(tag);return options?.is==='emby-itemscontainer'&&upgraded===true?new Native(tag):new El(tag);}},
    own:(...v)=>new El(...v),set:(e,k,v)=>(e.setAttribute(k,v),e),append:(e,...children)=>(children.forEach(c=>e.appendChild(c)),e),
    nativeDetails:id=>'#/details?id='+id,imageFor:()=>'',makePoster:item=>{const a=new El('a','mf-home-poster');a.setAttribute('href','#/details?id='+item.id);return a},
-   openCardInfo:()=>actions.push('info'),request:async()=>{},paintResume:()=>{},playResume:e=>fallback.push(e.resumeId)};
+   openCardInfo:()=>actions.push('info'),request:async()=>{},paintResume:()=>{},showNativePlaybackWarning:()=>fallback.push('warning')};
  vm.createContext(ctx);vm.runInContext(cut('  function nativeItemsContainer(cls){','  // Pointer-driven mouse / stylus drag')+cut('  function resumeTile(entry,hidden=false){','  function paintResume(){'),ctx);
- function click(target){let stopped=false,prevented=false;const event={target,preventDefault(){prevented=true},stopImmediatePropagation(){stopped=true}};let n=target;while(n&&!stopped){n.listeners.click?.(event);if(n instanceof Native&&!stopped&&target.attrs['data-action']==='resume')actions.push({id:target.parent.parent.attrs['data-id'],type:target.parent.parent.attrs['data-type'],ticks:target.parent.parent.attrs['data-positionticks']});n=n.parent;}return {stopped,prevented};}
+ function click(target){let stopped=false,prevented=false;const event={target,preventDefault(){prevented=true},stopImmediatePropagation(){stopped=true}};let n=target;while(n&&!stopped){n.listeners.click?.(event);if((n instanceof Native||n instanceof Legacy)&&!stopped&&target.attrs['data-action']==='resume')actions.push({id:target.parent.parent.attrs['data-id'],type:target.parent.parent.attrs['data-type'],ticks:target.parent.parent.attrs['data-positionticks']});n=n.parent;}return {stopped,prevented};}
  return {ctx,fallback,actions,click,advance:()=>{now+=2000},token:t=>{token=t},server:s=>{server=s}};
 }
 const series={id:A,serverId:S,type:'Series',title:'Test'},episode={item:series,resumeId:B,resumeType:'Episode',positionTicks:9278574560,progress:47};
@@ -44,6 +45,13 @@ const series={id:A,serverId:S,type:'Series',title:'Test'},episode={item:series,r
 }
 {
  const h=harness(false),c=h.ctx,rail=c.nativeItemsContainer('mf-home-resume-items'),card=c.resumeTile({...episode,nextUp:true});rail.appendChild(card);
- assert.equal(card.attrs['data-positionticks'],undefined);h.click(card.children[0].children[1]);assert.deepEqual(h.fallback,[B]);assert.equal(h.actions.length,0);
+ assert.equal(card.attrs['data-positionticks'],undefined);h.click(card.children[0].children[1]);assert.deepEqual(h.fallback,['warning']);assert.equal(c.window.location.hash,'#/home');assert.equal(h.actions.length,0);
 }
-console.log('PASS 159: dedicated native Resume action; correct episode identity/ticks, separate links, duplicate and account/server guards, fallback, collections excluded');
+{
+ const h=harness('legacy'),c=h.ctx,rail=c.nativeItemsContainer('mf-home-shelf-scroll'),card=c.makeCard(series);rail.appendChild(card);assert(rail instanceof Legacy);h.click(card.children[0].children[1]);assert.equal(h.actions[0].id,A);assert.equal(c.window.location.hash,'#/home');assert.equal(h.fallback.length,0);
+}
+{
+ const h=harness(false),c=h.ctx,rail=c.nativeItemsContainer('mf-home-shelf-scroll'),card=c.makeCard(series);rail.appendChild(card);
+ h.click(card.children[0].children[1]);assert.deepEqual(h.fallback,['warning']);assert.equal(c.window.location.hash,'#/home');assert.equal(h.actions.length,0);
+}
+console.log('PASS 160: dedicated native Resume action; correct episode identity/ticks, separate links, duplicate and account/server guards, fallback, collections excluded');

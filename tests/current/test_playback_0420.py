@@ -16,13 +16,13 @@ class Playback0420(unittest.TestCase):
         self.assertIn("own('a','mf-home-resume-info','i')",JS)
         self.assertIn("if(event.target.closest('a,button,.mf-home-resume-card-actions'))return;",JS)
     def test_exact_id_and_native_player(self):
-        self.assertIn('async function playResume(entry)',JS)
-        self.assertIn('const nativePlay=window.MisioFlixPlayItem;',JS)
-        self.assertIn('await nativePlay(entry.resumeId)',JS)
+        self.assertIn('function nativeContainerReady(node)',JS)
+        self.assertIn("typeof node.attachedCallback==='function'",JS)
+        self.assertIn('showNativePlaybackWarning();',JS)
         self.assertNotIn('playViaItemDetails(',JS)
         self.assertNotIn('tryNativeResume(',JS)
     def test_no_shortcut_false_positive(self):
-        self.assertIn('if(started||serial!==resumePlaySerial)return;',JS)
+        self.assertIn('if(nativeContainerReady(container))return;',JS)
         self.assertNotIn('if(click.defaultPrevented)return',JS)
         self.assertNotIn('2200',JS)
     def test_do_not_touch_video_isolation(self):
