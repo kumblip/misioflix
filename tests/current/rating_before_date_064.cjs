@@ -14,8 +14,9 @@ function pageState(){
  return {page,row,actions,lookup,year};
 }
 const statusSource=part(mal,'  const statusState=', '  const statusLabel=');
+const frameSource=part(mal,'  function malFrameState(', '  function offlineEntry(');
 const ratingSource=part(mal,'  function showDetailMalRating(', '  function showMalSaveToast(');
-const showMal=new Function('entryFields','el','malHasActiveResume',`${statusSource}\n${ratingSource}\nreturn showDetailMalRating;`)(e=>e?.my_list_status||e||{},element,()=>false);
+const showMal=new Function('entryFields','el','malHasActiveResume','localWatchState',`${statusSource}\n${frameSource}\n${ratingSource}\nreturn showDetailMalRating;`)(e=>e?.my_list_status||e||{},element,()=>false,(_uid,_id,_entry,base)=>base);
 {
  const s=pageState();const old=s.page.querySelector.bind(s.page);s.page.querySelector=q=>q==='.mf-detail-mal-badge'?s.lookup[q]:old(q);
  s.row.prepend=function(child){child.parentElement=this;child.isConnected=true;this.children.unshift(child);s.lookup['.mf-detail-mal-badge']=child};

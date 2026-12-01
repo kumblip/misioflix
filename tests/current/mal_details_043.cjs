@@ -13,11 +13,12 @@ const part = (from, to) => {
 
 // 1. Exact production status/large-poster mapping; missing verified MAL entries are pink.
 const statusSource = part('  const statusState=', '  const statusLabel=');
+const frameSource = part('  function malFrameState(', '  function offlineEntry(');
 const ratingSource = part('  function showDetailMalRating(', '  function showMalSaveToast(');
 const entryFields = entry => entry?.my_list_status || entry || {};
 const el = (_tag, cls, text) => ({className: cls, textContent: text || '', title: ''});
-const {statusState, showDetailMalRating} = new Function('entryFields','el','malHasActiveResume',
-  `${statusSource}\n${ratingSource}\nreturn {statusState,showDetailMalRating};`)(entryFields,el,()=>false);
+const {statusState, showDetailMalRating} = new Function('entryFields','el','malHasActiveResume','localWatchState',
+  `${statusSource}\n${frameSource}\n${ratingSource}\nreturn {statusState,showDetailMalRating};`)(entryFields,el,()=>false,(_uid,_id,_entry,base)=>base);
 function posterStatus(entry) {
   const page = {
     attrs: {}, label: null,
