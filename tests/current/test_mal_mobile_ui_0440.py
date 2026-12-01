@@ -35,8 +35,11 @@ class MalMobile0440(unittest.TestCase):
         self.assertLess(save.index('await request('),save.index('showMalSaveToast('))
         self.assertIn("toast.setAttribute('role','status')",MAL)
         self.assertIn('renderEntry(panel,result,ctx,false,false,',save)
-    def test_detail_poster_colors_from_mal_only(self):
-        self.assertIn("page.setAttribute('data-mf-mal-watch',entry==null?'unwatched':statusState(entry))",MAL)
+    def test_detail_poster_colors_from_mal_and_local_watch(self):
+        detail=MAL.split('  function showDetailMalRating(',1)[1].split('  function showMalSaveToast(',1)[0]
+        self.assertIn("localWatchState(ctx.userId,ctx.malId,entry,entry==null?'unwatched':statusState(entry))",detail)
+        self.assertIn("applyMalFrame(page,'data-mf-mal-watch',malFrameState(state,",detail)
+        self.assertIn("malHasActiveResume(ctx.catalogId,ctx.seasonId?ctx.seasonNumber:null)",detail)
         self.assertIn("p.removeAttribute('data-mf-mal-watch')",MAL)
         for status,color in [('watched','#45b879'),('started','#e6a23c'),('unwatched','#f4a5ce')]:
             self.assertIn(f'[data-mf-mal-watch="{status}"]',CSS)

@@ -41,7 +41,7 @@ class NativeDOMSafety067(unittest.TestCase):
     def test_plugin_version(self):
         self.assertEqual(json.loads((ROOT/'meta.json').read_text())['version'],CURRENT_RELEASE)
         self.assertIn(f'<AssemblyVersion>{CURRENT_RELEASE}</AssemblyVersion>',(ROOT/'src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj').read_text())
-    def test_mal_simkl_backends_and_home_recovery_not_modified(self):
+    def test_mal_explicit_write_simkl_backend_and_home_recovery_guards(self):
         # home.js intentionally changes for v0.4.72 search; retain specific
         # startup crash-recovery guarantees, not a frozen whole-file digest.
         home=(WEB/'home.js').read_text()
@@ -49,8 +49,22 @@ class NativeDOMSafety067(unittest.TestCase):
         self.assertIn('window.location.reload(); // one retry',home)
         fixed={
             'src/Jellyfin.Plugin.MisioFlix/Services/MisioFlixSimklService.cs':'ab31152c93a6ca697c96ac229fca913136011a2805bf6b42beaed56343442d75',
-            'src/Jellyfin.Plugin.MisioFlix/Services/MisioFlixMalService.cs':'99bf11defee628df411df4d0428c23697b96da6ec5f9814d458ee86a8e9ef193',
         }
+        # 167 intentionally adds MAL network backoff; retain explicit write and identity checks.
+        mal=(ROOT/"src/Jellyfin.Plugin.MisioFlix/Services/MisioFlixMalService.cs").read_text()
+        self.assertIn("SendWithOfflineBackoffAsync",mal)
+        update=mal.split('public async Task<MalEntry> UpdateAsync(',1)[1].split('private static MalEntry ReadEntry(',1)[0]
+        for guard in ('var user = UserId(userId);', 'var gate = ListLock(user);',
+                      'await gate.WaitAsync(cancel)', 'AccessAsync(user, cancel)',
+                      'SendJsonAsync(HttpMethod.Patch,', 'anime/{malId}/my_list_status',
+                      'finally { gate.Release(); }', 'if (value.Score.HasValue)',
+                      'if (value.TimesRewatched.HasValue)', 'if (value.EpisodesWatched.HasValue)'):
+            self.assertIn(guard,update)
+        self.assertLess(update.index('AccessAsync(user, cancel)'),update.index('SendJsonAsync(HttpMethod.Patch,'))
+        self.assertEqual(mal.count('HttpMethod.Patch'),1)
+        journal=(ROOT/'src/Jellyfin.Plugin.MisioFlix/Services/MisioFlixMalLocalWatchService.cs').read_text()
+        for forbidden in ('HttpMethod.Patch','UpdateAsync(','SaveUserData('):
+            self.assertNotIn(forbidden,journal)
         for file,old_digest in fixed.items():
             with self.subTest(file=file):self.assertEqual(hashlib.sha256((ROOT/file).read_bytes()).hexdigest(),old_digest)
 if __name__=='__main__':unittest.main()

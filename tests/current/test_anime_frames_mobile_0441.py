@@ -27,8 +27,9 @@ class AnimeFramesMobile0441(unittest.TestCase):
         self.assertIn('if(modernMixedRoute() && (!card.closest(',CLIENT)
     def test_personal_mal_only_unchanged_for_movies_and_series(self):
         self.assertIn("if(cardKind(card)==='anime')card.dataset.mfWatch='unknown'",CLIENT)
-        self.assertIn("const state=entry?statusState(entry):(malId>0&&snapshot.full?'unwatched':'unknown');",MAL)
-        self.assertIn("card.setAttribute('data-mf-watch',state)",MAL)
+        self.assertIn("const base=entry?statusState(entry):(malId>0&&(snapshot.full||cached||(useSaved&&saved.listed===false))?'unwatched':'unknown');",MAL)
+        self.assertIn("const state=localWatchState(uid,malId,entry,base);",MAL)
+        self.assertIn("applyMalFrame(card,'data-mf-watch',malFrameState(state,malCardResume(card,mediaId)))",MAL)
         self.assertIn("if(overlayChanged)window.dispatchEvent(new Event('misioflix-mal-cards-updated'))",MAL)
     def test_details_seasons_similar_and_native_all_get_same_three_colors(self):
         for status,color in [('unwatched','#f4a5ce'),('started','#e6a23c'),('watched','#45b879')]:
