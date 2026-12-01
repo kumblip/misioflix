@@ -757,6 +757,47 @@
     event.preventDefault();event.stopPropagation();event.stopImmediatePropagation();
     if(window.location.hash!==url)window.location.hash=url;
   }
+  // 170: library posters must navigate independently of Jellyfin's hover
+  // overlay and its React/legacy click handlers. Resolve the CURRENT card ID
+  // (virtualized slots are recycled), never a captured template or title.
+  function onMfLibraryPosterClick(event){
+    if(!mfLibraryRoute()||!document.documentElement.classList.contains('misioflix-skin')||
+       event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+    const target=event.target;
+    if(!(target instanceof Element))return;
+    const surface=target.closest('.cardScalable');
+    const card=surface?.closest('.card[data-id]');
+    if(!card||!card.closest('.itemsContainer')||
+       card.closest('#mf-home-0412,#itemDetailPage,#dashboardPage,.mf-native-play-container,.mf-home-search-overlay,.dialog,[role="dialog"],.hide,[hidden]'))return;
+    // Leave MisioFlix Play and Info (and any real form controls) alone.
+    const control=target.closest('button,input,select,textarea,.mf-native-detail-play,.mf-native-info-button,[data-action="play"],[data-action="resume"],[data-action="menu"],[data-action="played"]');
+    if(control&&surface.contains(control))return;
+    const id=mfCompact(card.getAttribute('data-id'));
+    const active=mfServerId(),explicit=mfCompact(card.getAttribute('data-serverid'));
+    if(!mfValid(id)||(explicit&&(!mfValid(explicit)||(active&&explicit!==active))))return;
+    const server=explicit||active;
+    if(!mfValid(server))return;
+    const type=String(card.getAttribute('data-type')||card.getAttribute('data-itemtype')||'').toLowerCase();
+    let folder=mfFolderType(card);
+    if(!type){
+      // Some React cards have no data-type. Trust only a native link with
+      // the exact current GUID and server, not a recycled card's old href.
+      const link=card.querySelector('.cardImageContainer[href],.cardScalable a[href],.cardText-first a[href]');
+      const href=link?.getAttribute('href')||'';
+      const match=/^#\/(details|list)\?([^#]+)$/i.exec(href);
+      if(!match)return;
+      const q=new URLSearchParams(match[2]);
+      const list=match[1].toLowerCase()==='list';
+      if(mfCompact(q.get(list?'parentId':'id'))!==id||
+         (q.has('serverId')&&mfCompact(q.get('serverId'))!==server))return;
+      folder=list?'folder':'boxset'; // Both media and collections use details.
+    }else if(!folder&&!['movie','series','season','episode','video','musicvideo'].includes(type))return;
+    const url=folder==='folder'
+      ? '#/list?parentId='+encodeURIComponent(id)+'&serverId='+encodeURIComponent(server)
+      : '#/details?id='+encodeURIComponent(id)+'&serverId='+encodeURIComponent(server);
+    event.preventDefault();event.stopPropagation();event.stopImmediatePropagation();
+    if(window.location.hash!==url)window.location.hash=url;
+  }
   function mfBackButton(){
     let button=document.querySelector('#mf-library-back-home');
     if(!mfLibraryRoute()){
@@ -1007,6 +1048,7 @@
     });
     observer.observe(document.body,{childList:true,subtree:true,attributes:true,
       attributeFilter:['data-played','aria-valuenow','data-id','style']});
+    document.addEventListener('click',onMfLibraryPosterClick,true);
     document.addEventListener('click',onMfFolderClick,true);
     document.addEventListener('click',event=>{
       const button=event.target?.closest?.(WATCH_BTN);

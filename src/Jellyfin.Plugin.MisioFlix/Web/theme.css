@@ -2873,3 +2873,13 @@ html.misioflix-skin :is(.mf-home-shelf-scroll,.mf-home-resume-items):is(.mf-home
 @media(pointer:fine){
   html.misioflix-skin :is(.mf-home-shelf-scroll,.mf-home-resume-items){scroll-snap-type:none!important}
 }
+
+/* 0.4.170: one library overlay policy, independent of Play availability.
+   Do not delete React/legacy-owned DOM: it may still supply a native action
+   to the separate MisioFlix Play button. The hidden overlay cannot hit-test.
+   Scope to actual library grids, not home, detail pages or search dialogs. */
+html.misioflix-skin.mf-native-library-route .itemsContainer .card[data-id] .cardOverlayContainer,
+html.misioflix-skin.mf-native-library-route .itemsContainer .card[data-id] .cardOverlayButton:not(.mf-native-detail-play){
+  display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;background:none!important;
+}
+html.misioflix-skin.mf-native-library-route .itemsContainer .card[data-id] .cardScalable{cursor:pointer}
