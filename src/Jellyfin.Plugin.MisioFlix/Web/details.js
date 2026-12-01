@@ -434,12 +434,59 @@
     if (!response.ok) return null;
     const data = await response.json();
     const entries = [...(Array.isArray(data.items)?data.items:[]), ...(Array.isArray(data.hidden)?data.hidden:[])];
-    const matching = entries.filter(e => compact(e.catalog_id)===compact(seriesId) && valid(e.id) &&
+    const matching = entries.filter(e => compact(e.catalog_id)===compact(seriesId) && e.resume_type==='Episode' && valid(e.id) &&
       (seasonNumber===null || Number(e.season)===Number(seasonNumber)));
     matching.sort((a,b) => (a.next_up?1:0)-(b.next_up?1:0));
     return matching[0] || null;
   }
-  function setQuickCard(rail, {id, label, subtitle, image, active, progress}, serial, mode) {
+  // 171: the quick episode card uses the same native Resume action as Home.
+  // When the optional Home module is disabled, build the identical native
+  // bridge here. Never navigate to an episode details page as a fallback.
+  function quickEpisodeResume(identity) {
+    if (typeof window.MisioFlixNativeCardResume === 'function')
+      return window.MisioFlixNativeCardResume(identity);
+    const ready = node => {
+      const ctor=window.customElements?.get('emby-itemscontainer');
+      return Boolean(node && ((ctor && node instanceof ctor) ||
+        (typeof node.attachedCallback==='function' && typeof node.detachedCallback==='function')));
+    };
+    function nativeElement(tag,name) {
+      let node;
+      try {
+        const wrapper=create('div');wrapper.innerHTML=`<${tag} is="${name}"></${tag}>`;
+        node=wrapper.firstElementChild;
+      } catch {}
+      if(name==='emby-itemscontainer'&&ready(node))return node;
+      for(const options of [name,{is:name}]) {
+        try {
+          const candidate=document.createElement(tag,options);
+          if(name==='emby-itemscontainer'&&ready(candidate))return candidate;
+          if(!node)node=candidate;
+        } catch {}
+      }
+      return node||create(tag);
+    }
+    const container=nativeElement('div','emby-itemscontainer');
+    container.setAttribute('is','emby-itemscontainer');
+    container.className='mf-native-play-bridge mf-native-play-container';
+    container.hidden=true;container.setAttribute('aria-hidden','true');
+    const card=create('div','card mf-native-play-card');
+    for(const [name,value] of Object.entries({'data-id':identity.id,'data-serverid':identity.server,
+      'data-type':'Episode','data-mediatype':'Video','data-isfolder':'false','data-context':'home'}))
+      card.setAttribute(name,value);
+    if(identity.ticks>0)card.setAttribute('data-positionticks',String(identity.ticks));
+    const button=nativeElement('button','paper-icon-button-light');
+    button.type='button';button.setAttribute('is','paper-icon-button-light');
+    button.className='itemAction cardOverlayButton cardOverlayFab-primary paper-icon-button-light';
+    button.setAttribute('data-action','resume');
+    const wrap=create('div','mf-home-play-poster-wrap');
+    wrap.append(button);card.append(wrap);container.append(card);document.body.append(container);
+    if(!ready(container)){container.remove();return false;}
+    try{button.click();}finally{window.setTimeout(()=>container.remove(),2000);}
+    return true;
+  }
+  let quickPlayUntil=0;
+  function setQuickCard(rail, {id, label, subtitle, image, active, progress, positionTicks}, serial, mode) {
     if (serial !== generation || !rail.isConnected) return;
     const slot = rail.querySelector('.mf-detail-quick-slot');
     if (!slot) return;
@@ -463,22 +510,40 @@
     }
     const play=create('span','mf-detail-quick-icon','▶');play.setAttribute('aria-hidden','true');
     card.append(body,play);
-    card.addEventListener('click',()=>{
+    const route=itemRoute(),renderUser=compact(userId()),renderToken=token(),renderServer=serverId();
+    card.addEventListener('click',event=>{
+      event.preventDefault();event.stopPropagation();
+      if(serial!==generation||!card.isConnected||itemRoute()!==route||
+        !renderToken||token()!==renderToken||!valid(renderUser)||compact(userId())!==renderUser||
+        serverId()!==renderServer)return;
       if (mode==='native') {
+        if(!activeDetailsPage(itemRoute()))return;
         const button = nativePlayButton(activeDetailsPage(itemRoute()),active);
         if (button) button.click();
-      } else { void playEpisode(id); }
+      } else {
+        if(!valid(id)||!valid(renderServer)||Date.now()<quickPlayUntil)return;
+        const ticks=active&&Number.isSafeInteger(Number(positionTicks))&&Number(positionTicks)>0?Number(positionTicks):0;
+        if(quickEpisodeResume({id:compact(id),server:renderServer,type:'Episode',ticks})){
+          quickPlayUntil=Date.now()+1800;
+        }else{
+          const warning=create('div','mf-home-play-warning','Natywne odtwarzanie odcinka jest niedostępne. Spróbuj ponownie lub użyj przycisku Play przy odcinku.');
+          warning.setAttribute('role','status');document.body.append(warning);window.setTimeout(()=>warning.remove(),6000);
+        }
+      }
     });
     slot.replaceChildren(card);
   }
   async function loadQuick(page, itemId, rail, serial) {
     const slot=rail.querySelector('.mf-detail-quick-slot');
     if (!slot || serial!==generation) return;
+    const owner=compact(userId()),ownerToken=token(),ownerServer=serverId();
+    const current=()=>serial===generation&&rail.isConnected&&itemRoute()===compact(itemId)&&
+      compact(userId())===owner&&token()===ownerToken&&serverId()===ownerServer;
     slot.replaceChildren(create('span','mf-detail-loading','Wczytywanie odcinka…'));
     let item;
     try { item=await getItem(itemId); }
     catch (error) { console.warn('[MisioFlix] Detail metadata unavailable',error); }
-    if (serial!==generation || !rail.isConnected) return;
+    if (!current()) return;
     const type=String(item?.Type||'');
     page.dataset.mfDetailType = type;
     void syncAnimeDetailsControls(page,item,itemId,serial);
@@ -503,18 +568,18 @@
     const seasonNo=type==='Season'?item?.IndexNumber:null;
     try {
       const recent=await recentEpisode(seriesId,seasonNo);
-      if (serial!==generation || !rail.isConnected)return;
+      if (!current())return;
       if (recent) {
         const text=recent.season!=null&&recent.episode!=null ? `S${recent.season}:E${recent.episode}` : 'Odcinek';
         const continuing=!recent.next_up && Number(recent.position_ticks)>0;
-        setQuickCard(rail,{id:recent.id,label:continuing?'Kontynuuj oglądanie':'Oglądaj następny odcinek',subtitle:text,active:continuing,progress:continuing?recent.progress_percent:0,image:true},serial,'episode');
+        setQuickCard(rail,{id:recent.id,label:continuing?'Kontynuuj oglądanie':'Oglądaj następny odcinek',subtitle:text,active:continuing,progress:continuing?recent.progress_percent:0,positionTicks:continuing?recent.position_ticks:0,image:true},serial,'episode');
         page.classList.add('mf-detail-has-quick-episode');
         return;
       }
     } catch(error) {console.warn('[MisioFlix] Could not load current episode',error);}
     try {
       const first=await firstEpisode(seriesId,type==='Season'?itemId:'');
-      if (serial!==generation || !rail.isConnected)return;
+      if (!current())return;
       if (first) {
         const subtitle=`S${first.ParentIndexNumber??'?'}:E${first.IndexNumber??'?'}`;
         setQuickCard(rail,{id:first.Id,label:'Oglądaj pierwszy odcinek',subtitle,image:true,active:false},serial,'episode');
