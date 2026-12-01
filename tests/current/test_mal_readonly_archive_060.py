@@ -57,24 +57,11 @@ class ReadOnlyArchive060(unittest.TestCase):
         self.assertNotIn('Przywróć z kopii', CLIENT)
         self.assertIn('mal-archive.css', REGISTRATOR)
         self.assertIn('mf-mal-archive', (SRC/'Web'/'mal-archive.css').read_text('utf8'))
-    def test_separate_simkl_files_restricted_to_approved_visual_delta(self):
-        # v0.4.91 additionally reorders ONLY the Simkl paw before BoxSet N 📦 in the existing card frame; services unchanged.
-        # Fixed SHA-256 protects that approved version plus the unchanged C#
-        # synchronization and database modules, with no external ZIP needed.
-        import hashlib
-        expected_sha256 = {
-            'src/Jellyfin.Plugin.MisioFlix/Services/MisioFlixSimklService.cs': 'ab31152c93a6ca697c96ac229fca913136011a2805bf6b42beaed56343442d75',
-            'src/Jellyfin.Plugin.MisioFlix/Services/MisioFlixSimklLocalStore.cs': 'af0ff76d3f2a8e07849df22db37ef6b83f7750b9d2b4bc1fbbb148777daaa117',
-        }
-        # Simkl UI is intentionally modified for anime-tag isolation, while
-        # MAL archive, Simkl synchronization and local database are untouched.
-        simkl_ui=(SRC/'Web'/'simkl.js').read_text('utf8')
-        self.assertIn('simklEligibleCards',simkl_ui)
-        self.assertIn("card.dataset.mfSimklExcluded==='1'",simkl_ui)
-        for name, expected in expected_sha256.items():
-            with self.subTest(file=name):
-                actual = hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
-                self.assertEqual(actual, expected)
+    def test_removed_integration_does_not_change_archive(self):
+        self.assertFalse((SRC/'Web'/'simkl.js').exists())
+        self.assertNotIn('MisioFlixSimkl',REGISTRATOR)
+        self.assertIn('MisioFlixMalArchiveHostedService',REGISTRATOR)
+        self.assertIn('MisioFlixMalArchiveService',REGISTRATOR)
 
 if __name__ == '__main__':
     unittest.main()

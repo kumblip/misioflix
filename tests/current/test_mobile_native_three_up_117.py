@@ -27,7 +27,7 @@ class Native117(unittest.TestCase):
   self.assertIn('mf-native-info-button',THEME)
   self.assertIn('-webkit-line-clamp:2!important;',THEME)
   self.assertIn('data-mf-watch',THEME)
-  self.assertIn('data-mf-simkl-watch',THEME)
+  self.assertIn('data-mf-local-watch',THEME)
  def test_native_card_behaviour_contract(self):
   # Stable repository-local assertions; no local absolute paths in CI.
   self.assertIn(b'function makeNativeLibraryInfo(card)',CLIENT)

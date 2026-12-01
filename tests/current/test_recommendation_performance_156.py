@@ -13,7 +13,7 @@ class RecommendationPerformance156(unittest.TestCase):
   self.assertEqual(b.count('CollectionLibraryIds(_library, media)'),1)
   self.assertIn('MakeHomeTile(item, category, media, libraryIds)',b)
   self.assertIn('ReadCollectionMembershipAsync(origin, auth, userId, found.Keys, cancel)',b)
-  self.assertIn('ManagedLibraryRoleForMembership(libraryIds ?? CollectionLibraryIds(library, local))',S)
+  self.assertIn('ManagedLibraryRoleForMembership(libraryIds)',S)
  def test_no_cache_eviction_on_decorating_dom(self):
   self.assertNotIn("window.addEventListener('misioflix-mal-cards-updated',clearRecommendationCardCache)",H)
   self.assertIn("window.addEventListener('misioflix-mal-cache-changed',()=>{\n    clearRecommendationCardCache();",H)

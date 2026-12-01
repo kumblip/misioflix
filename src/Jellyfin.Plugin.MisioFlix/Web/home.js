@@ -424,10 +424,10 @@
     return b;
   }
   function makePoster(item){
-    const nonAnimeMedia=!item.anime&&!item.simklExcluded&&['Movie','Series','Season'].includes(item.type);
-    const link=set(own('a','mf-home-poster'+(nonAnimeMedia?' mf-simkl-media-poster':'')), 'href', nativeDetails(item.id,item.serverId));
+    const nonAnimeMedia=!item.anime&&['Movie','Series','Season'].includes(item.type);
+    const link=set(own('a','mf-home-poster'+(nonAnimeMedia?' mf-local-media-poster':'')), 'href', nativeDetails(item.id,item.serverId));
     if(item.anime){link.dataset.mfItemId=compactId(item.id);if(Number(item.malId)>0)link.dataset.mfMalId=String(item.malId);}
-    else if(!item.simklExcluded&&(item.type==='Movie'||item.type==='Series')&&validId(item.id))link.dataset.mfSimklId=compactId(item.id);
+    if(nonAnimeMedia&&validId(item.id))link.dataset.mfLocalId=compactId(item.id);
     link.setAttribute('aria-label',`Szczegóły: ${item.title || 'Pozycja'}`);
     const imgUrl=imageFor(item);
     if(imgUrl){
@@ -448,13 +448,13 @@
     }
     const left=own('div','mf-home-top-left');
     badge(left,item.type==='BoxSet'?'KOLEKCJA':item.anime?'ANIME':item.type==='Movie'?'FILM':'SERIAL','mf-home-kind');
-    if(item.year)badge(left,String(item.year).slice(0,14),'mf-home-year'+(nonAnimeMedia?' mf-simkl-media-year':''));
+    if(item.year)badge(left,String(item.year).slice(0,14),'mf-home-year'+(nonAnimeMedia?' mf-local-media-year':''));
     link.appendChild(left);
-    const count=own('div','mf-home-stats'+(nonAnimeMedia?' mf-simkl-media-stats':''));
+    const count=own('div','mf-home-stats'+(nonAnimeMedia?' mf-local-media-stats':''));
     const addStat=(v,label,color,rating=false,overrideText=null)=>{
       const val=overrideText??short(v,rating);
       if(!val)return;
-      const stat=own('div','mf-home-stat'+(nonAnimeMedia?' mf-simkl-media-stat':''));
+      const stat=own('div','mf-home-stat'+(nonAnimeMedia?' mf-local-media-stat':''));
       stat.setAttribute('title',label);
       append(stat,own('span','',val),paw(color));
       count.appendChild(stat);
@@ -483,8 +483,8 @@
         addStat(item.seasons,'Sezony','#f7b449');
         addStat(item.episodes,'Odcinki','#6bd1f6');
       }
-      // Simkl scores for films/series are decorated by simkl.js, never from Jellyfin's UserRating.
-      // A real BoxSet membership is independent of watched state and Simkl.
+      // Films and series use local playback state.
+      // A real BoxSet membership is independent of watched state and local playback.
       const size=Number(item.memberCollectionCount);
       if((item.type==='Movie'||item.type==='Series')&&Number.isInteger(size)&&size>0){
         const mark=own('span','mf-home-stat mf-home-member-collection');
@@ -495,13 +495,13 @@
       }
     }
     if(count.childElementCount)link.appendChild(count);
-    const chips=own('div','mf-home-genres'+(nonAnimeMedia?' mf-simkl-media-genres':''));
+    const chips=own('div','mf-home-genres'+(nonAnimeMedia?' mf-local-media-genres':''));
     (Array.isArray(item.genres) ? item.genres.slice(0,3) : []).forEach(v=>{if(v)badge(chips,v,'mf-home-genre');});
     if(chips.childElementCount)link.appendChild(chips);
     // A collection has no single watched state: don't show a misleading frame.
     if(item.type!=='BoxSet'){
-      const state=['unwatched','started','watched'].includes(item.watchStatus)?item.watchStatus:'unwatched';
-      link.setAttribute('data-mf-watch',item.anime?'unknown':state);
+      const state=['unwatched','started','watched'].includes(item.watchStatus)?item.watchStatus:'unknown';
+      link.setAttribute('data-mf-watch',item.anime?'unknown':(globalThis.window?.MisioFlixLocalWatchState?.(item.id,state)??state));
     }
     return link;
   }
@@ -621,21 +621,21 @@
     return wrap;
   }
   function makeCard(item){
-    const nonAnimeMedia=!item.anime&&!item.simklExcluded&&['Movie','Series','Season'].includes(item.type);
+    const nonAnimeMedia=!item.anime&&['Movie','Series','Season'].includes(item.type);
     const identity=['Movie','Series','Season'].includes(item.type)?nativePlayIdentity(item,item.id,item.type,item.positionTicks):null;
-    const card=own(identity?'div':'article','mf-home-card'+(item.type==='BoxSet'?' mf-home-collection-card':'')+(nonAnimeMedia?' mf-simkl-media-card':''));
+    const card=own(identity?'div':'article','mf-home-card'+(item.type==='BoxSet'?' mf-home-collection-card':'')+(nonAnimeMedia?' mf-local-media-card':''));
     const poster=makePoster(item);
     append(card,posterWithNativePlay(card,poster,identity,item.title||'Brak tytułu',nativeDetails(item.id,item.serverId)));
     const content=own('div','mf-home-card-body');
     const titleRow=own('div','mf-home-card-title-row');
-    const title=set(own('a','mf-home-card-title'+(nonAnimeMedia?' mf-simkl-media-title':''),item.title||'Brak tytułu'), 'href',nativeDetails(item.id,item.serverId));
+    const title=set(own('a','mf-home-card-title'+(nonAnimeMedia?' mf-local-media-title':''),item.title||'Brak tytułu'), 'href',nativeDetails(item.id,item.serverId));
     const info=own('button','mf-home-card-info-button','i');
     info.type='button';info.setAttribute('aria-label','Informacje: '+(item.title||'Brak tytułu'));
     info.title='Pełna nazwa, opis i gatunki';
     info.addEventListener('click',()=>openCardInfo(item,info));
     append(titleRow,title,info);
     if(item.matchedAlias)content.appendChild(own('span','mf-home-card-search-alias',`Dopasowano: ${item.matchedAlias}`));
-    const description=own('p','mf-home-card-desc'+(nonAnimeMedia?' mf-simkl-media-desc':''),item.description||'');
+    const description=own('p','mf-home-card-desc'+(nonAnimeMedia?' mf-local-media-desc':''),item.description||'');
     append(content,titleRow,description);
     append(card,content);
     return card;
@@ -1022,7 +1022,7 @@
     if(opener?.isConnected)opener.focus();
   }
   // Read-only preview; same pre-authorized tile data as the shelf/search tile.
-  // No secondary MAL/Simkl call, no extra catalog requests and no new navigation.
+  // No secondary MAL call, no extra catalog requests and no new navigation.
   function openCardInfo(item,opener){
     if(!item)return;
     closeCardInfo();
@@ -1048,7 +1048,7 @@
       (typeof item.description==='string'&&item.description.trim())?item.description.trim():'Brak opisu.');
     append(details,genreLabel,genres,descriptionLabel,description);
     // Reuse the SAME authenticated Jellyfin primary-poster URL as the tile;
-    // never fetch MAL/Simkl or a second catalogue for the read-only preview.
+    // never fetch MAL or a second catalogue for the read-only preview.
     const layout=own('div','mf-home-card-info-layout');
     const posterWrap=own('div','mf-home-card-info-poster-wrap');
     const posterUrl=imageFor(item);
@@ -1097,7 +1097,7 @@
       seasonNumber:item.seasonNumber??item.season_number??null,
       episodes:item.episodes??item.episode_count??null,
       userRating:item.userRating??item.rating??null,
-      watchStatus:item.watchStatus||item.watch_status||'unwatched',
+      watchStatus:item.watchStatus||item.watch_status||'unknown',
       malId:item.malId??item.mal_id??null
     };
   }
@@ -1669,7 +1669,7 @@
   function createSearchModal(kind){
     const overlay=own('div','mf-home-search-overlay');
     overlay.setAttribute('role','presentation');
-    const dialog=own('section','mf-home-search-dialog'+(kind==='media'?' mf-simkl-media-search':''));
+    const dialog=own('section','mf-home-search-dialog'+(kind==='media'?' mf-local-media-search':''));
     dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
     dialog.setAttribute('aria-label',kind==='anime'?'Wyszukiwarka anime':'Wyszukiwarka filmów i seriali');
     const header=own('div','mf-home-search-modal-header');
@@ -1731,7 +1731,7 @@
     const genres=own('div','mf-home-genre-filters');
     const status=own('p','mf-home-search-status','Ładowanie katalogu…');
     status.setAttribute('role','status');
-    const grid=nativeItemsContainer('mf-home-search-grid'+(kind==='media'?' mf-simkl-media-grid':''));
+    const grid=nativeItemsContainer('mf-home-search-grid'+(kind==='media'?' mf-local-media-grid':''));
     const feed=own('div','mf-home-search-feed','Przewiń niżej, aby wczytać kolejne wyniki…');
     feed.hidden=true;feed.setAttribute('role','status');
     main.append(tool,choicesWrap,genresHead,summary,help,genres,status,grid,feed);
@@ -1961,7 +1961,7 @@
       box.appendChild(own('p','mf-home-search-helper','Brak dostępnych bibliotek.'));
     }
     // v0.4.113: all library shortcuts (including Collections) are alphabetic.
-    // Search buttons follow them; MAL/Simkl buttons are appended by independent
+    // Search buttons follow them; MAL buttons are appended by independent
     // modules and CSS order keeps them LAST regardless of mount timing.
     const libraryLinks=[];
     for(const lib of librariesCache){
@@ -2070,7 +2070,7 @@
   }
   function hero(shortcuts){
     const hero=own('section','mf-home-hero');
-    // Logo, libraries, both searches and MAL/Simkl now share ONE flex-wrap.
+    // Logo, libraries, both searches and MAL now share ONE flex-wrap.
     // No separate logo column: after the first row, buttons use full width.
     hero.appendChild(shortcuts);
     return hero;
@@ -2148,7 +2148,7 @@
     return control;
   }
   // v0.4.108: this filter is personal and presentation-only, never affects MAL,
-  // Simkl or administrator-defined genre rules. Default ON on each Home mount.
+  // administrator-defined genre rules. Default ON on each Home mount.
   function recommendationAnimeToggle(){
     const control=own('div','mf-home-libraries-control mf-home-anime-control');
     const button=own('button','mf-home-libraries-toggle mf-home-anime-toggle');
@@ -2244,18 +2244,16 @@
     // Missing/partial index results must not be treated as verified subtitles.
     return recommendationSubtitlesMode==='pl' ? item?.pl_subtitles===true : item?.en_subtitles===true;
   }
-  // The watch filter is separate from search and from MAL/SIMKL writes.
+  // The watch filter is separate from search and from MAL writes.
   function normalizeRecommendationWatchStatus(status){
     const value=String(status||'').toLowerCase();
     // Keep the mixed green/gold frame as its own state: it belongs to both filters.
     return value==='watched'?'completed':value;
   }
-  function recommendationFrameStatus(id,input,malFrame,simklFrame){
+  function recommendationFrameStatus(id,input,malFrame){
     if(!input||typeof input!=='object')return 'unknown';
     if(input.anime)return malFrame?malFrame(id,input.malId,input.resuming===true):'unknown';
-    if(input.simklEligible&&simklFrame)
-      return simklFrame({status:input.simklStatus,watchedEpisodes:input.watchedEpisodes},input.watchStatus,input.resuming===true);
-    return input.watchStatus; // native pink/gold/green when SIMKL is disabled/excluded
+    return input.resuming===true?'started':input.watchStatus;
   }
   function recommendationWatchToggle(){
     const control=own('div','mf-home-libraries-control mf-home-watch-control');
@@ -2312,11 +2310,10 @@
       if(!isCurrent(serial)||recommendationWatchPending!==pending)return;
       if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Nieprawidłowe statusy');
       const malFrame=globalThis.window?.MisioFlixMalProposalFrames?.();
-      const simklFrame=globalThis.window?.MisioFlixSimklProposalFrame;
       const snapshot=new Map();
       for(const [id,input] of Object.entries(data)){
         if(!validId(id))continue;
-        const status=normalizeRecommendationWatchStatus(recommendationFrameStatus(id,input,malFrame,simklFrame));
+        const status=normalizeRecommendationWatchStatus(recommendationFrameStatus(id,input,malFrame));
         if(['unwatched','started','completed','mixed'].includes(status))snapshot.set(compactId(id),status);
       }
       recommendationWatchSnapshot=snapshot;
@@ -2427,7 +2424,7 @@
   }
   // v0.4.110: Clicking a genre rail opens its entire authorized catalog as
   // a paginated modal (all matched titles, same current random/latest order).
-  // No new server endpoint, no MAL/Simkl writes and no global route changes.
+  // No new server endpoint, no MAL writes and no global route changes.
   function openRecommendationListing(row){
     if(!homeRoot?.isConnected||!row?.ordered?.length)return;
     closeSearch();
@@ -3038,7 +3035,7 @@
   // It does not change the authenticated Jellyfin tile DTO. Invalidating here
   // made ordinary rendering evict the cache and discard other rails' requests.
   // Actual MAL data changes still invalidate above via mal-cache-changed.
-  window.addEventListener('misioflix-simkl-cache-changed',()=>{
+  window.addEventListener('misioflix-local-watch-changed',()=>{
     if(homeRoot?.isConnected&&isCurrent(epoch)&&recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();
   });
   function start(){

@@ -40,7 +40,7 @@ assert(css.includes('.mf-home-hero{\n  display:block;min-height:0;'));
 assert(css.includes('display:flex;flex-wrap:wrap;justify-content:flex-start;'));
 assert(css.includes('.mf-home-search-launch{order:1}'));
 assert(css.includes('.mf-home-mal-button{order:2}'));
-assert(css.includes('.mf-home-simkl-button{order:3}'));
+assert(!css.includes('.mf-home-simkl-button'));
 assert(css.includes('flex:0 0 calc((100% - 16px)/3)'));
 assert(css.includes('.mf-home-card-desc{display:none}'));
 console.log('PASS v0.4.113: alphabetic navigation, compact hero and mobile search-scale shelves');

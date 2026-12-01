@@ -35,9 +35,9 @@ class NativeDOMSafety067(unittest.TestCase):
         self.assertIn('nativeMetadataDialogVisible()',section)
     def test_unmoved_poster_has_both_readonly_frame_types(self):
         self.assertIn('.detailPagePrimaryContainer > .detailImageContainer', (WEB/'mal-frames.css').read_text())
-        self.assertIn('.detailPagePrimaryContainer > .detailImageContainer', (WEB/'simkl.css').read_text())
+        self.assertIn('.detailPagePrimaryContainer > .detailImageContainer', (WEB/'theme.css').read_text())
         self.assertIn('var(--mf-mal-mixed-frame)', (WEB/'mal-frames.css').read_text())
-        self.assertIn('var(--mf-simkl-frame)', (WEB/'simkl.css').read_text())
+        self.assertIn('var(--mf-local-border)', (WEB/'theme.css').read_text())
     def test_plugin_version(self):
         self.assertEqual(json.loads((ROOT/'meta.json').read_text())['version'],CURRENT_RELEASE)
         self.assertIn(f'<AssemblyVersion>{CURRENT_RELEASE}</AssemblyVersion>',(ROOT/'src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj').read_text())
@@ -48,7 +48,6 @@ class NativeDOMSafety067(unittest.TestCase):
         self.assertIn("!bodyText.includes('e.addScrollEventListener is not a function')",home)
         self.assertIn('window.location.reload(); // one retry',home)
         fixed={
-            'src/Jellyfin.Plugin.MisioFlix/Services/MisioFlixSimklService.cs':'ab31152c93a6ca697c96ac229fca913136011a2805bf6b42beaed56343442d75',
             'src/Jellyfin.Plugin.MisioFlix/Services/MisioFlixMalService.cs':'99bf11defee628df411df4d0428c23697b96da6ec5f9814d458ee86a8e9ef193',
         }
         for file,old_digest in fixed.items():

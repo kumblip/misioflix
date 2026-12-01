@@ -13,7 +13,7 @@ class CompactBannerMobile113(unittest.TestCase):
         self.assertIn("libraryLinks.push({name:'Kolekcje',link:collectionButton})",method)
         self.assertIn("for(const [kind,name] of [['anime','Wyszukiwarka anime'],['media','Wyszukiwarka filmów i seriali']]",method)
         self.assertIn('.mf-home-mal-button{order:2}',CSS)
-        self.assertIn('.mf-home-simkl-button{order:3}',CSS)
+        self.assertNotIn('.mf-home-simkl-button',CSS)
         self.assertIn('.mf-home-search-launch{order:1}',CSS)
     def test_logo_and_shortcuts_same_container_without_copy(self):
         fn=HOME.split('  function hero(shortcuts){',1)[1].split('  function resumeShelf(){',1)[0]

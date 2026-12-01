@@ -1,0 +1,146 @@
+/* Local, read-only Jellyfin viewing frames. Never writes playback state. */
+(()=>{
+  'use strict';
+  if(window.__MISIOFLIX_LOCAL_WATCH__)return;
+  window.__MISIOFLIX_LOCAL_WATCH__=true;
+  const compact=id=>String(id||'').replace(/-/g,'').toLowerCase();
+  const valid=id=>/^[0-9a-f]{32}$/.test(compact(id));
+  const states=new Set(['unwatched','started','watched']);
+  const api=()=>window.ApiClient||window.ConnectionManager?.getApiClient?.();
+  const identity=()=>{
+    const a=api();const uid=compact(a?.getCurrentUserId?.());
+    const token=typeof a?.accessToken==='function'?a.accessToken():a?.accessToken;
+    const server=typeof a?.serverId==='function'?a.serverId():a?.serverId;
+    return valid(uid)&&typeof token==='string'&&token?{uid,token,server:String(server||'')}:null;
+  };
+  const same=(a,b)=>a?.uid===b?.uid&&a?.token===b?.token&&a?.server===b?.server;
+  const cache=new Map();let owner=null,busy=false,timer=0,revision=0,retryAt=0;
+  const set=(node,attr,value)=>{if(value){if(node.getAttribute(attr)!==value)node.setAttribute(attr,value);}else if(node.hasAttribute(attr))node.removeAttribute(attr);};
+  function clear(){
+    cache.clear();revision++;retryAt=0;
+    for(const node of document.querySelectorAll('[data-mf-local-watch],[data-mf-local-episode-watch]')){
+      node.removeAttribute('data-mf-local-watch');node.removeAttribute('data-mf-local-episode-watch');
+    }
+    for(const node of document.querySelectorAll('[data-mf-local-painted]')){
+      node.removeAttribute('data-mf-local-painted');if(node.dataset.mfAnime!=='1')node.removeAttribute('data-mf-watch');
+    }
+  }
+  function checkOwner(){const now=identity();if(!same(now,owner)){clear();owner=now;}return now;}
+  window.MisioFlixLocalWatchState=(id,fallback)=>{
+    if(!same(identity(),owner)||!owner)return fallback;
+    const saved=cache.get(compact(id))?.state;
+    return states.has(saved)?saved:fallback;
+  };
+  function visible(node){
+    if(!node.isConnected||node.closest('[hidden],.hide'))return false;
+    const rect=node.getBoundingClientRect();
+    return rect.width>0&&rect.height>0&&rect.bottom>=-180&&rect.top<=window.innerHeight+180&&rect.right>=-180&&rect.left<=window.innerWidth+180;
+  }
+  function episodeId(row){
+    const values=[row.getAttribute('data-id'),row.getAttribute('data-itemid'),row.getAttribute('data-item-id'),
+      row.querySelector('.btnPlaystate[data-id]')?.getAttribute('data-id'),row.querySelector('[data-id]')?.getAttribute('data-id'),row.querySelector('[data-itemid]')?.getAttribute('data-itemid')];
+    for(const value of values)if(valid(value))return compact(value);
+    for(const link of row.querySelectorAll('a[href]')){
+      const match=String(link.getAttribute('href')||'').match(/(?:[?&#]|%3[fF])id=([0-9a-f-]{32,36})(?:[&#]|$)/i);
+      if(match&&valid(match[1]))return compact(match[1]);
+    }
+    return '';
+  }
+  function collect(){
+    const rows=[];
+    const add=(node,id,kind)=>{if(valid(id)&&visible(node))rows.push({node,id:compact(id),kind});};
+    for(const node of document.querySelectorAll('.mf-home-poster[data-mf-local-id]'))add(node,node.dataset.mfLocalId,'poster');
+    for(const node of document.querySelectorAll('.card[data-mf-card="1"][data-mf-overlay-ready="1"][data-mf-local-media="1"]:not([data-mf-anime="1"])')){
+      if(node.classList.contains('mf-collection-card'))continue;
+      add(node,node.getAttribute('data-id'),'native');
+    }
+    const route=String(location.hash||'');
+    if(/^#\/details\?/i.test(route)){
+      const id=compact(new URLSearchParams(route.split('?')[1]||'').get('id'));
+      const pages=[...document.querySelectorAll('#itemDetailPage.mf-detail-compact')];
+      const page=pages.reverse().find(n=>compact(n.dataset.mfDetailId)===id&&n.isConnected&&n.getClientRects().length&&!n.closest('[hidden],.hide'));
+      if(page){
+        // The entire page may be scrolled; its native poster still owns the frame.
+        if(valid(id))rows.push({node:page,id,kind:'detail'});
+        const area=page.querySelector('#listChildrenCollapsible #childrenContent');
+        if(area)for(const row of area.querySelectorAll('.listItem,.episodeCard'))add(row,episodeId(row),'episode');
+      }
+    }
+    return rows;
+  }
+  function paint(rows){
+    for(const {node,id,kind} of rows){
+      const item=cache.get(id);
+      if(kind==='native'&&(compact(node.getAttribute('data-id'))!==id||node.dataset.mfAnime==='1'))continue;
+      if(kind==='poster'&&compact(node.dataset.mfLocalId)!==id)continue;
+      if(kind==='detail'&&compact(node.dataset.mfDetailId)!==id)continue;
+      if(kind==='episode'&&episodeId(node)!==id)continue;
+      const oldId=node.getAttribute('data-mf-local-bound-id');
+      if(oldId!==id){
+        set(node,'data-mf-local-bound-id',id);
+        if(kind==='detail')set(node,'data-mf-local-watch',null);
+        if(kind==='episode')set(node,'data-mf-local-episode-watch',null);
+        if((kind==='native'||kind==='poster')&&node.hasAttribute('data-mf-local-painted')){
+          set(node,'data-mf-watch',null);set(node,'data-mf-local-painted',null);
+        }
+      }
+      if(!item)continue;
+      const state=states.has(item.state)?item.state:null;
+      if(kind==='detail')set(node,'data-mf-local-watch',state);
+      else if(kind==='episode')set(node,'data-mf-local-episode-watch',item.type==='Episode'?state:null);
+      else {set(node,'data-mf-watch',state);set(node,'data-mf-local-painted',state?id:null);}
+    }
+  }
+  function schedule(delay=500){if(timer)return;timer=window.setTimeout(()=>{timer=0;void refresh();},delay);}
+  async function refresh(){
+    const who=checkOwner();
+    if(!who||busy||document.hidden||/^#\/video(?:\?|$)/i.test(location.hash||'')||Date.now()<retryAt)return;
+    const rows=collect();paint(rows);
+    const now=Date.now();
+    const ids=[...new Set(rows.map(r=>r.id))].filter(id=>!cache.has(id)||now-cache.get(id).at>=30000).slice(0,80);
+    if(!ids.length)return;
+    busy=true;const rev=revision;const controller=new AbortController();const timeout=window.setTimeout(()=>controller.abort(),12000);
+    try{
+      const token=who.token.replace(/["\r\n]/g,'');
+      const response=await fetch('/MisioFlix/api/local-watch?ids='+encodeURIComponent(ids.join(',')),{
+        headers:{Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-local-watch", Version="0.4.173", Token="${token}"`},
+        cache:'no-store',credentials:'same-origin',signal:controller.signal
+      });
+      if(!response.ok)throw Error('Local watch HTTP '+response.status);
+      const result=await response.json();if(!Array.isArray(result))throw Error('Invalid local watch data');
+      if(rev!==revision||!same(who,identity()))return;
+      const requested=new Set(ids),found=new Map();
+      for(const row of result){const id=compact(row?.id);if(requested.has(id)&&['Movie','Series','Season','Episode'].includes(row.type))found.set(id,row);}
+      let changed=false;
+      for(const id of ids){
+        const row=found.get(id),old=cache.get(id);
+        const state=states.has(row?.watchStatus)?row.watchStatus:null;
+        if(old&&old.state!==state)changed=true;
+        cache.set(id,{state,type:row?.type||null,at:Date.now()});
+      }
+      // Bound the in-memory cache; never save private viewing state to browser storage.
+      while(cache.size>1200)cache.delete(cache.keys().next().value);
+      paint(collect());
+      if(changed)window.dispatchEvent(new Event('misioflix-local-watch-changed'));
+    }catch{if(same(who,identity()))retryAt=Date.now()+15000;}
+    finally{clearTimeout(timeout);busy=false;schedule(400);}
+  }
+  function invalidate(){for(const item of cache.values())item.at=0;schedule(700);}
+  function init(){
+    const observer=new MutationObserver(()=>schedule());observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-id','data-mf-overlay-ready','data-mf-detail-id','data-played']});
+    window.addEventListener('hashchange',()=>{
+      for(const node of document.querySelectorAll('[data-mf-local-watch],[data-mf-local-episode-watch]')){
+        node.removeAttribute('data-mf-local-watch');node.removeAttribute('data-mf-local-episode-watch');
+      }
+      invalidate();schedule();
+    });
+    window.addEventListener('pageshow',invalidate);
+    window.addEventListener('scroll',()=>schedule(),{passive:true,capture:true});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)invalidate();});
+    document.addEventListener('viewshow',()=>schedule());
+    document.addEventListener('click',event=>{if(event.target?.closest?.('.btnPlaystate,[data-action="markplayed"],[data-action="markunplayed"]'))window.setTimeout(invalidate,900);},{passive:true});
+    window.setInterval(()=>{if(!document.hidden)schedule();},15000);
+    schedule();
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
+})();

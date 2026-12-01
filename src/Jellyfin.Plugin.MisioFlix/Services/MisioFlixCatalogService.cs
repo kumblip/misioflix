@@ -31,7 +31,6 @@ public sealed class MisioFlixCatalogService
     private readonly ILibraryManager _library;
     private readonly ICollectionManager _collections;
     private readonly IUserManager _users;
-    private readonly MisioFlixSimklLocalStore _simklLocal;
     // Only successfully parsed NFO is cached, and only while file metadata is unchanged.
     // No user state, access tokens, watched statuses or collection memberships live here.
     private static readonly ConcurrentDictionary<string, NfoCacheEntry> ParsedNfoCache = new(
@@ -42,12 +41,11 @@ public sealed class MisioFlixCatalogService
     private static readonly SemaphoreSlim HiddenGate = new(1, 1);
 
     public MisioFlixCatalogService(HttpClient client, ILibraryManager library, IApplicationPaths applicationPaths,
-        ICollectionManager collections, IUserManager users, MisioFlixSimklLocalStore simklLocal)
+        ICollectionManager collections, IUserManager users)
     {
         _client = client;
         _library = library;
         _collections = collections;
-        _simklLocal = simklLocal;
         _users = users;
         // Separate JSON state, never the Jellyfin database, media or NFO files.
         _hiddenResumePath = Path.Combine(applicationPaths.DataPath, "misioflix", "hidden-resume.json");
@@ -147,7 +145,7 @@ public sealed class MisioFlixCatalogService
                     .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 var mediaPath = originalItem.Path;
                 // The authoritative membership is the same view ID used by Home.
-                // A library rename/move must not reclassify anime as Simkl media.
+                // A library rename/move must not reclassify anime as ordinary media.
                 var inAnimeLibrary = libraryIds.Any(animeLibraryIds.Contains);
                 if (includeAnimeFolders) inAnimeLibrary = true;
                 var animeSource = scopedAnimeSource.Length != 0
@@ -336,8 +334,8 @@ public sealed class MisioFlixCatalogService
             {
                 "movies" => "movies",
                 "tvshows" => "series",
-                // A Simkl-assigned Jellyfin mixed library can contain both movies and series.
-                "mixed" when mapped?.Role is "simkl" or "other" => "mixed",
+                // An ordinary Jellyfin mixed library can contain both movies and series.
+                "mixed" when NormalizeLibraryRole(mapped?.Role) == "other" => "mixed",
                 "boxsets" => "collections",
                 // Every user-visible Jellyfin library gets a Home shelf, even when
                 // Jellyfin omits CollectionType (as with Anime PL/ENG after a rename).
@@ -464,7 +462,7 @@ public sealed class MisioFlixCatalogService
         };
         // One common, library-ID-based discovery route for ALL shelves.
         // Match the direct user-visible library contents in native Jellyfin,
-        // regardless of whether its role is anime, Simkl or not yet configured.
+        // regardless of whether its role is anime, ordinary media or not yet configured.
         // No library-wide scan and no tag inspection are needed to find cards.
         var directScope = $"Items?UserId={Uri.EscapeDataString(userId)}" +
             $"&ParentId={libraryId:N}&Recursive=false&CollapseBoxSetItems=false" +
@@ -646,8 +644,6 @@ public sealed class MisioFlixCatalogService
             userRating = PersonalRating(item),
             positionTicks = Math.Max(0L, (long)Number(Get(Get(item, "UserData"), "PlaybackPositionTicks"))),
             watchStatus = WatchStatus(item),
-            simklExcluded = isAnime || ((type == "Movie" || type == "Series") &&
-                local is not null && IsSimklAnime(_library, local,type,item,libraryIds)),
             malId = isAnime ? nfo?.MalId ?? FirstSeasonMalId(local?.Path) : null
         };
     }
@@ -693,7 +689,6 @@ public sealed class MisioFlixCatalogService
             userRating = PersonalRating(item),
             positionTicks = Math.Max(0L, (long)Number(Get(Get(item, "UserData"), "PlaybackPositionTicks"))),
             watchStatus = WatchStatus(item),
-            simklExcluded = anime || IsSimklAnime(_library, local, type, item),
             malId = anime ? nfo?.MalId ?? FirstSeasonMalId(local.Path) : null
         };
     }
@@ -741,27 +736,89 @@ public sealed class MisioFlixCatalogService
         return requested.Where(found.ContainsKey).Select(id => found[id]).ToList();
     }
 
+    // Read only the currently requested, authenticated Jellyfin items. The
+    // response is never persisted as a separate watched-history database.
+    public async Task<List<LocalWatchInfo>> ReadLocalWatchStatusesAsync(
+        HttpRequest caller, string ids, CancellationToken cancel)
+    {
+        var requested = ids.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(x => Guid.TryParse(x, out _)).Select(Guid.Parse).Distinct().Take(80).ToHashSet();
+        var result = new List<LocalWatchInfo>();
+        if (requested.Count == 0) return result;
+        var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
+        var path = $"Items?UserId={Uri.EscapeDataString(userId)}&Ids={Uri.EscapeDataString(string.Join(',', requested.Select(id => id.ToString("N"))))}" +
+            "&IncludeItemTypes=Movie,Series,Season,Episode&CollapseBoxSetItems=false&EnableUserData=true&EnableImages=false" +
+            $"&Fields=RecursiveItemCount,ChildCount&Limit={requested.Count}";
+        using var doc = await GetJsonAsync(origin, path, auth, cancel).ConfigureAwait(false);
+        var items = Get(doc.RootElement, "Items");
+        if (items.ValueKind != JsonValueKind.Array) throw new HttpRequestException("Invalid local watch response.");
+        foreach (var item in items.EnumerateArray())
+        {
+            if (!Guid.TryParse(Text(Get(item, "Id")), out var id) || !requested.Contains(id)) continue;
+            var type = Text(Get(item, "Type"));
+            if (type is not ("Movie" or "Series" or "Season" or "Episode")) continue;
+            var local = _library.GetItemById(id);
+            if (local is null || AnimeSourceForItem(_library, local).Length != 0) continue;
+            result.Add(new LocalWatchInfo(id.ToString("N"), type, WatchStatus(item)));
+        }
+        // A series/season can have no aggregate resume position while one of
+        // its episodes is in progress. Read the actual local resumable episodes,
+        // not NextUp or visibility of the Home continue-watching shelf.
+        var parents = result.Where(x => x.type is "Series" or "Season").Select(x => x.id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (parents.Count != 0)
+        {
+            var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seen = new HashSet<Guid>();
+            const int pageSize = 200;
+            for (int offset = 0; ;)
+            {
+                cancel.ThrowIfCancellationRequested();
+                var resumePath = $"Items?UserId={Uri.EscapeDataString(userId)}&Recursive=true&Filters=IsResumable&IncludeItemTypes=Episode" +
+                    "&EnableUserData=true&EnableImages=false&EnableTotalRecordCount=false&SortBy=DatePlayed&SortOrder=Descending" +
+                    $"&StartIndex={offset}&Limit={pageSize}";
+                using var page = await GetJsonAsync(origin, resumePath, auth, cancel).ConfigureAwait(false);
+                var episodes = Get(page.RootElement, "Items");
+                if (episodes.ValueKind != JsonValueKind.Array) throw new HttpRequestException("Invalid local resume response.");
+                int count = episodes.GetArrayLength();
+                if (count == 0) break;
+                var before = seen.Count;
+                foreach (var episode in episodes.EnumerateArray())
+                {
+                    if (!Guid.TryParse(Text(Get(episode, "Id")), out var episodeId) || !seen.Add(episodeId)) continue;
+                    if (Number(Get(Get(episode, "UserData"), "PlaybackPositionTicks")) <= 0) continue;
+                    foreach (var field in new[] { "SeriesId", "SeasonId" })
+                    {
+                        if (!Guid.TryParse(Text(Get(episode, field)), out var parentId))
+                        {
+                            var localEpisode = _library.GetItemById(episodeId);
+                            if (localEpisode?.GetType().GetProperty(field)?.GetValue(localEpisode) is Guid resolved) parentId = resolved;
+                        }
+                        if (parentId != Guid.Empty && parents.Contains(parentId.ToString("N"))) active.Add(parentId.ToString("N"));
+                    }
+                }
+                if (seen.Count == before) throw new HttpRequestException("Repeated local resume page.");
+                offset += count;
+                if (count < pageSize || active.Count == parents.Count) break;
+            }
+            for (int i = 0; i < result.Count; i++)
+                if (active.Contains(result[i].id)) result[i] = result[i] with { watchStatus = "started" };
+        }
+        return result;
+    }
+
     // Same inputs as the poster decorators, for the complete authorized pool.
-    // No remote MAL/SIMKL calls; the local SIMKL archive is read once.
+    // No remote MAL calls; only local Jellyfin data is read.
     public async Task<Dictionary<string, RecommendationFrameInput>> ReadRecommendationWatchStatusesAsync(
         HttpRequest caller, CancellationToken cancel)
     {
         var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
         var result = new Dictionary<string, RecommendationFrameInput>(StringComparer.OrdinalIgnoreCase);
-        var simklEnabled = Plugin.Instance?.Configuration.WebSimklEnabled != false;
         var malEnabled = Plugin.Instance?.Configuration.WebMalEnabled != false;
-        var snapshot = simklEnabled ? (await _simklLocal.ReadAsync(userId, cancel).ConfigureAwait(false)).Snapshot : null;
-        var index = new Dictionary<(string Kind, string Provider, string Value), List<MisioFlixSimklService.SimklEntry>>();
-        if (snapshot is not null)
-            foreach (var entry in snapshot.Items.Values)
-                foreach (var pair in entry.Ids)
-                {
-                    var key = (entry.Kind, pair.Key, pair.Value.ToUpperInvariant());
-                    if (!index.TryGetValue(key, out var entries)) index[key] = entries = new();
-                    entries.Add(entry);
-                }
         // Exactly the visible Resume entries used by both frame decorators.
         var resume = await ReadResumeForAuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
+        var localResuming = resume.items.Concat(resume.hidden).Where(x => !x.next_up && x.position_ticks > 0)
+            .Select(x => Guid.TryParse(x.catalog_id, out var id) ? id.ToString("N") : x.catalog_id)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var resuming = resume.items.Where(x => !x.next_up && x.position_ticks > 0)
             .Select(x => Guid.TryParse(x.catalog_id, out var id) ? id.ToString("N") : x.catalog_id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -805,27 +862,8 @@ public sealed class MisioFlixCatalogService
             // Same MAL identity as MakeHomeTile, including its first-season fallback.
             int? malId = anime && malEnabled ? ReadNfo(local.Path, type)?.MalId ?? FirstSeasonMalId(local.Path) : null;
             var fallback = WatchStatus(item);
-            var eligible = false;
-            MisioFlixSimklService.SimklEntry? matched = null;
-            if (!anime && simklEnabled)
-            {
-                SimklMediaTarget target;
-                try { target = MakeSimklTarget(id, item, type == "Movie" ? "movies" : "shows", null); }
-                catch (UnauthorizedAccessException) { return; }
-                eligible = target.Relevant;
-                if (eligible)
-                {
-                    // Same unique match by kind + provider IDs as card-scores.
-                    var matches = new List<MisioFlixSimklService.SimklEntry>();
-                    foreach (var pair in target.Ids)
-                        if (index.TryGetValue((target.Kind, pair.Key, pair.Value.ToUpperInvariant()), out var entries))
-                            matches.AddRange(entries);
-                    var unique = matches.GroupBy(x => x.Id).ToArray();
-                    if (unique.Length == 1) matched = unique[0].First();
-                }
-            }
-            result[key] = new RecommendationFrameInput(anime, malId, fallback, eligible,
-                matched?.Status, matched?.WatchedEpisodes, resuming.Contains(key));
+            if (!anime && localResuming.Contains(key)) fallback = "started";
+            result[key] = new RecommendationFrameInput(anime, malId, fallback, anime ? resuming.Contains(key) : localResuming.Contains(key));
         }).ConfigureAwait(false);
         return result;
     }
@@ -900,14 +938,11 @@ public sealed class MisioFlixCatalogService
             var type = Text(Get(item,"Type"));
             if (type is "Movie" or "Series") mediaIds.Add(id);
             var anime = AnimeSourceForItem(_library, libItem).Length > 0;
-            // NFO <tag>Anime</tag> is also a hard exclusion from Simkl,
-            // even when an item lives outside the configured AnimeRoot.
-            var simklExcluded = IsSimklAnime(_library, libItem, type, item);
             var nfo = anime ? ReadNfo(libItem.Path, type) : null;
             // A few Jellyfin 12 item DTOs omit SeriesId/IndexNumber for Season.
             // Use the matching authorized local item, never a guessed title.
             Guid seasonParentId = Guid.Empty;
-            int? simklIndex = null;
+            int? seasonIndex = null;
             // A season's exact Jellyfin parent/index can also be used by the
             // independent, read-only MAL resume-frame decorator. No MAL writes.
             if (type == "Season")
@@ -919,17 +954,17 @@ public sealed class MisioFlixCatalogService
                 }
                 var rawIndex = Get(item,"IndexNumber");
                 if (rawIndex.ValueKind == JsonValueKind.Number)
-                    simklIndex = (int)Number(rawIndex);
+                    seasonIndex = (int)Number(rawIndex);
                 else if (libItem.GetType().GetProperty("IndexNumber")?.GetValue(libItem) is int localIndex)
-                    simklIndex = localIndex;
-                if (simklIndex < 0) simklIndex = null;
+                    seasonIndex = localIndex;
+                if (seasonIndex < 0) seasonIndex = null;
             }
             var genres = anime ? (nfo?.Genres ?? new List<string>()) : Strings(Get(item,"Genres"));
             var info = new OverlayInfo
             {
                 id = id.ToString("N"),
+                type = type,
                 anime = anime,
-                simklExcluded = simklExcluded,
                 year = anime ? (nfo?.Year ?? string.Empty) : Text(Get(item,"ProductionYear")),
                 format = anime ? (nfo?.Kind ?? string.Empty) : string.Empty,
                 genres = genres.ToList(),
@@ -943,18 +978,11 @@ public sealed class MisioFlixCatalogService
                     : type == "Season" ? PositiveInt(Get(item,"ChildCount"))
                         ?? PositiveInt(Get(item,"RecursiveItemCount"))
                     : null,
-                // Only non-anime seasons: expose Jellyfin's exact parent ID and
-                // season index for the independently-styled Simkl resume border.
-                // Never infer a season number from a translated/display title.
-                simklSeriesId = !simklExcluded && seasonParentId != Guid.Empty ? seasonParentId.ToString("N") : null,
-                simklSeasonNumber = !simklExcluded ? simklIndex : null,
                 malSeriesId = anime && seasonParentId != Guid.Empty ? seasonParentId.ToString("N") : null,
-                malSeasonNumber = anime ? simklIndex : null,
+                malSeasonNumber = anime ? seasonIndex : null,
                 userRating = PersonalRating(item),
                 malId = anime ? nfo?.MalId ?? (type=="Series" ? FirstSeasonMalId(libItem.Path) : null) : null,
-                watchStatus = type == "Series" && Get(Get(item,"UserData"),"UnplayedItemCount").ValueKind != JsonValueKind.Number
-                    && Get(Get(item,"UserData"),"Played").ValueKind != JsonValueKind.True
-                    ? string.Empty : WatchStatus(item)
+                watchStatus = WatchStatus(item)
             };
             output.Add(info);
         }
@@ -1773,200 +1801,6 @@ public sealed class MisioFlixCatalogService
         return null;
     }
 
-    /// <summary>
-    /// Read-only, per-user authorization for a bounded group of Simkl card scores.
-    /// Never accept external provider IDs or paths from a browser. Avoid touching
-    /// all-items catalog scans or making one HTTP request for each poster.
-    /// </summary>
-    public async Task<Dictionary<string,SimklMediaTarget>> AuthorizedSimklCardTargetsAsync(
-        HttpRequest caller, string? ids, CancellationToken cancel)
-    {
-        var requested=(ids??string.Empty).Split(',',StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(x=>Guid.TryParse(x,out _)).Select(Guid.Parse).Distinct().Take(36).ToArray();
-        var targets=new Dictionary<string,SimklMediaTarget>(StringComparer.OrdinalIgnoreCase);
-        if(requested.Length==0)return targets;
-        var (origin,auth,userId)=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);
-        using var response=await GetJsonAsync(origin,
-            $"Items?UserId={Uri.EscapeDataString(userId)}&Ids={Uri.EscapeDataString(string.Join(',',requested.Select(g=>g.ToString("N"))))}"+
-            $"&Fields=ProviderIds,Tags&IncludeItemTypes=Movie,Series&Limit={requested.Length}",auth,cancel).ConfigureAwait(false);
-        var items=Get(response.RootElement,"Items");
-        if(items.ValueKind!=JsonValueKind.Array)return targets;
-        var allowed=requested.ToHashSet();
-        foreach(var item in items.EnumerateArray())
-        {
-            if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||!allowed.Contains(id))continue;
-            var type=Text(Get(item,"Type"));
-            if(type!="Movie"&&type!="Series")continue;
-            try
-            {
-                var target=MakeSimklTarget(id,item,type=="Movie"?"movies":"shows",null);
-                if(target.Relevant)targets[id.ToString("N")]=target;
-            }
-            catch(UnauthorizedAccessException) { /* Missing/non-visible local item: no rating. */ }
-        }
-        return targets;
-    }
-
-    // Simkl has a separate trust boundary: authenticated Jellyfin media identity,
-    // NEVER an arbitrary external ID submitted by a browser and NEVER the AnimeRoot.
-    // A Season maps to the parent series in Simkl (Simkl has one show-list entry).
-    public async Task<SimklMediaTarget> AuthorizedSimklTargetAsync(HttpRequest caller,
-        Guid catalogId, Guid? seasonId, CancellationToken cancel)
-    {
-        if (catalogId == Guid.Empty || seasonId == Guid.Empty)
-            throw new ArgumentException("Nieprawidłowy identyfikator filmu lub serialu");
-        var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
-        var id = seasonId ?? catalogId;
-        using var allowed = await GetJsonAsync(origin,
-            $"Items?UserId={Uri.EscapeDataString(userId)}&Ids={id:N}&Recursive=true&Limit=2" +
-            "&IncludeItemTypes=Series,Season,Movie&Fields=ProviderIds,Tags", auth, cancel).ConfigureAwait(false);
-        var list = Get(allowed.RootElement, "Items");
-        if (list.ValueKind != JsonValueKind.Array ||
-            !list.EnumerateArray().Any(x => SameGuid(Text(Get(x,"Id")), id)))
-            throw new UnauthorizedAccessException("Pozycja niedostępna dla tego użytkownika Jellyfin");
-
-        using var full = await GetJsonAsync(origin,
-            $"Users/{Uri.EscapeDataString(userId)}/Items/{id:N}", auth, cancel).ConfigureAwait(false);
-        var item = full.RootElement;
-        var type = Text(Get(item, "Type"));
-        int? seasonNumber = null;
-        if (seasonId.HasValue)
-        {
-            if (type != "Season" || !SameGuid(Text(Get(item, "SeriesId")), catalogId))
-                throw new UnauthorizedAccessException("Sezon nie należy do podanego serialu");
-            seasonNumber = (int)Number(Get(item, "IndexNumber"));
-        }
-        else if (type != "Movie" && type != "Series")
-            throw new ArgumentException("Simkl obsługuje tutaj tylko filmy i seriale");
-
-        if (seasonId.HasValue)
-        {
-            using var parentAllowed = await GetJsonAsync(origin,
-                $"Items?UserId={Uri.EscapeDataString(userId)}&Ids={catalogId:N}&Recursive=true&Limit=2" +
-                "&IncludeItemTypes=Series&Fields=ProviderIds", auth, cancel).ConfigureAwait(false);
-            var parentList = Get(parentAllowed.RootElement, "Items");
-            if (parentList.ValueKind != JsonValueKind.Array ||
-                !parentList.EnumerateArray().Any(x => SameGuid(Text(Get(x,"Id")), catalogId)))
-                throw new UnauthorizedAccessException("Serial jest niedostępny dla tego użytkownika");
-            using var parent = await GetJsonAsync(origin,
-                $"Users/{Uri.EscapeDataString(userId)}/Items/{catalogId:N}", auth, cancel).ConfigureAwait(false);
-            if (Text(Get(parent.RootElement,"Type")) != "Series")
-                throw new UnauthorizedAccessException("Element nadrzędny nie jest serialem");
-            return MakeSimklTarget(catalogId, parent.RootElement, "shows", seasonNumber);
-        }
-        return MakeSimklTarget(catalogId, item, type=="Movie"?"movies":"shows", null);
-    }
-
-    // Episode details use a server-verified child of the selected season and series.
-    // A client-provided episode number is NEVER accepted as a write target.
-    public async Task<(SimklMediaTarget Target,int EpisodeNumber)> AuthorizedSimklEpisodeAsync(
-        HttpRequest caller,Guid catalogId,Guid seasonId,Guid episodeId,CancellationToken cancel)
-    {
-        if(episodeId==Guid.Empty||seasonId==Guid.Empty||catalogId==Guid.Empty)
-            throw new ArgumentException("Wybierz prawidłowy odcinek i sezon.");
-        var target=await AuthorizedSimklTargetAsync(caller,catalogId,seasonId,cancel).ConfigureAwait(false);
-        if(!target.Relevant)return (target,0);
-        var (origin,auth,userId)=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);
-        using var allowed=await GetJsonAsync(origin,
-            $"Items?UserId={Uri.EscapeDataString(userId)}&Ids={episodeId:N}&Recursive=true&Limit=2"+
-            "&IncludeItemTypes=Episode",auth,cancel).ConfigureAwait(false);
-        var items=Get(allowed.RootElement,"Items");
-        if(items.ValueKind!=JsonValueKind.Array||
-            !items.EnumerateArray().Any(e=>SameGuid(Text(Get(e,"Id")),episodeId)))
-            throw new UnauthorizedAccessException("Odcinek niedostępny dla tego użytkownika Jellyfin");
-        using var full=await GetJsonAsync(origin,
-            $"Users/{Uri.EscapeDataString(userId)}/Items/{episodeId:N}",auth,cancel).ConfigureAwait(false);
-        var media=full.RootElement;
-        if(Text(Get(media,"Type"))!="Episode" ||
-            !SameGuid(Text(Get(media,"SeasonId")),seasonId) ||
-            !SameGuid(Text(Get(media,"SeriesId")),catalogId))
-            throw new UnauthorizedAccessException("Odcinek nie należy do tego sezonu i serialu");
-        var episodeNumber=(int)Number(Get(media,"IndexNumber"));
-        if(episodeNumber<1||episodeNumber>9999)
-            throw new ArgumentException("Odcinek nie ma prawidłowego numeru w Jellyfin.");
-        var episodeNumbers=await AuthorizedSimklSeasonEpisodeNumbersAsync(caller,seasonId,cancel).ConfigureAwait(false);
-        if(!episodeNumbers.Contains(episodeNumber))
-            throw new UnauthorizedAccessException("Odcinek nie jest dostępny w tym sezonie");
-        return (target,episodeNumber);
-    }
-
-    // Episode numbers for the selected season only, obtained via Jellyfin with the
-    // authenticated user's permissions. The browser cannot invent episode numbers.
-    public async Task<List<int>> AuthorizedSimklSeasonEpisodeNumbersAsync(HttpRequest caller,
-        Guid seasonId,CancellationToken cancel)
-    {
-        if(seasonId==Guid.Empty)throw new ArgumentException("Nieprawidłowy sezon");
-        var (origin,auth,userId)=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);
-        using var response=await GetJsonAsync(origin,
-            $"Items?UserId={Uri.EscapeDataString(userId)}&ParentId={seasonId:N}"+
-            "&Recursive=false&IncludeItemTypes=Episode&Limit=501",auth,cancel).ConfigureAwait(false);
-        var root=response.RootElement;
-        if(Number(Get(root,"TotalRecordCount"))>500)
-            throw new InvalidOperationException("Sezon ma ponad 500 odcinków — ręczna edycja odcinków jest wyłączona.");
-        var items=Get(root,"Items");
-        if(items.ValueKind!=JsonValueKind.Array)return new List<int>();
-        if(items.GetArrayLength()>500)
-            throw new InvalidOperationException("Zbyt wiele odcinków w jednym sezonie.");
-        return items.EnumerateArray()
-            .Where(e=>Text(Get(e,"Type"))=="Episode")
-            .Select(e=>(int)Number(Get(e,"IndexNumber")))
-            .Where(n=>n>0 && n<10000)
-            .Distinct().OrderBy(n=>n).ToList();
-    }
-
-    // Admin-classified libraries are the authoritative Simkl boundary.
-    // This check uses the stored paths/IDs, without reading thousands of NFO tags.
-    // Unmapped paths are excluded from Simkl until an administrator classifies them.
-    // Legacy installs without a saved map retain the old tag-based safety gate.
-    internal static bool IsSimklAnime(ILibraryManager library, BaseItem local, string type, JsonElement item = default,
-        string[]? libraryIds = null)
-    {
-        var config = Plugin.Instance?.Configuration;
-        if (config?.LibraryPathsConfigured == true)
-        {
-            var role = ManagedLibraryRoleForMembership(libraryIds ?? CollectionLibraryIds(library, local));
-            if (role.Length == 0) role = ManagedLibraryRoleFromPath(local.Path);
-            return role != "simkl" && role != "other";
-        }
-        if (AnimeSource(local.Path).Length != 0) return true;
-        static bool AnimeTag(string? value) => string.Equals(value?.Trim(),"Anime",StringComparison.OrdinalIgnoreCase);
-        var fromApi = Get(item,"Tags");
-        if (fromApi.ValueKind == JsonValueKind.Array &&
-            fromApi.EnumerateArray().Any(tag=>tag.ValueKind==JsonValueKind.String && AnimeTag(tag.GetString()))) return true;
-        // Jellyfin may expose tags through BaseItem even if the selected API
-        // response omitted Fields=Tags. Reflection avoids depending on a
-        // specific Jellyfin 12 BaseItem.Tags property signature.
-        try
-        {
-            if (local.GetType().GetProperty("Tags")?.GetValue(local) is IEnumerable<string> tags &&
-                tags.Any(AnimeTag)) return true;
-        }
-        catch (System.Reflection.TargetInvocationException) { /* NFO fallback below. */ }
-        return ReadNfo(local.Path,type)?.AnimeTag == true;
-    }
-
-    private SimklMediaTarget MakeSimklTarget(Guid id, JsonElement data, string kind, int? seasonNumber)
-    {
-        var local = _library.GetItemById(id);
-        if (local is null) throw new UnauthorizedAccessException("Pozycja nie istnieje w bibliotece");
-        if (IsSimklAnime(_library, local, kind=="movies"?"Movie":"Series", data))
-            return new SimklMediaTarget(false, kind, seasonNumber, new Dictionary<string,string>(), "");
-        var source = Get(data, "ProviderIds");
-        var ids = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, provider) in new[] { ("tmdb","Tmdb"), ("imdb","Imdb"), ("tvdb","Tvdb") })
-        {
-            var raw = Text(Get(source, provider)).Trim();
-            if (raw.Length is > 0 and < 64 &&
-                (key=="imdb" ? System.Text.RegularExpressions.Regex.IsMatch(raw, @"^tt[0-9]{5,12}$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) :
-                    System.Text.RegularExpressions.Regex.IsMatch(raw, @"^[0-9]{1,14}$"))) ids[key]=raw;
-        }
-        var title=Text(Get(data,"OriginalTitle"));
-        if(string.IsNullOrWhiteSpace(title))title=Text(Get(data,"Name"));
-        var productionYear=(int)Number(Get(data,"ProductionYear"));
-        return new SimklMediaTarget(true,kind,seasonNumber,ids,title,
-            productionYear is >=1888 and <=2100 ? productionYear : null);
-    }
-
     public async Task<int> AuthorizedMalIdAsync(HttpRequest caller, Guid catalogId,
         Guid? seasonId, CancellationToken cancel)
     {
@@ -2239,7 +2073,7 @@ public sealed class MisioFlixCatalogService
                         bestLive = live;
                         roles.Clear();
                     }
-                    roles.Add(entry.Role);
+                    roles.Add(NormalizeLibraryRole(entry.Role));
                 }
                 catch (ArgumentException) { /* Ignore invalid administrator paths. */ }
             }
@@ -2247,8 +2081,8 @@ public sealed class MisioFlixCatalogService
             foreach (var path in entry.Paths ?? new()) Consider(path, false);
         }
         // Conflicting equal roots must not silently route a title to a provider.
-        if (roles.Contains("simkl") || roles.Contains("other"))
-            return roles.All(role => role is "simkl" or "other") ? "simkl" : string.Empty;
+        if (roles.Contains("other"))
+            return roles.All(role => role == "other") ? "other" : string.Empty;
         if (roles.Contains("anime_both") || (roles.Contains("anime_pl") && roles.Contains("anime_eng")))
             return "anime_both";
         return roles.Count == 1 ? roles.First() : string.Empty;
@@ -2265,6 +2099,9 @@ public sealed class MisioFlixCatalogService
     private static string AnimeSourceForItem(ILibraryManager library, BaseItem item)
         => AnimeSourceForLibraryMembership(CollectionLibraryIds(library, item), item.Path);
 
+    // Compatibility with old saved library roles; no external provider is used.
+    private static string NormalizeLibraryRole(string? role) => role == "simkl" ? "other" : role ?? string.Empty;
+
     private static string ManagedLibraryRoleForMembership(IEnumerable<string> libraryIds)
     {
         var config = Plugin.Instance?.Configuration;
@@ -2272,14 +2109,14 @@ public sealed class MisioFlixCatalogService
         var ids = libraryIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var roles = (config.LibraryPaths ?? new())
             .Where(mapping => Guid.TryParse(mapping.LibraryId, out var id) && ids.Contains(id.ToString("N")))
-            .Select(mapping => mapping.Role)
+            .Select(mapping => NormalizeLibraryRole(mapping.Role))
             .ToHashSet(StringComparer.Ordinal);
-        // If a title belongs to both anime and ordinary libraries, do not send it to Simkl.
+        // If a title belongs to both anime and ordinary libraries, prefer the anime classification.
         if (roles.Contains("anime_both") || (roles.Contains("anime_pl") && roles.Contains("anime_eng")))
             return "anime_both";
         if (roles.Contains("anime_pl")) return "anime_pl";
         if (roles.Contains("anime_eng")) return "anime_eng";
-        if (roles.Contains("simkl") || roles.Contains("other")) return "simkl";
+        if (roles.Contains("other")) return "other";
         return string.Empty;
     }
 
@@ -2292,7 +2129,7 @@ public sealed class MisioFlixCatalogService
             "anime_pl" => "lektor",
             "anime_eng" => "original",
             "anime_both" => "both",
-            "simkl" => string.Empty,
+            "other" => string.Empty,
             _ => AnimeSource(mediaPath)
         };
     }
@@ -2447,20 +2284,26 @@ public sealed class MisioFlixCatalogService
     private static string WatchStatus(JsonElement item)
     {
         var data = Get(item, "UserData");
-        var total = PositiveInt(Get(item, "RecursiveItemCount"));
-        // Jellyfin's per-series Played flag may be inconsistent; when episode counts
-        // are available, prefer the actual watched/unwatched episode aggregation.
-        if (total.HasValue && Get(data, "UnplayedItemCount").ValueKind == JsonValueKind.Number)
+        if (data.ValueKind != JsonValueKind.Object) return "unknown";
+        if (Number(Get(data, "PlaybackPositionTicks")) > 0) return "started";
+        var total = PositiveInt(Get(item, "RecursiveItemCount")) ??
+            (Text(Get(item, "Type")) == "Season" ? PositiveInt(Get(item, "ChildCount")) : null);
+        var unplayed = Get(data, "UnplayedItemCount");
+        if (total.HasValue && unplayed.ValueKind == JsonValueKind.Number)
         {
-            var count = Number(Get(data, "UnplayedItemCount"));
-            if (count <= 0) return "watched";
-            if (count < total.Value) return "started";
-            return "unwatched";
+            var count = Number(unplayed);
+            if (count >= 0 && count <= total.Value)
+            {
+                if (count == 0) return "watched";
+                if (count < total.Value) return "started";
+                var percentage = Number(Get(data, "PlayedPercentage"));
+                return percentage > 0 && percentage < 100 ? "started" : "unwatched";
+            }
         }
         if (Get(data, "Played").ValueKind == JsonValueKind.True) return "watched";
-        if (Progress(item) > 0 || Number(Get(data, "PlayedPercentage")) > 0
-            || !string.IsNullOrWhiteSpace(Text(Get(data, "LastPlayedDate")))) return "started";
-        return "unwatched";
+        if (Number(Get(data, "PlayedPercentage")) is > 0 and < 100) return "started";
+        return Get(data, "Played").ValueKind == JsonValueKind.False || unplayed.ValueKind == JsonValueKind.Number
+            ? "unwatched" : "unknown";
     }
 
     private static bool HasPrimaryImage(JsonElement item)
@@ -2581,9 +2424,9 @@ public sealed record LanguageFlagIndexStatus(int indexed, DateTimeOffset? update
 
 public sealed class OverlayInfo
 {
+    public string type { get; set; } = string.Empty;
     public string id { get; set; } = string.Empty;
     public bool anime { get; set; }
-    public bool simklExcluded { get; set; }
     public string year { get; set; } = string.Empty;
     public string format { get; set; } = string.Empty;
     public List<string> genres { get; set; } = new();
@@ -2591,10 +2434,7 @@ public sealed class OverlayInfo
     public bool hasPrimary { get; set; }
     public int? seasons { get; set; }
     public int? episodes { get; set; }
-    // Simkl-only season decoration data; anime is intentionally excluded.
-    public string? simklSeriesId { get; set; }
-    public int? simklSeasonNumber { get; set; }
-    // Read-only poster decoration for anime; never interpreted as Simkl data.
+    // Read-only poster decoration for anime; for MAL only.
     public string? malSeriesId { get; set; }
     public int? malSeasonNumber { get; set; }
     public double? userRating { get; set; }
@@ -2615,7 +2455,6 @@ public sealed class HomeTile
     public string serverId { get; set; } = string.Empty;
     public string type { get; set; } = string.Empty;
     public bool anime { get; set; }
-    public bool simklExcluded { get; set; }
     public string title { get; set; } = string.Empty;
     public string year { get; set; } = string.Empty;
     public string format { get; set; } = string.Empty;
@@ -2636,9 +2475,7 @@ public sealed record HomeResumeTile(HomeTile item, string resumeId, double progr
     int? season, int? episode, bool nextUp, long positionTicks, string resumeType);
 public sealed record HomeResumeResponse(List<HomeResumeTile> items, List<HomeResumeTile> hidden);
 
-// Separate media identity for Simkl; no MAL IDs or NFO content are transferred.
-public sealed record SimklMediaTarget(bool Relevant, string Kind, int? SeasonNumber,
-    Dictionary<string,string> Ids, string Title,int? Year=null);
-
 public sealed record RecommendationFrameInput(bool anime, int? malId, string watchStatus,
-    bool simklEligible, string? simklStatus, int? watchedEpisodes, bool resuming);
+    bool resuming);
+
+public sealed record LocalWatchInfo(string id, string type, string watchStatus);

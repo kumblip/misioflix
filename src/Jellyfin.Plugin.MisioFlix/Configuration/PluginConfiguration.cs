@@ -15,7 +15,6 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     public bool WebNextWatchEnabled { get; set; } = true;
     public bool WebPlayerBackEnabled { get; set; } = true;
     public bool WebMalEnabled { get; set; } = true;
-    public bool WebSimklEnabled { get; set; } = true;
     public bool WebLanguageFlagsEnabled { get; set; } = true;
     // Only CHECK for updates every 15 minutes. Installation always requires admin action.
     public bool AutoCheckUpdates { get; set; } = true;
@@ -32,8 +31,6 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     public string MalClientSecret { get; set; } = string.Empty;
     public string MalRedirectUri { get; set; } = string.Empty;
 
-    // Simkl AUTH V2 device application ID. Never store tokens in plugin configuration.
-    public string SimklClientId { get; set; } = string.Empty;
 
     // Path seen FROM INSIDE the Jellyfin container, NOT the NAS host path.
     public string AnimeRoot { get; set; } = "/media/raid/animelektor";
@@ -80,9 +77,9 @@ public sealed class MisioFlixLibraryPath
 {
     public string LibraryId { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
-    // simkl, anime_pl, anime_eng, anime_both; previous "other" remains a Simkl alias.
+    // other, anime_pl, anime_eng, anime_both.
     // The administrator classifies whole libraries, never individual media by tag.
-    public string Role { get; set; } = "simkl";
+    public string Role { get; set; } = "other";
     // pl, en, auto. Optional audio fallback ONLY for single, unlabeled tracks.
     public string AudioLanguage { get; set; } = "auto";
     public List<string> Paths { get; set; } = new();

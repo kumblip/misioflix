@@ -56,11 +56,8 @@ class PosterRailUnderNativePoster068(unittest.TestCase):
 
     def test_mal_simkl_unchanged_and_reuse_existing_left_rail(self):
         mal=(WEB/'mal.js').read_text(encoding='utf-8')
-        simkl=(WEB/'simkl.js').read_text(encoding='utf-8')
         self.assertIn("const rail=page.querySelector('.mf-detail-poster-rail')", mal)
-        self.assertIn("const rail=page.querySelector('.mf-detail-poster-rail')", simkl)
         self.assertIn('if(rail)rail.append(panel)', mal)
-        self.assertIn('if(rail)rail.append(section)', simkl)
         self.assertEqual(json.loads((ROOT/'meta.json').read_text())['version'],CURRENT_RELEASE)
         self.assertIn(f'<AssemblyVersion>{CURRENT_RELEASE}</AssemblyVersion>', (ROOT/'src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj').read_text())
 

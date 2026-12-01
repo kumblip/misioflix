@@ -68,13 +68,12 @@ async function runCase(name,episodes,rows,expected,resuming=[]){
  ],[row(episodeA,'1. Pierwszy'),row(episodeB,'1. Inny sezon'),row(null,'1. Nieznany numer'),row(episodeC,'2. Kolejny')],
  ['watched','unwatched',undefined,'unwatched']);
  const malcss=fs.readFileSync(path.join(dir,'mal-frames.css'),'utf8');
- const simcss=fs.readFileSync(path.join(dir,'simkl.css'),'utf8');
- for(const [source,prefix] of [[malcss,'mal'],[simcss,'simkl']]){
+ for(const [source,prefix] of [[malcss,'mal']]){
   assert(source.includes('episode-row[data-mf-'+prefix+'-episode-watch="mixed"] > .mf-'+prefix+'-episode-frame::after'));
   assert(source.includes('background:#e6a23c;border-radius:0 0 12px 12px'));
   assert(source.includes('--mf-'+prefix+'-episode-left:#45b879'));
   assert(source.includes('width:4px'));
   assert(source.includes('height:4px'));
  }
- console.log('PASS v0.4.70 MAL series + season-safe episode strips; Simkl styles independent');
+ console.log('PASS v0.4.70 MAL series + season-safe episode strips; local styles independent');
 })().catch(e=>{console.error(e);process.exitCode=1;});

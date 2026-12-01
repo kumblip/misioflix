@@ -15,7 +15,7 @@
  #misioflixConfigPage .mf-proposal-genre-toggle{margin:10px 0}
  #misioflixConfigPage .mf-proposal-genre-toggle summary{cursor:pointer;font-weight:550;padding:8px 0}
  #misioflixConfigPage .mf-proposal-mode{display:flex;gap:16px;flex-wrap:wrap;margin:12px 0}
- /* v0.4.110: reorderable admin proposals, without touching MAL/Simkl sections. */
+ /* v0.4.110: reorderable admin proposals, without touching MAL sections. */
  #misioflixConfigPage .mf-proposal>summary{display:list-item;user-select:none}
  #misioflixConfigPage .mf-proposal-drag-handle{display:inline-flex;align-items:center;justify-content:center;margin-right:9px;min-width:27px;min-height:28px;border:1px solid rgba(245,167,207,.4);border-radius:7px;background:rgba(255,255,255,.07);cursor:grab;touch-action:none;vertical-align:middle;color:#ffe6f4;font-size:17px}
  #misioflixConfigPage .mf-proposal-drag-handle:active{cursor:grabbing}
@@ -114,7 +114,7 @@
     <details class="mf-config-help"><summary>Informacje o rolach i ścieżkach</summary>
     <p>Lista obejmuje <strong>wszystkie biblioteki Jellyfina</strong>, w tym dodane później. Ładowana jest na żywo z Jellyfina, a konfiguracja MisioFlixa jest przypisana do identyfikatorów bibliotek — zmiana nazwy nie zeruje przypisania.</p>
     <p>Ścieżki podawaj <strong>w formie widocznej z kontenera Jellyfin</strong> (np. <code>/media/raid/anime_lektor</code>), po jednej w wierszu. <strong>Zapis zmienia wyłącznie rozpoznawanie pozycji w MisioFlixie; nie przenosi folderów ani nie edytuje bibliotek Jellyfina.</strong></p>
-    <p><strong>Rola całej biblioteki</strong> — wybierz Simkl (filmy/seriale), Anime PL, Anime ENG albo Anime PL+ENG. Wszystkie tytuły z biblioteki anime korzystają z NFO + MAL; nie trzeba odczytywać tagu Anime osobno przy synchronizacji. Biblioteka PL+ENG będzie widoczna przy obu filtrach języka w wyszukiwarce anime.</p>
+    <p><strong>Rola całej biblioteki</strong> — wybierz Filmy i seriale (lokalna baza Jellyfina), Anime PL, Anime ENG albo Anime PL+ENG. Wszystkie tytuły z biblioteki anime korzystają z NFO + MAL. Biblioteka PL+ENG będzie widoczna przy obu filtrach języka w wyszukiwarce anime.</p>
     </details>
     <button type="button" class="raised emby-button" id="mf-library-reload">Odśwież listę bibliotek z Jellyfina</button>
     <button type="button" class="raised button-submit emby-button" id="mf-library-save-top">Zapisz ścieżki i role w MisioFlixie</button>
@@ -137,21 +137,6 @@
     <button type="button" class="raised button-submit emby-button" id="mf-carousel-save">Zapisz kolejność i widoczność karuzel</button>
     <p id="mf-carousel-status" role="status" aria-live="polite">Odczytywanie karuzel…</p>
    </section>
-  </details>
-  <hr style="margin:26px 0;border-color:#77526c" />
-  <details class="mf-config-collapse">
-   <summary>Simkl — filmy i seriale bez anime</summary>
-  <h2>Simkl — niezależne połączenie filmów i seriali</h2>
-  <p>Utwórz własną aplikację <a href="https://simkl.com/settings/developer/new/" target="_blank" rel="noopener noreferrer">Simkl Developer</a>
-     w systemie <strong>AUTH V2</strong>, typ <strong>TV, devices &amp; command line</strong>.
-     Wymagany jest tylko Client ID (nie Client Secret). Tokeny kont użytkowników są przechowywane oddzielnie po stronie serwera.
-     Integracja dotyczy filmów i seriali spoza AnimePL i nigdy automatycznie nie zapisuje historii odtwarzania.</p>
-  <form id="mf-simkl-config-form">
-   <div class="inputContainer"><label class="inputLabel" for="mf-simkl-client">Simkl AUTH V2 Client ID</label>
-    <input class="emby-input" id="mf-simkl-client" type="text" autocomplete="off" /></div>
-   <button type="submit" class="raised button-submit emby-button">Zapisz ustawienia Simkl</button>
-   <p id="mf-simkl-config-status" aria-live="polite"></p>
-  </form>
   </details>
   <hr style="margin:26px 0;border-color:#77526c" />
   <details class="mf-config-collapse" id="mf-language-index-panel">
@@ -253,8 +238,8 @@
  <details class="mf-config-collapse" id="mf-compatibility-panel">
   <summary>Kompatybilność z innymi wtyczkami — moduły Web</summary>
   <p>Wyłącz tylko moduł, który koliduje z inną wtyczką. Ustawienie dotyczy wszystkich klientów Jellyfin Web. Zapisz i odśwież całe okno (Ctrl+F5); nie wystarczy przejście do innej zakładki Jellyfin.</p>
-  <p>Motyw jest wspólną bazą wizualną. Jego wyłączenie wstrzymuje też Home, układ szczegółów, doładowywanie bibliotek, interfejsy MAL/SIMKL i flagi. Ustawienia podrzędne zostają zachowane. Wyłączenie samego układu szczegółów nie wyłącza Play/Resume na Home. Wyłączanie Home przywraca natywne widoki Jellyfina (sekcje ustawiasz w preferencjach użytkownika).</p>
-  <p>Te ustawienia dotyczą wyłącznie skryptów i stylów Web; zadania serwerowe MAL/SIMKL, NFO i diagnostyka pozostają bez zmian.</p>
+  <p>Motyw jest wspólną bazą wizualną. Jego wyłączenie wstrzymuje też Home, układ szczegółów, doładowywanie bibliotek, interfejsy MAL i flagi. Ustawienia podrzędne zostają zachowane. Wyłączenie samego układu szczegółów nie wyłącza Play/Resume na Home. Wyłączanie Home przywraca natywne widoki Jellyfina (sekcje ustawiasz w preferencjach użytkownika).</p>
+  <p>Te ustawienia dotyczą wyłącznie skryptów i stylów Web; zadania serwerowe MAL, NFO i diagnostyka pozostają bez zmian.</p>
   <form id="mf-compatibility-form">
    <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebSkinEnabled" checked /> <span>Motyw CSS i dekoracje natywnych kart</span></label></div>
    <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebHomeEnabled" checked /> <span>Strona główna, karuzele i wyszukiwarka</span></label></div>
@@ -263,7 +248,6 @@
    <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebNextWatchEnabled" checked /> <span>Oznaczanie poprzedniego odcinka po kliknięciu Dalej</span></label></div>
    <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebPlayerBackEnabled" checked /> <span>Powrót z odtwarzacza do sezonu</span></label></div>
    <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebMalEnabled" checked /> <span>Interfejs MyAnimeList</span></label></div>
-   <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebSimklEnabled" checked /> <span>Interfejs SIMKL</span></label></div>
    <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebLanguageFlagsEnabled" checked /> <span>Flagi audio i napisów</span></label></div>
    <div style="display:flex;flex-wrap:wrap;gap:8px">
     <button type="submit" class="raised button-submit" id="mf-compatibility-save" disabled>Zapisz moduły</button>
@@ -623,7 +607,7 @@
    return {activate};
   })();
 
-  // Admin-only native NFO -> BoxSet reconciliation, independent of MAL/Simkl.
+  // Admin-only native NFO -> BoxSet reconciliation, independent of MAL.
   const nfoCollections=(()=>{
    const panel=view.querySelector('#mf-nfo-collections-panel');
    if(!panel || typeof panel.querySelector!=='function')return {activate(){}};
@@ -1315,7 +1299,7 @@
      const pl=/^anime(?:\s|_|-)*(?:pl|polski|lektor)/i.test(name);
      const en=/^anime(?:\s|_|-)*(?:eng|en|english)/i.test(name);
      if(pl&&en||/^anime.*(?:pl\s*[+\/]\s*eng|eng\s*[+\/]\s*pl)/i.test(name))return 'anime_both';
-     return pl?'anime_pl':en?'anime_eng':'simkl';
+     return pl?'anime_pl':en?'anime_eng':'other';
    };
    const guessAudio=name=>/(?:\s|_|-)*eng$/i.test(name)?'en':/(?:\s|_|-)*pl$/i.test(name)?'pl':'auto';
    const normalizedId=value=>String(value||'').replace(/-/g,'').trim().toLowerCase();
@@ -1351,7 +1335,7 @@
      const fields=el('div');fields.className='mf-lib-fields';
      const roleLabel=el('label','Typ w MisioFlix');
      const role=el('select');role.className='emby-select';
-     for(const [value,caption] of [['simkl','Simkl — filmy i seriale'],['anime_pl','Anime PL — NFO + MAL'],['anime_eng','Anime ENG — NFO + MAL'],['anime_both','Anime PL+ENG — NFO + MAL']]){
+     for(const [value,caption] of [['other','Filmy i seriale — Jellyfin'],['anime_pl','Anime PL — NFO + MAL'],['anime_eng','Anime ENG — NFO + MAL'],['anime_both','Anime PL+ENG — NFO + MAL']]){
       const option=el('option',caption);option.value=value;role.append(option);
      }
      role.value=row.role;role.addEventListener('change',()=>{row.role=role.value;markDirty(row,marker);right.textContent=row.role.replace('anime_','Anime ').toUpperCase()+' · '+(row.paths[0]||'brak ścieżki');});
@@ -1392,7 +1376,7 @@
       const paths=saved&&savedPaths.length&&!equalPaths(savedPaths,oldLivePaths)?savedPaths:livePaths;
       const name=String(lib.Name||id);
       return {id,name,kind:String(lib.CollectionType||'mixed'),livePaths,
-        paths:[...paths],confirmed:config.LibraryPathsConfigured===true&&Boolean(saved)&&equalPaths(paths,savedPaths)&&equalPaths(livePaths,oldLivePaths),role:String(saved?.Role==='other'?'simkl':saved?.Role||guessRole(name)),
+        paths:[...paths],confirmed:config.LibraryPathsConfigured===true&&Boolean(saved)&&equalPaths(paths,savedPaths)&&equalPaths(livePaths,oldLivePaths),role:String(saved?.Role==='simkl'?'other':saved?.Role||guessRole(name)),
         audio:String(saved?.AudioLanguage||guessAudio(name))};
      }).sort((a,b)=>a.name.localeCompare(b.name,'pl'));
      loaded=true;render();
@@ -1408,7 +1392,7 @@
     for(const row of rows){
      if(row.paths.length>16)problems.push(row.name+': maks. 16 ścieżek');
      if(row.paths.some(p=>!validRoot(p)))problems.push(row.name+': nieprawidłowa ścieżka kontenera');
-     if(!['simkl','anime_pl','anime_eng','anime_both'].includes(row.role))problems.push(row.name+': nieznana rola');
+     if(!['other','anime_pl','anime_eng','anime_both'].includes(row.role))problems.push(row.name+': nieznana rola');
      // Virtual libraries may have no physical roots. Their role is still keyed by ID.
      for(const path of row.paths){
       if(assigned.has(path)&&assigned.get(path)!==row.role)problems.push('Niejednoznaczna ścieżka '+path);
@@ -1420,7 +1404,7 @@
     setStatus('Zapisywanie ustawień MisioFlixa…');
     try{
      const config=await ApiClient.getPluginConfiguration(pluginId);
-     // Do not overwrite independent MAL, Simkl, update or recommendation settings.
+     // Do not overwrite independent MAL, update or recommendation settings.
      config.LibraryPaths=rows.map(row=>({LibraryId:row.id,Name:row.name,
       Role:row.role,AudioLanguage:row.audio,Paths:row.paths,JellyfinPaths:row.livePaths}));
      config.LibraryPathsConfigured=true;
@@ -1462,16 +1446,7 @@
     view.querySelector('#mf-mal-client').value=config.MalClientId||'';
     view.querySelector('#mf-mal-secret').value=config.MalClientSecret||'';
     view.querySelector('#mf-mal-redirect').value=config.MalRedirectUri||'';
-    view.querySelector('#mf-simkl-client').value=config.SimklClientId||'';
    }catch(e){view.querySelector('#mf-config-status').textContent='Nie udało się pobrać konfiguracji: '+e.message;}
-  });
-  view.querySelector('#mf-simkl-config-form').addEventListener('submit',async e=>{
-   e.preventDefault();const status=view.querySelector('#mf-simkl-config-status');
-   try{const config=await ApiClient.getPluginConfiguration(pluginId);
-    config.SimklClientId=view.querySelector('#mf-simkl-client').value.trim();
-    await ApiClient.updatePluginConfiguration(pluginId,config);
-    status.textContent='Zapisano ustawienia Simkl. Na stronie głównej użyj Połącz Simkl.';
-   }catch(error){status.textContent='Błąd Simkl: '+error.message;}
   });
   view.querySelector('#mf-config-form').addEventListener('submit',async e=>{
    e.preventDefault();const status=view.querySelector('#mf-config-status');

@@ -32,6 +32,6 @@ class UnifiedCarousels(unittest.TestCase):
         self.assertIn('nfo?.Genres',block)
     def test_flags_and_simkl_still_separate_from_shelf(self):
         self.assertIn('ReadLanguageFlagsForAuthenticatedUserAsync',S)
-        self.assertIn('IsSimklAnime(',S)
+        self.assertIn('ReadLocalWatchStatusesAsync(',S)
         self.assertIn('const collectionsShelf=',H)
 if __name__=='__main__': unittest.main()

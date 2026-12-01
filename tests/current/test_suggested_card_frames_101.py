@@ -31,20 +31,20 @@ class SuggestedCardFrameV103(unittest.TestCase):
 
     def test_all_four_states_for_both_sources(self):
         b = self.block
-        for attr in ['data-mf-watch', 'data-mf-simkl-watch']:
+        for attr in ['data-mf-watch']:
             for state in ['unwatched', 'started', 'watched']:
                 self.assertIn(f'[{attr}="{state}"]', b)
         for color in ['#f4a5ce', '#e6a23c', '#45b879']:
             self.assertIn('--mf-similar-frame:' + color, b)
         self.assertIn('data-mf-mal-frame="mixed"', b)
-        self.assertIn('data-mf-simkl-watch="mixed"', b)
+        self.assertNotIn('data-mf-simkl-watch', b)
         self.assertIn('--mf-similar-frame:linear-gradient(90deg,#e6a23c 0 50%,#45b879 50% 100%)', b)
-        self.assertIn('.mf-simkl-native-media', b)
-        self.assertIn('.mf-simkl-season-media', b)
+        self.assertNotIn('.mf-simkl-native-media', b)
+        self.assertNotIn('.mf-simkl-season-media', b)
         self.assertNotIn('data-mf-watch="unknown"] {--mf-similar-frame:', b)
 
     def test_shared_watch_logic_remains_unchanged(self):
-        for source in ['client.js','mal.js','simkl.js','details.js','mal-frames.css','simkl.css']:
+        for source in ['client.js','mal.js','local-watch.js','details.js','mal-frames.css']:
             self.assertTrue((WEB / source).is_file())
         # No new source of truth for watching; the existing MAL/Simkl attributes are read-only.
         self.assertNotIn('setAttribute(',self.block)

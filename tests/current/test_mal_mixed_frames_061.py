@@ -12,7 +12,6 @@ CLIENT = (SRC/'Web/client.js').read_text('utf8')
 CATALOG = (SRC/'Services/MisioFlixCatalogService.cs').read_text('utf8')
 STARTUP = (SRC/'Services/ScriptInjection.cs').read_text('utf8')
 ROUTES = (SRC/'Controllers/MisioFlixController.cs').read_text('utf8')
-SIMKL = (SRC/'Web/simkl.js').read_bytes()
 
 class MALGoldGreenFrame061(unittest.TestCase):
     def test_version_and_new_css_asset(self):
@@ -31,8 +30,8 @@ class MALGoldGreenFrame061(unittest.TestCase):
         self.assertIn("'data-mf-mal-series'",CLIENT)
         self.assertIn("'data-mf-mal-season'",CLIENT)
         self.assertIn('malSeriesId = anime && seasonParentId != Guid.Empty',CATALOG)
-        self.assertIn('malSeasonNumber = anime ? simklIndex : null',CATALOG)
-        self.assertIn('simklSeriesId = !simklExcluded && seasonParentId',CATALOG)
+        self.assertIn('malSeasonNumber = anime ? seasonIndex : null',CATALOG)
+        self.assertNotIn('simklSeriesId',CATALOG)
         self.assertIn('malResumeSeasons.get(catalog)?.has(number)',MAL)
     def test_read_only_resume_with_authenticated_user_and_safe_failure(self):
         self.assertIn("fetch('/MisioFlix/api/resume'",MAL)
@@ -55,8 +54,9 @@ class MALGoldGreenFrame061(unittest.TestCase):
         self.assertNotIn("request('/update'",resume)
         self.assertNotIn("method:'POST'",resume)
         self.assertNotIn('episodesWatched:',resume)
-    def test_simkl_still_has_no_mal_calls(self):
-        self.assertIn('simklEligibleCards', SIMKL.decode())
-        self.assertNotIn('misioflix-mal', SIMKL.decode())
+    def test_local_watch_has_no_mal_calls(self):
+        local=(SRC/'Web/local-watch.js').read_text()
+        self.assertNotIn('/api/mal',local)
+        self.assertNotIn('data-mf-mal-frame',local)
 
 if __name__=='__main__':unittest.main()

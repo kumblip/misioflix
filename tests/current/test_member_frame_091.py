@@ -6,7 +6,6 @@ R=Path(__file__).resolve().parents[2]
 CSS=(R/'src/Jellyfin.Plugin.MisioFlix/Web/theme.css').read_text(encoding='utf-8')
 HOME=(R/'src/Jellyfin.Plugin.MisioFlix/Web/home.js').read_text(encoding='utf-8')
 NATIVE=(R/'src/Jellyfin.Plugin.MisioFlix/Web/client.js').read_text(encoding='utf-8')
-SIMKL=(R/'src/Jellyfin.Plugin.MisioFlix/Web/simkl.js').read_text(encoding='utf-8')
 class SharedFrame091(unittest.TestCase):
  def test_single_frame_css(self):
   block=CSS[CSS.index('html.misioflix-skin .mf-home-stats > .mf-home-stat.mf-home-member-collection,'):]
@@ -23,15 +22,13 @@ class SharedFrame091(unittest.TestCase):
   self.assertIn("mf-native-collection-member",NATIVE)
   self.assertIn('stack.appendChild(mark)',NATIVE)
   self.assertIn("makeEl('span','mf-native-box-icon','📦')",NATIVE)
-  self.assertIn("if(member)container.insertBefore(badge,member);",SIMKL)
-  self.assertIn('container.insertBefore(old,member)',SIMKL)
  def test_boxsets_unchanged_and_jellyfin_css_outside(self):
   self.assertIn("collectionSize+' 🎬'",HOME)
   self.assertIn('content:"🎬"',CSS)
   self.assertTrue((R/'Jellyfin_Wlasny_CSS.txt').is_file())
   self.assertTrue((R/'zrobionepozamisioflixem.txt').is_file())
  def test_real_js_logic(self):
-  result=subprocess.run(['node',str(R/'tests/current/member_frame_091.cjs')],capture_output=True,text=True)
+  result=subprocess.run(['node',str(R/'tests/current/collection_badges_089.cjs')],capture_output=True,text=True)
   self.assertEqual(result.returncode,0,result.stderr)
  def test_version(self):
   self.assertEqual(json.loads((R/'meta.json').read_text())['version'],CURRENT_RELEASE)

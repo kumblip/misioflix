@@ -1047,7 +1047,7 @@ html.misioflix-skin #itemDetailPage.mf-detail-compact #similarCollapsible .simil
 /* v0.4.104: similar cards show the personal watch state ON THE POSTER.
    v0.4.101/102 changed cardBox (which encloses the description), not the
    visible poster border. Render ONE frame on cardScalable in Similar only,
-   never re-parent Jellyfin DOM or overwrite MAL/Simkl/user state. */
+   never re-parent Jellyfin DOM or overwrite MAL/user state. */
 html.misioflix-skin #itemDetailPage #similarCollapsible .similarContent
   .card[data-mf-watch="unwatched"] {--mf-similar-frame:#f4a5ce}
 html.misioflix-skin #itemDetailPage #similarCollapsible .similarContent
@@ -1059,44 +1059,23 @@ html.misioflix-skin #itemDetailPage #similarCollapsible .similarContent
   .card[data-mf-watch="watched"][data-mf-mal-frame="mixed"] {
   --mf-similar-frame:linear-gradient(90deg,#e6a23c 0 50%,#45b879 50% 100%);
 }
-/* Movies/TV only: Simkl must NEVER override a MAL-verified anime. Jellyfin
-   initially labels some anime cards as Series before asynchronous NFO metadata
-   arrives; stale Simkl attributes are also removed in client.js and simkl.js. */
-html.misioflix-skin #itemDetailPage #similarCollapsible .similarContent
-  .card.mf-simkl-native-media:not([data-mf-anime="1"]):not([data-mf-simkl-excluded="1"])[data-mf-simkl-watch="unwatched"],
-html.misioflix-skin #itemDetailPage #similarCollapsible .similarContent
-  .card.mf-simkl-season-media:not([data-mf-anime="1"]):not([data-mf-simkl-excluded="1"])[data-mf-simkl-watch="unwatched"] {--mf-similar-frame:#f4a5ce}
-html.misioflix-skin #itemDetailPage #similarCollapsible .similarContent
-  .card.mf-simkl-native-media:not([data-mf-anime="1"]):not([data-mf-simkl-excluded="1"])[data-mf-simkl-watch="started"],
-html.misioflix-skin #itemDetailPage #similarCollapsible .similarContent
-  .card.mf-simkl-season-media:not([data-mf-anime="1"]):not([data-mf-simkl-excluded="1"])[data-mf-simkl-watch="started"] {--mf-similar-frame:#e6a23c}
-html.misioflix-skin #itemDetailPage #similarCollapsible .similarContent
-  .card.mf-simkl-native-media:not([data-mf-anime="1"]):not([data-mf-simkl-excluded="1"])[data-mf-simkl-watch="watched"],
-html.misioflix-skin #itemDetailPage #similarCollapsible .similarContent
-  .card.mf-simkl-season-media:not([data-mf-anime="1"]):not([data-mf-simkl-excluded="1"])[data-mf-simkl-watch="watched"] {--mf-similar-frame:#45b879}
-html.misioflix-skin #itemDetailPage #similarCollapsible .similarContent
-  .card.mf-simkl-native-media:not([data-mf-anime="1"]):not([data-mf-simkl-excluded="1"])[data-mf-simkl-watch="mixed"],
-html.misioflix-skin #itemDetailPage #similarCollapsible .similarContent
-  .card.mf-simkl-season-media:not([data-mf-anime="1"]):not([data-mf-simkl-excluded="1"])[data-mf-simkl-watch="mixed"] {
-  --mf-similar-frame:linear-gradient(90deg,#e6a23c 0 50%,#45b879 50% 100%);
-}
 /* Restrict the compositor to cards with a resolved personal status. The native
-   generic cardBox, image outline and MAL/Simkl pseudo-element otherwise draw
+   generic cardBox, image outline and MAL pseudo-element otherwise draw
    multiple competing pink/green borders around the same poster. */
 html.misioflix-skin #itemDetailPage #similarCollapsible .similarContent
-  .card:is([data-mf-watch="unwatched"],[data-mf-watch="started"],[data-mf-watch="watched"],[data-mf-simkl-watch="unwatched"],[data-mf-simkl-watch="started"],[data-mf-simkl-watch="watched"],[data-mf-simkl-watch="mixed"]) > .cardBox {
+  .card:is([data-mf-watch="unwatched"],[data-mf-watch="started"],[data-mf-watch="watched"]) > .cardBox {
   border-color:transparent!important;
 }
 html.misioflix-skin #itemDetailPage #similarCollapsible .similarContent
-  .card:is([data-mf-watch="unwatched"],[data-mf-watch="started"],[data-mf-watch="watched"],[data-mf-simkl-watch="unwatched"],[data-mf-simkl-watch="started"],[data-mf-simkl-watch="watched"],[data-mf-simkl-watch="mixed"]) .cardScalable {
+  .card:is([data-mf-watch="unwatched"],[data-mf-watch="started"],[data-mf-watch="watched"]) .cardScalable {
   position:relative;outline:0!important;box-shadow:none!important;
 }
 html.misioflix-skin #itemDetailPage #similarCollapsible .similarContent
-  .card:is([data-mf-watch="unwatched"],[data-mf-watch="started"],[data-mf-watch="watched"],[data-mf-simkl-watch="unwatched"],[data-mf-simkl-watch="started"],[data-mf-simkl-watch="watched"],[data-mf-simkl-watch="mixed"]) .cardImageContainer {
+  .card:is([data-mf-watch="unwatched"],[data-mf-watch="started"],[data-mf-watch="watched"]) .cardImageContainer {
   outline:0!important;box-shadow:none!important;
 }
 html.misioflix-skin #itemDetailPage #similarCollapsible .similarContent
-  .card:is([data-mf-watch="unwatched"],[data-mf-watch="started"],[data-mf-watch="watched"],[data-mf-simkl-watch="unwatched"],[data-mf-simkl-watch="started"],[data-mf-simkl-watch="watched"],[data-mf-simkl-watch="mixed"]) .cardScalable::after {
+  .card:is([data-mf-watch="unwatched"],[data-mf-watch="started"],[data-mf-watch="watched"]) .cardScalable::after {
   content:"";position:absolute;inset:0;z-index:9;pointer-events:none;
   box-sizing:border-box;border:0!important;border-radius:13px 13px 0 0;
   padding:2px;background:var(--mf-similar-frame)!important;
@@ -1610,7 +1589,7 @@ html.misioflix-skin #itemDetailPage.mf-detail-compact.mf-detail-mal-rating[data-
   html.misioflix-skin #itemDetailPage.mf-detail-compact .detailPageWrapperContainer.mf-detail-grid > .detailPageSecondaryContainer.mf-detail-series-sections {grid-column:1;grid-row:6}
 }
 
-/* v0.4.68 — MisioFlix-owned quick/MAL/Simkl rail stays immediately under
+/* v0.4.68 — MisioFlix-owned quick/MAL rail stays immediately under
  * the NATIVE poster, independent of the height of seasons, episode lists,
  * collections or Similar on the right. Never reparent native Jellyfin DOM. */
 @media (min-width:851px) {
@@ -1632,7 +1611,7 @@ html.misioflix-skin #itemDetailPage.mf-detail-compact.mf-detail-mal-rating[data-
   }
 }
 @media (max-width:850px) {
-  /* Normal single-column flow: poster → quick play → MAL/Simkl → metadata. */
+  /* Normal single-column flow: poster → quick play → MAL → metadata. */
   html.misioflix-skin #itemDetailPage.mf-detail-compact .detailPageWrapperContainer.mf-detail-grid > .detailPagePrimaryContainer > .mf-detail-poster-rail {
     position:static!important;left:auto!important;top:auto!important;
     grid-column:1!important;grid-row:3!important;
@@ -1828,7 +1807,7 @@ html.misioflix-skin .mf-native-box-icon {
   width:13px;height:13px;min-width:13px;line-height:1;font-size:12px;
   transform:translateY(-.1px);
 }
-/* In smaller media grids use the same scale as the existing Simkl/episode paws. */
+/* In smaller media grids use the same scale as the existing episode paws. */
 @media(max-width:680px){
   html.misioflix-skin .mf-home-stats > .mf-home-stat.mf-home-member-collection,
   html.misioflix-skin .mf-native-stats > .mf-native-collection-member {
@@ -1847,7 +1826,7 @@ html.misioflix-skin .mf-native-box-icon {
 }
 
 /* v0.4.107: independent admin-selected genre recommendations. Keep the exact
-   original poster, MAL/Simkl frame and paw rules; omit descriptions ONLY here. */
+   original poster, MAL frame and paw rules; omit descriptions ONLY here. */
 html.misioflix-skin .mf-home-recommendation-control{margin-top:-16px}
 html.misioflix-skin .mf-home-recommendations[hidden],
 html.misioflix-skin .mf-home-recommendations .mf-home-genre-shelf[hidden]{display:none!important}
@@ -1983,7 +1962,7 @@ html.misioflix-skin .mf-home-card-info-open{
 }
 
 /* v0.4.113: compact single-container Home navigation; preserve the
-   independent MAL/Simkl controls without rewriting their DOM or callbacks. */
+   independent MAL controls without rewriting their DOM or callbacks. */
 html.misioflix-skin .mf-home-hero{
   display:flex;align-items:center;flex-direction:row;gap:18px;
   min-height:0;padding:12px 18px;
@@ -2004,11 +1983,10 @@ html.misioflix-skin .mf-home-hero .mf-home-folder-buttons{
 html.misioflix-skin .mf-home-hero .mf-home-folder-button{
   padding:6px 14px;min-height:36px;
 }
-/* CSS ordering survives MAL and Simkl mounting after the library list. */
-html.misioflix-skin .mf-home-hero .mf-home-folder-button:not(.mf-home-search-launch):not(.mf-home-mal-button):not(.mf-home-simkl-button){order:0}
+/* CSS ordering survives MAL mounting after the library list. */
+html.misioflix-skin .mf-home-hero .mf-home-folder-button:not(.mf-home-search-launch):not(.mf-home-mal-button){order:0}
 html.misioflix-skin .mf-home-hero .mf-home-search-launch{order:1}
 html.misioflix-skin .mf-home-hero .mf-home-mal-button{order:2}
-html.misioflix-skin .mf-home-hero .mf-home-simkl-button{order:3}
 @media(max-width:920px){
   html.misioflix-skin .mf-home-hero{
     display:flex;flex-direction:row;align-items:center;gap:13px;padding:11px 13px;
@@ -2638,7 +2616,7 @@ html.misioflix-skin .mf-home-content-mode-icon{
 /* v0.4.138 palette / v0.4.139 alignment: consistent Home switches.
    Default GREEN thumbs are on the right; second = BLUE; third = ORANGE.
    The whole ROW of buttons starts at the left on all viewport widths.
-   Presentation-only: no changes to MAL, SIMKL, libraries or language filtering. */
+   Presentation-only: no changes to MAL, libraries or language filtering. */
 html.misioflix-skin .mf-home-switches{
   justify-content:flex-start;
 }
@@ -2842,7 +2820,7 @@ html.misioflix-skin .mf-home-0412 .mf-home-shelf-scroll.mf-native-play-container
     flex:0 0 var(--mf-shelf-card-width)!important;width:var(--mf-shelf-card-width)!important;
     max-width:var(--mf-shelf-card-width)!important;min-width:0!important;
   }
-  /* Only the main detail poster, not the quick-resume or MAL/SIMKL rail. */
+  /* Only the main detail poster, not the quick-resume or MAL rail. */
   html.misioflix-skin #itemDetailPage.mf-detail-compact .detailPagePrimaryContainer > .detailImageContainer{
     max-width:min(70%,189px)!important;margin-inline:auto!important;
   }
@@ -2907,3 +2885,83 @@ html.misioflix-skin #itemDetailPage.mf-detail-compact .mf-detail-quick-native-ca
 html.misioflix-skin #itemDetailPage.mf-detail-compact .mf-detail-quick-native-card > .mf-detail-quick-card::after{
   pointer-events:none!important;
 }
+
+/* Local media search layout. */
+@media(max-width:680px){
+  html.misioflix-skin .mf-local-media-search .mf-local-media-grid {
+    display:grid;grid-template-columns:repeat(3,minmax(0,1fr))!important;
+    gap:8px!important;
+  }
+  html.misioflix-skin .mf-local-media-search .mf-local-media-grid .mf-local-media-card {
+    width:100%;min-width:0;max-width:none;flex:none;
+  }
+  html.misioflix-skin .mf-local-media-search .mf-local-media-grid .mf-local-media-poster .mf-home-kind {display:none!important}
+  html.misioflix-skin .mf-local-media-search .mf-local-media-grid .mf-home-top-left {top:5px;left:5px;gap:2px}
+  html.misioflix-skin .mf-local-media-search .mf-local-media-grid .mf-local-media-year {font-size:10px;padding:2px 4px}
+  html.misioflix-skin .mf-local-media-search .mf-local-media-grid .mf-local-media-stats {
+    top:4px;right:4px;gap:1px;padding:2px 3px;border-radius:7px;min-width:0;
+  }
+  html.misioflix-skin .mf-local-media-search .mf-local-media-grid .mf-local-media-stat {
+    gap:2px;font-size:10px;line-height:1.03;padding:0;margin:0;
+  }
+  html.misioflix-skin .mf-local-media-search .mf-local-media-grid .mf-home-paw {
+    width:10px;height:10px;flex:0 0 10px;
+  }
+  html.misioflix-skin .mf-local-media-search .mf-local-media-grid .mf-local-media-genres {left:4px;right:4px;bottom:5px;gap:2px}
+  html.misioflix-skin .mf-local-media-search .mf-local-media-grid .mf-home-genre {padding:2px 4px;font-size:9px}
+  html.misioflix-skin .mf-local-media-search .mf-local-media-grid .mf-local-media-card > .mf-home-card-body {
+    padding:6px 6px 8px!important;gap:4px!important;min-height:0!important;
+  }
+  html.misioflix-skin .mf-local-media-search .mf-local-media-grid .mf-local-media-title {
+    display:block!important;max-width:100%;width:100%;box-sizing:border-box;
+    white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;
+    -webkit-line-clamp:unset!important;-webkit-box-orient:initial!important;
+    min-height:1.3em!important;max-height:1.3em!important;font-size:10.5px!important;
+    line-height:1.3!important;text-align:center!important;
+  }
+  html.misioflix-skin .mf-local-media-search .mf-local-media-grid .mf-local-media-desc {
+    font-size:9.75px;line-height:1.36;-webkit-line-clamp:6;max-height:8.16em;
+  }
+  /* Original Jellyfin cards: compact just like native AnimePL; keep native DOM and scroller. */
+  html.misioflix-skin .card[data-mf-local-media="1"]:not([data-mf-anime="1"]) .mf-native-top {padding:4px 4px 0!important;gap:1px!important}
+  html.misioflix-skin .card[data-mf-local-media="1"]:not([data-mf-anime="1"]) .mf-native-kind {display:none!important}
+  html.misioflix-skin .card[data-mf-local-media="1"]:not([data-mf-anime="1"]) .mf-native-year {font-size:10px!important;padding:2px 4px!important}
+  html.misioflix-skin .card[data-mf-local-media="1"]:not([data-mf-anime="1"]) .mf-native-stats {
+    padding:2px 3px!important;gap:1px!important;border-radius:7px!important;min-width:0!important;
+  }
+  html.misioflix-skin .card[data-mf-local-media="1"]:not([data-mf-anime="1"]) .mf-native-stat {gap:2px!important;min-width:0!important}
+  html.misioflix-skin .card[data-mf-local-media="1"]:not([data-mf-anime="1"]) .mf-native-stat-number {font-size:10px!important;line-height:1.03!important}
+  html.misioflix-skin .card[data-mf-local-media="1"]:not([data-mf-anime="1"]) .mf-native-stat .mf-paw {width:10px!important;height:10px!important;flex:0 0 10px!important}
+  html.misioflix-skin .card[data-mf-local-media="1"]:not([data-mf-anime="1"]) .mf-native-genres {padding:7px 3px 5px;gap:2px}
+  html.misioflix-skin .card[data-mf-local-media="1"]:not([data-mf-anime="1"]) .mf-native-genre {font-size:9px;padding:2px 4px}
+  html.misioflix-skin .card[data-mf-local-media="1"]:not([data-mf-anime="1"]) .cardText-first {
+    display:block!important;white-space:nowrap!important;overflow:hidden!important;
+    text-overflow:ellipsis!important;min-height:1.3em!important;max-height:1.3em!important;
+    -webkit-line-clamp:unset!important;font-size:10.5px!important;line-height:1.25!important;
+  }
+  html.misioflix-skin .card[data-mf-local-media="1"]:not([data-mf-anime="1"]) .mf-native-description {
+    font-size:9.75px!important;line-height:1.36!important;-webkit-line-clamp:6!important;min-height:0!important;
+  }
+}
+
+/* Local Jellyfin frames: the main native poster only, not the quick-play card. */
+html.misioflix-skin [data-mf-local-watch="unwatched"],html.misioflix-skin [data-mf-local-episode-watch="unwatched"]{--mf-local-border:#f4a5ce}
+html.misioflix-skin [data-mf-local-watch="started"],html.misioflix-skin [data-mf-local-episode-watch="started"]{--mf-local-border:#e6a23c}
+html.misioflix-skin [data-mf-local-watch="watched"],html.misioflix-skin [data-mf-local-episode-watch="watched"]{--mf-local-border:#45b879}
+html.misioflix-skin #itemDetailPage.mf-detail-compact[data-mf-local-watch] :is(.detailPagePrimaryContainer,.mf-detail-poster-rail) > .detailImageContainer{
+  position:relative!important;isolation:isolate;outline:0!important;box-shadow:none!important;border-radius:15px;
+}
+html.misioflix-skin #itemDetailPage.mf-detail-compact[data-mf-local-watch] :is(.detailPagePrimaryContainer,.mf-detail-poster-rail) > .detailImageContainer::after{
+  content:"";position:absolute;inset:0;z-index:8;pointer-events:none;box-sizing:border-box;border-radius:15px;padding:3px;
+  background:var(--mf-local-border);-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude;
+}
+html.misioflix-skin #itemDetailPage.mf-detail-compact [data-mf-local-episode-watch]{position:relative!important;isolation:isolate;border-radius:12px}
+html.misioflix-skin #itemDetailPage.mf-detail-compact [data-mf-local-episode-watch]::before{
+  content:"";position:absolute;left:0;top:0;bottom:0;width:4px;z-index:5;pointer-events:none;background:var(--mf-local-border);border-radius:12px 0 0 12px;
+}
+
+/* Draw the local frame over artwork without introducing a clickable overlay. */
+html.misioflix-skin .card[data-mf-local-media="1"]:not([data-mf-anime="1"]):is([data-mf-watch="unwatched"],[data-mf-watch="started"],[data-mf-watch="watched"]) .cardImageContainer{outline:0!important;box-shadow:none!important}
+html.misioflix-skin .card[data-mf-local-media="1"]:not([data-mf-anime="1"]):is([data-mf-watch="unwatched"],[data-mf-watch="started"],[data-mf-watch="watched"]) .cardScalable{position:relative;outline:0!important;box-shadow:none!important}
+html.misioflix-skin .card[data-mf-local-media="1"]:not([data-mf-anime="1"]):is([data-mf-watch="unwatched"],[data-mf-watch="started"],[data-mf-watch="watched"]) .cardScalable::after{content:"";position:absolute;inset:0;z-index:8;pointer-events:none;box-sizing:border-box;border-radius:12px;padding:2px;background:var(--mf-watch-border);-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
+html.misioflix-skin .mf-home-poster[data-mf-local-id][data-mf-watch="unknown"]::before{content:none}

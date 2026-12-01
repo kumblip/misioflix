@@ -10,7 +10,7 @@ class ProposalWatchStatus150(unittest.TestCase):
   a=API.split('[HttpGet("api/home/recommendation-watch-status")]',1)[1].split('[HttpGet(',1)[0]
   self.assertIn('[Authorize]',a); self.assertIn('private, no-store',a);self.assertIn('ReadRecommendationWatchStatusesAsync(Request, cancel)',a)
   b=SVC.split('ReadRecommendationWatchStatusesAsync(',1)[1].split('public async Task<HomeResumeResponse>',1)[0]
-  for term in ('AuthenticatedUserAsync(caller, cancel)','EnableUserData=true','EnableTotalRecordCount=false','while (true)','offset += count','seen.Count == before','IncludeItemTypes=Movie,Series','!x.next_up && x.position_ticks > 0','WatchStatus(item)','MakeSimklTarget(id, item','_simklLocal.ReadAsync(userId, cancel)','FirstSeasonMalId(local.Path)'): self.assertIn(term,b)
+  for term in ('AuthenticatedUserAsync(caller, cancel)','EnableUserData=true','EnableTotalRecordCount=false','while (true)','offset += count','seen.Count == before','IncludeItemTypes=Movie,Series','!x.next_up && x.position_ticks > 0','WatchStatus(item)','localResuming.Contains(key)','FirstSeasonMalId(local.Path)'): self.assertIn(term,b)
   for term in ('PostAsync','PutAsync','File.','16000'): self.assertNotIn(term,b)
  def test_no_search_or_provider_write(self):
   b=HOME.split('function recommendationWatchToggle(){',1)[1].split('function randomizeRecommendations(',1)[0]
@@ -24,5 +24,5 @@ class ProposalWatchStatus150(unittest.TestCase):
   self.assertIn("status==='mixed' &&",HOME)
   self.assertIn("recommendationWatchMode==='started'||recommendationWatchMode==='completed'",HOME)
   self.assertIn("['unwatched','started','completed','mixed'].includes(status)",HOME)
-  self.assertIn('MisioFlixMalProposalFrames',HOME);self.assertIn('MisioFlixSimklProposalFrame',HOME)
+  self.assertIn('MisioFlixMalProposalFrames',HOME);self.assertNotIn('MisioFlixSimklProposalFrame',HOME);self.assertIn("return input.resuming===true?'started':input.watchStatus",HOME)
   self.assertIn('const status=normalizeRecommendationWatchStatus(recommendationFrameStatus',HOME)

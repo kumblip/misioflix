@@ -47,7 +47,7 @@ class SafePerformance100(unittest.TestCase):
 
     def test_no_unintended_sources_touched(self):
         self.assertTrue((SRC/'Web/mal.js').is_file())
-        self.assertTrue((SRC/'Web/simkl.js').is_file())
+        self.assertFalse((SRC/'Web/simkl.js').exists());self.assertTrue((SRC/'Web/local-watch.js').is_file())
         self.assertTrue((SRC/'Web/library-scroll.js').is_file())
 
 if __name__ == '__main__': unittest.main()

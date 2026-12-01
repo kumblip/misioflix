@@ -8,7 +8,7 @@ SRC=ROOT/'src/Jellyfin.Plugin.MisioFlix'
 WEB=SRC/'Web'
 MAL=(WEB/'mal.js').read_text('utf8')
 CSS=(WEB/'mal-frames.css').read_text('utf8')
-SIMKL=(WEB/'simkl.js').read_text('utf8')
+LOCAL=(WEB/'local-watch.js').read_text('utf8')
 
 class MalEpisodeFrames062(unittest.TestCase):
     def test_version_and_original_skins_retained(self):
@@ -43,10 +43,9 @@ class MalEpisodeFrames062(unittest.TestCase):
         self.assertIn('clearMalEpisodeFrames();\n    if(detailPanel?.isConnected)',MAL)
         self.assertIn('decorateMalEpisodeFrames();\n    void refreshMalResume()',MAL)
         self.assertIn('row.setAttribute(\'data-mf-mal-episode-watch\',state);',MAL)
-    def test_simkl_remains_isolated_from_mal_frames(self):
-        # Source was deliberately updated to block NFO-tagged anime from Simkl.
-        self.assertIn("card.dataset.mfAnime==='1'", SIMKL)
-        self.assertIn("card.dataset.mfSimklExcluded==='1'", SIMKL)
-        self.assertNotIn("misioflix-simkl", MAL)
+    def test_local_remains_isolated_from_mal_frames(self):
+        self.assertIn("node.dataset.mfAnime==='1'",LOCAL)
+        self.assertNotIn('data-mf-mal-frame',LOCAL)
+        self.assertNotIn('data-mf-local-episode-watch',MAL)
 
 if __name__=='__main__':unittest.main()

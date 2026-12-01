@@ -15,4 +15,4 @@ class LibraryRoots154(unittest.TestCase):
   section=S.split('private static string AnimeSourceForLibraryMembership(',1)[1].split('private static bool IsBelowRoot(',1)[0]
   self.assertLess(section.index('ManagedLibraryRoleForMembership(libraryIds)'),section.index('_ => AnimeSource(mediaPath)'))
   self.assertLess(section.index('config?.LibraryPathsConfigured == true'),section.index('config?.AnimeRoot'))
-  self.assertIn('"simkl" => string.Empty',section)
+  self.assertIn('"other" => string.Empty',section)

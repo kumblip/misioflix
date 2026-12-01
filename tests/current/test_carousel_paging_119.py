@@ -44,7 +44,7 @@ class Carousel119(unittest.TestCase):
     def test_version_and_integrations_unchanged(self):
         self.assertEqual(json.loads((ROOT/'meta.json').read_text(encoding='utf8'))['version'], CURRENT_RELEASE)
         self.assertIn('data-mf-watch',CSS)
-        self.assertIn('data-mf-simkl-watch',CSS)
+        self.assertIn('data-mf-local-watch',CSS)
         self.assertIn('function makeCard(item)',HOME)
         self.assertIn("mode==='random'",HOME)
 if __name__=='__main__':unittest.main()

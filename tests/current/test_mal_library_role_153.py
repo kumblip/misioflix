@@ -6,7 +6,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]/'src/Jellyfin.Plugin.MisioFlix'
 S = (ROOT/'Services/MisioFlixCatalogService.cs').read_text(encoding='utf8')
-P = (ROOT/'Services/MisioFlixSimklPlaybackHostedService.cs').read_text(encoding='utf8')
 W = (ROOT/'Web/home.js').read_text(encoding='utf8')
 
 class MalLibraryRole153(unittest.TestCase):
@@ -14,10 +13,10 @@ class MalLibraryRole153(unittest.TestCase):
         roles = S.split('private static string ManagedLibraryRoleForMembership(',1)[1].split('private static string AnimeSourceForLibraryMembership(',1)[0]
         self.assertIn('Guid.TryParse(mapping.LibraryId, out var id) && ids.Contains(id.ToString("N"))',roles)
         self.assertIn('roles.Contains("anime_both") || (roles.Contains("anime_pl") && roles.Contains("anime_eng"))',roles)
-        for role in ('anime_pl','anime_eng','simkl'):
+        for role in ('anime_pl','anime_eng','other'):
             self.assertIn('return "'+role+'";',roles)
         mapping = S.split('private static string AnimeSourceForLibraryMembership(',1)[1].split('private static string AnimeSource(',1)[0]
-        for role,source in [('anime_pl','"lektor"'),('anime_eng','"original"'),('anime_both','"both"'),('simkl','string.Empty')]:
+        for role,source in [('anime_pl','"lektor"'),('anime_eng','"original"'),('anime_both','"both"'),('other','string.Empty')]:
             self.assertIn(f'"{role}" => {source}',mapping)
         self.assertIn('_ => AnimeSource(mediaPath)',mapping)
         self.assertIn('library.GetCollectionFolders(item).Select(folder => folder.Id.ToString("N"))',S)
@@ -39,12 +38,11 @@ class MalLibraryRole153(unittest.TestCase):
         self.assertIn('var anime = AnimeSourceForItem(_library, libItem).Length > 0;',S)
         self.assertIn('v10-confirmed-library-roles',W)
 
-    def test_simkl_guard_uses_same_roles_and_excludes_unknown(self):
-        guard=S.split('internal static bool IsSimklAnime(',1)[1].split('private SimklMediaTarget MakeSimklTarget',1)[0]
-        self.assertIn('ManagedLibraryRoleForMembership(libraryIds ?? CollectionLibraryIds(library, local))',guard)
-        self.assertIn('if (role.Length == 0) role = ManagedLibraryRoleFromPath(local.Path);',guard)
-        self.assertIn('return role != "simkl" && role != "other";',guard)
-        self.assertIn('IsSimklAnime(_library, mediaRoot,',P)
-        self.assertIn('IsSimklAnime(_library, item,',P)
+    def test_local_watch_excludes_anime_and_checks_permissions(self):
+        block=S.split('ReadLocalWatchStatusesAsync(',1)[1].split('ReadRecommendationWatchStatusesAsync(',1)[0]
+        self.assertIn('AuthenticatedUserAsync(caller, cancel)',block)
+        self.assertLess(block.index('!requested.Contains(id)'),block.index('_library.GetItemById(id)'))
+        self.assertIn('AnimeSourceForItem(_library, local).Length != 0',block)
+        self.assertNotIn('SimklMediaTarget',S)
 
 if __name__=='__main__': unittest.main()

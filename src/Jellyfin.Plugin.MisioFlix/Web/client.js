@@ -495,17 +495,13 @@
       for(const attr of ['data-mf-year','data-mf-format','data-mf-genres',
         'data-mf-seasons','data-mf-episodes','data-mf-member-collection-count',
         'data-mf-member-collection-name','data-mf-user-rating','data-mf-anime',
-        'data-mf-overlay-ready','data-mf-watch','data-mf-mal-id','data-mf-primary-image',
-        'data-mf-simkl-series','data-mf-simkl-season','data-mf-simkl-watch',
+        'data-mf-local-media','data-mf-local-painted','data-mf-overlay-ready','data-mf-watch','data-mf-mal-id','data-mf-primary-image',
         'data-mf-mal-series','data-mf-mal-season','data-mf-mal-frame',
         'data-mf-has-summary','data-mf-anime-poster','data-mf-redundant-year']){
         card.removeAttribute(attr);
       }
       card.querySelector('.mf-native-overlay')?.remove();
       card.querySelector('.mf-native-description')?.remove();
-      card.classList.remove('mf-simkl-native-media','mf-simkl-season-media');
-      card.removeAttribute('data-mf-simkl-watch');
-      card.removeAttribute('data-mf-simkl-score');
       card.querySelectorAll('.mf-collection-preview,.mf-collection-label').forEach(node=>node.remove());
       card.classList.remove('mf-collection-card','mf-collection-has-preview','mf-physical-folder','mf-empty-folder');
       card.removeAttribute('data-mf-collection-type');
@@ -530,25 +526,10 @@
       if(v===undefined||v===null||v==='')card.removeAttribute(name);
       else card.setAttribute(name,String(v));
     };
-    if(data.simklExcluded)card.setAttribute('data-mf-simkl-excluded','1');
-    else card.removeAttribute('data-mf-simkl-excluded');
-    if(data.anime){
-      card.setAttribute('data-mf-anime','1');
-      // Jellyfin initially renders anime Series as generic TV cards. Before
-      // the NFO/MAL overlay resolves, Simkl can temporarily decorate them.
-      // Once verified as anime, remove ONLY that mistaken Simkl decoration;
-      // MAL status, Jellyfin state, playback and original card stay intact.
-      card.classList.remove('mf-simkl-native-media','mf-simkl-season-media');
-      card.removeAttribute('data-mf-simkl-watch');
-      card.removeAttribute('data-mf-simkl-score');
-      card.querySelector('.mf-simkl-native-score')?.remove();
-    }else card.removeAttribute('data-mf-anime');
-    if(data.simklExcluded){
-      card.classList.remove('mf-simkl-native-media','mf-simkl-season-media');
-      card.removeAttribute('data-mf-simkl-watch');
-      card.removeAttribute('data-mf-simkl-score');
-      card.querySelector('.mf-simkl-native-score')?.remove();
-    }
+    if(data.anime)card.setAttribute('data-mf-anime','1');
+    else card.removeAttribute('data-mf-anime');
+    set('data-mf-local-media',!data.anime&&['Movie','Series','Season','Episode'].includes(data.type)?'1':null);
+    if(data.anime)card.removeAttribute('data-mf-local-painted');
     card.setAttribute('data-mf-overlay-ready','1');
     set('data-mf-year',data.year);
     set('data-mf-format',data.format);
@@ -556,10 +537,6 @@
     set('data-mf-episodes',data.episodes);
     set('data-mf-member-collection-count',data.memberCollectionCount);
     set('data-mf-member-collection-name',data.memberCollectionName);
-    // Simkl seasonal frame binding stays distinct from AnimePL and MAL.
-    set('data-mf-simkl-series',data.anime?null:data.simklSeriesId);
-    set('data-mf-simkl-season',data.anime?null:data.simklSeasonNumber);
-    // Separate, display-only MAL binding; no shared Simkl season classes or state.
     set('data-mf-mal-series',data.anime?data.malSeriesId:null);
     set('data-mf-mal-season',data.anime?data.malSeasonNumber:null);
     set('data-mf-user-rating',data.anime?null:data.userRating);
@@ -569,7 +546,7 @@
     if(cardIsAnimePoster(card))card.setAttribute('data-mf-anime-poster','1');
     else card.removeAttribute('data-mf-anime-poster');
     syncPrimaryPoster(card,data);
-    const status=data.watchStatus;
+    const status=data.anime?data.watchStatus:(globalThis.window?.MisioFlixLocalWatchState?.(data.id,data.watchStatus)??data.watchStatus);
     if(data.anime){
       // Only the logged-in MAL user's own list controls anime frames. Preserve
       // already-hydrated MAL status on re-renders of the SAME anime.
@@ -584,8 +561,6 @@
     attachOverlay(card);
     if(data.anime && before!==String(data.malId||''))
       window.dispatchEvent(new Event('misioflix-mal-binding-ready'));
-    if(!data.simklExcluded && !data.anime && data.simklSeriesId && data.simklSeasonNumber!==null && data.simklSeasonNumber!==undefined)
-      window.dispatchEvent(new Event('misioflix-simkl-season-ready'));
   }
 
   async function flushMetadata(){
@@ -681,9 +656,8 @@
     for(const card of document.body.querySelectorAll('[data-mf-card="1"]')){
       for(const key of ['data-mf-mal-id','data-mf-item-id','data-mf-year','data-mf-format','data-mf-genres',
         'data-mf-seasons','data-mf-episodes','data-mf-user-rating',
-        'data-mf-anime','data-mf-overlay-ready','data-mf-watch',
-        'data-mf-simkl-series','data-mf-simkl-season','data-mf-simkl-watch',
-        'data-mf-mal-series','data-mf-mal-season','data-mf-mal-frame','data-mf-simkl-excluded'])card.removeAttribute(key);
+        'data-mf-anime','data-mf-local-media','data-mf-local-painted','data-mf-overlay-ready','data-mf-watch',
+        'data-mf-mal-series','data-mf-mal-season','data-mf-mal-frame'])card.removeAttribute(key);
       clearMixedCard(card);
       card.removeAttribute('data-mf-description');
       card.querySelector('.mf-native-overlay')?.remove();
@@ -1073,7 +1047,7 @@
     });
     // v0.4.84: the native library infinite-scroll module creates stand-alone
     // cards below the React list. Reuse THIS module's authenticated, batched
-    // metadata path so their NFO/MAL/Simkl labels match the original cards,
+    // metadata path so their NFO/MAL labels match the original cards,
     // even if the next page starts outside IntersectionObserver's viewport.
     window.addEventListener('misioflix-library-cards-added',event=>{
       schedule();

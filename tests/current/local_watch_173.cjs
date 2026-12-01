@@ -1,0 +1,41 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');const vm=require('node:vm');
+const src=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/local-watch.js','utf8');
+const a='a'.repeat(32),b='b'.repeat(32),u='c'.repeat(32),v='d'.repeat(32);
+class Node{
+  constructor(id){this.attrs=new Map([['data-id',id]]);this.dataset={mfLocalId:id,mfDetailId:id};}
+  getAttribute(k){return this.attrs.get(k)??null;}
+  setAttribute(k,v){this.attrs.set(k,String(v));}
+  removeAttribute(k){this.attrs.delete(k);}
+  hasAttribute(k){return this.attrs.has(k);}
+  querySelector(){return null;}
+  querySelectorAll(){return [];}
+}
+let uid=u,token='first',requests=[],answer=[],now=100000;
+const poster=new Node(a),detail=new Node(a),episode=new Node(b),native=new Node(a);
+const window={ApiClient:{getCurrentUserId:()=>uid,accessToken:()=>token,serverId:()=> 'server'},setTimeout:()=>1,dispatchEvent(){}};
+const document={hidden:false,readyState:'loading',addEventListener(){},querySelectorAll:s=>s.includes('local-painted')?[poster,native]:s.includes('local-episode-watch')?[detail,episode]:[]};
+const context=vm.createContext({window,document,location:{hash:'#/home'},AbortController,Event,Date:{now:()=>now},clearTimeout(){},fetch:async(url,options)=>{requests.push({url,options});return {ok:true,json:async()=>answer};}});
+vm.runInContext(src.replace(/\}\)\(\);\s*$/,'window.test={cache,paint,refresh,checkOwner,setCollect:(fn)=>collect=fn};})();'),context);
+const t=window.test;
+const rows=()=>[{node:poster,id:a,kind:'poster'},{node:native,id:a,kind:'native'},{node:detail,id:a,kind:'detail'},{node:episode,id:b,kind:'episode'}];
+t.setCollect(rows);
+(async()=>{
+ answer=[{id:a,type:'Series',watchStatus:'started'},{id:b,type:'Episode',watchStatus:'watched'}];
+ await t.refresh();
+ assert.equal(requests.length,1);assert.match(requests[0].url,/^\/MisioFlix\/api\/local-watch\?ids=/);assert.equal(requests[0].options.method,undefined);assert.equal(requests[0].options.credentials,'same-origin');
+ assert.equal(poster.getAttribute('data-mf-watch'),'started');assert.equal(native.getAttribute('data-mf-watch'),'started');assert.equal(detail.getAttribute('data-mf-local-watch'),'started');assert.equal(episode.getAttribute('data-mf-local-episode-watch'),'watched');
+ assert.equal(window.MisioFlixLocalWatchState(a,'unwatched'),'started');
+ await t.refresh();assert.equal(requests.length,1,'fresh cache prevents repeat request');
+ // Reused detail and episode cannot retain an earlier title’s frame.
+ detail.dataset.mfDetailId=b;episode.setAttribute('data-id',a);t.paint([{node:detail,id:b,kind:'detail'},{node:episode,id:a,kind:'episode'}]);
+ assert.equal(detail.getAttribute('data-mf-local-watch'),'watched');assert.equal(episode.getAttribute('data-mf-local-episode-watch'),null,'non-episode cannot paint episode row');
+ // Authoritative omission (including anime) removes old local state.
+ detail.dataset.mfDetailId=a;episode.setAttribute('data-id',b);now+=31000;answer=[];await t.refresh();
+ assert.equal(poster.getAttribute('data-mf-watch'),null);assert.equal(detail.getAttribute('data-mf-local-watch'),null);
+ // Switching user clears previous user state and does not erase a MAL card.
+ now+=31000;answer=[{id:a,type:'Movie',watchStatus:'watched'}];await t.refresh();native.dataset.mfAnime='1';native.setAttribute('data-mf-watch','started');uid=v;token='second';t.checkOwner();
+ assert.equal(poster.getAttribute('data-mf-watch'),null);assert.equal(native.getAttribute('data-mf-watch'),'started');assert.equal(window.MisioFlixLocalWatchState(a,'unwatched'),'unwatched');
+ console.log('PASS local frames: batched authenticated reads, state updates, cache, omissions, reused rows, isolated users and MAL');
+})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -48,11 +48,10 @@ public sealed class MisioFlixController : ControllerBase
             "library-scroll.js" => ("Web.library-scroll.js", "text/javascript; charset=utf-8"),
             "next-episode-watch.js" => ("Web.next-episode-watch.js", "text/javascript; charset=utf-8"),
             "player-back.js" => ("Web.player-back.js", "text/javascript; charset=utf-8"),
+            "local-watch.js" => ("Web.local-watch.js", "text/javascript; charset=utf-8"),
             "mal.js" => ("Web.mal.js", "text/javascript; charset=utf-8"),
             "mal-archive.css" => ("Web.mal-archive.css", "text/css; charset=utf-8"),
             "mal-frames.css" => ("Web.mal-frames.css", "text/css; charset=utf-8"),
-            "simkl.js" => ("Web.simkl.js", "text/javascript; charset=utf-8"),
-            "simkl.css" => ("Web.simkl.css", "text/css; charset=utf-8"),
             "theme.css" => ("Web.theme.css", "text/css; charset=utf-8"),
             "language-flags.css" => ("Web.language-flags.css", "text/css; charset=utf-8"),
             "language-flags.js" => ("Web.language-flags.js", "text/javascript; charset=utf-8"),
@@ -78,6 +77,20 @@ public sealed class MisioFlixController : ControllerBase
             ? "public, max-age=604800, immutable"
             : "public, max-age=3600";
         return File(memory.ToArray(), contentType);
+    }
+
+    [HttpGet("api/local-watch")]
+    [Authorize]
+    public async Task<IActionResult> LocalWatch([FromQuery] string? ids, CancellationToken cancel)
+    {
+        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
+        if (string.IsNullOrWhiteSpace(ids) || ids.Length > 3000 || ids.Split(',').Length > 80)
+            return BadRequest(new { error = "Nieprawidłowa lista identyfikatorów" });
+        Response.Headers.CacheControl = "private, no-store";
+        try { return Ok(await _catalog.ReadLocalWatchStatusesAsync(Request, ids, cancel).ConfigureAwait(false)); }
+        catch (UnauthorizedAccessException) { return Unauthorized(); }
+        catch (HttpRequestException) { return StatusCode(502, new { error = "Nie można odczytać lokalnego stanu Jellyfin" }); }
+        catch (InvalidOperationException) { return StatusCode(503, new { error = "Niedostępny stan oglądania" }); }
     }
 
     [HttpGet("api/overlays")]
@@ -200,7 +213,7 @@ public sealed class MisioFlixController : ControllerBase
     }
 
     // Public to authenticated Home users: genre labels and boolean match mode,
-    // NEVER any admin credentials or private MAL/Simkl configuration.
+    // NEVER any admin credentials or private MAL configuration.
     [HttpGet("api/home/recommendation-genres")]
     [MisioFlixMeasure("recommendationGenres")]
     [Authorize]
@@ -252,7 +265,7 @@ public sealed class MisioFlixController : ControllerBase
         catch (InvalidOperationException) { return StatusCode(503, new { error = "Niedostępny katalog" }); }
     }
 
-    // Turn small catalog-ID pages into EXACT home tiles with MAL/Simkl isolation,
+    // Turn small catalog-ID pages into EXACT home tiles with MAL isolation,
     // permissions and original posters/paws. No arbitrary paths or NFO writes.
     [HttpGet("api/home/recommendation-cards")]
     [MisioFlixMeasure("recommendationCards")]

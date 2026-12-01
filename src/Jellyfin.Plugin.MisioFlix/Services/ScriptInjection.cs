@@ -121,10 +121,8 @@ public sealed class MisioFlixStartupFilter : IStartupFilter
             inject.Append("<link data-misioflix=\"mal-archive\" rel=\"stylesheet\" href=\"../MisioFlix/assets/mal-archive.css?v=" + version + "\">");
         if (config.WebSkinEnabled && config.WebMalEnabled)
             inject.Append("<link data-misioflix=\"mal-frames\" rel=\"stylesheet\" href=\"../MisioFlix/assets/mal-frames.css?v=" + version + "\">");
-        if (config.WebSkinEnabled && config.WebSimklEnabled)
-            inject.Append("<link data-misioflix=\"simkl\" rel=\"stylesheet\" href=\"../MisioFlix/assets/simkl.css?v=" + version + "\">");
-        if (config.WebSkinEnabled && config.WebSimklEnabled)
-            inject.Append("<script data-misioflix=\"simkl\" defer src=\"../MisioFlix/assets/simkl.js?v=" + version + "\"></script>");
+        if (config.WebSkinEnabled)
+            inject.Append("<script data-misioflix=\"local-watch\" defer src=\"../MisioFlix/assets/local-watch.js?v=" + version + "\"></script>");
         if (config.WebSkinEnabled && config.WebLanguageFlagsEnabled)
             inject.Append("<link data-misioflix=\"language-flags-css\" rel=\"stylesheet\" href=\"../MisioFlix/assets/language-flags.css?v=" + version + "\">");
         if (config.WebSkinEnabled && config.WebLanguageFlagsEnabled)
@@ -155,20 +153,10 @@ public sealed class MisioFlixServiceRegistrator : IPluginServiceRegistrator
         services.AddHostedService<MisioFlixMalRefreshHostedService>();
         services.AddSingleton<MisioFlixMalArchiveService>();
         services.AddHostedService<MisioFlixMalArchiveHostedService>();
-        services.AddSingleton<MisioFlixSimklLocalStore>();
-        services.AddHostedService<MisioFlixSimklPlaybackHostedService>();
         services.AddSingleton<MisioFlixNfoCollectionsService>();
         services.AddHostedService<MisioFlixNfoCollectionsService>(sp => sp.GetRequiredService<MisioFlixNfoCollectionsService>());
         services.AddSingleton<MisioFlixNextEpisodeWatchService>();
         services.AddHostedService<MisioFlixNextEpisodeWatchService>(sp => sp.GetRequiredService<MisioFlixNextEpisodeWatchService>());
-        // Device-PIN sessions and read snapshots MUST survive separate HTTP requests.
-        // Typed AddHttpClient<T> is transient; it would forget the pending PIN before poll!
-        services.AddHttpClient("MisioFlixSimkl", http => { http.Timeout=TimeSpan.FromSeconds(30); })
-            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect=false });
-        services.AddSingleton<MisioFlixSimklService>(provider => new MisioFlixSimklService(
-            provider.GetRequiredService<IHttpClientFactory>().CreateClient("MisioFlixSimkl"),
-            provider.GetRequiredService<IApplicationPaths>(),
-            provider.GetRequiredService<MisioFlixSimklLocalStore>()));
         services.AddHttpClient<MisioFlixMalService>(http => { http.Timeout=TimeSpan.FromSeconds(30); })
             .ConfigurePrimaryHttpMessageHandler(() => new System.Net.Http.HttpClientHandler { AllowAutoRedirect=false });
         services.AddHttpClient<MisioFlixCatalogService>(http =>
