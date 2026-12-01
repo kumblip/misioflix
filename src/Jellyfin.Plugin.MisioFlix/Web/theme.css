@@ -2883,3 +2883,27 @@ html.misioflix-skin.mf-native-library-route .itemsContainer .card[data-id] .card
   display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;background:none!important;
 }
 html.misioflix-skin.mf-native-library-route .itemsContainer .card[data-id] .cardScalable{cursor:pointer}
+
+/* 0.4.172: visible native quick-resume action, with the original rail look.
+   Override native card sizing and FAB positioning ONLY in our quick slot. */
+html.misioflix-skin #itemDetailPage.mf-detail-compact .mf-detail-quick-native-container,
+html.misioflix-skin #itemDetailPage.mf-detail-compact .mf-detail-quick-native-card{
+  display:block!important;position:relative!important;width:100%!important;max-width:none!important;
+  min-width:0!important;height:auto!important;margin:0!important;padding:0!important;
+  flex:none!important;box-sizing:border-box!important;overflow:visible!important;
+}
+html.misioflix-skin #itemDetailPage.mf-detail-compact .mf-detail-quick-native-card > .mf-detail-quick-card{
+  display:flex!important;position:relative!important;inset:auto!important;transform:none!important;
+  width:100%!important;height:auto!important;max-width:none!important;min-height:68px!important;
+  padding:9px!important;opacity:1!important;visibility:visible!important;pointer-events:auto!important;
+  box-sizing:border-box!important;justify-content:initial!important;white-space:normal!important;
+  border-radius:13px!important;background:linear-gradient(120deg,rgba(70,31,65,.91),rgba(48,25,53,.98))!important;
+  backdrop-filter:none!important;color:#fff3fa!important;
+}
+html.misioflix-skin #itemDetailPage.mf-detail-compact .mf-detail-quick-native-card > .mf-detail-quick-card:hover{
+  border-color:#f4a5ce;background:rgba(95,40,75,.95)!important;
+}
+html.misioflix-skin #itemDetailPage.mf-detail-compact .mf-detail-quick-native-card > .mf-detail-quick-card::before,
+html.misioflix-skin #itemDetailPage.mf-detail-compact .mf-detail-quick-native-card > .mf-detail-quick-card::after{
+  pointer-events:none!important;
+}

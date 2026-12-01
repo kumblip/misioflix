@@ -65,6 +65,8 @@
     const api = client();
     const id = typeof api?.serverId === 'function' ? api.serverId() : api?.serverId;
     if (valid(id)) return compact(id);
+    const current=window.ConnectionManager?.getCurrentServer?.();
+    if(valid(current?.Id))return compact(current.Id);
     try { return compact(new URLSearchParams(window.location.hash.split('?')[1] || '').get('serverId')); }
     catch { return ''; }
   }
@@ -439,59 +441,55 @@
     matching.sort((a,b) => (a.next_up?1:0)-(b.next_up?1:0));
     return matching[0] || null;
   }
-  // 171: the quick episode card uses the same native Resume action as Home.
-  // When the optional Home module is disabled, build the identical native
-  // bridge here. Never navigate to an episode details page as a fallback.
-  function quickEpisodeResume(identity) {
-    if (typeof window.MisioFlixNativeCardResume === 'function')
-      return window.MisioFlixNativeCardResume(identity);
-    const ready = node => {
-      const ctor=window.customElements?.get('emby-itemscontainer');
-      return Boolean(node && ((ctor && node instanceof ctor) ||
-        (typeof node.attachedCallback==='function' && typeof node.detachedCallback==='function')));
-    };
-    function nativeElement(tag,name) {
-      let node;
+  // 172: keep the actual, visible native action inside its own itemscontainer.
+  // No hidden bridge or synthetic click after the user gesture. The event
+  // bubbles to Jellyfin just as it does from a Home resume tile.
+  function quickNativeReady(node) {
+    const ctor=window.customElements?.get('emby-itemscontainer');
+    return Boolean(node && ((ctor && node instanceof ctor) ||
+      (typeof node.attachedCallback==='function' && typeof node.detachedCallback==='function')));
+  }
+  function quickNativeElement(tag,name) {
+    let node;
+    try {
+      const wrapper=create('div');wrapper.innerHTML=`<${tag} is="${name}"></${tag}>`;
+      node=wrapper.firstElementChild;
+    } catch {}
+    if(name==='emby-itemscontainer'&&quickNativeReady(node))return node;
+    for(const options of [name,{is:name}]) {
       try {
-        const wrapper=create('div');wrapper.innerHTML=`<${tag} is="${name}"></${tag}>`;
-        node=wrapper.firstElementChild;
+        const candidate=document.createElement(tag,options);
+        if(name==='emby-itemscontainer'&&quickNativeReady(candidate))return candidate;
+        if(!node)node=candidate;
       } catch {}
-      if(name==='emby-itemscontainer'&&ready(node))return node;
-      for(const options of [name,{is:name}]) {
-        try {
-          const candidate=document.createElement(tag,options);
-          if(name==='emby-itemscontainer'&&ready(candidate))return candidate;
-          if(!node)node=candidate;
-        } catch {}
-      }
-      return node||create(tag);
     }
-    const container=nativeElement('div','emby-itemscontainer');
-    container.setAttribute('is','emby-itemscontainer');
-    container.className='mf-native-play-bridge mf-native-play-container';
-    container.hidden=true;container.setAttribute('aria-hidden','true');
-    const card=create('div','card mf-native-play-card');
-    for(const [name,value] of Object.entries({'data-id':identity.id,'data-serverid':identity.server,
-      'data-type':'Episode','data-mediatype':'Video','data-isfolder':'false','data-context':'home'}))
-      card.setAttribute(name,value);
-    if(identity.ticks>0)card.setAttribute('data-positionticks',String(identity.ticks));
-    const button=nativeElement('button','paper-icon-button-light');
-    button.type='button';button.setAttribute('is','paper-icon-button-light');
-    button.className='itemAction cardOverlayButton cardOverlayFab-primary paper-icon-button-light';
-    button.setAttribute('data-action','resume');
-    const wrap=create('div','mf-home-play-poster-wrap');
-    wrap.append(button);card.append(wrap);container.append(card);document.body.append(container);
-    if(!ready(container)){container.remove();return false;}
-    try{button.click();}finally{window.setTimeout(()=>container.remove(),2000);}
-    return true;
+    return node||create(tag);
+  }
+  function quickWarning(text) {
+    const warning=create('div','mf-home-play-warning',text);
+    warning.setAttribute('role','status');document.body.append(warning);
+    window.setTimeout(()=>warning.remove(),6000);
   }
   let quickPlayUntil=0;
   function setQuickCard(rail, {id, label, subtitle, image, active, progress, positionTicks}, serial, mode) {
     if (serial !== generation || !rail.isConnected) return;
     const slot = rail.querySelector('.mf-detail-quick-slot');
     if (!slot) return;
-    const card = create('button','mf-detail-quick-card');
+    const episode=mode==='episode';
+    const card=episode?quickNativeElement('button','paper-icon-button-light'):create('button');
+    card.className='mf-detail-quick-card';
     card.type='button';
+    let container=null, nativeCard=null;
+    if(episode){
+      container=quickNativeElement('div','emby-itemscontainer');
+      container.setAttribute('is','emby-itemscontainer');
+      container.className='mf-detail-quick-native-container mf-native-play-container';
+      nativeCard=create('div','card mf-native-play-card mf-detail-quick-native-card');
+      card.setAttribute('is','paper-icon-button-light');
+      card.classList.add('itemAction','cardOverlayButton','cardOverlayFab-primary','paper-icon-button-light');
+      card.setAttribute('data-action','resume');
+      nativeCard.append(card);container.append(nativeCard);
+    }
     card.setAttribute('aria-label', label+(subtitle?' — '+subtitle:''));
     const imageUrl = image && valid(id) ? `/Items/${compact(id)}/Images/Primary?maxWidth=360&quality=78` : '';
     if (imageUrl) {
@@ -510,28 +508,57 @@
     }
     const play=create('span','mf-detail-quick-icon','▶');play.setAttribute('aria-hidden','true');
     card.append(body,play);
-    const route=itemRoute(),renderUser=compact(userId()),renderToken=token(),renderServer=serverId();
+    const route=itemRoute(),renderUser=compact(userId()),renderServer=serverId();
     card.addEventListener('click',event=>{
-      event.preventDefault();event.stopPropagation();
-      if(serial!==generation||!card.isConnected||itemRoute()!==route||
-        !renderToken||token()!==renderToken||!valid(renderUser)||compact(userId())!==renderUser||
-        serverId()!==renderServer)return;
-      if (mode==='native') {
-        if(!activeDetailsPage(itemRoute()))return;
-        const button = nativePlayButton(activeDetailsPage(itemRoute()),active);
-        if (button) button.click();
-      } else {
-        if(!valid(id)||!valid(renderServer)||Date.now()<quickPlayUntil)return;
-        const ticks=active&&Number.isSafeInteger(Number(positionTicks))&&Number(positionTicks)>0?Number(positionTicks):0;
-        if(quickEpisodeResume({id:compact(id),server:renderServer,type:'Episode',ticks})){
-          quickPlayUntil=Date.now()+1800;
-        }else{
-          const warning=create('div','mf-home-play-warning','Natywne odtwarzanie odcinka jest niedostępne. Spróbuj ponownie lub użyj przycisku Play przy odcinku.');
-          warning.setAttribute('role','status');document.body.append(warning);window.setTimeout(()=>warning.remove(),6000);
-        }
+      const stop=()=>{event.preventDefault();event.stopImmediatePropagation();};
+      const page=activeDetailsPage(itemRoute());
+      // A token can refresh or a page can survive a temporary route change.
+      // Validate the actual active page and account, not an old generation.
+      if(!card.isConnected||itemRoute()!==route||!page||rail.closest('#itemDetailPage')!==page||
+        !token()||!valid(renderUser)||compact(userId())!==renderUser){
+        stop();quickWarning('Widok lub konto uległo zmianie. Otwórz ponownie szczegóły.');return;
       }
+      const server=serverId();
+      if(valid(renderServer)&&valid(server)&&server!==renderServer){
+        stop();quickWarning('Zmieniono serwer Jellyfin. Otwórz ponownie szczegóły.');return;
+      }
+      if(!episode){
+        stop();const button=nativePlayButton(activeDetailsPage(itemRoute()),active);
+        if(button)button.click();else quickWarning('Nie znaleziono natywnego przycisku Odtwórz.');
+        return;
+      }
+      if(!valid(id)){stop();quickWarning('Nie znaleziono identyfikatora odcinka.');return;}
+      if(Date.now()<quickPlayUntil){stop();return;}
+      const ticks=active&&Number.isSafeInteger(Number(positionTicks))&&Number(positionTicks)>0?Number(positionTicks):0;
+      const targetServer=valid(server)?server:renderServer;
+      quickPlayUntil=Date.now()+1800;
+      if(valid(targetServer)&&quickNativeReady(container)){
+        for(const [name,value] of Object.entries({'data-id':compact(id),'data-serverid':compact(targetServer),
+          'data-type':'Episode','data-mediatype':'Video','data-isfolder':'false','data-context':'home'}))
+          nativeCard.setAttribute(name,value);
+        if(ticks>0)nativeCard.setAttribute('data-positionticks',String(ticks));
+        else nativeCard.removeAttribute('data-positionticks');
+        // DO NOT cancel the event: the genuine native container owns playback.
+        return;
+      }
+      // Only when no direct native handler can be addressed, use the known
+      // 170 path. Never send a second playback action after native dispatch.
+      stop();
+      void playEpisode(id).then(ok=>{if(!ok)quickWarning('Nie udało się uruchomić odcinka.');})
+        .catch(()=>quickWarning('Nie udało się uruchomić odcinka.'));
     });
-    slot.replaceChildren(card);
+    // Stamp the identity before mounting as well, for native components which
+    // inspect their cards in connectedCallback.
+    if(episode){
+      if(valid(id)&&valid(renderServer)){
+        for(const [name,value] of Object.entries({'data-id':compact(id),'data-serverid':compact(renderServer),
+          'data-type':'Episode','data-mediatype':'Video','data-isfolder':'false','data-context':'home'}))
+          nativeCard.setAttribute(name,value);
+        if(active&&Number.isSafeInteger(Number(positionTicks))&&Number(positionTicks)>0)
+          nativeCard.setAttribute('data-positionticks',String(positionTicks));
+      }
+      slot.replaceChildren(container);
+    }else slot.replaceChildren(card);
   }
   async function loadQuick(page, itemId, rail, serial) {
     const slot=rail.querySelector('.mf-detail-quick-slot');
