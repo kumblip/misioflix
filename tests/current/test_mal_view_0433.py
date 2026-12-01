@@ -27,8 +27,8 @@ class MalView0433(unittest.TestCase):
         nfo_reader=CAT.split('private static LocalNfo? ReadNfo(',1)[1].split('private static double? ParseNfoRating(',1)[0]
         self.assertNotIn('WriteAllText',nfo_reader)
     def test_mal_status_authoritative_for_anime_only(self):
-        self.assertIn("if(x.status==='completed')return 'watched'",MAL)
-        self.assertIn("if(x.status==='watching'||x.status==='on_hold')return 'started'",MAL)
+        self.assertIn("if(x.status==='completed')return x.isRewatching===true?'mixed':'watched'",MAL)
+        self.assertIn("if(x.status==='watching'||x.status==='on_hold'||x.isRewatching===true||Number(x.episodesWatched)>0)return 'started'",MAL)
         self.assertIn("if(!entry)return 'unknown'",MAL)
         self.assertIn("item.anime?'unknown':state",HOME)
         self.assertNotIn("addStat(item.userRating",HOME)

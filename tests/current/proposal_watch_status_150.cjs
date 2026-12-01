@@ -15,6 +15,7 @@ vm.runInContext(simkl.slice(simkl.indexOf('  function simklFrame('),simkl.indexO
 const malContext={window:{},userId:()=>id(99),compact:x=>x,valid:()=>true,token:()=> 'token',indexState:()=>({full:true,entries:{1:{status:'completed'},2:{status:'watching'},3:{status:'plan_to_watch'}}}),loadBindings:()=>({}),loadCache:()=>null,entryFields:x=>x};
 vm.createContext(malContext);
 vm.runInContext(mal.slice(mal.indexOf('  const statusState='),mal.indexOf('  const statusLabel=')),malContext);
+vm.runInContext(mal.slice(mal.indexOf('  let localWatchUser='),mal.indexOf('  async function refreshLocalWatch(')),malContext);
 vm.runInContext(mal.slice(mal.indexOf('  function malCardStatus('),mal.indexOf('  function decorateMalCards(')),malContext);
 const malFrame=malContext.window.MisioFlixMalProposalFrames();
 assert.equal(malFrame(id(2),1,false),'watched');assert.equal(malFrame(id(2),1,true),'mixed');assert.equal(malFrame(id(2),2,false),'started');assert.equal(malFrame(id(2),3,false),'unwatched');assert.equal(malFrame(id(2),4,false),'unwatched');assert.equal(malFrame(id(2),null,false),'unknown');
@@ -55,7 +56,7 @@ const row=()=>ctx.recommendationRows.get('proposal-1');const matches=()=>Array.f
   assert.equal(ctx.recommendationWatchSnapshot.get(id(2)),'mixed');assert.equal(ctx.recommendationWatchSnapshot.get(id(4)),'mixed');
   assert.equal(ctx.recommendationHasRequestedWatchStatus({id:id(99999)}),false);
   ctx.recommendationWatchMode='unwatched';assert.equal(ctx.recommendationHasRequestedWatchStatus({id:id(2)}),false);assert.equal(ctx.recommendationHasRequestedWatchStatus({id:id(4)}),false);ctx.recommendationWatchMode='completed';assert.equal(pending.length,1);
-  click();assert.equal(label(),'📹 Wszystkie');assert.deepEqual(matches(),candidates.map(x=>x.id));assert.equal(pending.length,1);
+  ctx.recommendationWatchSnapshot.set(id(2),'pending');assert.equal(ctx.recommendationHasRequestedWatchStatus({id:id(2)}),true);ctx.recommendationWatchSnapshot.set(id(2),'rewatch-pending');assert.equal(ctx.recommendationHasRequestedWatchStatus({id:id(2)}),true);click();assert.equal(label(),'📹 Wszystkie');assert.deepEqual(matches(),candidates.map(x=>x.id));assert.equal(pending.length,1);
   click();assert.equal(pending.length,2);pending[1].resolve({[id(1)]:native('unwatched'),[id(2)]:anime(2),[id(3)]:media('completed','started'),[id(4)]:native('unwatched'),[id(17001)]:media(null,'unwatched')});await tick();assert.deepEqual(matches(),[id(1),id(4),id(17001)]);
   ctx.recommendationAudioMode='pl';ctx.paintRecommendationSets();assert.deepEqual(matches(),[id(1),id(17001)]);ctx.recommendationAudioMode='all';
   click();assert.deepEqual(matches(),[id(2)]);click();assert.deepEqual(matches(),[id(3)]);click();assert.deepEqual(matches(),candidates.map(x=>x.id));

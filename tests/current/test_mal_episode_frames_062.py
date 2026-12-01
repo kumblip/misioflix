@@ -21,7 +21,7 @@ class MalEpisodeFrames062(unittest.TestCase):
         self.assertIn("params.set('SeasonId',session.seasonId)",section)
         self.assertIn('item?.UserData?.Played===true',section)
         self.assertIn('malResumeEpisodes.has(episodeId)',section)
-        self.assertIn("statusState(session.entry)==='watched'",section)
+        self.assertIn("['watched','mixed'].includes(statusState(session.entry))",section)
         self.assertIn("session.animeVerified!==true",section)
         self.assertIn("if(!info)continue;",section)
         self.assertNotIn("request('/update'",section)

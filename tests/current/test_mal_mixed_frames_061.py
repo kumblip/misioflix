@@ -22,8 +22,8 @@ class MALGoldGreenFrame061(unittest.TestCase):
         self.assertIn('"mal-frames.css" => ("Web.mal-frames.css"', ROUTES)
         self.assertIn('<EmbeddedResource Include="Web/**/*" />',(SRC/'Jellyfin.Plugin.MisioFlix.csproj').read_text())
     def test_mixed_only_when_mal_completed_and_resume(self):
-        self.assertIn("state==='watched'&&malCardResume(card,mediaId)",MAL)
-        self.assertIn("statusState(entry)==='watched'",MAL)
+        self.assertIn("malFrameState(state,malCardResume(card,mediaId))",MAL)
+        self.assertIn("if(resuming)return ['watched','mixed','rewatch-pending'].includes(state)?'mixed':'started';",MAL)
         self.assertIn('malHasActiveResume(ctx.catalogId,ctx.seasonId?ctx.seasonNumber:null)',MAL)
         self.assertIn("row?.next_up===true||!(Number(row?.position_ticks)>0)",MAL)
         self.assertNotIn('misioflix-simkl',MAL)

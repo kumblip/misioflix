@@ -36,12 +36,12 @@ html.misioflix-skin .card[data-mf-anime="1"][data-mf-mal-frame="mixed"][data-mf-
 
 /* Full detail (Series, Season or Movie): anchor the decoration to the MOVED
    poster rather than the entire details pane (position:static in theme.css). */
-html.misioflix-skin #itemDetailPage.mf-detail-compact.mf-detail-mal-rating[data-mf-mal-watch="watched"][data-mf-mal-frame="mixed"]
+html.misioflix-skin #itemDetailPage.mf-detail-compact:is(.mf-detail-mal-rating,.mf-detail-mal-local-frame)[data-mf-mal-watch="watched"][data-mf-mal-frame="mixed"]
   .mf-detail-poster-rail > .detailImageContainer {
   position:relative!important;isolation:isolate;
   outline:0!important;box-shadow:none!important;border-radius:15px;
 }
-html.misioflix-skin #itemDetailPage.mf-detail-compact.mf-detail-mal-rating[data-mf-mal-watch="watched"][data-mf-mal-frame="mixed"]
+html.misioflix-skin #itemDetailPage.mf-detail-compact:is(.mf-detail-mal-rating,.mf-detail-mal-local-frame)[data-mf-mal-watch="watched"][data-mf-mal-frame="mixed"]
   .mf-detail-poster-rail > .detailImageContainer::after {
   content:"";position:absolute;inset:0;z-index:8;pointer-events:none;
   box-sizing:border-box;border:0!important;border-radius:15px;
@@ -96,15 +96,110 @@ html.misioflix-skin #itemDetailPage.mf-detail-compact .detailRibbon .mf-detail-m
 }
 
 /* v0.4.67 original, unmoved Jellyfin poster — read-only MAL mixed frame */
-html.misioflix-skin #itemDetailPage.mf-detail-compact.mf-detail-mal-rating[data-mf-mal-watch="watched"][data-mf-mal-frame="mixed"]
+html.misioflix-skin #itemDetailPage.mf-detail-compact:is(.mf-detail-mal-rating,.mf-detail-mal-local-frame)[data-mf-mal-watch="watched"][data-mf-mal-frame="mixed"]
   .detailPagePrimaryContainer > .detailImageContainer {
   position:relative!important;isolation:isolate;outline:0!important;box-shadow:none!important;border-radius:15px;
 }
-html.misioflix-skin #itemDetailPage.mf-detail-compact.mf-detail-mal-rating[data-mf-mal-watch="watched"][data-mf-mal-frame="mixed"]
+html.misioflix-skin #itemDetailPage.mf-detail-compact:is(.mf-detail-mal-rating,.mf-detail-mal-local-frame)[data-mf-mal-watch="watched"][data-mf-mal-frame="mixed"]
   .detailPagePrimaryContainer > .detailImageContainer::after {
   content:"";position:absolute;inset:0;z-index:8;pointer-events:none;
   box-sizing:border-box;border:0!important;border-radius:15px;
   padding:3px;background:var(--mf-mal-mixed-frame);
   -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
   -webkit-mask-composite:xor;mask-composite:exclude;
+}
+
+/* 168: completed locally, still awaiting confirmed MAL completion.
+   Same canonical watched marker as existing posters; no image/layout changes. */
+html.misioflix-skin .mf-home-poster[data-mf-item-id][data-mf-mal-frame="pending"][data-mf-watch="watched"]{
+  --mf-watch-border:#b084f5;outline-color:#b084f5!important;
+}
+html.misioflix-skin .card[data-mf-anime="1"][data-mf-mal-frame="pending"][data-mf-watch="watched"]{
+  --mf-watch-border:#b084f5;--mf-mal-card-border:#b084f5;
+}
+html.misioflix-skin .card[data-mf-anime="1"][data-mf-mal-frame="pending"][data-mf-watch="watched"] .cardImageContainer{
+  outline-color:#b084f5!important;box-shadow:inset 0 0 0 2px #b084f5!important;
+}
+html.misioflix-skin .card[data-mf-anime="1"][data-mf-mal-frame="pending"][data-mf-watch="watched"] .cardScalable{
+  outline-color:#b084f5!important;
+}
+html.misioflix-skin #itemDetailPage #similarCollapsible .similarContent .card[data-mf-anime="1"][data-mf-mal-frame="pending"][data-mf-watch="watched"]{
+  --mf-similar-frame:#b084f5;
+}
+html.misioflix-skin #itemDetailPage.mf-detail-compact:is(.mf-detail-mal-rating,.mf-detail-mal-local-frame)[data-mf-mal-frame="pending"][data-mf-mal-watch="watched"]{
+  --mf-detail-mal-border:#b084f5;
+}
+
+/* Local frame only: do not touch the native rating badge on an offline detail. */
+html.misioflix-skin #itemDetailPage.mf-detail-compact.mf-detail-mal-local-frame[data-mf-mal-watch="unwatched"]{--mf-detail-mal-border:#f4a5ce}
+html.misioflix-skin #itemDetailPage.mf-detail-compact.mf-detail-mal-local-frame[data-mf-mal-watch="started"]{--mf-detail-mal-border:#e6a23c}
+html.misioflix-skin #itemDetailPage.mf-detail-compact.mf-detail-mal-local-frame[data-mf-mal-watch="watched"]:not([data-mf-mal-frame="pending"]):not([data-mf-mal-frame="rewatch-pending"]){--mf-detail-mal-border:#45b879}
+html.misioflix-skin #itemDetailPage.mf-detail-compact.mf-detail-mal-local-frame[data-mf-mal-watch]:not([data-mf-mal-watch="unknown"]):not([data-mf-mal-frame="mixed"]):not([data-mf-mal-frame="rewatch-pending"])
+  :is(.mf-detail-poster-rail,.detailPagePrimaryContainer) > .detailImageContainer{
+  outline:3px solid var(--mf-detail-mal-border);outline-offset:1px;border-radius:15px;
+}
+
+/* 169: a confirmed previous completion with an unconfirmed rewatch. */
+/* Home shelves and both anime search displays. The old solid green border
+   must be hidden under the new two-color masked 2px frame. */
+html.misioflix-skin .mf-home-poster[data-mf-item-id][data-mf-mal-frame="rewatch-pending"][data-mf-watch="watched"] {
+  outline:0!important;box-shadow:none!important;
+}
+html.misioflix-skin .mf-home-poster[data-mf-item-id][data-mf-mal-frame="rewatch-pending"][data-mf-watch="watched"]::before {
+  content:"";position:absolute;inset:0;z-index:8;pointer-events:none;
+  box-sizing:border-box;border:0!important;outline:0!important;box-shadow:none!important;
+  border-radius:inherit;padding:2px;background:linear-gradient(90deg,#45b879 0 50%,#b084f5 50% 100%);
+  -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+  -webkit-mask-composite:xor;mask-composite:exclude;
+}
+
+/* Original Jellyfin AnimePL / anime season / similar cards. Never rebuild
+   React-owned cards and never use Simkl's state, classes or selectors. */
+html.misioflix-skin .card[data-mf-anime="1"][data-mf-mal-frame="rewatch-pending"][data-mf-watch="watched"] .cardImageContainer {
+  outline:0!important;box-shadow:none!important;
+}
+html.misioflix-skin .card[data-mf-anime="1"][data-mf-mal-frame="rewatch-pending"][data-mf-watch="watched"] .cardScalable {
+  position:relative;outline:0!important;box-shadow:none!important;
+}
+html.misioflix-skin .card[data-mf-anime="1"][data-mf-mal-frame="rewatch-pending"][data-mf-watch="watched"] .cardScalable::after {
+  content:"";position:absolute;inset:0;z-index:8;pointer-events:none;
+  box-sizing:border-box;border:0!important;border-radius:13px 13px 0 0;
+  padding:2px;background:linear-gradient(90deg,#45b879 0 50%,#b084f5 50% 100%);
+  -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+  -webkit-mask-composite:xor;mask-composite:exclude;
+}
+
+/* Full detail (Series, Season or Movie): anchor the decoration to the MOVED
+   poster rather than the entire details pane (position:static in theme.css). */
+html.misioflix-skin #itemDetailPage.mf-detail-compact:is(.mf-detail-mal-rating,.mf-detail-mal-local-frame)[data-mf-mal-watch="watched"][data-mf-mal-frame="rewatch-pending"]
+  .mf-detail-poster-rail > .detailImageContainer {
+  position:relative!important;isolation:isolate;
+  outline:0!important;box-shadow:none!important;border-radius:15px;
+}
+html.misioflix-skin #itemDetailPage.mf-detail-compact:is(.mf-detail-mal-rating,.mf-detail-mal-local-frame)[data-mf-mal-watch="watched"][data-mf-mal-frame="rewatch-pending"]
+  .mf-detail-poster-rail > .detailImageContainer::after {
+  content:"";position:absolute;inset:0;z-index:8;pointer-events:none;
+  box-sizing:border-box;border:0!important;border-radius:15px;
+  padding:3px;background:linear-gradient(90deg,#45b879 0 50%,#b084f5 50% 100%);
+  -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+  -webkit-mask-composite:xor;mask-composite:exclude;
+}
+
+/* v0.4.67 original, unmoved Jellyfin poster — read-only MAL mixed frame */
+html.misioflix-skin #itemDetailPage.mf-detail-compact:is(.mf-detail-mal-rating,.mf-detail-mal-local-frame)[data-mf-mal-watch="watched"][data-mf-mal-frame="rewatch-pending"]
+  .detailPagePrimaryContainer > .detailImageContainer {
+  position:relative!important;isolation:isolate;outline:0!important;box-shadow:none!important;border-radius:15px;
+}
+html.misioflix-skin #itemDetailPage.mf-detail-compact:is(.mf-detail-mal-rating,.mf-detail-mal-local-frame)[data-mf-mal-watch="watched"][data-mf-mal-frame="rewatch-pending"]
+  .detailPagePrimaryContainer > .detailImageContainer::after {
+  content:"";position:absolute;inset:0;z-index:8;pointer-events:none;
+  box-sizing:border-box;border:0!important;border-radius:15px;
+  padding:3px;background:linear-gradient(90deg,#45b879 0 50%,#b084f5 50% 100%);
+  -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+  -webkit-mask-composite:xor;mask-composite:exclude;
+}
+
+
+html.misioflix-skin #itemDetailPage #similarCollapsible .similarContent .card[data-mf-anime="1"][data-mf-mal-frame="rewatch-pending"][data-mf-watch="watched"]{
+  --mf-similar-frame:linear-gradient(90deg,#45b879 0 50%,#b084f5 50% 100%);
 }

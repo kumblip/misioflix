@@ -28,6 +28,29 @@ public sealed class MisioFlixMalService
     private const string ApiUrl = "https://api.myanimelist.net/v2/";
     private readonly HttpClient _client;
     private readonly string _folder;
+    private static long NetworkRetryAfterTicks;
+    private async Task<HttpResponseMessage> SendWithOfflineBackoffAsync(HttpRequestMessage request, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if (DateTime.UtcNow.Ticks < Interlocked.Read(ref NetworkRetryAfterTicks))
+            throw new HttpRequestException("MAL chwilowo niedostępny; kolejne połączenie za maksymalnie 2 minuty.");
+        try
+        {
+            var response=await _client.SendAsync(request,cancel).ConfigureAwait(false);
+            if ((int)response.StatusCode>=500)
+                Interlocked.Exchange(ref NetworkRetryAfterTicks,DateTime.UtcNow.AddMinutes(2).Ticks);
+            return response;
+        }
+        catch(HttpRequestException)
+        {
+            Interlocked.Exchange(ref NetworkRetryAfterTicks,DateTime.UtcNow.AddMinutes(2).Ticks); throw;
+        }
+        catch(OperationCanceledException) when(!cancel.IsCancellationRequested)
+        {
+            Interlocked.Exchange(ref NetworkRetryAfterTicks,DateTime.UtcNow.AddMinutes(2).Ticks);
+            throw new HttpRequestException("MAL nie odpowiedział w terminie.");
+        }
+    }
 
     private static readonly ConcurrentDictionary<string, AuthPending> Pending = new();
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> TokenLocks = new();
@@ -72,6 +95,76 @@ public sealed class MisioFlixMalService
         // Small, in-memory index only. Does not touch token files or MAL itself.
         foreach (var key in ItemCache.Keys)
             if (key.StartsWith(user + ":", StringComparison.Ordinal)) ItemCache.TryRemove(key, out _);
+    }
+    // Last successful online reads survive a restart and are separate from
+    // both the token and the local playback journal. No absent/failed response
+    // can overwrite a successful read. Account ID is part of every path.
+    private string ConfirmedFolder(string user,int account) => Path.Combine(_folder,"last-confirmed",UserId(user),account.ToString(CultureInfo.InvariantCulture));
+    internal sealed record ConfirmedList(DateTimeOffset At,Dictionary<int,MalEntry> Entries,Dictionary<int,int>? Totals=null);
+    private void SaveConfirmed<T>(string path,T value) where T:class
+    {
+        try { MisioFlixMalJournalFiles.Write(path,value); }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException)
+        { System.Diagnostics.Trace.TraceWarning("MisioFlix: cannot save last confirmed MAL data ({0})",ex.GetType().Name); }
+    }
+
+    private void RememberConfirmedItem(string user,int malId,MalEntry? entry,int? total)
+    {
+        var account=LinkedMalAccountId(user);
+        if(account<=0)return;
+        var file=Path.Combine(ConfirmedFolder(user,account),malId.ToString(CultureInfo.InvariantCulture)+".json");
+        // PATCH may not include the total; preserve a previously verified total.
+        if(!total.HasValue)
+        {
+            try { total=MisioFlixMalJournalFiles.Read<MalFrameEntry>(file)?.TotalEpisodes; }
+            catch(Exception ex) when(ex is IOException or JsonException or UnauthorizedAccessException) { }
+        }
+        var current=FrameEntry(entry,total,DateTimeOffset.UtcNow);
+        try { if(MisioFlixMalJournalFiles.Read<MalFrameEntry>(file) is { } old)current=MergeFrameEntries(old,current); }
+        catch(Exception ex) when(ex is IOException or JsonException or UnauthorizedAccessException) { }
+        SaveConfirmed(file,current);
+    }
+    private static MalFrameEntry FrameEntry(MalEntry? entry,int? total,DateTimeOffset at) =>
+        new(entry?.status,entry?.score,entry?.episodes_watched,total,entry?.times_rewatched,at,entry is not null,entry?.is_rewatching,entry?.times_rewatched.HasValue==true?at:null);
+    // Retain a previously confirmed optional field without pretending it was observed again.
+    internal static MalFrameEntry MergeFrameEntries(MalFrameEntry a,MalFrameEntry b)
+    {
+        var newer=a.ObservedAt>b.ObservedAt?a:b;
+        var older=a.ObservedAt>b.ObservedAt?b:a;
+        if(!newer.Listed||!older.Listed)return newer;
+        var newerCountAt=newer.RewatchObservedAt??(newer.TimesRewatched.HasValue?newer.ObservedAt:null);
+        var olderCountAt=older.RewatchObservedAt??(older.TimesRewatched.HasValue?older.ObservedAt:null);
+        var keepOlder=older.TimesRewatched.HasValue&&(!newer.TimesRewatched.HasValue||olderCountAt>newerCountAt);
+        return newer with {TotalEpisodes=newer.TotalEpisodes??older.TotalEpisodes,
+            Score=newer.Score??older.Score,EpisodesWatched=newer.EpisodesWatched??older.EpisodesWatched,
+            TimesRewatched=keepOlder?older.TimesRewatched:newer.TimesRewatched,
+            RewatchObservedAt=keepOlder?olderCountAt:newerCountAt,
+            IsRewatching=newer.IsRewatching??older.IsRewatching};
+    }
+    public Dictionary<int,MalFrameEntry> ReadConfirmedItems(string user,int account)
+    {
+        var result=new Dictionary<int,MalFrameEntry>();
+        if(account<=0||LinkedMalAccountId(user)!=account)return result;
+        var folder=ConfirmedFolder(user,account);
+        if(!Directory.Exists(folder))return result;
+        var listPath=Path.Combine(folder,"list.json");
+        try
+        {
+            if(MisioFlixMalJournalFiles.Read<ConfirmedList>(listPath) is { } list)
+                foreach(var pair in list.Entries)result[pair.Key]=FrameEntry(pair.Value,list.Totals?.GetValueOrDefault(pair.Key) is >0?list.Totals[pair.Key]:null,list.At);
+        }
+        catch(Exception ex) when(ex is IOException or JsonException or UnauthorizedAccessException) { }
+        foreach(var file in MisioFlixMalJournalFiles.Paths(folder))
+        {
+            if(!int.TryParse(Path.GetFileNameWithoutExtension(file),NumberStyles.None,CultureInfo.InvariantCulture,out var id)||id<=0)continue;
+            try
+            {
+                if(MisioFlixMalJournalFiles.Read<MalFrameEntry>(file) is not { } item)continue;
+                result[id]=result.TryGetValue(id,out var old)?MergeFrameEntries(old,item):item;
+            }
+            catch(Exception ex) when(ex is IOException or JsonException or UnauthorizedAccessException) { }
+        }
+        return LinkedMalAccountId(user)==account?result:new();
     }
     private static string RandomUrlSafe(int bytes) => Convert.ToBase64String(RandomNumberGenerator.GetBytes(bytes))
         .TrimEnd('=').Replace('+', '-').Replace('/', '_');
@@ -225,7 +318,7 @@ public sealed class MisioFlixMalService
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, TokenUrl);
         request.Content = new FormUrlEncodedContent(values);
-        using var response = await _client.SendAsync(request, cancel).ConfigureAwait(false);
+        using var response = await SendWithOfflineBackoffAsync(request, cancel).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         await using var stream = await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancel).ConfigureAwait(false);
@@ -430,7 +523,7 @@ public sealed class MisioFlixMalService
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         if (values is not null) request.Content = new FormUrlEncodedContent(values);
-        using var response = await _client.SendAsync(request, cancel).ConfigureAwait(false);
+        using var response = await SendWithOfflineBackoffAsync(request, cancel).ConfigureAwait(false);
         if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
             throw new UnauthorizedAccessException("MAL odmówił dostępu. Połącz swoje konto ponownie.");
         response.EnsureSuccessStatusCode();
@@ -452,24 +545,36 @@ public sealed class MisioFlixMalService
             var token = await AccessAsync(user, cancel).ConfigureAwait(false);
             if (token is null) return new();
             var entries = new Dictionary<int, MalEntry>();
+            var complete=false;var validRows=true;
+            var totals=new Dictionary<int,int>();
+            var fields=Uri.EscapeDataString("list_status{status,score,num_episodes_watched,num_times_rewatched,is_rewatching},num_episodes");
+            var observedAt=DateTimeOffset.UtcNow;
             const int batch = 1000;
             for (var offset = 0; offset < 20000; offset += batch)
             {
                 using var doc = await SendJsonAsync(HttpMethod.Get,
-                    $"users/@me/animelist?fields=list_status&limit={batch}&offset={offset}", token, null, cancel)
+                    $"users/@me/animelist?fields={fields}&nsfw=true&limit={batch}&offset={offset}", token, null, cancel)
                     .ConfigureAwait(false);
                 var data = doc.RootElement.GetProperty("data");
                 foreach (var obj in data.EnumerateArray())
                 {
                     if (!obj.TryGetProperty("node", out var node)
-                        || !node.TryGetProperty("id", out var idEl) || !idEl.TryGetInt32(out var id)) continue;
-                    if (!obj.TryGetProperty("list_status", out var status)) continue;
-                    entries[id] = ReadEntry(id, status);
+                        || !node.TryGetProperty("id", out var idEl) || !idEl.TryGetInt32(out var id) || id<=0) {validRows=false;continue;}
+                    if (!obj.TryGetProperty("list_status", out var status) || status.ValueKind!=JsonValueKind.Object || entries.ContainsKey(id)) {validRows=false;continue;}
+                    var parsed=ReadEntry(id,status);
+                    if(string.IsNullOrWhiteSpace(parsed.status)){validRows=false;continue;}
+                    entries[id] = parsed;
+                    if(node.TryGetProperty("num_episodes",out var totalEl)&&totalEl.TryGetInt32(out var total)&&total>0)totals[id]=total;
                 }
-                if (data.GetArrayLength() < batch) break;
+                var hasNext=doc.RootElement.TryGetProperty("paging",out var paging)&&paging.ValueKind==JsonValueKind.Object&&paging.TryGetProperty("next",out var next)&&next.ValueKind==JsonValueKind.String&&!string.IsNullOrWhiteSpace(next.GetString());
+                if (!hasNext && data.GetArrayLength() < batch) {complete=true;break;}
+                if(data.GetArrayLength()==0)break;
                 await Task.Delay(1200, cancel).ConfigureAwait(false);
             }
+            if(!complete||!validRows)throw new HttpRequestException("Niekompletna lista MAL; zachowano poprzednie dane.");
             ListCache[user] = new CachedList(DateTimeOffset.UtcNow.AddMinutes(3), entries);
+            var account=LinkedMalAccountId(user);
+            if(account>0&&complete&&validRows)SaveConfirmed(Path.Combine(ConfirmedFolder(user,account),"list.json"),new ConfirmedList(observedAt,entries,totals));
             return entries;
         }
         finally { gate.Release(); }
@@ -557,14 +662,22 @@ public sealed class MisioFlixMalService
             // returns the real rewatch count (e.g. MAL 1195 -> 6). Do not replace
             // a missing value with zero and do not scrape the HTML website.
             var requested = Uri.EscapeDataString(
-                "my_list_status{status,score,num_episodes_watched,num_times_rewatched,is_rewatching}");
+                "my_list_status{status,score,num_episodes_watched,num_times_rewatched,is_rewatching},num_episodes");
             using var doc = await SendJsonAsync(HttpMethod.Get,
                 $"anime/{malId}?fields={requested}", access, null, cancel).ConfigureAwait(false);
             var root = doc.RootElement;
+            if(root.ValueKind!=JsonValueKind.Object||!root.TryGetProperty("id",out var returnedId)||!returnedId.TryGetInt32(out var actualId)||actualId!=malId)
+                throw new HttpRequestException("Nieprawidłowa odpowiedź MAL; zachowano poprzednie dane.");
             MalEntry? result = null;
-            if (root.TryGetProperty("my_list_status", out var status) && status.ValueKind == JsonValueKind.Object)
+            if (root.TryGetProperty("my_list_status", out var status) && status.ValueKind != JsonValueKind.Null)
+            {
+                if(status.ValueKind!=JsonValueKind.Object)throw new HttpRequestException("Nieprawidłowy status MAL.");
                 result = ReadEntry(malId, status);
+                if(string.IsNullOrWhiteSpace(result.status))throw new HttpRequestException("Brak statusu MAL.");
+            }
             ItemCache[key] = new CachedItem(DateTimeOffset.UtcNow.AddHours(1), result);
+            int? total=root.TryGetProperty("num_episodes",out var episodes)&&episodes.ValueKind==JsonValueKind.Number&&episodes.TryGetInt32(out var n)&&n>0?n:null;
+            RememberConfirmedItem(user,malId,result,total);
             return result;
         }
         finally { gate.Release(); }
@@ -700,6 +813,7 @@ public sealed class MisioFlixMalService
             using var doc = await SendJsonAsync(HttpMethod.Patch,
                 $"anime/{malId}/my_list_status", token, fields, cancel).ConfigureAwait(false);
             updated = ReadEntry(malId, doc.RootElement);
+            RememberConfirmedItem(user,malId,updated,null);
             ListCache.TryRemove(user, out _);
             ItemCache.TryRemove(ItemCacheKey(user, malId), out _);
         }
@@ -718,9 +832,12 @@ public sealed class MisioFlixMalService
             v.TryGetInt32(out var n) && n >= 0 ? n : null;
         static string Str(JsonElement x, string key) => x.TryGetProperty(key, out var v) ? v.GetString() ?? "" : "";
         return new MalEntry(id, Str(e, "status"), Int(e, "score"),
-            OptionalCount(e, "num_episodes_watched"), OptionalCount(e, "num_times_rewatched"));
+            OptionalCount(e, "num_episodes_watched"), OptionalCount(e, "num_times_rewatched"),
+            e.TryGetProperty("is_rewatching",out var rewatch)&&rewatch.ValueKind is JsonValueKind.True or JsonValueKind.False?rewatch.GetBoolean():null);
     }
 }
 
-public sealed record MalEntry(int mal_id, string status, int score, int? episodes_watched, int? times_rewatched);
+public sealed record MalEntry(int mal_id, string status, int score, int? episodes_watched, int? times_rewatched, bool? is_rewatching=null);
 public sealed record MalUpdate(string? Status, int? Score, int? EpisodesWatched, int? TimesRewatched);
+// Local display DTO. A confirmed absent list entry differs from no data.
+public sealed record MalFrameEntry(string? Status,int? Score,int? EpisodesWatched,int? TotalEpisodes,int? TimesRewatched,DateTimeOffset ObservedAt,bool Listed,bool? IsRewatching=null,DateTimeOffset? RewatchObservedAt=null);

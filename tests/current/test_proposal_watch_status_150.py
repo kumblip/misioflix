@@ -23,6 +23,6 @@ class ProposalWatchStatus150(unittest.TestCase):
   self.assertIn("value==='watched'?'completed':value",HOME)
   self.assertIn("status==='mixed' &&",HOME)
   self.assertIn("recommendationWatchMode==='started'||recommendationWatchMode==='completed'",HOME)
-  self.assertIn("['unwatched','started','completed','mixed'].includes(status)",HOME)
+  self.assertIn("['unwatched','started','completed','mixed','pending','rewatch-pending'].includes(status)",HOME)
   self.assertIn('MisioFlixMalProposalFrames',HOME);self.assertIn('MisioFlixSimklProposalFrame',HOME)
   self.assertIn('const status=normalizeRecommendationWatchStatus(recommendationFrameStatus',HOME)

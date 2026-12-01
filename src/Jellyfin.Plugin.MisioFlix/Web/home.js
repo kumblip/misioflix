@@ -426,7 +426,12 @@
   function makePoster(item){
     const nonAnimeMedia=!item.anime&&!item.simklExcluded&&['Movie','Series','Season'].includes(item.type);
     const link=set(own('a','mf-home-poster'+(nonAnimeMedia?' mf-simkl-media-poster':'')), 'href', nativeDetails(item.id,item.serverId));
-    if(item.anime){link.dataset.mfItemId=compactId(item.id);if(Number(item.malId)>0)link.dataset.mfMalId=String(item.malId);}
+    if(item.anime){
+      link.dataset.mfItemId=compactId(item.id);if(Number(item.malId)>0)link.dataset.mfMalId=String(item.malId);
+      if(item.type==='Season'&&validId(item.malSeriesId)&&item.malSeasonNumber!=null){
+        link.dataset.mfMalSeries=compactId(item.malSeriesId);link.dataset.mfMalSeason=String(item.malSeasonNumber);
+      }
+    }
     else if(!item.simklExcluded&&(item.type==='Movie'||item.type==='Series')&&validId(item.id))link.dataset.mfSimklId=compactId(item.id);
     link.setAttribute('aria-label',`Szczegóły: ${item.title || 'Pozycja'}`);
     const imgUrl=imageFor(item);
@@ -1098,7 +1103,9 @@
       episodes:item.episodes??item.episode_count??null,
       userRating:item.userRating??item.rating??null,
       watchStatus:item.watchStatus||item.watch_status||'unwatched',
-      malId:item.malId??item.mal_id??null
+      malId:item.malId??item.mal_id??null,
+      malSeriesId:item.malSeriesId??item.parent_series_id??null,
+      malSeasonNumber:item.malSeasonNumber??item.season_number??null
     };
   }
   // CATALOG LOADS ONLY AFTER library identity is known; Home uses lightweight rows.
@@ -1377,6 +1384,15 @@
   // account-scoped MAL data is available. Nothing here updates MAL or backups.
   function watchClassification(item,state){
     const snapshot=state.watchSnapshot;
+    if(state.kind==='anime'){
+      const id=Number(item.mal_id??item.malId);
+      const remote=snapshot?.entries?.[String(id)];
+      const entry=typeof remote==='string'?{status:remote}:remote;
+      const local=globalThis.window?.MisioFlixMalSearchFrame?.(id,entry,snapshot?.source,item.id,
+        item.type==='Season'?(item.parent_series_id??item.malSeriesId):null,item.season_number??item.malSeasonNumber);
+      if(local==='watched'||local==='mixed'||local==='pending'||local==='rewatch-pending')return 'watched';
+      if(local==='started'||local==='unwatched')return 'unwatched';
+    }
     if(state.kind==='anime'&&snapshot?.connected){
       const id=Number(item.mal_id??item.malId);
       if(!Number.isSafeInteger(id)||id<=0)return 'unknown';
@@ -2293,7 +2309,7 @@
   function recommendationHasRequestedWatchStatus(item){
     if(recommendationWatchMode==='all')return true;
     const status=normalizeRecommendationWatchStatus(recommendationWatchSnapshot?.get(compactId(item.id)));
-    return status===recommendationWatchMode || (status==='mixed' &&
+    return status===recommendationWatchMode || ((status==='pending'||status==='rewatch-pending')&&recommendationWatchMode==='completed') || (status==='mixed' &&
       (recommendationWatchMode==='started'||recommendationWatchMode==='completed'));
   }
   function resetRecommendationWatchStatuses(){
@@ -2317,7 +2333,7 @@
       for(const [id,input] of Object.entries(data)){
         if(!validId(id))continue;
         const status=normalizeRecommendationWatchStatus(recommendationFrameStatus(id,input,malFrame,simklFrame));
-        if(['unwatched','started','completed','mixed'].includes(status))snapshot.set(compactId(id),status);
+        if(['unwatched','started','completed','mixed','pending','rewatch-pending'].includes(status))snapshot.set(compactId(id),status);
       }
       recommendationWatchSnapshot=snapshot;
     }catch(error){
@@ -3038,6 +3054,11 @@
   // It does not change the authenticated Jellyfin tile DTO. Invalidating here
   // made ordinary rendering evict the cache and discard other rails' requests.
   // Actual MAL data changes still invalidate above via mal-cache-changed.
+  window.addEventListener('misioflix-mal-local-watch-changed',()=>{
+    // New local playback does not invalidate the catalogue or re-contact MAL.
+    if(homeRoot?.isConnected&&isCurrent(epoch)&&recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();
+    if(activeSearch?.kind==='anime'&&activeSearch.watchMode&&!activeSearch.watchLoading)paintSearchResults(activeSearch);
+  });
   window.addEventListener('misioflix-simkl-cache-changed',()=>{
     if(homeRoot?.isConnected&&isCurrent(epoch)&&recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();
   });

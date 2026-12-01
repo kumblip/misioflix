@@ -9,7 +9,7 @@ class CompletedMalEpisodeVisual063(unittest.TestCase):
         block=MAL[MAL.index('function malEpisodeVisualState('):MAL.index('function saveIndexEntry(')]
         self.assertIn('const watched=malCompleted===true||played===true;',block)
         self.assertIn("return watched?'watched':'unwatched'",block)
-        self.assertIn("statusState(session.entry)==='watched'",block)
+        self.assertIn("['watched','mixed'].includes(statusState(session.entry))",block)
         self.assertIn("params.set('SeasonId',session.seasonId)",MAL)
         self.assertIn('session.animeVerified!==true',block)
     def test_resume_is_exact_ongoing_episode(self):

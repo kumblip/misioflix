@@ -268,6 +268,52 @@ public sealed class MisioFlixMalArchiveService
     public sealed record ArchivedWatchStatuses(int MalUserId, string? Username,
         string? ExportedAtUtc, Dictionary<int, string> Entries);
 
+    public Dictionary<int, MalFrameEntry>? ReadCombinedFrameEntries(string user,int account)
+    {
+        var entries=ReadFrameEntries(user,account);
+        var confirmed=_mal.ReadConfirmedItems(user,account);
+        if(confirmed.Count>0)
+        {
+            entries??=new Dictionary<int,MalFrameEntry>();
+            foreach(var pair in confirmed)
+            {
+                var newer=pair.Value;
+                if(entries.TryGetValue(pair.Key,out var old))
+                {
+                    newer=MisioFlixMalService.MergeFrameEntries(old,newer);
+                }
+                entries[pair.Key]=newer;
+            }
+        }
+        return _mal.LinkedMalAccountId(user)==account?entries:null;
+    }
+
+    public Dictionary<int, MalFrameEntry>? ReadFrameEntries(string userId, int accountId)
+    {
+        if (accountId<=0 || _mal.LinkedMalAccountId(userId)!=accountId) return null;
+        var verified=ReadWatchStatuses(userId);
+        if (verified is null || verified.MalUserId!=accountId) return null;
+        try
+        {
+            using var doc=JsonDocument.Parse(File.ReadAllText(Path.Combine(FolderForAccount(Normalize(userId),accountId),"current.json")));
+            var root=doc.RootElement;
+            if (root.GetProperty("account").GetProperty("malUserId").GetInt32()!=accountId) return null;
+            var rows=root.GetProperty("entries");
+            if (root.GetProperty("itemCount").GetInt32()!=rows.EnumerateObject().Count()) return null;
+            if(!root.TryGetProperty("exportedAtUtc",out var exported)||exported.ValueKind!=JsonValueKind.String||!exported.TryGetDateTimeOffset(out var observedAt))return null;
+            var result=new Dictionary<int, MalFrameEntry>();
+            static int? Count(JsonElement obj,string key) => obj.ValueKind==JsonValueKind.Object && obj.TryGetProperty(key,out var v) && v.ValueKind==JsonValueKind.Number && v.TryGetInt32(out var n) && n>=0 ? n : null;
+            foreach(var row in rows.EnumerateObject())
+            {
+                if (!int.TryParse(row.Name,out var id) || id<=0 || !row.Value.TryGetProperty("list_status",out var state) || state.ValueKind!=JsonValueKind.Object || !state.TryGetProperty("status",out var status) || status.ValueKind!=JsonValueKind.String) return null;
+                row.Value.TryGetProperty("node",out var node);
+                result[id]=new MalFrameEntry(status.GetString()??"",Count(state,"score"),Count(state,"num_episodes_watched"),Count(node,"num_episodes"),Count(state,"num_times_rewatched"),observedAt,true,state.TryGetProperty("is_rewatching",out var rw)&&rw.ValueKind is JsonValueKind.True or JsonValueKind.False?rw.GetBoolean():null);
+            }
+            return _mal.LinkedMalAccountId(userId)==accountId ? result : null;
+        }
+        catch(Exception ex) when(ex is IOException or JsonException or InvalidOperationException or KeyNotFoundException or UnauthorizedAccessException) { return null; }
+    }
+
     public ArchivedWatchStatuses? ReadWatchStatuses(string userId)
     {
         var user = Normalize(userId);

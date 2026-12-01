@@ -46,12 +46,110 @@
   const statusState=entry=>{
     if(!entry)return 'unknown';
     const x=entryFields(entry);
-    if(x.status==='completed')return 'watched';
-    if(x.status==='watching'||x.status==='on_hold')return 'started';
+    if(x.status==='completed')return x.isRewatching===true?'mixed':'watched';
+    if(x.status==='watching'||x.status==='on_hold'||x.isRewatching===true||Number(x.episodesWatched)>0)return 'started';
     if(x.status==='plan_to_watch'||x.status==='dropped')return 'unwatched';
     return 'unknown';
   };
   const statusLabel=status=>Object.fromEntries(statuses)[status]||'Nieznany';
+
+  // 167: NAS-only snapshot, not an online MAL read. Local evidence never changes
+  // the MAL editor's counters or the remote record. Only forward visual progress.
+  let localWatchUser='',localWatchAccount=0,localWatchEntries={},localWatchGroups=new Map(),localWatchRewatches=new Map();
+  let localWatchAt=0,localWatchPromise=null;
+  function localWatchState(uid,malId,entry,base){
+    if(uid!==localWatchUser||!(malId>0))return base;
+    const pending=localWatchRewatches.get(Number(malId));
+    if(base==='mixed')return base;
+    if(pending?.target!=null&&base==='watched')return 'rewatch-pending';
+    if(base==='watched')return base;
+    if(pending?.firstCompletion===true)return 'pending';
+    const group=localWatchGroups.get(Number(malId));
+    if(!group?.length)return base;
+    const active=group.some(row=>row.played===true||row.resuming===true);
+    if(!active)return base;
+    if(group.some(row=>row.episode==null&&row.played===true))return 'pending';
+    const total=Math.max(Number(localWatchEntries[malId]?.totalEpisodes||0),...group.map(row=>Number(row.baselineTotal||0)));
+    const count=entry?entryFields(entry).episodesWatched:null;
+    // MAL count is a contiguous prefix. Never add duplicate episodes from two
+    // language versions or sum different seasons. Missing count stays unknown.
+    if(Number.isSafeInteger(total)&&total>0){
+      const seasons=new Map();
+      for(const row of group){
+        if(!row.seasonId||!Number.isSafeInteger(row.episode)||row.episode<=0)continue;
+        if(!seasons.has(row.seasonId))seasons.set(row.seasonId,new Map());
+        const numbers=seasons.get(row.seasonId),old=numbers.get(row.episode);
+        if(!old||String(old.at)<String(row.at))numbers.set(row.episode,row);
+      }
+      for(const numbers of seasons.values()){
+        // Only positive local observations can advance the remote prefix. A
+        // confirmed older remote count captured with those observations is
+        // retained even if a later refresh returns an older count.
+        const baseline=Math.max(Number.isSafeInteger(count)&&count>=0?count:0,
+          ...[...numbers.values()].filter(row=>row.played===true).map(row=>Number(row.baselineEpisodes||0)));
+        let prefix=Math.min(baseline,total);
+        while(prefix<total&&numbers.get(prefix+1)?.played===true)prefix++;
+        if(prefix>=total&&[...numbers.values()].some(row=>row.played===true))return 'pending';
+      }
+    }
+    return 'started';
+  }
+  // One visual classifier for posters, detail view and proposal filter.
+  // Pending is computed from durable journal + confirmed MAL state, not a browser flag.
+  function malFrameState(state,resuming){
+    if(resuming)return ['watched','mixed','rewatch-pending'].includes(state)?'mixed':'started';
+    return state;
+  }
+  function applyMalFrame(node,attribute,frame){
+    const state=frame==='mixed'||frame==='pending'||frame==='rewatch-pending'?'watched':frame;
+    const marker=frame==='mixed'||frame==='pending'||frame==='rewatch-pending'?frame:null;
+    const changed=node.getAttribute?.(attribute)!==state||node.getAttribute?.('data-mf-mal-frame')!==marker;
+    if(node.getAttribute?.(attribute)!==state)node.setAttribute(attribute,state);
+    if(marker){if(node.getAttribute?.('data-mf-mal-frame')!==marker)node.setAttribute('data-mf-mal-frame',marker);}
+    else node.removeAttribute('data-mf-mal-frame');
+    return changed;
+  }
+  function offlineEntry(uid,malId){
+    const saved=uid===localWatchUser?localWatchEntries[malId]:null;
+    return saved&&saved.listed!==false?saved:null;
+  }
+  async function refreshLocalWatch(){
+    const uid=currentUser;
+    if(!valid(uid)||!token()||document.hidden||/^#\/video(?:\?|$)/i.test(location.hash||''))return;
+    if(localWatchPromise)return localWatchPromise;
+    if(Date.now()-localWatchAt<60000)return;
+    if(!document.querySelector('.mf-home-poster[data-mf-item-id], .card[data-mf-anime="1"], #itemDetailPage.mf-detail-mal-rating, .mf-mal-detail-panel'))return;
+    localWatchAt=Date.now();
+    const work=(async()=>{
+      try{
+        const data=await request('/local-watch');
+        if(uid!==currentUser||localWatchPromise!==work)return;
+        const account=Number(data?.account||0);
+        if(account>0&&!Array.isArray(data.changes))return;
+        const entries=account>0&&localWatchUser===uid&&localWatchAccount===account?{...localWatchEntries}:{};
+        if(account>0&&data.entries&&typeof data.entries==='object'){
+          for(const [id,row] of Object.entries(data.entries)){
+            if(!entries[id]||Date.parse(row.observedAt)>=Date.parse(entries[id].observedAt))entries[id]=row;
+          }
+        }
+        const groups=new Map();
+        const rewatches=new Map();
+        for(const row of account>0&&Array.isArray(data.rewatches)?data.rewatches:[]){const id=Number(row.malId);if(Number.isSafeInteger(id)&&id>0)rewatches.set(id,row);}
+        for(const row of account>0&&Array.isArray(data.changes)?data.changes:[]){
+          const id=Number(row.malId);if(!Number.isSafeInteger(id)||id<=0)continue;
+          if(!groups.has(id))groups.set(id,[]);groups.get(id).push(row);
+        }
+        if(localWatchUser===uid&&localWatchAccount>0&&localWatchAccount!==account)clearCache(uid);
+        const changed=localWatchUser!==uid||localWatchAccount!==account||
+          JSON.stringify(localWatchEntries)!==JSON.stringify(entries)||JSON.stringify([...localWatchGroups])!==JSON.stringify([...groups])||JSON.stringify([...localWatchRewatches])!==JSON.stringify([...rewatches]);
+        localWatchUser=uid;localWatchAccount=account;localWatchEntries=entries;localWatchGroups=groups;localWatchRewatches=rewatches;
+        if(changed){decorateMalCards();updateVisibleDetailMalFrame();window.dispatchEvent(new Event('misioflix-mal-local-watch-changed'));}
+      }catch{ /* keep last confirmed local snapshot, no inference from failure */ }
+    })();
+    localWatchPromise=work;
+    try{await work;}finally{if(localWatchPromise===work)localWatchPromise=null;}
+  }
+
 
   // v0.4.61: ONLY a visual fourth MAL state. A completed MAL entry keeps its
   // canonical 'watched' status; a separate attribute marks a real Jellyfin
@@ -74,26 +172,35 @@
       ?malHasActiveResume(series,raw):malHasActiveResume(mediaId);
   }
   function markMalCardFrame(card,state,mediaId){
-    // Never turn an unknown/unwatched/started MAL entry into a completed one.
-    const mixed=state==='watched'&&malCardResume(card,mediaId);
-    if(mixed)card.setAttribute('data-mf-mal-frame','mixed');
-    else card.removeAttribute('data-mf-mal-frame');
+    return applyMalFrame(card,'data-mf-watch',malFrameState(state,malCardResume(card,mediaId)));
   }
   function updateVisibleDetailMalFrame(){
     const session=detailSessions.get(`${currentUser}:${currentDetail}`);
-    if(!session||session.phase!=='ready'||session.animeVerified!==true)return;
+    if(!session||session.animeVerified!==true||!valid(session.catalogId)||!(session.malId>0))return;
     const page=detailPage(session.id);
-    if(!page||!page.classList.contains('mf-detail-mal-rating'))return;
-    const mixed=statusState(session.entry)==='watched' &&
+    if(!page)return;
+    // Use the same confirmed snapshot as posters. A delayed detail session
+    // must not keep a stale purple frame after a newer verified MAL read.
+    let {state}=malCardStatus(session.userId,indexState(session.userId),loadBindings(session.userId),session.id,session.malId);
+    if(state==='unknown'&&session.phase==='ready')
+      state=localWatchState(session.userId,session.malId,session.entry,session.entry==null?'unwatched':statusState(session.entry));
+    const active=(!session.seasonId||session.seasonNumber!=null)&&
       malHasActiveResume(session.catalogId,session.seasonId?session.seasonNumber:null);
-    if(mixed)page.setAttribute('data-mf-mal-frame','mixed');
-    else page.removeAttribute('data-mf-mal-frame');
+    const frame=malFrameState(state,active);
+    // Local evidence may arrive while the MAL panel is in an offline/error
+    // state. Draw only the frame, never pretend a MAL read succeeded.
+    const rated=page.classList.contains('mf-detail-mal-rating');
+    const journal=localWatchUser===session.userId&&(localWatchGroups.has(Number(session.malId))||localWatchRewatches.has(Number(session.malId)));
+    const localOnly=!rated&&(active||journal)&&frame!=='unknown';
+    page.classList.toggle('mf-detail-mal-local-frame',localOnly);
+    if(rated||localOnly)applyMalFrame(page,'data-mf-mal-watch',frame);
+    else{page.removeAttribute('data-mf-mal-watch');page.removeAttribute('data-mf-mal-frame');}
   }
   async function refreshMalResume(){
     const uid=currentUser;
-    if(!valid(uid)||!token()||malResumePromise||Date.now()-malResumeReadAt<60000)return;
+    if(!valid(uid)||!token()||document.hidden||/^#\/video(?:\?|$)/i.test(location.hash||'')||malResumePromise||Date.now()-malResumeReadAt<60000)return;
     // Avoid fetching for non-anime screens. Only visual decorations need it.
-    if(!document.querySelector('.mf-home-poster[data-mf-mal-id], .card[data-mf-anime="1"], #itemDetailPage.mf-detail-mal-rating'))return;
+    if(!document.querySelector('.mf-home-poster[data-mf-item-id], .card[data-mf-anime="1"], #itemDetailPage.mf-detail-mal-rating, .mf-mal-detail-panel'))return;
     malResumeReadAt=Date.now();
     const work=(async()=>{
       try{
@@ -101,6 +208,8 @@
         if(!response.ok)throw new Error(`Jellyfin resume: HTTP ${response.status}`);
         const body=await response.json();
         if(uid!==currentUser)return;
+        if(malResumePromise!==work)return;
+        if(!Array.isArray(body?.items))throw Error('Invalid Jellyfin resume snapshot');
         const catalogs=new Set(),seasons=new Map(),episodes=new Set();
         for(const row of (Array.isArray(body?.items)?body.items:[])){
           // NextUp is NOT an actual resume, nor are hidden entries returned
@@ -118,10 +227,13 @@
           if(!seasons.has(id))seasons.set(id,new Set());
           seasons.get(id).add(season);
         }
+        const signature=(c,s,e)=>JSON.stringify([[...c].sort(),[...s].sort(([a],[b])=>a.localeCompare(b)).map(([id,ns])=>[id,[...ns].sort((a,b)=>a-b)]),[...e].sort()]);
+        const changed=signature(catalogs,seasons,episodes)!==signature(malResumeCatalogs,malResumeSeasons,malResumeEpisodes);
         malResumeCatalogs=catalogs;malResumeSeasons=seasons;malResumeEpisodes=episodes;
         decorateMalCards();
         decorateMalEpisodeFrames();
         updateVisibleDetailMalFrame();
+        if(changed)window.dispatchEvent(new Event('misioflix-mal-local-watch-changed'));
       }catch{
         // Preserve the most recent confirmed resume states while Jellyfin is
         // unavailable. Never alter MAL status, local backup or playback data.
@@ -231,7 +343,7 @@
       if(idByNumber.has(info.number))idByNumber.set(info.number,'');
       else idByNumber.set(info.number,id);
     }
-    const completed=statusState(session.entry)==='watched' &&
+    const completed=['watched','mixed'].includes(statusState(session.entry)) &&
       (valid(session.seasonId)||!episodeData.multipleSeasons);
     for(const row of area.querySelectorAll('.listItem,.episodeCard')){
       let episodeId=malEpisodeRowId(row),info=episodeData.items.get(episodeId);
@@ -289,8 +401,14 @@
   }
   function malCardStatus(uid, snapshot, bindings, mediaId, suppliedMalId){
     const malId=Number(suppliedMalId||bindings[mediaId]||0);
-    const entry=malId>0?snapshot.entries[malId]||loadCache(uid,malId)?.entry:null;
-    const state=entry?statusState(entry):(malId>0&&snapshot.full?'unwatched':'unknown');
+    const cached=malId>0?loadCache(uid,malId):null;
+    const saved=uid===localWatchUser&&malId>0?localWatchEntries[malId]:null;
+    const browserEntry=malId>0?(snapshot.entries[malId]||(cached?cached.entry:null)):null;
+    const browserAt=Math.max(Number(snapshot.at||0),Number(cached?.at||0));
+    const useSaved=!!saved&&((!browserEntry&&!cached&&!snapshot.full)||Date.parse(saved.observedAt)>browserAt);
+    const entry=useSaved?(saved.listed===false?null:saved):browserEntry;
+    const base=entry?statusState(entry):(malId>0&&(snapshot.full||cached||(useSaved&&saved.listed===false))?'unwatched':'unknown');
+    const state=localWatchState(uid,malId,entry,base);
     return {malId,entry,state};
   }
   // Proposal filtering reads exactly the same local, user-scoped MAL index as posters.
@@ -300,9 +418,20 @@
     const snapshot=indexState(uid),bindings=loadBindings(uid);
     return (id,malId,resuming)=>{
       const {state}=malCardStatus(uid,snapshot,bindings,compact(id),malId);
-      // Mixed CSS on Home requires an actual data-mf-mal-id on the poster.
-      return state==='watched'&&Number(malId)>0&&resuming?'mixed':state;
+      return malFrameState(state,resuming===true);
     };
+  };
+  window.MisioFlixMalSearchFrame=(malId,entry,source,mediaId,seriesId,seasonNo)=>{
+    const uid=compact(userId());
+    const active=!!mediaId&&uid===currentUser&&(seriesId&&seasonNo!=null
+      ?malHasActiveResume(seriesId,seasonNo):malHasActiveResume(mediaId));
+    const saved=uid===localWatchUser?localWatchEntries[malId]:null;
+    if(!(malId>0))return active?'started':null;
+    const local=uid===localWatchUser&&(localWatchGroups.has(malId)||localWatchRewatches.has(malId)||saved);
+    if(!local&&!active)return null;
+    const known=source==='mal'?entry:(saved?saved.listed===false?null:saved:entry);
+    const base=known?statusState(known):(source==='mal'||saved?.listed===false?'unwatched':'unknown');
+    return malFrameState(localWatchState(uid,malId,known,base),active);
   };
   function decorateMalCards(){
     const uid=currentUser;if(!valid(uid))return;
@@ -312,8 +441,7 @@
       const isHome=card.classList.contains('mf-home-poster');
       const mediaId=compact(isHome?card.dataset.mfItemId:card.getAttribute('data-id'));
       const {entry,state}=malCardStatus(uid,snapshot,bindings,mediaId,card.dataset.mfMalId);
-      if(card.getAttribute('data-mf-watch')!==state){card.setAttribute('data-mf-watch',state);overlayChanged=true;}
-      markMalCardFrame(card,state,mediaId);
+      if(markMalCardFrame(card,state,mediaId))overlayChanged=true;
       if(!isHome){
         const rating=entry?entryFields(entry).score:0;
         const displayed=rating>0?String(rating):'';
@@ -359,6 +487,7 @@
     const obj=value(holder,'my_list_status','MyListStatus','list_status','ListStatus')||holder;
     return {
       status:String(value(obj,'status','Status')||'plan_to_watch'),
+      isRewatching:value(obj,'is_rewatching','IsRewatching','isRewatching')===true,
       score:Number(value(obj,'score','Score')||0),
       episodesWatched:optionalCount(obj,'episodes_watched','num_episodes_watched','num_watched_episodes',
         'NumEpisodesWatched','NumWatchedEpisodes','episodesWatched','EpisodesWatched'),
@@ -376,6 +505,7 @@
     const uid=compact(userId());
     if(uid===currentUser)return;
     currentUser=uid;connection=null;connectionPromise=null;homeButton=null;
+    localWatchUser='';localWatchAccount=0;localWatchEntries={};localWatchGroups=new Map();localWatchRewatches=new Map();localWatchAt=0;localWatchPromise=null;
     malResumeCatalogs=new Set();malResumeSeasons=new Map();malResumeEpisodes=new Set();malResumeReadAt=0;malResumePromise=null;
     malEpisodeIndexes.clear();clearMalEpisodeFrames();
     document.querySelectorAll('[data-mf-mal-frame]').forEach(node=>node.removeAttribute('data-mf-mal-frame'));
@@ -547,20 +677,19 @@
     const arr=[...document.querySelectorAll('#itemDetailPage.mf-detail-compact')];
     return arr.reverse().find(p=>p.isConnected&&p.dataset.mfDetailId===id&&p.getClientRects().length>0)||null;
   }
-  function storeVisible(uid,malId,entry){saveCache(uid,malId,entry);saveIndexEntry(uid,malId,entry);sessionValidated.add(`${uid}:${malId}`);}
+  function storeVisible(uid,malId,entry){localWatchAt=0;saveCache(uid,malId,entry);saveIndexEntry(uid,malId,entry);sessionValidated.add(`${uid}:${malId}`);}
   function showDetailMalRating(panel,entry,ctx){
     const page=panel.closest('#itemDetailPage');if(!page)return;
     // Only MAL-backed anime detail pages. Do not overwrite Jellyfin's stored rating.
     page.classList.add('mf-detail-mal-rating');
+    page.classList.remove?.('mf-detail-mal-local-frame');
     // This runs ONLY in the ready phase, after a successful MAL lookup for
     // verified anime. An absent list entry can be returned as explicit null
     // or as an omitted `entry` property (undefined). Both mean unwatched.
     // Loading, disconnected, failed and unverified states never call here.
-    page.setAttribute('data-mf-mal-watch',entry==null?'unwatched':statusState(entry));
-    const mixed=entry!=null && statusState(entry)==='watched' &&
-      malHasActiveResume(ctx.catalogId,ctx.seasonId?ctx.seasonNumber:null);
-    if(mixed)page.setAttribute('data-mf-mal-frame','mixed');
-    else page.removeAttribute('data-mf-mal-frame');
+    const state=localWatchState(ctx.userId,ctx.malId,entry,entry==null?'unwatched':statusState(entry));
+    applyMalFrame(page,'data-mf-mal-watch',malFrameState(state,
+      (!ctx.seasonId||ctx.seasonNumber!=null)&&malHasActiveResume(ctx.catalogId,ctx.seasonId?ctx.seasonNumber:null)));
     // v0.4.64: own MAL badge stays directly BEFORE the year/date in the
     // native metadata row. Never append it to the ribbon's action-button area.
     let label=page.querySelector('.mf-detail-mal-badge');
@@ -620,7 +749,7 @@
     }
     const actionsOutside=el('div','mf-mal-view-actions');
     const refresh=el('button','mf-mal-action-secondary','Odśwież z MAL');refresh.type='button';
-    const liveMessage=el('span','mf-mal-save-message',notice);liveMessage.setAttribute('role','status');
+    const liveMessage=el('span','mf-mal-save-message',notice||(fromCache?'Dane zapisane lokalnie – mogą nie być aktualne.':''));liveMessage.setAttribute('role','status');
     actionsOutside.append(refresh,liveMessage);main.append(actionsOutside);
     // v0.4.40: diagnostic UI removed after confirming the API field mapping.
     const editor=el('details','mf-mal-editor');editor.open=Boolean(editorOpen);
@@ -745,6 +874,7 @@
     if(more)Object.assign(session,more);
     if(phase!=='loading')session.at=Date.now();
     paintSession(session);
+    if(session.userId===currentUser&&session.id===currentDetail)updateVisibleDetailMalFrame();
   }
   function startDetailRead(session,retry=false){
     if(session.phase==='loading')return session.promise;
@@ -806,6 +936,11 @@
         updateSession(session,'ready','',{entry:data.entry,fromCache:false});
         ensureIndexFromSelectedAnime(uid);
       }catch(error){
+        if(session.malId&&session.animeVerified===true&&currentUser===uid)await refreshLocalWatch();
+        const oldEntry=session.malId?malCardStatus(uid,indexState(uid),loadBindings(uid),session.seasonId||session.catalogId,session.malId).entry:null;
+        if(oldEntry&&session.animeVerified===true&&currentUser===uid){
+          updateSession(session,'ready','',{entry:oldEntry,fromCache:true});return;
+        }
         updateSession(session,'error','Nie udało się sprawdzić tego anime: '+
           (error?.message||'nieznany błąd')+'. Ponowienie następuje tylko po naciśnięciu przycisku.');
       }
@@ -846,8 +981,8 @@
     void startDetailRead(session);
   }
   function clearHeaderForPreviousDetail(){
-    document.querySelectorAll('#itemDetailPage.mf-detail-mal-rating').forEach(p=>{
-      p.classList.remove('mf-detail-mal-rating');p.removeAttribute('data-mf-mal-watch');
+    document.querySelectorAll('#itemDetailPage:is(.mf-detail-mal-rating,.mf-detail-mal-local-frame)').forEach(p=>{
+      p.classList.remove('mf-detail-mal-rating','mf-detail-mal-local-frame');p.removeAttribute('data-mf-mal-watch');
       p.removeAttribute('data-mf-mal-frame');
       p.querySelector('.mf-detail-mal-badge')?.remove();
     });
@@ -869,9 +1004,11 @@
     mountHomeButton();
     syncDetails();
     decorateMalCards();
+    updateVisibleDetailMalFrame();
     decorateMalEpisodeFrames();
     void refreshMalResume(); // Display-only Jellyfin read; does not touch MAL.
     void archivePulse();
+    void refreshLocalWatch();
   }
   function schedule(){if(timer)return;timer=window.setTimeout(tick,180);}
   function init(){
@@ -884,7 +1021,7 @@
     mo.observe(document.body,{childList:true,subtree:true});
     ['hashchange','pageshow','popstate'].forEach(e=>window.addEventListener(e,()=>{
       // Recheck when returning from playback, including before the 60s TTL.
-      malResumeReadAt=0;schedule();
+      malResumeReadAt=0;localWatchAt=0;schedule();
     }));
     document.addEventListener('click',event=>{
       const target=event.target?.nodeType===1?event.target:null;
@@ -897,10 +1034,12 @@
       window.setTimeout(()=>{
         const index=malEpisodeIndexes.get(`${session.userId}:${session.seasonId||session.catalogId}`);
         if(index)index.at=0;
-        malResumeReadAt=0;
+        malResumeReadAt=0;localWatchAt=0;
         schedule();
       },800);
     },true);
+    // Cross-device progress is read locally; no polling of the external MAL API.
+    window.setInterval?.(()=>{if(!document.hidden){void refreshLocalWatch();void refreshMalResume();}},60000);
     window.addEventListener('misioflix-mal-cache-changed',schedule);
     window.addEventListener('misioflix-mal-binding-ready',schedule);
     window.addEventListener('misioflix-mal-updated',()=>{

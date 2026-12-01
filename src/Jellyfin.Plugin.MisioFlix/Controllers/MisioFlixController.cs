@@ -476,6 +476,27 @@ public sealed class MisioFlixController : ControllerBase
         catch (IOException) { return StatusCode(503, new { error = "Nie można odczytać kopii MAL" }); }
     }
 
+    [HttpGet("api/mal/local-watch")]
+    [Authorize]
+    public async Task<IActionResult> MalLocalWatch([FromServices] MisioFlixMalLocalWatchService local, CancellationToken cancel)
+    {
+        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        try
+        {
+            var user=await _catalog.GetAuthenticatedUserIdAsync(Request,cancel).ConfigureAwait(false);
+            var account=_mal.LinkedMalAccountId(user);
+            if (account<=0) return Ok(new { account=0 });
+            var entries=_malArchive.ReadCombinedFrameEntries(user,account);
+            var changes=local.Read(user,account,entries);
+            var rewatches=local.ReadRewatches(user,account,entries);
+            if (_mal.LinkedMalAccountId(user)!=account) return StatusCode(409);
+            return Ok(new { account, changes, entries, rewatches });
+        }
+        catch(UnauthorizedAccessException) { return Forbid(); }
+        catch(Exception ex) when(ex is IOException or System.Text.Json.JsonException) { return StatusCode(503); }
+    }
+
     [HttpGet("api/mal/archive/download")]
     [Authorize]
     public async Task<IActionResult> MalArchiveDownload([FromQuery] string? kind,
