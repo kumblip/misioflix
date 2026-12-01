@@ -39,8 +39,9 @@ class Navigation0419(unittest.TestCase):
         self.assertIn('realId != resumeId',SVC)
         self.assertIn('catalogId == resumeId',SVC)
         self.assertIn('validParent',SVC)
-        self.assertIn('"PlaybackPositionTicks"] = 0L',SVC)
-        self.assertIn('"PlayCount"] =',SVC)
+        remove=SVC.split("public async Task RemoveResumeForAuthenticatedUserAsync",1)[1].split("public sealed record RemovedResume",1)[0]
+        self.assertNotIn('"PlaybackPositionTicks"] = 0L',remove)
+        self.assertNotIn("HttpMethod.Post",remove)
         self.assertIn('removed-resume.json',SVC)
         self.assertIn('removedAtUtc',SVC)
         self.assertNotIn('File.Delete(local.Path)',SVC)

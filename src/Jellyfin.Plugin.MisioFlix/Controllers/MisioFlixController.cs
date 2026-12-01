@@ -91,6 +91,8 @@ public sealed class MisioFlixController : ControllerBase
         catch (UnauthorizedAccessException) { return Unauthorized(); }
         catch (HttpRequestException) { return StatusCode(502, new { error = "Nie można odczytać lokalnego stanu Jellyfin" }); }
         catch (InvalidOperationException) { return StatusCode(503, new { error = "Niedostępny stan oglądania" }); }
+        catch (IOException) { return StatusCode(503,new {error="Niedostępna historia oglądania"}); }
+        catch (System.Text.Json.JsonException) { return StatusCode(503,new {error="Uszkodzona historia oglądania"}); }
     }
 
     [HttpGet("api/overlays")]
@@ -351,12 +353,12 @@ public sealed class MisioFlixController : ControllerBase
 
     [HttpGet("api/resume")]
     [Authorize]
-    public async Task<IActionResult> Resume(CancellationToken cancellationToken)
+    public async Task<IActionResult> Resume(CancellationToken cancellationToken, [FromQuery] bool includeRemoved=false)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
         try
         {
-            return Ok(await _catalog.ReadResumeForAuthenticatedUserAsync(Request, cancellationToken).ConfigureAwait(false));
+            return Ok(await _catalog.ReadResumeForAuthenticatedUserAsync(Request, cancellationToken, includeRemoved).ConfigureAwait(false));
         }
         catch (UnauthorizedAccessException)
         {

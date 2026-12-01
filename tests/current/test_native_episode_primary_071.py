@@ -25,7 +25,7 @@ class NativeEpisodePrimary071(unittest.TestCase):
         self.assertIn("row.classList.add('mf-",region)
         self.assertIn('if(!info)continue',region)
         self.assertIn("page.querySelector('#listChildrenCollapsible #childrenContent')",LOCAL)
-        self.assertIn("item.type==='Episode'?state:null",LOCAL)
+        self.assertIn("item.type==='Episode'||item.type==='Season'?state:null",LOCAL)
         self.assertIn('episodeId(node)!==id',LOCAL)
 
     def test_actual_native_row_buttons_trigger_visual_refresh(self):

@@ -432,7 +432,7 @@
   }
   async function recentEpisode(seriesId, seasonNumber = null) {
     if (!valid(seriesId) || !token()) return null;
-    const response = await fetch(API+'/resume',{headers:headers(),cache:'no-store'});
+    const response = await fetch(API+'/resume?includeRemoved=true',{headers:headers(),cache:'no-store'});
     if (!response.ok) return null;
     const data = await response.json();
     const entries = [...(Array.isArray(data.items)?data.items:[]), ...(Array.isArray(data.hidden)?data.hidden:[])];

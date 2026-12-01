@@ -438,6 +438,18 @@ public sealed class MisioFlixMalService
         return await JsonDocument.ParseAsync(stream, cancellationToken: cancel).ConfigureAwait(false);
     }
 
+    // No network calls from local frame polling. Only already fetched, user-scoped MAL data.
+    public MisioFlixWatchHistoryService.MalProgress? CachedWatchProgress(string userId,int malId)
+    {
+        var user=UserId(userId);
+        MalEntry? entry=null;
+        if(ItemCache.TryGetValue(ItemCacheKey(user,malId),out var hit)&&hit.Expires>DateTimeOffset.UtcNow) { if(hit.Entry is null)return new(0,null,false,"not_in_list");entry=hit.Entry; }
+        if(entry is null && ListCache.TryGetValue(user,out var list)&&list.Expires>DateTimeOffset.UtcNow) { if(!list.Entries.TryGetValue(malId,out entry)&&list.Entries.Count<20000)return new(0,null,false,"not_in_list"); }
+        if(entry is null)return null;
+        int? count=entry.times_rewatched is int n && n>=0 ? n+((n>0||entry.status=="completed"||entry.is_rewatching==true)?1:0) : entry.status=="completed"?1:null;
+        return count.HasValue?new(count.Value,entry.episodes_watched,entry.is_rewatching==true,entry.status):null;
+    }
+
     public async Task<Dictionary<int, MalEntry>> ReadAllAsync(string userId, bool refresh, CancellationToken cancel)
     {
         var user = UserId(userId);
@@ -718,9 +730,10 @@ public sealed class MisioFlixMalService
             v.TryGetInt32(out var n) && n >= 0 ? n : null;
         static string Str(JsonElement x, string key) => x.TryGetProperty(key, out var v) ? v.GetString() ?? "" : "";
         return new MalEntry(id, Str(e, "status"), Int(e, "score"),
-            OptionalCount(e, "num_episodes_watched"), OptionalCount(e, "num_times_rewatched"));
+            OptionalCount(e, "num_episodes_watched"), OptionalCount(e, "num_times_rewatched"),
+            e.TryGetProperty("is_rewatching",out var rw)&&rw.ValueKind is JsonValueKind.True or JsonValueKind.False ? rw.GetBoolean():null);
     }
 }
 
-public sealed record MalEntry(int mal_id, string status, int score, int? episodes_watched, int? times_rewatched);
+public sealed record MalEntry(int mal_id, string status, int score, int? episodes_watched, int? times_rewatched, bool? is_rewatching=null);
 public sealed record MalUpdate(string? Status, int? Score, int? EpisodesWatched, int? TimesRewatched);

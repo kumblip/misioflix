@@ -22,7 +22,7 @@ namespace Jellyfin.Plugin.MisioFlix.Services;
 /// </summary>
 public sealed class MisioFlixNextEpisodeWatchService : IHostedService
 {
-    private sealed record ActiveEpisode(Episode Item, User User, DateTimeOffset SeenUtc)
+    private sealed record ActiveEpisode(Episode Item, User User, DateTimeOffset SeenUtc, int? WatchRound)
     {
         public Guid ItemId => Item.Id;
         public Guid SeriesId => Item.SeriesId;
@@ -43,14 +43,15 @@ public sealed class MisioFlixNextEpisodeWatchService : IHostedService
     }
 
     private readonly ISessionManager _sessions;
+    private readonly MisioFlixWatchHistoryService _history;
     private readonly IUserDataManager _userData;
     private readonly ILogger<MisioFlixNextEpisodeWatchService> _log;
     private readonly object _gate = new();
     private readonly Dictionary<string, DeviceState> _states = new(StringComparer.OrdinalIgnoreCase);
 
     public MisioFlixNextEpisodeWatchService(ISessionManager sessions, IUserDataManager userData,
-        ILogger<MisioFlixNextEpisodeWatchService> log)
-    { _sessions = sessions; _userData = userData; _log = log; }
+        ILogger<MisioFlixNextEpisodeWatchService> log, MisioFlixWatchHistoryService history)
+    { _sessions = sessions; _userData = userData; _log = log; _history = history; }
 
     private static string Key(Guid userId, string deviceId) =>
         userId.ToString("N") + ":" + deviceId.Trim().ToLowerInvariant();
@@ -68,6 +69,7 @@ public sealed class MisioFlixNextEpisodeWatchService : IHostedService
         // Schedule only after the player's transition is confirmed. Never delay the
         // Jellyfin playback event handler, and never alter PlaybackPositionTicks for
         // the episode the user has just started watching.
+        _history.CompleteNext(previous.User, previous.Item, previous.WatchRound);
         _ = Task.Run(async () =>
         {
             try
@@ -83,7 +85,7 @@ public sealed class MisioFlixNextEpisodeWatchService : IHostedService
                 if (data is null || !data.Played || data.PlaybackPositionTicks != 0)
                 {
                     DateTime? playedDate = data?.Played == true ? null : DateTime.UtcNow;
-                    previous.Item.MarkPlayed(previous.User, playedDate, resetPosition: true);
+                    _history.NativeNextMark(()=> { previous.Item.MarkPlayed(previous.User, playedDate, resetPosition: true); });
                     _log.LogInformation("MisioFlix: marked previous episode {Id} watched and cleared resume position for user {User}",
                         previous.ItemId, previous.User.Id);
                 }
@@ -188,7 +190,7 @@ public sealed class MisioFlixNextEpisodeWatchService : IHostedService
                 if (isStart && state.Current?.ItemId != episode.Id)
                 {
                     var previous = state.Current;
-                    var current = new ActiveEpisode(episode, user, now);
+                    var current = new ActiveEpisode(episode, user, now, _history.CurrentRound(user.Id,episode));
                     state.Previous = previous;
                     state.Current = current;
                     state.ChangedUtc = now;
@@ -209,7 +211,7 @@ public sealed class MisioFlixNextEpisodeWatchService : IHostedService
                 }
                 else if (state.Current is null)
                 {
-                    state.Current = new ActiveEpisode(episode, user, now);
+                    state.Current = new ActiveEpisode(episode, user, now, _history.CurrentRound(user.Id,episode));
                 }
                 state.LastEventUtc = now;
                 if (_states.Count > 400)

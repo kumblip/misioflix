@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Concurrent;
+using Jellyfin.Data.Enums;
 using MediaBrowser.Controller.Collections;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Common.Configuration;
@@ -31,6 +32,9 @@ public sealed class MisioFlixCatalogService
     private readonly ILibraryManager _library;
     private readonly ICollectionManager _collections;
     private readonly IUserManager _users;
+    private readonly MisioFlixWatchHistoryService _history;
+    private readonly MisioFlixMalService _mal;
+    private readonly MisioFlixMalArchiveService _malArchive;
     // Only successfully parsed NFO is cached, and only while file metadata is unchanged.
     // No user state, access tokens, watched statuses or collection memberships live here.
     private static readonly ConcurrentDictionary<string, NfoCacheEntry> ParsedNfoCache = new(
@@ -41,12 +45,13 @@ public sealed class MisioFlixCatalogService
     private static readonly SemaphoreSlim HiddenGate = new(1, 1);
 
     public MisioFlixCatalogService(HttpClient client, ILibraryManager library, IApplicationPaths applicationPaths,
-        ICollectionManager collections, IUserManager users)
+        ICollectionManager collections, IUserManager users, MisioFlixWatchHistoryService history, MisioFlixMalService mal, MisioFlixMalArchiveService malArchive)
     {
         _client = client;
         _library = library;
         _collections = collections;
         _users = users;
+        _history=history; _mal=mal; _malArchive=malArchive;
         // Separate JSON state, never the Jellyfin database, media or NFO files.
         _hiddenResumePath = Path.Combine(applicationPaths.DataPath, "misioflix", "hidden-resume.json");
         _removedResumePath = Path.Combine(applicationPaths.DataPath, "misioflix", "removed-resume.json");
@@ -737,13 +742,15 @@ public sealed class MisioFlixCatalogService
     }
 
     // Read only the currently requested, authenticated Jellyfin items. The
-    // response is never persisted as a separate watched-history database.
+    // native fallback is merged with the persistent, user-scoped history.
     public async Task<List<LocalWatchInfo>> ReadLocalWatchStatusesAsync(
         HttpRequest caller, string ids, CancellationToken cancel)
     {
         var requested = ids.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(x => Guid.TryParse(x, out _)).Select(Guid.Parse).Distinct().Take(80).ToHashSet();
         var result = new List<LocalWatchInfo>();
+        MisioFlixMalArchiveService.ArchivedWatchStatuses? archive=null;
+        bool archiveRead=false;
         if (requested.Count == 0) return result;
         var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
         var path = $"Items?UserId={Uri.EscapeDataString(userId)}&Ids={Uri.EscapeDataString(string.Join(',', requested.Select(id => id.ToString("N"))))}" +
@@ -758,13 +765,44 @@ public sealed class MisioFlixCatalogService
             var type = Text(Get(item, "Type"));
             if (type is not ("Movie" or "Series" or "Season" or "Episode")) continue;
             var local = _library.GetItemById(id);
-            if (local is null || AnimeSourceForItem(_library, local).Length != 0) continue;
-            result.Add(new LocalWatchInfo(id.ToString("N"), type, WatchStatus(item)));
+            if (local is null) continue;
+            var anime=AnimeSourceForItem(_library, local).Length != 0;
+            if(anime) {
+                // MAL entries usually describe one anime season, not every season of a Jellyfin series.
+                // A multi-season title imports only distinct, explicitly mapped season IDs.
+                var targets=new List<(BaseItem Item,string Type)>();
+                if(local is MediaBrowser.Controller.Entities.TV.Episode ep) {
+                    var season=_library.GetItemById(ep.SeasonId);
+                    if(season is not null)targets.Add((season,"Season"));
+                }else if(type=="Series" && Number(Get(item,"ChildCount"))>1) {
+                    var user=_users.GetUserById(Guid.Parse(userId));
+                    if(user is not null) {
+                        var seasons=_library.GetItemList(new InternalItemsQuery(user){ParentId=id,Recursive=false,
+                            IncludeItemTypes=new[]{BaseItemKind.Season},EnableTotalRecordCount=false});
+                        targets.AddRange(seasons.OfType<MediaBrowser.Controller.Entities.TV.Season>().Select(season=>((BaseItem)season,"Season")));
+                    }
+                }else targets.Add((local,type));
+                var mappings=targets.Select(t=>(t.Item,MalId:ReadNfo(t.Item.Path,t.Type,requireMalId:true)?.MalId))
+                    .Where(t=>t.MalId>0).GroupBy(t=>t.MalId!.Value).Where(g=>g.Count()==1).Select(g=>g.Single());
+                foreach(var target in mappings) {
+                    var mid=target.MalId!.Value;
+                    if(!archiveRead){archive=_malArchive.ReadWatchStatuses(userId);archiveRead=true;}
+                    var remote=_mal.CachedWatchProgress(userId,mid);
+                    if(remote is null && archive is not null){ if(archive.Progress.TryGetValue(mid,out var saved))remote=saved;else if(!archive.Entries.ContainsKey(mid))remote=new(0,null,false,"not_in_list"); }
+                    if(remote is not null)_history.ImportMal(Guid.Parse(userId),target.Item,remote);
+                }
+            }
+            var history=_history.Read(Guid.Parse(userId),local);
+            var native=WatchStatus(item);
+            // Until a local round exists, preserve the existing MAL decoration.
+            if(anime && history is null)continue;
+            result.Add(new LocalWatchInfo(id.ToString("N"), type, history?.State??native,
+                history?.Count??(native=="watched"||Get(Get(item,"UserData"),"Played").ValueKind==JsonValueKind.True?1:0),history?.Round??0,history?.Position??(long)Number(Get(Get(item,"UserData"),"PlaybackPositionTicks")),history?.MalPending??false));
         }
         // A series/season can have no aggregate resume position while one of
         // its episodes is in progress. Read the actual local resumable episodes,
         // not NextUp or visibility of the Home continue-watching shelf.
-        var parents = result.Where(x => x.type is "Series" or "Season").Select(x => x.id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var parents = result.Where(x => x.round==0 && (x.type is "Series" or "Season")).Select(x => x.id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (parents.Count != 0)
         {
             var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -801,7 +839,7 @@ public sealed class MisioFlixCatalogService
                 if (count < pageSize || active.Count == parents.Count) break;
             }
             for (int i = 0; i < result.Count; i++)
-                if (active.Contains(result[i].id)) result[i] = result[i] with { watchStatus = "started" };
+                if (result[i].round == 0 && active.Contains(result[i].id)) result[i] = result[i] with { watchStatus = "started" };
         }
         return result;
     }
@@ -1425,7 +1463,7 @@ public sealed class MisioFlixCatalogService
     /// Text/genre metadata still comes only from the authorised catalogue / anime NFO.
     /// Hidden entries are per user and never alter Jellyfin's playback history.
     /// </summary>
-    public async Task<ResumeResponse> ReadResumeForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel)
+    public async Task<ResumeResponse> ReadResumeForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, bool includeRemoved=false)
     {
         var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
         var result = new List<ResumeItem>();
@@ -1499,6 +1537,24 @@ public sealed class MisioFlixCatalogService
             // Do not break the resumable movie list if the NextUp route is unavailable.
         }
 
+        // A rewatch may have no native NextUp because all episodes are already marked Played.
+        // Resolve every candidate through the authenticated Items API before adding it.
+        foreach(var batch in _history.ResumeCandidates(Guid.Parse(userId)).Chunk(80)) {
+            var candidates=batch.ToDictionary(x=>x.Item);
+            using var page=await GetJsonAsync(origin,$"Items?UserId={Uri.EscapeDataString(userId)}&Ids={Uri.EscapeDataString(string.Join(',',candidates.Keys.Select(id=>id.ToString("N"))))}&EnableUserData=true&Limit={batch.Length}",auth,cancel).ConfigureAwait(false);
+            var items=Get(page.RootElement,"Items");if(items.ValueKind!=JsonValueKind.Array)continue;
+            foreach(var item in items.EnumerateArray()) {
+                if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||!candidates.TryGetValue(id,out var candidate))continue;
+                var entry=ToResumeItem(item,isNextUp:true);
+                if(entry is null||!Guid.TryParse(entry.catalog_id,out var parent)||parent!=candidate.Catalog)continue;
+                entry.position_ticks=candidate.Position;entry.next_up=candidate.Position<=0;
+                var duration=Number(Get(item,"RunTimeTicks"));
+                entry.progress_percent=candidate.Position>0?(duration>0?Math.Round(Math.Clamp(100*candidate.Position/duration,0,99.9),1):1):0;
+                entry.last_played=candidate.LastPlayback.ToString("O",CultureInfo.InvariantCulture);
+                result.RemoveAll(x=>Guid.TryParse(x.catalog_id,out var existing)&&existing==candidate.Catalog);
+                result.Add(entry);
+            }
+        }
         var hidden = await ReadHiddenForUserAsync(userId, cancel).ConfigureAwait(false);
         var removed = await ReadRemovedForUserAsync(userId, cancel).ConfigureAwait(false);
         // A removed series stays out even when other unfinished episodes exist.
@@ -1506,7 +1562,7 @@ public sealed class MisioFlixCatalogService
         static string NormalizedId(string value) => Guid.TryParse(value, out var parsed)
             ? parsed.ToString("N") : value;
         var hiddenKeys = new HashSet<string>(hidden.Select(NormalizedId), StringComparer.OrdinalIgnoreCase);
-        result = result.Where(x => !removed.TryGetValue(NormalizedId(x.catalog_id), out var state)
+        result = result.Where(x => includeRemoved || !removed.TryGetValue(NormalizedId(x.catalog_id), out var state)
             || (DateTimeOffset.TryParse(x.last_played, out var latest)
                 && latest.ToUniversalTime() > state.removedAtUtc)).ToList();
         return new ResumeResponse(result.Where(x => !hiddenKeys.Contains(NormalizedId(x.catalog_id))).ToList(),
@@ -1551,9 +1607,7 @@ public sealed class MisioFlixCatalogService
     }
 
     // Remove from the logged-in user's CONTINUE WATCHING, not from the media library.
-    // Reset the exact episode/movie resume position; preserve its watch status,
-    // play count, favourites, last-played time and personal rating. A separate
-    // per-user exclusion handles Jellyfin's NextUp rows with position=0.
+    // Preserve resume position, played status and history. Per-user exclusion only.
     public async Task RemoveResumeForAuthenticatedUserAsync(HttpRequest caller, Guid catalogId,
         Guid resumeId, CancellationToken cancel)
     {
@@ -1579,38 +1633,7 @@ public sealed class MisioFlixCatalogService
         if (!(kind == "Movie" && catalogId == resumeId) && !(kind == "Episode" && validParent))
             throw new UnauthorizedAccessException("Resume target does not match the requested title");
 
-        var route = $"UserItems/{resumeId:N}/UserData?userId={Uri.EscapeDataString(userId)}";
-        using (var current = await GetJsonAsync(origin, route, auth, cancel).ConfigureAwait(false))
-        {
-            var userData = current.RootElement;
-            var currentTicks = (long)Number(Get(userData, "PlaybackPositionTicks"));
-            var last = Text(Get(userData, "LastPlayedDate"));
-            if (currentTicks > 0)
-            {
-                var props = new Dictionary<string, object?>
-                {
-                    ["ItemId"] = resumeId,
-                    ["Key"] = Text(Get(userData,"Key")),
-                    ["Played"] = Get(userData,"Played").ValueKind == JsonValueKind.True,
-                    ["PlayCount"] = (int)Number(Get(userData,"PlayCount")),
-                    ["PlaybackPositionTicks"] = 0L,
-                    ["IsFavorite"] = Get(userData,"IsFavorite").ValueKind == JsonValueKind.True,
-                    ["Rating"] = Get(userData,"Rating").ValueKind == JsonValueKind.Number
-                        ? Number(Get(userData,"Rating")) : null,
-                };
-                if (!string.IsNullOrEmpty(last)) props["LastPlayedDate"] = last;
-                using var update = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, route));
-                update.Headers.TryAddWithoutValidation("Authorization", auth);
-                update.Content = new System.Net.Http.StringContent(JsonSerializer.Serialize(props),
-                    System.Text.Encoding.UTF8, "application/json");
-                using var response = await _client.SendAsync(update, cancel).ConfigureAwait(false);
-                if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
-                    throw new UnauthorizedAccessException("Jellyfin refused user data update");
-                response.EnsureSuccessStatusCode();
-            }
-        }
-        // Persist after the successful Jellyfin update. Keep state separate from
-        // hidden cards: a removed item is not recoverable via "Pokaż ukryte".
+        // A shelf dismissal is visibility only; keep Jellyfin and MisioFlix positions.
         await HiddenGate.WaitAsync(cancel).ConfigureAwait(false);
         try
         {
@@ -2478,4 +2501,4 @@ public sealed record HomeResumeResponse(List<HomeResumeTile> items, List<HomeRes
 public sealed record RecommendationFrameInput(bool anime, int? malId, string watchStatus,
     bool resuming);
 
-public sealed record LocalWatchInfo(string id, string type, string watchStatus);
+public sealed record LocalWatchInfo(string id, string type, string watchStatus, int count=0, int round=0, long positionTicks=0, bool malPending=false);

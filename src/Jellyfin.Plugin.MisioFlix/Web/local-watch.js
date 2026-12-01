@@ -6,6 +6,7 @@
   const compact=id=>String(id||'').replace(/-/g,'').toLowerCase();
   const valid=id=>/^[0-9a-f]{32}$/.test(compact(id));
   const states=new Set(['unwatched','started','watched']);
+  const roundState=(state,count)=>state==='watched'?'watched':count>0?(state==='started'?'rewatching':'rewatch-waiting'):state;
   const api=()=>window.ApiClient||window.ConnectionManager?.getApiClient?.();
   const identity=()=>{
     const a=api();const uid=compact(a?.getCurrentUserId?.());
@@ -16,8 +17,13 @@
   const same=(a,b)=>a?.uid===b?.uid&&a?.token===b?.token&&a?.server===b?.server;
   const cache=new Map();let owner=null,busy=false,timer=0,revision=0,retryAt=0;
   const set=(node,attr,value)=>{if(value){if(node.getAttribute(attr)!==value)node.setAttribute(attr,value);}else if(node.hasAttribute(attr))node.removeAttribute(attr);};
+  function clearRound(node){
+    for(const attr of ['data-mf-round-state','data-mf-round-count','data-mf-round-pending'])node.removeAttribute(attr);
+    node.querySelector?.('.mf-round-count')?.remove();
+  }
   function clear(){
     cache.clear();revision++;retryAt=0;
+    for(const node of document.querySelectorAll('[data-mf-round-state],[data-mf-round-count],[data-mf-round-pending]'))clearRound(node);
     for(const node of document.querySelectorAll('[data-mf-local-watch],[data-mf-local-episode-watch]')){
       node.removeAttribute('data-mf-local-watch');node.removeAttribute('data-mf-local-episode-watch');
     }
@@ -49,8 +55,8 @@
   function collect(){
     const rows=[];
     const add=(node,id,kind)=>{if(valid(id)&&visible(node))rows.push({node,id:compact(id),kind});};
-    for(const node of document.querySelectorAll('.mf-home-poster[data-mf-local-id]'))add(node,node.dataset.mfLocalId,'poster');
-    for(const node of document.querySelectorAll('.card[data-mf-card="1"][data-mf-overlay-ready="1"][data-mf-local-media="1"]:not([data-mf-anime="1"])')){
+    for(const node of document.querySelectorAll('.mf-home-poster[data-mf-local-id],.mf-home-poster[data-mf-item-id]'))add(node,node.dataset.mfLocalId||node.dataset.mfItemId,'poster');
+    for(const node of document.querySelectorAll('.card[data-mf-card="1"][data-mf-overlay-ready="1"]:is([data-mf-local-media="1"],[data-mf-anime="1"])')){
       if(node.classList.contains('mf-collection-card'))continue;
       add(node,node.getAttribute('data-id'),'native');
     }
@@ -63,7 +69,7 @@
         // The entire page may be scrolled; its native poster still owns the frame.
         if(valid(id))rows.push({node:page,id,kind:'detail'});
         const area=page.querySelector('#listChildrenCollapsible #childrenContent');
-        if(area)for(const row of area.querySelectorAll('.listItem,.episodeCard'))add(row,episodeId(row),'episode');
+        if(area)for(const row of area.querySelectorAll('.listItem,.episodeCard,.mf-mal-episode-row'))add(row,episodeId(row),'episode');
       }
     }
     return rows;
@@ -71,12 +77,13 @@
   function paint(rows){
     for(const {node,id,kind} of rows){
       const item=cache.get(id);
-      if(kind==='native'&&(compact(node.getAttribute('data-id'))!==id||node.dataset.mfAnime==='1'))continue;
-      if(kind==='poster'&&compact(node.dataset.mfLocalId)!==id)continue;
+      if(kind==='native'&&compact(node.getAttribute('data-id'))!==id)continue;
+      if(kind==='poster'&&compact(node.dataset.mfLocalId||node.dataset.mfItemId)!==id)continue;
       if(kind==='detail'&&compact(node.dataset.mfDetailId)!==id)continue;
       if(kind==='episode'&&episodeId(node)!==id)continue;
       const oldId=node.getAttribute('data-mf-local-bound-id');
       if(oldId!==id){
+        clearRound(node);
         set(node,'data-mf-local-bound-id',id);
         if(kind==='detail')set(node,'data-mf-local-watch',null);
         if(kind==='episode')set(node,'data-mf-local-episode-watch',null);
@@ -84,10 +91,24 @@
           set(node,'data-mf-watch',null);set(node,'data-mf-local-painted',null);
         }
       }
-      if(!item)continue;
+      if(!item){clearRound(node);continue;}
       const state=states.has(item.state)?item.state:null;
+      const anime=node.dataset.mfAnime==='1'||node.hasAttribute('data-mf-mal-id')||node.classList?.contains('mf-detail-mal-rating')||node.classList?.contains('mf-mal-episode-row');
+      if(state&&(item.round>0||(!anime&&item.count>0))){
+        set(node,'data-mf-round-state',roundState(state,item.count));
+        set(node,'data-mf-round-count',item.count>0?String(item.count):null);
+        set(node,'data-mf-round-pending',item.pending?'1':null);
+        const anchor=kind==='detail'?node.querySelector('.detailImageContainer'):kind==='native'?node.querySelector('.cardScalable'):node;
+        let badge=anchor?.querySelector('.mf-round-count');
+        if(anchor&&item.count>0&&typeof document.createElement==='function'){
+          if(!badge){badge=document.createElement('span');badge.className='mf-round-count';anchor.appendChild(badge);}
+          if(badge.textContent!==item.count+'×')badge.textContent=item.count+'×';badge.title='Historyczna liczba ukończeń';
+        }else badge?.remove();
+      }else clearRound(node);
+      if(anime)continue; // MAL retains its own attributes; round CSS is independent.
+
       if(kind==='detail')set(node,'data-mf-local-watch',state);
-      else if(kind==='episode')set(node,'data-mf-local-episode-watch',item.type==='Episode'?state:null);
+      else if(kind==='episode')set(node,'data-mf-local-episode-watch',item.type==='Episode'||item.type==='Season'?state:null);
       else {set(node,'data-mf-watch',state);set(node,'data-mf-local-painted',state?id:null);}
     }
   }
@@ -103,7 +124,7 @@
     try{
       const token=who.token.replace(/["\r\n]/g,'');
       const response=await fetch('/MisioFlix/api/local-watch?ids='+encodeURIComponent(ids.join(',')),{
-        headers:{Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-local-watch", Version="0.4.173", Token="${token}"`},
+        headers:{Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-local-watch", Version="0.4.175", Token="${token}"`},
         cache:'no-store',credentials:'same-origin',signal:controller.signal
       });
       if(!response.ok)throw Error('Local watch HTTP '+response.status);
@@ -115,8 +136,8 @@
       for(const id of ids){
         const row=found.get(id),old=cache.get(id);
         const state=states.has(row?.watchStatus)?row.watchStatus:null;
-        if(old&&old.state!==state)changed=true;
-        cache.set(id,{state,type:row?.type||null,at:Date.now()});
+        if(old&&(old.state!==state||old.count!==row?.count||old.round!==row?.round||old.pending!==row?.malPending))changed=true;
+        cache.set(id,{state,type:row?.type||null,count:Math.max(0,Number(row?.count)||0),round:Number(row?.round)||0,pending:row?.malPending===true,at:Date.now()});
       }
       // Bound the in-memory cache; never save private viewing state to browser storage.
       while(cache.size>1200)cache.delete(cache.keys().next().value);

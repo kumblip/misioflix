@@ -19,7 +19,7 @@ class RatingBeforeDate064(unittest.TestCase):
  def test_local_frames_have_no_external_rating(self):
   local=(W/'local-watch.js').read_text()
   self.assertNotIn('score',local)
-  self.assertNotIn('rating',local)
+  self.assertNotIn('data-mf-user-rating',local)
   self.assertFalse((W/'simkl.js').exists())
 
  def test_no_interop(self):

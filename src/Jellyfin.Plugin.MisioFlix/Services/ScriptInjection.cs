@@ -155,6 +155,8 @@ public sealed class MisioFlixServiceRegistrator : IPluginServiceRegistrator
         services.AddHostedService<MisioFlixMalArchiveHostedService>();
         services.AddSingleton<MisioFlixNfoCollectionsService>();
         services.AddHostedService<MisioFlixNfoCollectionsService>(sp => sp.GetRequiredService<MisioFlixNfoCollectionsService>());
+        services.AddSingleton<MisioFlixWatchHistoryService>();
+        services.AddHostedService<MisioFlixWatchHistoryService>(sp => sp.GetRequiredService<MisioFlixWatchHistoryService>());
         services.AddSingleton<MisioFlixNextEpisodeWatchService>();
         services.AddHostedService<MisioFlixNextEpisodeWatchService>(sp => sp.GetRequiredService<MisioFlixNextEpisodeWatchService>());
         services.AddHttpClient<MisioFlixMalService>(http => { http.Timeout=TimeSpan.FromSeconds(30); })

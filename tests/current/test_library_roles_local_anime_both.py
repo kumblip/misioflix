@@ -46,7 +46,7 @@ class LibraryRoles(unittest.TestCase):
         self.assertNotIn('SimklClientId',CONFIG)
 
     def test_unmapped_not_sent_to_simkl_and_anime_nfo_unchanged(self):
-        self.assertIn('if (local is null || AnimeSourceForItem(_library, local).Length != 0) continue;', CATALOG)
+        self.assertIn('var anime=AnimeSourceForItem(_library, local).Length != 0;', CATALOG)
         self.assertIn('var local = ReadNfo(mediaPath, itemType);', CATALOG)
         self.assertIn('Fields=Genres,Overview,DateCreated,ChildCount,RecursiveItemCount,ParentId', CATALOG)
         self.assertIn('mal_id = local?.MalId', CATALOG)

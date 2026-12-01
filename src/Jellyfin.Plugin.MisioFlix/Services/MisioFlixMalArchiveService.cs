@@ -266,7 +266,7 @@ public sealed class MisioFlixMalArchiveService
     // historical MAL account exists. If relinked, prefer the linked account ID.
     // No archive endpoint here writes anything to MyAnimeList or Jellyfin.
     public sealed record ArchivedWatchStatuses(int MalUserId, string? Username,
-        string? ExportedAtUtc, Dictionary<int, string> Entries);
+        string? ExportedAtUtc, Dictionary<int, string> Entries, Dictionary<int,MisioFlixWatchHistoryService.MalProgress> Progress);
 
     public ArchivedWatchStatuses? ReadWatchStatuses(string userId)
     {
@@ -313,6 +313,7 @@ public sealed class MisioFlixMalArchiveService
                 expected != entries.EnumerateObject().Count())
                 return null; // only a complete archive can classify missing IDs
             var statuses = new Dictionary<int, string>();
+            var completions = new Dictionary<int,MisioFlixWatchHistoryService.MalProgress>();
             foreach (var node in entries.EnumerateObject())
             {
                 if (!int.TryParse(node.Name, NumberStyles.None,
@@ -323,13 +324,18 @@ public sealed class MisioFlixMalArchiveService
                     !info.TryGetProperty("status", out var value) ||
                     value.ValueKind != JsonValueKind.String) continue;
                 statuses[id] = value.GetString() ?? "";
+                var rewatching=info.TryGetProperty("is_rewatching",out var rw) && rw.ValueKind==JsonValueKind.True;
+                int? episodes=info.TryGetProperty("num_episodes_watched",out var eps)&&eps.TryGetInt32(out var ep)&&ep>=0?ep:null;
+                int? count=info.TryGetProperty("num_times_rewatched",out var rewatches)&&rewatches.TryGetInt32(out var n)&&n>=0
+                    ?n+((n>0||statuses[id]=="completed"||rewatching)?1:0):statuses[id]=="completed"?1:null;
+                if(count.HasValue)completions[id]=new(count.Value,episodes,rewatching,statuses[id]);
             }
             // A link change while we read invalidates the result; never leak
             // the archive of the old MAL identity to a newly linked account.
             var currentLinked = _mal.LinkedMalAccountId(user);
             if (currentLinked != linkedId) return null;
             return new ArchivedWatchStatuses(accountId, state.MalUsername,
-                state.LastSuccessUtc.ToString("O", CultureInfo.InvariantCulture), statuses);
+                state.LastSuccessUtc.ToString("O", CultureInfo.InvariantCulture), statuses, completions);
         }
         catch (JsonException) { return null; }
         catch (IOException) { return null; }

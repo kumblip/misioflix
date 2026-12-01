@@ -18,7 +18,7 @@ class DualAnimeSource105(unittest.TestCase):
         self.assertIn('anime_source = animeSource',service)
         self.assertIn('var animeSource = local is null ? string.Empty : AnimeSourceForItem(_library, local)',service)
         self.assertIn('AnimeSourceForItem(_library, firstLocal).Length != 0',service)
-        self.assertIn('AnimeSourceForItem(_library, local).Length != 0) continue;',service)
+        self.assertIn('var anime=AnimeSourceForItem(_library, local).Length != 0;',service)
         self.assertIn('var anime = AnimeSourceForItem(_library, libItem).Length > 0;',service)
 
     def test_search_filter_default_and_refresh(self):
