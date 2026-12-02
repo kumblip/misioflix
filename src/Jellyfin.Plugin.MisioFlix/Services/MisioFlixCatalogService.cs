@@ -744,7 +744,7 @@ public sealed class MisioFlixCatalogService
     // Read only the currently requested, authenticated Jellyfin items. The
     // native fallback is merged with the persistent, user-scoped history.
     public async Task<List<LocalWatchInfo>> ReadLocalWatchStatusesAsync(
-        HttpRequest caller, string ids, CancellationToken cancel, bool includeNative = false)
+        HttpRequest caller, string ids, CancellationToken cancel, bool includeNative = false, bool summaryOnly = false)
     {
         var requested = ids.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(x => Guid.TryParse(x, out _)).Select(Guid.Parse).Distinct().Take(80).ToHashSet();
@@ -754,18 +754,51 @@ public sealed class MisioFlixCatalogService
         if (requested.Count == 0) return result;
         var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
         var path = $"Items?UserId={Uri.EscapeDataString(userId)}&Ids={Uri.EscapeDataString(string.Join(',', requested.Select(id => id.ToString("N"))))}" +
-            "&IncludeItemTypes=Movie,Series,Season,Episode&CollapseBoxSetItems=false&EnableUserData=true&EnableImages=false" +
-            $"&Fields=RecursiveItemCount,ChildCount&Limit={requested.Count}";
+            (summaryOnly ? "&IncludeItemTypes=Movie,Series,Season&EnableUserData=false&Fields=ChildCount" :
+                "&IncludeItemTypes=Movie,Series,Season,Episode&EnableUserData=true&Fields=RecursiveItemCount,ChildCount") +
+            "&CollapseBoxSetItems=false&EnableImages=false&EnableTotalRecordCount=false" +
+            $"&Limit={requested.Count}";
         using var doc = await GetJsonAsync(origin, path, auth, cancel).ConfigureAwait(false);
         var items = Get(doc.RootElement, "Items");
         if (items.ValueKind != JsonValueKind.Array) throw new HttpRequestException("Invalid local watch response.");
+        var userGuid=Guid.Parse(userId);
+        var summaryItems=new Dictionary<Guid,(BaseItem Item,MisioFlixWatchHistoryService.SearchSummary? Summary)>();
+        var nativeFallback=new Dictionary<Guid,JsonElement>();
+        if(summaryOnly) {
+            // Authorization query above deliberately disables Jellyfin user-data aggregation.
+            // Only roots missing a saved aggregate need the native root DTO fallback.
+            foreach(var item in items.EnumerateArray()) {
+                cancel.ThrowIfCancellationRequested();
+                if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||!requested.Contains(id))continue;
+                if(Text(Get(item,"Type")) is not ("Movie" or "Series" or "Season"))continue;
+                if(_library.GetItemById(id) is not BaseItem local)continue;
+                summaryItems[id]=(local,_history.ReadSearchSummary(userGuid,local));
+            }
+            var missing=summaryItems.Where(x=>x.Value.Summary is null).Select(x=>x.Key).ToArray();
+            if(missing.Length>0) {
+                var fallbackPath=$"Items?UserId={Uri.EscapeDataString(userId)}&Ids={Uri.EscapeDataString(string.Join(',',missing.Select(id=>id.ToString("N"))))}"+
+                    "&IncludeItemTypes=Movie,Series,Season&EnableUserData=true&CollapseBoxSetItems=false&EnableImages=false&EnableTotalRecordCount=false"+
+                    $"&Fields=RecursiveItemCount,ChildCount&Limit={missing.Length}";
+                using var fallbackDoc=await GetJsonAsync(origin,fallbackPath,auth,cancel).ConfigureAwait(false);
+                var fallbackRows=Get(fallbackDoc.RootElement,"Items");
+                if(fallbackRows.ValueKind!=JsonValueKind.Array)throw new HttpRequestException("Invalid native watch summary response.");
+                var allowed=missing.ToHashSet();
+                foreach(var row in fallbackRows.EnumerateArray())
+                    if(Guid.TryParse(Text(Get(row,"Id")),out var id)&&allowed.Contains(id))nativeFallback[id]=row.Clone();
+            }
+        }
         foreach (var item in items.EnumerateArray())
         {
             if (!Guid.TryParse(Text(Get(item, "Id")), out var id) || !requested.Contains(id)) continue;
             var type = Text(Get(item, "Type"));
-            if (type is not ("Movie" or "Series" or "Season" or "Episode")) continue;
-            var local = _library.GetItemById(id);
+            if (type is not ("Movie" or "Series" or "Season" or "Episode") || (summaryOnly && type=="Episode")) continue;
+            cancel.ThrowIfCancellationRequested();
+            var indexed=summaryItems.GetValueOrDefault(id);
+            var local = summaryOnly?indexed.Item:_library.GetItemById(id);
             if (local is null) continue;
+            var summary=indexed.Summary;
+            var remoteSummaries=new List<MisioFlixWatchHistoryService.MalProgress>();
+            int expectedMappings=0;
             var anime=AnimeSourceForItem(_library, local).Length != 0;
             if(anime) {
                 // MAL entries usually describe one anime season, not every season of a Jellyfin series.
@@ -796,12 +829,14 @@ public sealed class MisioFlixCatalogService
                         mapped[0]=(single,ReadNfo(parent.Path,"Series",requireMalId:true)?.MalId);
                 }
                 var mappings=mapped.Where(t=>t.MalId>0).GroupBy(t=>t.MalId!.Value).Where(g=>g.Count()==1).Select(g=>g.Single());
+                expectedMappings=mapped.Count;
                 foreach(var target in mappings) {
                     var mid=target.MalId!.Value;
                     if(!archiveRead){archive=_malArchive.ReadWatchStatuses(userId);archiveRead=true;}
                     var remote=_mal.CachedWatchProgress(userId,mid);
                     if(remote is null && archive is not null){ if(archive.Progress.TryGetValue(mid,out var saved))remote=saved;else if(!archive.Entries.ContainsKey(mid))remote=new(0,null,false,"not_in_list"); }
                     if(remote is not null) {
+                        if(summaryOnly){remoteSummaries.Add(remote);continue;}
                         // Search may examine thousands of unplayed titles. Do not initialize
                         // empty histories just to classify a title with no remote/local progress.
                         if(includeNative && remote.Count==0 && (remote.Episodes??0)==0 && !remote.Rewatching &&
@@ -811,13 +846,35 @@ public sealed class MisioFlixCatalogService
                     }
                 }
             }
-            var history=_history.Read(Guid.Parse(userId),local,requested.Count==1 && !includeNative);
-            var native=WatchStatus(item);
+            var nativeItem=summaryOnly?nativeFallback.GetValueOrDefault(id):item;
+            var native=summary?.State??WatchStatus(nativeItem);
+            if(summaryOnly) {
+                // No ImportMal, Ensure, episode lookup, resume scan or history write on search.
+                // Use the canonical local aggregate; read-only MAL fallback for previously
+                // unimported titles and a monotonic historical count floor for mapped seasons.
+                var count=summary?.Count??(native=="watched"||Get(Get(nativeItem,"UserData"),"Played").ValueKind==JsonValueKind.True?1:0);
+                var state=summary?.State??native;
+                var allMapped=expectedMappings>0 && remoteSummaries.Count==expectedMappings;
+                if(allMapped)count=Math.Max(count,remoteSummaries.Min(x=>x.Count));
+                var paused=summary?.MalStatus;
+                if(summary is null || !summary.HasLocalActivity) {
+                    var remoteStarted=remoteSummaries.Any(x=>x.Rewatching||(x.Status is "watching" or "on_hold" or "dropped")||x.Count>0||(x.Episodes??0)>0);
+                    var allCompleted=allMapped&&remoteSummaries.All(x=>x.Count>0 && x.Status=="completed"&&!x.Rewatching);
+                    if(allCompleted){state="watched";paused=null;}
+                    else if(remoteSummaries.Any(x=>x.Rewatching) || (state!="watched"&&remoteStarted))state="started";
+                    if(state!="watched" && remoteSummaries.Count>0)paused=remoteSummaries.Any(x=>x.Status=="dropped")?"dropped":remoteSummaries.Any(x=>x.Status=="on_hold")?"on_hold":null;
+                }
+                var pending=(summary?.MalPending??false)||(allMapped && count>remoteSummaries.Min(x=>x.Count));
+                result.Add(new LocalWatchInfo(id.ToString("N"),type,state,count,summary?.Round??0,malPending:pending,malStatus:paused));
+                continue;
+            }
+            var history=_history.Read(userGuid,local,requested.Count==1 && !includeNative);
             // Until a local round exists, preserve the existing MAL decoration.
             if(anime && history is null && !includeNative)continue;
             result.Add(new LocalWatchInfo(id.ToString("N"), type, history?.State??native,
                 history?.Count??(native=="watched"||Get(Get(item,"UserData"),"Played").ValueKind==JsonValueKind.True?1:0),history?.Round??0,history?.Position??(long)Number(Get(Get(item,"UserData"),"PlaybackPositionTicks")),history?.MalPending??false,history?.MalStatus,history?.NextItem?.ToString("N"),history?.NextPosition??0));
         }
+        if(summaryOnly)return result;
         // A series/season can have no aggregate resume position while one of
         // its episodes is in progress. Read the actual local resumable episodes,
         // not NextUp or visibility of the Home continue-watching shelf.

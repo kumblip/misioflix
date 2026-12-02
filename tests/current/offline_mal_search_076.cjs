@@ -16,8 +16,8 @@ const state={kind:'anime',watchSnapshot:new Map(),watchLoaded:new Set(),watchMod
  assert.equal(ctx.watchClassification({id:b},state),'unwatched');
  assert.equal(ctx.watchClassification({id:c},state),'unknown');
  assert.equal(state.watchLoaded.size,3);assert.equal(state.watchError,undefined);
- assert.deepEqual(requests,['/mal/status?refresh=false','/local-watch?includeNative=true&ids='+encodeURIComponent([a,b,c].join(','))]);
- await ctx.loadWatchStatusSnapshot(state);assert.equal(requests.length,2,'no duplicate calls on the same snapshot');
+ assert.deepEqual(requests,['/local-watch?includeNative=true&summaryOnly=true&ids='+encodeURIComponent([a,b,c].join(','))]);
+ await ctx.loadWatchStatusSnapshot(state);assert.equal(requests.length,1,'no duplicate calls on the same snapshot');
  assert(!source.includes('localStorage.setItem('));assert(source.includes('.slice(0,18);'));
  assert(css.includes('max-height:min(55dvh,540px)'));assert(css.includes('overflow-wrap:anywhere!important'));
  console.log('PASS 076/179: offline MAL cache fallback through authenticated merged history, no stale/unknown guesses');

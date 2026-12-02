@@ -16,7 +16,7 @@ const context={activeSearch:state,requestAnimationFrame:f=>jobs.push(f),fitsSear
   own:(tag,cls,text)=>({tag,cls,text}),suggestSearch:()=>{}};
 vm.createContext(context);
 vm.runInContext(cut('  function watchSearchSource(state){','  function fitsSearch('),context);
-vm.runInContext(cut('  function paintSearchResults(state){','  // The server reads <tag>Typ:'),context);
+vm.runInContext(cut('  function paintSearchResults(state,preserveShown=false){','  // The server reads <tag>Typ:'),context);
 context.paintSearchResults(state);
 assert.equal(state.shown,30,'first batch size');
 assert.equal(grid.children.length,30,'only first 30 cards in DOM');

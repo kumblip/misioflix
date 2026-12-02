@@ -25,7 +25,7 @@ class Finale176(unittest.TestCase):
         self.assertIn('if(t.FinaleRulesVersion>=176)return;',H)
         self.assertIn('c.Round==r.Number && c.Action=="complete"',H)
         self.assertIn('c.Action=="manual-unwatched"',H)
-        self.assertIn('t.FinaleRulesVersion=176;Save()',H)
+        self.assertIn('t.FinaleRulesVersion=176;Save(t,Root(item))',H)
         self.assertIn('scope.Any(x=>!r.Items.ContainsKey(x.Id))',H)
     def test_resume_uses_local_watched_state(self):
         c=(SRC/'Services/MisioFlixCatalogService.cs').read_text()

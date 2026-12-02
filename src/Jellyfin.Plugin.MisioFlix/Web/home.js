@@ -1388,7 +1388,6 @@
   }
   function watchModeMatches(item,state){
     if(!state.watchMode)return true;
-    if(state.watchLoading)return false;
     const row=state.watchSnapshot?.get(compactId(item.id));
     if(state.watchMode===3)return Number.isSafeInteger(row?.count)&&row.count>=watchMinimum(state.watchMin);
     const status=watchClassification(item,state);
@@ -1421,31 +1420,27 @@
   }
   function resetWatchStatusSnapshot(state){
     state.watchSnapshot=new Map();state.watchLoaded=new Set();state.watchError=false;
-    state.watchLoading=false;state.watchMalPrimed=false;state.watchProgress='';++state.watchRequestId;
+    state.watchLoading=false;state.watchSnapshotScope='';state.watchSnapshotToken='';state.watchProgress='';++state.watchRequestId;
   }
   async function loadWatchStatusSnapshot(state){
-    if(!state.watchMode||state.watchLoading||state.watchError||state!==activeSearch||!state.overlay.isConnected)return;
-    // Only fetch titles that pass the other filters (including separate seasons).
-    // Never limit this to the 30 currently painted cards.
-    const ids=[...new Set(state.pool.filter(item=>fitsSearch(item,state,true,false))
-      .map(item=>compactId(item.id)).filter(validId))].filter(id=>!state.watchLoaded.has(id));
+    if(state.watchLoading||state.watchError||state!==activeSearch||!state.overlay.isConnected)return;
+    // Load the complete authorized title/season pool once. Filter switches,
+    // typing and changing the threshold use this snapshot, not another request.
+    const ids=[...new Set(state.pool.filter(item=>item.type!=='Season'||state.includeSeasons?.checked).map(item=>compactId(item.id)).filter(validId))]
+      .filter(id=>!state.watchLoaded.has(id));
     if(!ids.length)return;
     const job=++state.watchRequestId, token=currentToken(), scope=catalogScope();
     const alive=()=>state===activeSearch&&state.overlay.isConnected&&job===state.watchRequestId&&
       token===owner&&token===currentToken()&&scope===catalogScope();
     if(!alive())return;
+    state.watchSnapshotScope=scope;state.watchSnapshotToken=token;
     state.watchLoading=true;state.watchProgress=`0/${ids.length}`;
     try{
-      // Prime the authenticated MAL cache once per snapshot; if offline, the
-      // local-watch service already imports the same user's archived MAL data.
-      if(state.kind==='anime'&&!state.watchMalPrimed){
-        state.watchMalPrimed=true;
-        try{await request('/mal/status?refresh=false','GET',undefined,60000);}catch(_error){/* offline archive handled on server */}
-      }
+      // Summary reads are local-only; MAL archive/cache is already merged on the server.
       for(let offset=0;offset<ids.length;offset+=80){
-        if(!alive()||!state.watchMode)return;
+        if(!alive())return;
         const batch=ids.slice(offset,offset+80),allowed=new Set(batch);
-        const data=await request('/local-watch?includeNative=true&ids='+encodeURIComponent(batch.join(',')),'GET',undefined,60000);
+        const data=await request('/local-watch?includeNative=true&summaryOnly=true&ids='+encodeURIComponent(batch.join(',')),'GET',undefined,60000);
         if(!alive())return;
         if(!Array.isArray(data))throw Error('Nieprawidłowa historia oglądania');
         for(const row of data){
@@ -1455,11 +1450,12 @@
         // Missing rows are unknown/unauthorized, never silently "unwatched".
         for(const id of batch)state.watchLoaded.add(id);
         state.watchProgress=`${Math.min(offset+batch.length,ids.length)}/${ids.length}`;
-        state.status.textContent='Odczyt historii oglądania: '+state.watchProgress;
+        if(state.watchMode)paintSearchResults(state,true);
+        else globalThis.window?.MisioFlixPaintSearchHistory?.();
       }
     }catch(_error){if(alive())state.watchError=true;}
     finally{
-      if(alive()){state.watchLoading=false;paintSearchResults(state);}
+      if(alive()){state.watchLoading=false;if(state.watchMode)paintSearchResults(state,true);else {globalThis.window?.MisioFlixPaintSearchHistory?.();void loadWatchStatusSnapshot(state);}}
     }
   }
   function watchSearchSource(state){
@@ -1499,10 +1495,10 @@
       if(event.target.closest?.('a[href^="#/details?"]'))closeSearch();
     });
   }
-  function paintSearchResults(state){
-    if(state.watchMode)void loadWatchStatusSnapshot(state);
+  function paintSearchResults(state,preserveShown=false){
+    if(state.watchSnapshot)void loadWatchStatusSnapshot(state);
     state.matches=state.pool.filter(item=>fitsSearch(item,state));
-    state.shown=Math.min(30,state.matches.length);
+    state.shown=Math.min(preserveShown?Math.max(30,state.shown):30,state.matches.length);
     state.grid.replaceChildren();
     for(const item of state.matches.slice(0,state.shown))state.grid.appendChild(makeCard(searchTile(item,state)));
     if(!state.matches.length)state.grid.appendChild(own('p','mf-home-empty',state.watchMode&&state.watchLoading?'Odczyt historii oglądania…':state.watchMode&&state.watchError?'Nie udało się odczytać pełnej historii. Odśwież dane.':'Brak wyników dla wybranych warunków.'));
@@ -1511,6 +1507,7 @@
     const source=watchSearchSource(state);
     state.status.textContent=`Wyniki: ${state.matches.length} · pokazano ${state.shown} · lista źródłowa: ${state.pool.length}${source}`;
     suggestSearch(state);
+    globalThis.window?.MisioFlixPaintSearchHistory?.();
     queueSearchAutoLoad(state);
   }
   function queueSearchAutoLoad(state){
@@ -1742,7 +1739,7 @@
     const state={kind, overlay, input, suggestions, includeSeasons, lektor, reset, refresh,
       scopedLibraries, libraryOptions, typeOptions, libraryChoices, typeChoices,
       libraryStates:new Map(), typeStates:new Map(),watchChoices:watchChoice?.choices||null,
-      watchMode:0,watchMin:2,watchSnapshot:new Map(),watchLoaded:new Set(),watchLoading:false,watchRequestId:0,watchError:false,watchMalPrimed:false,watchProgress:'',
+      watchMode:0,watchMin:2,watchSnapshot:new Map(),watchLoaded:new Set(),watchLoading:false,watchRequestId:0,watchError:false,watchSnapshotScope:'',watchSnapshotToken:'',watchProgress:'',
       genres,genreStates:new Map(),genreNames:new Map(),genreCounts:new Map(),genresExpanded:true,
       toggle,summary,help,status,grid,feed,scroller:main,loadQueued:false,
       pool:[],matches:[],shown:0,requestId:0};
@@ -1793,10 +1790,20 @@
       resetWatchStatusSnapshot(state);
       loadSearch(state,true);
     });
-    state.watchCacheHandler=()=>{
+    state.watchCacheHandler=event=>{
       if(state!==activeSearch)return;
-      resetWatchStatusSnapshot(state);
-      if(state.watchMode)paintSearchResults(state);
+      // Decoration/cache events do not invalidate the entire search snapshot.
+      // Only a known changed title updates its own row. Manual refresh remains available.
+      const rows=event?.detail?.rows;
+      if(!Array.isArray(rows)||state.watchSnapshotToken!==currentToken()||state.watchSnapshotScope!==catalogScope())return;
+      let changed=false;
+      for(const row of rows){
+        const id=compactId(row?.id),old=state.watchSnapshot.get(id);
+        if(!state.watchLoaded.has(id)||!old||!['Movie','Series','Season'].includes(row.type))continue;
+        if(!['watched','unwatched','started'].includes(row.watchStatus))continue;
+        if(old.watchStatus!==row.watchStatus||old.count!==row.count||old.round!==row.round||old.malPending!==row.malPending||old.malStatus!==row.malStatus){state.watchSnapshot.set(id,row);changed=true;}
+      }
+      if(changed){if(state.watchMode)paintSearchResults(state,true);else globalThis.window?.MisioFlixPaintSearchHistory?.();}
     };
     if(kind==='anime')window.addEventListener('misioflix-mal-cache-changed',state.watchCacheHandler);
     window.addEventListener('misioflix-local-watch-changed',state.watchCacheHandler);
@@ -3041,6 +3048,11 @@
     if(homeRoot?.isConnected&&isCurrent(epoch)&&recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();
   });
   function start(){
+    window.MisioFlixSearchWatchRow=id=>{
+      const state=activeSearch;
+      if(!state?.watchSnapshot || owner!==currentToken() || state.watchSnapshotToken!==currentToken() || state.watchSnapshotScope!==catalogScope())return null;
+      return state.watchSnapshot.get(compactId(id))||null;
+    };
     window.MisioFlixNativeCardResume=nativeCardResume;
     if(!normalizeLibraryRoute())reconcile();
     document.addEventListener('keydown',event=>{

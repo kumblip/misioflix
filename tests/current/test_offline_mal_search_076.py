@@ -30,7 +30,7 @@ class OfflineMalSearch076(unittest.TestCase):
   self.assertNotRegex(section,r'HttpMethod|_mal\.Update|File\.Write|File\.Move')
  def test_search_numbers_and_title_wrap(self):
   self.assertIn('slice(0,18)',HOME)
-  self.assertIn("'/local-watch?includeNative=true&ids='",HOME)
+  self.assertIn("'/local-watch?includeNative=true&summaryOnly=true&ids='",HOME)
   service=(SRC/'Services/MisioFlixCatalogService.cs').read_text('utf8')
   self.assertIn('_malArchive.ReadWatchStatuses(userId)',service)
   self.assertIn('archive.Progress.TryGetValue',service)

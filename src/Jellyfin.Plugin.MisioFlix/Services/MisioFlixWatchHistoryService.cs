@@ -50,7 +50,9 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
         public Dictionary<Guid,int> MalCounts { get; set; } = new();
         public Dictionary<Guid,MalProgress> MalStates { get; set; } = new();
         public Dictionary<Guid,string> MalResumedStatuses { get; set; } = new();
+        public Dictionary<Guid,SearchSummary>? SearchSummaries { get; set; }
     }
+    public sealed record SearchSummary(string State,int Count,int Round,bool HasLocalActivity,bool MalPending=false,string? MalStatus=null);
     public sealed record Change(DateTimeOffset At, Guid Item, string Action, int Round);
     public sealed record Snapshot(string State, int Count, int Round, long Position, bool MalPending = false, string? MalStatus = null, Guid? NextItem = null, long NextPosition = 0, bool HasLocalActivity = false);
     public sealed record MalProgress(int Count,int? Episodes,bool Rewatching,string Status);
@@ -73,8 +75,9 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
     private Dictionary<Guid, Dictionary<Guid, Title>> Db => _db ??= File.Exists(_path)
         ? JsonSerializer.Deserialize<Dictionary<Guid, Dictionary<Guid, Title>>>(File.ReadAllText(_path)) ?? throw new IOException("Invalid watch history")
         : new();
-    private void Save()
+    private void Save(Title title, Guid root, bool refreshSummary=true)
     {
+        if(refreshSummary || title.SearchSummaries is null)title.SearchSummaries=BuildSearchSummaries(title,root);
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         var tmp = _path+".tmp";
         try {
@@ -206,7 +209,7 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
                     CompleteFinale(user,episode,t,r,true,change.At);
             }
         }
-        t.FinaleRulesVersion=176;Save();
+        t.FinaleRulesVersion=176;Save(t,Root(item));
     }
     private static string Session(PlaybackProgressEventArgs e) => !string.IsNullOrEmpty(e.PlaySessionId)?e.PlaySessionId:e.Session?.Id??e.DeviceId??"";
     private void Playback(PlaybackProgressEventArgs e,bool start,bool stop,bool completed)
@@ -247,7 +250,7 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
                 foreach(var scope in new[]{Root(e.Item),SeasonOf(e.Item)}.Distinct())
                     if(title.MalStates.TryGetValue(scope,out var remote) && remote.Status is "on_hold" or "dropped")title.MalResumedStatuses[scope]=remote.Status;
                 if(entry.State!="watched" && e.PlaybackPositionTicks is long startPos && startPos>0)entry.Position=startPos;
-                title.Changes.Add(new(DateTimeOffset.UtcNow,e.Item.Id,"start",r.Number)); Save();
+                title.Changes.Add(new(DateTimeOffset.UtcNow,e.Item.Id,"start",r.Number)); Save(title,Root(e.Item));
             }
             if(!_active.TryGetValue(key,out var round) || round.Round!=r.Number) { if(stop){_active.Remove(key);_closed[key]=now;} continue; }
             _active[key]=(r.Number,now,round.FinaleChecked);
@@ -272,9 +275,9 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
                 if(r.Items.Values.Any(x=>x.State!="watched"))finaleCompleted=CompleteFinale(user,finale,title,r);
                 _active[key]=(r.Number,now,true);
             }
-            if(finaleCompleted) Save();
-            else if(completed && !earlyFinale && item.State!="watched") { Credit(item); Recalculate(title,r); title.Changes.Add(new(DateTimeOffset.UtcNow,e.Item.Id,"complete",r.Number)); Save(); }
-            else if(item.State!="watched" && e.PlaybackPositionTicks is long pos && (stop || Math.Abs(pos-item.Position)>=TimeSpan.TicksPerSecond*15)) { item.Position=Math.Max(0,pos); Save(); }
+            if(finaleCompleted) Save(title,Root(e.Item));
+            else if(completed && !earlyFinale && item.State!="watched") { Credit(item); Recalculate(title,r); title.Changes.Add(new(DateTimeOffset.UtcNow,e.Item.Id,"complete",r.Number)); Save(title,Root(e.Item)); }
+            else if(item.State!="watched" && e.PlaybackPositionTicks is long pos && (stop || Math.Abs(pos-item.Position)>=TimeSpan.TicksPerSecond*15)) { item.Position=Math.Max(0,pos); Save(title,Root(e.Item),false); }
             if(stop){_active.Remove(key);_closed[key]=now;}
         }
     }
@@ -285,13 +288,13 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
         Safe(()=> { lock(_gate) {
             if(round is null || !Db.TryGetValue(user.Id,out var titles) || !titles.TryGetValue(Root(item),out var t)) return;
             var r=t.Rounds[^1]; if(r.Number!=round || !r.Items.TryGetValue(item.Id,out var e) || e.State=="watched") return;
-            Credit(e);Recalculate(t,r);t.Changes.Add(new(DateTimeOffset.UtcNow,item.Id,"next",r.Number));Save();
+            Credit(e);Recalculate(t,r);t.Changes.Add(new(DateTimeOffset.UtcNow,item.Id,"next",r.Number));Save(t,Root(item));
         }});
     }
-    private static bool Pending(Title t,Guid root,Guid id,Entry entry)
+    private static bool Pending(Title t,Guid root,Guid id,Entry entry,bool? oneSeason=null)
     {
         if(!t.MalStates.TryGetValue(entry.Season!=Guid.Empty?entry.Season:root,out var remote) &&
-            (t.Rounds[^1].Items.Values.Select(e=>e.Season).Distinct().Count()!=1 || !t.MalStates.TryGetValue(root,out remote)))return false;
+            (!(oneSeason??(t.Rounds[^1].Items.Values.Select(e=>e.Season).Distinct().Count()==1)) || !t.MalStates.TryGetValue(root,out remote)))return false;
         if(entry.Count<=remote.Count)return false;
         return !(entry.Season!=Guid.Empty && entry.Count==remote.Count+1 && entry.Number>0 && remote.Episodes>=entry.Number &&
             (remote.Rewatching || remote.Status is "watching" or "on_hold" or "dropped"));
@@ -300,6 +303,56 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
     {
         if(!t.MalStates.TryGetValue(scope,out var remote) || remote.Status is not ("on_hold" or "dropped"))return null;
         return t.MalResumedStatuses.GetValueOrDefault(scope)==remote.Status?null:remote.Status;
+    }
+    // Search reads only title/season summaries, never Jellyfin episode rows.
+    // Older databases are indexed once in memory; subsequent actual writes persist the index.
+    private static Dictionary<Guid,SearchSummary> BuildSearchSummaries(Title t,Guid root)
+    {
+        var result=new Dictionary<Guid,SearchSummary>();
+        if(t.Rounds.Count==0)return result;
+        var r=t.Rounds[^1];
+        var local=t.Changes.Any(c=>c.Action!="mal-import") || r.LastPlayback.HasValue || r.Items.Values.Any(e=>e.LastStarted.HasValue || e.Position>0);
+        if(r.Items.TryGetValue(root,out var movie) && movie.Season==Guid.Empty) {
+            result[root]=new(movie.State,movie.Count,r.Number,local,Pending(t,root,root,movie,true),movie.State!="watched"?PausedStatus(t,root):null);
+            return result;
+        }
+        var groups=r.Items.Values.GroupBy(e=>e.Season).ToArray();
+        var oneSeason=groups.Length==1;
+        string State(IEnumerable<Entry> entries)=>entries.All(e=>e.State=="watched")?"watched":entries.Any(e=>e.State!="unwatched")?"started":"unwatched";
+        bool PendingScope(Guid scope,int count,IEnumerable<Entry> entries)=>(t.MalCounts.TryGetValue(scope,out var remoteCount)&&count>remoteCount)||entries.Any(e=>Pending(t,root,scope,e,oneSeason));
+        foreach(var group in groups) {
+            var state=State(group);
+            var scope=group.Key;
+            var paused=state=="watched"?null:PausedStatus(t,scope);
+            if(paused is null && state!="watched" && oneSeason && !t.MalStates.ContainsKey(scope))paused=PausedStatus(t,root);
+            if(state=="unwatched" && (paused is not null || (!local && t.MalStates.TryGetValue(scope,out var remote) && remote.Status=="watching")))state="started";
+            var count=t.SeasonCounts.GetValueOrDefault(scope);
+            if(scope!=Guid.Empty)result[scope]=new(state,count,r.Number,local,PendingScope(scope,count,group),paused);
+        }
+        if(r.Items.Count>0) {
+            var entries=r.Items.Values;
+            var state=State(entries);
+            var scoped=groups.Any(g=>t.MalStates.ContainsKey(g.Key));
+            var paused=state=="watched"||scoped?null:PausedStatus(t,root);
+            if(paused is null && state!="watched") {
+                var scopes=groups.Where(g=>g.Any(e=>e.State!="watched")).Select(g=>PausedStatus(t,g.Key)).ToArray();
+                paused=scopes.Contains("dropped")?"dropped":scopes.Contains("on_hold")?"on_hold":null;
+            }
+            if(state=="unwatched" && (paused is not null || (!local &&
+                ((t.MalStates.TryGetValue(root,out var own)&&own.Status=="watching") || groups.Any(g=>t.MalStates.TryGetValue(g.Key,out var remote)&&remote.Status=="watching")))))state="started";
+            result[root]=new(state,t.Count,r.Number,local,PendingScope(root,t.Count,entries),paused);
+        }
+        return result;
+    }
+    public SearchSummary? ReadSearchSummary(Guid userId,BaseItem item)
+    {
+        if(item is not (Movie or Series or Season))return null;
+        lock(_gate) {
+            var root=Root(item);
+            if(!Db.TryGetValue(userId,out var titles)||!titles.TryGetValue(root,out var t))return null;
+            t.SearchSummaries??=BuildSearchSummaries(t,root);
+            return t.SearchSummaries.GetValueOrDefault(item.Id);
+        }
     }
     public Snapshot? Read(Guid userId, BaseItem item, bool includeNext = true)
     {
@@ -410,7 +463,7 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
                 if(t.Count<floor){t.Count=floor;changed=true;}
             }
             if(baseline && r.Items.Count>0 && r.Items.Values.All(e=>e.State=="watched"))r.Completed??=DateTimeOffset.UtcNow;
-            if(changed){t.Changes.Add(new(DateTimeOffset.UtcNow,item.Id,"mal-import",r.Number));Save();}
+            if(changed){t.Changes.Add(new(DateTimeOffset.UtcNow,item.Id,"mal-import",r.Number));Save(t,Root(item));}
         }
     }
     private void Manual(object? sender,UserDataSaveEventArgs e) => Safe(()=> {
@@ -421,7 +474,7 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
             if(!r.Items.TryGetValue(e.Item.Id,out var entry))r.Items[e.Item.Id]=entry=Seed(user,e.Item,!e.UserData.Played);
             if(e.UserData.Played) {Credit(entry);Recalculate(t,r);}
             else {entry.State="unwatched";entry.Position=0;}
-            t.Changes.Add(new(DateTimeOffset.UtcNow,e.Item.Id,e.UserData.Played?"manual-watched":"manual-unwatched",r.Number));Save();
+            t.Changes.Add(new(DateTimeOffset.UtcNow,e.Item.Id,e.UserData.Played?"manual-watched":"manual-unwatched",r.Number));Save(t,Root(e.Item));
         }
     });
     private void Safe(Action a){try{a();}catch(Exception ex){_log.LogWarning(ex,"MisioFlix watch history operation failed");}}

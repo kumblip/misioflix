@@ -61,7 +61,14 @@
   }
   function collect(){
     const rows=[];
-    const add=(node,id,kind)=>{if(valid(id)&&visible(node))rows.push({node,id:compact(id),kind});};
+    const add=(node,id,kind,search=false)=>{if(valid(id)&&visible(node))rows.push({node,id:compact(id),kind,search});};
+    // Search has its own complete title snapshot. Never run full episode/MAL
+    // import queries for cards behind the modal or its progressively rendered results.
+    const searchDialog=document.querySelector?.('.mf-home-search-dialog:not(.mf-home-recommendation-dialog)');
+    if(searchDialog){
+      for(const node of searchDialog.querySelectorAll('.mf-home-poster[data-mf-local-id],.mf-home-poster[data-mf-item-id]'))add(node,node.dataset.mfLocalId||node.dataset.mfItemId,'poster',true);
+      return rows;
+    }
     for(const node of document.querySelectorAll('.mf-home-poster[data-mf-local-id],.mf-home-poster[data-mf-item-id]'))add(node,node.dataset.mfLocalId||node.dataset.mfItemId,'poster');
     for(const node of document.querySelectorAll('.card[data-mf-card="1"][data-mf-overlay-ready="1"]:is([data-mf-local-media="1"],[data-mf-anime="1"])')){
       if(node.classList.contains('mf-collection-card'))continue;
@@ -81,9 +88,9 @@
     }
     return rows;
   }
-  function paint(rows){
-    for(const {node,id,kind} of rows){
-      const item=cache.get(id);
+  function paint(rows,source=cache){
+    for(const {node,id,kind,search} of rows){
+      const item=source.get(id);
       if(kind==='native'&&compact(node.getAttribute('data-id'))!==id)continue;
       if(kind==='poster'&&compact(node.dataset.mfLocalId||node.dataset.mfItemId)!==id)continue;
       if(kind==='detail'&&compact(node.dataset.mfDetailId)!==id)continue;
@@ -101,7 +108,7 @@
       if(!item){clearRound(node);continue;}
       const state=states.has(item.state)?item.state:null;
       const anime=node.dataset.mfAnime==='1'||node.hasAttribute('data-mf-mal-id')||node.classList?.contains('mf-detail-mal-rating')||node.classList?.contains('mf-mal-episode-row');
-      if(state&&(item.round>0||(!anime&&item.count>0)||(!anime&&item.type==='Episode'))){
+      if(state&&(search||item.round>0||(!anime&&item.count>0)||(!anime&&item.type==='Episode'))){
         set(node,'data-mf-round-episode',item.type==='Episode'?'1':null);
         set(node,'data-mf-round-state',item.pendingStatus||roundState(state,item.count));
         set(node,'data-mf-round-count',item.count>0?String(item.count):null);
@@ -130,11 +137,22 @@
       else {set(node,'data-mf-watch',state);set(node,'data-mf-local-painted',state?id:null);}
     }
   }
+  function normalizedRow(row){
+    return {state:states.has(row?.watchStatus)?row.watchStatus:null,type:row?.type||null,count:Math.max(0,Number(row?.count)||0),round:Number(row?.round)||0,pending:row?.malPending===true,pendingStatus:['on_hold','dropped'].includes(row?.malStatus)?row.malStatus:null,at:Date.now()};
+  }
+  function paintSearchRows(rows){
+    const source=new Map();
+    for(const {id} of rows){const row=window.MisioFlixSearchWatchRow?.(id);if(row)source.set(id,normalizedRow(row));}
+    paint(rows,source);
+  }
+  window.MisioFlixPaintSearchHistory=()=>{if(checkOwner())paintSearchRows(collect().filter(row=>row.search));};
   function schedule(delay=500){if(timer)return;timer=window.setTimeout(()=>{timer=0;void refresh();},delay);}
   async function refresh(){
     const who=checkOwner();
-    if(!who||busy||document.hidden||/^#\/video(?:\?|$)/i.test(location.hash||'')||Date.now()<retryAt)return;
-    const rows=collect();paint(rows);
+    if(!who||document.hidden||/^#\/video(?:\?|$)/i.test(location.hash||''))return;
+    const allRows=collect();paintSearchRows(allRows.filter(r=>r.search));
+    if(busy||Date.now()<retryAt)return;
+    const rows=allRows.filter(r=>!r.search);paint(rows);
     const now=Date.now();
     const ids=[...new Set(rows.map(r=>r.id))].filter(id=>!cache.has(id)||now-cache.get(id).at>=30000).slice(0,80);
     if(!ids.length)return;
@@ -142,7 +160,7 @@
     try{
       const token=who.token.replace(/["\r\n]/g,'');
       const response=await fetch('/MisioFlix/api/local-watch?ids='+encodeURIComponent(ids.join(',')),{
-        headers:{Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-local-watch", Version="0.4.179", Token="${token}"`},
+        headers:{Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-local-watch", Version="0.4.180", Token="${token}"`},
         cache:'no-store',credentials:'same-origin',signal:controller.signal
       });
       if(!response.ok)throw Error('Local watch HTTP '+response.status);
@@ -150,18 +168,19 @@
       if(rev!==revision||!same(who,identity()))return;
       const requested=new Set(ids),found=new Map();
       for(const row of result){const id=compact(row?.id);if(requested.has(id)&&['Movie','Series','Season','Episode'].includes(row.type))found.set(id,row);}
-      let changed=false;
+      const changedRows=[];let changed=false;
       for(const id of ids){
         const row=found.get(id),old=cache.get(id);
-        const state=states.has(row?.watchStatus)?row.watchStatus:null;
-        const current={state,type:row?.type||null,count:Math.max(0,Number(row?.count)||0),round:Number(row?.round)||0,pending:row?.malPending===true,pendingStatus:['on_hold','dropped'].includes(row?.malStatus)?row.malStatus:null,at:Date.now()};
-        if(old&&(old.state!==current.state||old.count!==current.count||old.round!==current.round||old.pending!==current.pending||old.pendingStatus!==current.pendingStatus))changed=true;
+        const current=normalizedRow(row);
+        if(old&&(old.state!==current.state||old.count!==current.count||old.round!==current.round||old.pending!==current.pending||old.pendingStatus!==current.pendingStatus)){
+          changed=true;if(row)changedRows.push(row);
+        }
         cache.set(id,current);
       }
       // Bound the in-memory cache; never save private viewing state to browser storage.
       while(cache.size>1200)cache.delete(cache.keys().next().value);
-      paint(collect());
-      if(changed)window.dispatchEvent(new Event('misioflix-local-watch-changed'));
+      const currentRows=collect();paint(currentRows.filter(r=>!r.search));paintSearchRows(currentRows.filter(r=>r.search));
+      if(changed){const event=new Event('misioflix-local-watch-changed');event.detail={rows:changedRows};window.dispatchEvent(event);}
     }catch{if(same(who,identity()))retryAt=Date.now()+15000;}
     finally{clearTimeout(timeout);busy=false;schedule(400);}
   }

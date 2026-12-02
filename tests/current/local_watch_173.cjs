@@ -37,5 +37,12 @@ t.setCollect(rows);
  // Switching user clears previous user state and does not erase a MAL card.
  now+=31000;answer=[{id:a,type:'Movie',watchStatus:'watched'}];await t.refresh();native.dataset.mfAnime='1';native.setAttribute('data-mf-watch','started');uid=v;token='second';t.checkOwner();
  assert.equal(poster.getAttribute('data-mf-watch'),null);assert.equal(native.getAttribute('data-mf-watch'),'started');assert.equal(window.MisioFlixLocalWatchState(a,'unwatched'),'unwatched');
+ // Search cards use their own title snapshot, never the episode/detail endpoint.
+ const before=requests.length;window.MisioFlixSearchWatchRow=id=>({id,type:'Series',watchStatus:'watched',count:3,round:3});
+ t.setCollect(()=>[{node:poster,id:a,kind:'poster',search:true}]);
+ await t.refresh();assert.equal(requests.length,before,'search poster uses snapshot');
+ assert.equal(poster.getAttribute('data-mf-round-state'),'watched');assert.equal(poster.getAttribute('data-mf-round-count'),'3');
+ window.MisioFlixSearchWatchRow=id=>({id,type:'Series',watchStatus:'started',count:3,round:4});
+ await t.refresh();assert.equal(requests.length,before);assert.equal(poster.getAttribute('data-mf-round-state'),'rewatching');
  console.log('PASS local frames: batched authenticated reads, state updates, cache, omissions, reused rows, isolated users and MAL');
 })().catch(e=>{console.error(e);process.exitCode=1;});

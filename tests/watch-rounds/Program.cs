@@ -20,7 +20,12 @@ try {
  MisioFlixWatchHistoryService New()=>new(new Paths(dir),lib,data,users,sessions,NullLogger<MisioFlixWatchHistoryService>.Instance);
  var service=New();await service.StartAsync(default);
  void Eq<T>(T actual,T expected,string label){if(!EqualityComparer<T>.Default.Equals(actual,expected))throw new Exception($"{label}: {actual} != {expected}");}
- void State(BaseItem item,string state,int count,int round){var x=service.Read(user.Id,item)??throw new Exception("Missing state");Eq(x.State,state,"state");Eq(x.Count,count,"count");Eq(x.Round,round,"round");}
+ void State(BaseItem item,string state,int count,int round){var x=service.Read(user.Id,item)??throw new Exception("Missing state");Eq(x.State,state,"state");Eq(x.Count,count,"count");Eq(x.Round,round,"round");
+   if(item is Movie or Series or Season){
+     var calls=lib.ReadCalls;var aggregate=service.ReadSearchSummary(user.Id,item)??throw new Exception("Missing search summary");
+     Eq(aggregate.State,x.State,"search summary state");Eq(aggregate.Count,x.Count,"search summary count");Eq(aggregate.Round,x.Round,"search summary round");Eq(aggregate.MalStatus,x.MalStatus,"search summary MAL pause");Eq(aggregate.MalPending,x.MalPending,"search summary pending");Eq(lib.ReadCalls,calls,"search does not inspect library rows");
+   }
+ }
  sessions.Start(user,e1,"a");State(series,"started",1,2);State(e1,"started",1,2);State(e2,"unwatched",1,2);State(s2,"unwatched",1,2);
  sessions.Start(user,e1,"b");State(series,"started",1,2);
  sessions.Stop(user,e1,"a",true);sessions.Stop(user,e1,"b",true);sessions.Stop(user,e1,"b",true);State(e1,"watched",2,2);
@@ -103,6 +108,7 @@ try {
  service.ImportMal(user.Id,malSeason,new(3,5,false,"dropped"));State(malEps[3],"started",3,1);State(malEps[4],"unwatched",3,1);
  Eq(service.Read(user.Id,malTitle)!.MalStatus,null,"same remote pause does not hide resumed playback");
  Eq(service.Read(other.Id,malTitle) is null,true,"MAL user isolation");
+ Eq(service.ReadSearchSummary(other.Id,malTitle) is null,true,"search summary user isolation");
  await service.StopAsync(default);service=New();await service.StartAsync(default);
  Eq(service.Read(user.Id,malTitle)!.MalStatus,null,"resume suppression survives restart");
  Eq(service.Read(user.Id,malTitle)!.NextItem,(Guid?)malEps[3].Id,"next episode survives restart");
@@ -113,12 +119,22 @@ try {
  service.ImportMal(user.Id,rewSeason,new(2,4,false,"completed"));State(rewTitle,"watched",2,1);
  service.ImportMal(user.Id,rewSeason,new(2,1,true,"on_hold"));State(rewTitle,"started",2,2);State(rewEps[0],"watched",3,2);State(rewEps[1],"unwatched",2,2);
  service.ImportMal(user.Id,rewSeason,new(2,1,true,"on_hold"));State(rewEps[0],"watched",3,2);
+ // Legacy v179 data without the new aggregate is indexed once in memory, without writing or querying Jellyfin.
+ var legacyIndexPath=Path.Combine(dir,"misioflix","watch-history.json");
+ await service.StopAsync(default);
+ var legacyIndex=System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(legacyIndexPath))!;
+ legacyIndex[user.Id.ToString()]![rewTitle.Id.ToString()]!.AsObject().Remove("SearchSummaries");
+ File.WriteAllText(legacyIndexPath,legacyIndex.ToJsonString());
+ var oldBytes=File.ReadAllText(legacyIndexPath);service=New();await service.StartAsync(default);
+ var reads=lib.ReadCalls;
+ for(var i=0;i<100;i++){var aggregate=service.ReadSearchSummary(user.Id,rewTitle)!;Eq(aggregate.State,"started","legacy search state");Eq(aggregate.Count,2,"legacy search count");}
+ Eq(lib.ReadCalls,reads,"legacy aggregate read without Jellyfin calls");Eq(File.ReadAllText(legacyIndexPath),oldBytes,"search never writes watch history");
  Eq(File.Exists(Path.Combine(dir,"misioflix","watch-history.json")),true,"database");Eq(File.Exists(Path.Combine(dir,"misioflix","watch-history.json.bak")),true,"backup");
  await service.StopAsync(default);
  Console.WriteLine("PASS 175/176/177 backend transitions, 80% finales, inferred credit, 175 migration, user/device isolation, duplicate stops, restart, MAL, manual reset, movies and backups");
 }finally{Directory.Delete(dir,true);}
 sealed record Paths(string DataPath):IApplicationPaths;
-sealed class Library:ILibraryManager{public List<BaseItem> Items{get;}=new();public BaseItem? GetItemById(Guid id)=>Items.FirstOrDefault(x=>x.Id==id);public IReadOnlyList<BaseItem> GetItemList(InternalItemsQuery q)=>Items.OfType<Episode>().Where(e=>e.SeriesId==q.ParentId).Cast<BaseItem>().ToArray();}
+sealed class Library:ILibraryManager{public List<BaseItem> Items{get;}=new();public int ReadCalls{get;private set;}public BaseItem? GetItemById(Guid id){ReadCalls++;return Items.FirstOrDefault(x=>x.Id==id);}public IReadOnlyList<BaseItem> GetItemList(InternalItemsQuery q){ReadCalls++;return Items.OfType<Episode>().Where(e=>e.SeriesId==q.ParentId).Cast<BaseItem>().ToArray();}}
 sealed class Users(params User[] values):IUserManager{public User? GetUserById(Guid id)=>values.FirstOrDefault(u=>u.Id==id);}
 sealed class Data:IUserDataManager{public Dictionary<(Guid,Guid),UserItemData> Values{get;}=new();public event EventHandler<UserDataSaveEventArgs>? UserDataSaved;public UserItemData? GetUserData(User u,BaseItem i)=>Values.GetValueOrDefault((u.Id,i.Id));public void Toggle(User u,BaseItem i,bool played){var d=new UserItemData{Played=played};Values[(u.Id,i.Id)]=d;UserDataSaved?.Invoke(this,new(){UserId=u.Id,Item=i,UserData=d,SaveReason=UserDataSaveReason.TogglePlayed});}}
 sealed class Sessions:ISessionManager{
