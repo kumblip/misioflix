@@ -2559,7 +2559,7 @@
   // a paginated modal (all matched titles, same current random/latest order).
   // No new server endpoint, no MAL writes and no global route changes.
   function openRecommendationListing(row){
-    if(!homeRoot?.isConnected||!row?.ordered?.length)return;
+    if(!homeRoot?.isConnected||!row?.ordered?.length||(row.mode==='recent'&&row.needsLoad))return;
     closeSearch();
     const opener=document.activeElement;
     const overlay=own('div','mf-home-search-overlay');overlay.setAttribute('role','presentation');
@@ -2573,12 +2573,13 @@
     append(header,heading,close);
     const scroller=own('div','mf-home-search-modal-main');
     const summary=own('p','mf-home-search-summary',
-      'Wszystkie pasujące tytuły · '+(row.mode==='random'?'Losowo':'Ostatnio dodane'));
+      'Wszystkie pasujące tytuły · '+(row.mode==='recent'?'Ostatnio oglądane':row.mode==='random'?'Losowo':'Ostatnio dodane'));
     const grid=nativeItemsContainer('mf-home-search-grid mf-home-recommendation-grid');
     const status=own('p','mf-home-search-status','Ładowanie propozycji…');
     const more=own('button','mf-home-button','Wczytaj kolejne');more.type='button';
     append(scroller,summary,grid,status,more);append(dialog,header,scroller);overlay.appendChild(dialog);
     const ordered=[...row.ordered]; // Snapshot of the rail order when clicked.
+    const recentMode=row.mode==='recent';
     const serial=epoch;
     const state={kind:'proposal',opener,overlay,cleanup:null};
     let offset=0,loading=false,observer=null;
@@ -2600,12 +2601,13 @@
           catch(e){offset=start;throw e;}
           if(!alive())return;
           for(const item of (Array.isArray(list)?list:[])){
-            const card=makeCard(item);card.classList.add('mf-home-genre-card');
+            const card=recentMode?historyCard(item,true):makeCard(item);card.classList.add('mf-home-genre-card');
             card.querySelector('.mf-home-card-desc')?.remove();
             grid.appendChild(card);added++;
           }
         }
         if(!alive())return;
+        if(recentMode)globalThis.window?.MisioFlixPaintSearchHistory?.();
         const displayed=grid.querySelectorAll('.mf-home-card').length;
         status.textContent=displayed?
           'Wyświetlono '+displayed+' pozycji'+(offset<ordered.length?' · przewiń niżej po kolejne':' · koniec listy'):
@@ -2645,7 +2647,7 @@
   function recommendationShelf(genre,items,fullPool=items){
     const section=own('section','mf-home-shelf mf-home-genre-shelf');
     section.dataset.mfGenre=genre;
-    const top=own('div','mf-home-shelf-heading');
+    const top=own('div','mf-home-shelf-heading mf-home-shelf-history-heading');
     // The heading is a real action: open the complete genre set, not just
     // the first twelve tiles. It uses the exact AND/OR result and current sort.
     const heading=own('h2');
@@ -2657,7 +2659,9 @@
     const reset=own('button','mf-home-button mf-home-latest','Ostatnio dodane');reset.type='button';
     const prev=own('button','mf-home-nav','‹');prev.type='button';prev.setAttribute('aria-label','Przewiń '+genre+' w lewo');
     const next=own('button','mf-home-nav','›');next.type='button';next.setAttribute('aria-label','Przewiń '+genre+' w prawo');
-    append(tools,shuffle,reset,prev,next);append(top,heading,tools);
+    const recent=own('button','mf-home-button mf-home-recent','Ostatnio oglądane');
+    recent.type='button';recent.setAttribute('aria-pressed','false');
+    append(tools,shuffle,reset,recent,prev,next);append(top,heading,tools);
     const scroll=nativeItemsContainer('mf-home-shelf-scroll');scroll.setAttribute('aria-label','Propozycje: '+genre);
     scroll.appendChild(own('p','mf-home-empty','Wczytywanie pozycji…'));
     append(section,top,scroll);
@@ -2666,24 +2670,29 @@
     // The relative order of surviving titles remains stable until explicit shuffle.
     const eligible=new Set(items.map(item=>compactId(item.id)));
     const randomPool=randomizeRecommendations(fullPool);
-    const row={isGenre:true,genre,section,scroll,shuffle,reset,prev,next,
+    const row={isGenre:true,genre,section,scroll,shuffle,reset,recent,prev,next,
       matching:items,randomPool,base,ordered:randomPool.filter(item=>eligible.has(compactId(item.id))),
       mode:'random',offset:0,hasMore:base.length>0,busy:false,generation:0,needsLoad:true,renderedCards:new Map()};
     enableShelfDrag(scroll,row);
     headingButton.addEventListener('click',()=>openRecommendationListing(row));
     const swap=mode=>{
       if(row.busy)return;
+      const changedHistoryMode=(row.mode==='recent')!==(mode==='recent');
       row.mode=mode;
+      if(changedHistoryMode){row.renderedCards.clear();row.scroll.replaceChildren();}
       if(mode==='random')row.randomPool=randomizeRecommendations(row.randomPool);
       const eligible=new Set(row.base.map(item=>compactId(item.id)));
-      row.ordered=mode==='random'?row.randomPool.filter(item=>eligible.has(compactId(item.id))):row.base;
+      row.ordered=mode==='recent'?[]:mode==='random'?row.randomPool.filter(item=>eligible.has(compactId(item.id))):row.base;
       row.offset=0;row.hasMore=row.ordered.length>0;row.needsLoad=true;
       row.reset.classList.toggle('mf-home-view-active',mode==='latest');
       row.shuffle.classList.toggle('mf-home-view-active',mode==='random');
+      row.recent.classList.toggle('mf-home-view-active',mode==='recent');
+      row.recent.setAttribute('aria-pressed',String(mode==='recent'));
       void loadRecommendationPage(row,true);
     };
     shuffle.addEventListener('click',()=>swap('random'));
     reset.addEventListener('click',()=>swap('latest'));
+    recent.addEventListener('click',()=>swap('recent'));
     prev.addEventListener('click',()=>scroll.scrollBy({left:-Math.max(460,scroll.clientWidth*1.12),behavior:'smooth'}));
     next.addEventListener('click',async()=>{
       if(!row.busy&&row.hasMore&&scroll.scrollLeft+scroll.clientWidth>=scroll.scrollWidth-220)
@@ -2699,17 +2708,28 @@
     const serial=epoch,generation=row.generation;
     const alive=()=>isCurrent(serial)&&row.section.isConnected&&row.generation===generation;
     row.renderedCards??=new Map();
-    row.shuffle.disabled=true;row.reset.disabled=true;
-    if(reset){
-      row.section.hidden=false;row.scroll.scrollLeft=0;
-      // Only keep nodes in the requested first page while the API revalidates.
-      const wanted=new Set(row.ordered.slice(0,SHELF_LIMIT).map(item=>compactId(item.id)));
-      for(const [id,entry] of row.renderedCards){
-        if(!wanted.has(id)){entry.node.remove();row.renderedCards.delete(id);}
-      }
-      if(!row.renderedCards.size)row.scroll.replaceChildren(own('p','mf-home-empty','Ładowanie…'));
-    }
+    row.shuffle.disabled=true;row.reset.disabled=true;if(row.recent)row.recent.disabled=true;
     try{
+      if(reset&&row.mode==='recent'){
+        row.section.hidden=false;
+        if(!row.renderedCards.size)row.scroll.replaceChildren(own('p','mf-home-empty','Ładowanie…'));
+        const entries=await loadHistoryIndex();
+        if(!alive())return;
+        // Intersect the actual playback index with the existing authorized
+        // genre/library/personal-filter pool. The index supplies chronological order.
+        const eligible=new Set(row.base.map(item=>compactId(item.id)));
+        row.ordered=entries.filter(entry=>eligible.has(compactId(entry.id)));
+        row.offset=0;
+      }
+      if(reset){
+        row.section.hidden=false;row.scroll.scrollLeft=0;
+        // Only keep nodes in the requested first page while the API revalidates.
+        const wanted=new Set(row.ordered.slice(0,SHELF_LIMIT).map(item=>compactId(item.id)));
+        for(const [id,entry] of row.renderedCards){
+          if(!wanted.has(id)){entry.node.remove();row.renderedCards.delete(id);}
+        }
+        if(!row.renderedCards.size)row.scroll.replaceChildren(own('p','mf-home-empty','Ładowanie…'));
+      }
       // Ten initially, 25 afterwards; the full eligible pool remains available.
       const batchLimit=reset?SHELF_LIMIT:SHELF_MORE_LIMIT;
       let added=0,tries=0;
@@ -2731,7 +2751,7 @@
           // Reuse only the same authorized, still-current cached tile object.
           let card=previous?.item===item?previous.node:null;
           if(!card){
-            card=makeCard(item);card.classList.add('mf-home-genre-card');
+            card=row.mode==='recent'?historyCard(item):makeCard(item);card.classList.add('mf-home-genre-card');
             card.querySelector('.mf-home-card-desc')?.remove();
           }
           nextCards.set(id,{item,node:card});nodes.push(card);added++;
@@ -2756,7 +2776,10 @@
       if(reset){row.scroll.replaceChildren();row.renderedCards.clear();}
       row.needsLoad=false;
       for(const stale of row.scroll.querySelectorAll('.mf-home-empty'))stale.remove();
-      if(!row.scroll.querySelector('.mf-home-card') && !row.hasMore)row.section.hidden=true;
+      if(!row.scroll.querySelector('.mf-home-card') && !row.hasMore){
+        if(row.mode==='recent')row.scroll.appendChild(own('p','mf-home-empty','Brak historii oglądania dla tego gatunku.'));
+        else row.section.hidden=true;
+      }
     }catch(e){
       if(!alive())return;
       const msg=own('p','mf-home-empty','Nie udało się wczytać propozycji. ');
@@ -2766,7 +2789,10 @@
       if(reset){row.scroll.replaceChildren(msg);row.renderedCards.clear();row.needsLoad=true;}
       else row.scroll.appendChild(msg);
     }finally{
-      if(alive()){row.busy=false;row.shuffle.disabled=false;row.reset.disabled=false;}
+      if(alive()){
+        row.busy=false;row.shuffle.disabled=false;row.reset.disabled=false;if(row.recent)row.recent.disabled=false;
+        if(row.mode==='recent')globalThis.window?.MisioFlixPaintSearchHistory?.();
+      }
     }
   }
   // Home's own role-based library list is authoritative, including after
@@ -2884,10 +2910,10 @@
       !row.section.hidden&&Array.from(row.renderedCards).every(([id,entry])=>fresh(id,entry)))return;
     row.matching=matching;
     row.generation++; // invalidate ANY in-flight page before touching its state
-    row.busy=false;row.needsLoad=true;row.shuffle.disabled=false;row.reset.disabled=false;
+    row.busy=false;row.needsLoad=true;row.shuffle.disabled=false;row.reset.disabled=false;if(row.recent)row.recent.disabled=false;
     row.base=[...matching].sort((a,b)=>String(b.date_added||'').localeCompare(String(a.date_added||'')));
     const eligible=new Set(matching.map(item=>compactId(item.id)));
-    row.ordered=row.mode==='random'?row.randomPool.filter(item=>eligible.has(compactId(item.id))):row.base;
+    row.ordered=row.mode==='recent'?row.ordered.filter(item=>eligible.has(compactId(item.id))):row.mode==='random'?row.randomPool.filter(item=>eligible.has(compactId(item.id))):row.base;
     row.offset=0;row.hasMore=row.ordered.length>0;row.section.hidden=false;row.scroll.scrollLeft=0;
     const wanted=new Set(row.ordered.slice(0,SHELF_LIMIT).map(item=>compactId(item.id)));
     // Remove nonmatching and expired tiles synchronously, even for offscreen rows.
