@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/kumblip/misioflix/main/src/Jellyfin.Plugin.MisioFlix/Web/assets/mark.png",
     "versions": [
       {
+        "version": "0.4.175.0",
+        "changelog": "MisioFlix 0.4.175.0 dla Jellyfin 12.4.",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/kumblip/misioflix/releases/download/v0.4.175.0/MisioFlix_0.4.175.0_JF12.4.zip",
+        "checksum": "a439e70f496a5de17d1b4e836eb3f3e0",
+        "timestamp": "2026-12-02T00:00:15Z"
+      },
+      {
         "version": "0.4.173.0",
         "changelog": "MisioFlix 0.4.173.0 dla Jellyfin 12.4.",
         "targetAbi": "12.4.0.0",
