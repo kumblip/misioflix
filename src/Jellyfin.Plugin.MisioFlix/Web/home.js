@@ -763,8 +763,8 @@
       if(!isCurrent(serial)||owner!==token||historyIndexCache!==cache)throw Error('Historia została odświeżona');
       if(!Array.isArray(response))throw Error('Nieprawidłowa historia');
       const map=new Map();
-      for(const row of response)if(validId(row?.id)&&['Movie','Series'].includes(row.type))map.set(compactId(row.id),row);
-      cache.map=map;cache.rows=[...map.values()];
+      for(const row of response)if(validId(row?.id)&&['Movie','Series'].includes(row.type)&&row.lastPlayed&&Number.isFinite(Date.parse(row.lastPlayed)))map.set(compactId(row.id),row);
+      cache.map=map;cache.rows=[...map.values()].sort((a,b)=>Date.parse(b.lastPlayed)-Date.parse(a.lastPlayed));
       return cache.rows;
     })();
     try{return await cache.promise;}finally{cache.promise=null;}
@@ -776,7 +776,7 @@
     const entry=historyCacheCurrent()?historyIndexCache.map?.get(compactId(item.id)):null;
     if(showDate){
       const date=entry?.lastPlayed?new Date(entry.lastPlayed):null;
-      const label=date&&!Number.isNaN(date.getTime())?date.toLocaleDateString('pl-PL'):'Brak daty oglądania';
+      const label=date&&!Number.isNaN(date.getTime())?date.toLocaleDateString('pl-PL'):'';
       card.querySelector('.mf-home-card-body')?.appendChild(own('p','mf-home-history-date',label));
     }
     return card;
@@ -2032,7 +2032,7 @@
     const close=own('button','mf-home-button mf-home-search-close','✕ Zamknij');close.type='button';close.addEventListener('click',closeSearch);
     append(header,own('h2','','Historia oglądania'),close);
     const scroller=own('div','mf-home-search-modal-main');
-    const summary=own('p','mf-home-search-summary','Ostatnio oglądane · bez nieobejrzanych produkcji');
+    const summary=own('p','mf-home-search-summary','Ostatnio oglądane · faktyczne odtwarzanie');
     const refresh=own('button','mf-home-button','Odśwież historię');refresh.type='button';
     const grid=nativeItemsContainer('mf-home-search-grid mf-home-recommendation-grid');
     const status=own('p','mf-home-search-status','Odczyt historii oglądania…');status.setAttribute('role','status');

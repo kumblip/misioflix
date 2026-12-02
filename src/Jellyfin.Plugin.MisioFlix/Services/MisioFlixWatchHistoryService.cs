@@ -67,6 +67,9 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
     private readonly ISessionManager _sessions;
     private readonly ILogger<MisioFlixWatchHistoryService> _log;
     private Dictionary<Guid, Dictionary<Guid, Title>>? _db;
+    // Per-user positive root index. Built once from our own persisted playback
+    // timestamps, never from native Played flags, positions or MAL dates.
+    private readonly Dictionary<Guid,Dictionary<Guid,DateTimeOffset>> _playbackRoots = new();
     // Session identifiers are only used to reject late/duplicate events; never own a round.
     private readonly Dictionary<(Guid,string,Guid),(int Round,DateTimeOffset Seen,bool FinaleChecked)> _active = new();
     public MisioFlixWatchHistoryService(IApplicationPaths paths, ILibraryManager library, IUserDataManager data,
@@ -96,7 +99,7 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
                     foreach(var old in Directory.GetFiles(dir,"????-??-??.json").OrderByDescending(x=>x,StringComparer.Ordinal).Skip(14))File.Delete(old);
                 }
             } catch(Exception ex){_log.LogWarning(ex,"MisioFlix watch history daily backup failed");}
-        } catch { _db=null; _active.Clear(); throw; }
+        } catch { _db=null; _active.Clear(); _playbackRoots.Clear(); throw; }
         finally { if(File.Exists(tmp)) File.Delete(tmp); }
     }
     private static Guid Root(BaseItem item) => item switch { Episode e => e.SeriesId, Season s => s.SeriesId, _ => item.Id };
@@ -246,11 +249,11 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
                 }
                 _active[key]=(r.Number,now,false);
                 var entry=r.Items[e.Item.Id]; if(entry.State!="watched") { if(entry.State=="unwatched"&&entry.Credited)entry.Credited=false; entry.State="started"; }
-                entry.LastStarted=now; r.LastPlayback=now;
+                entry.LastStarted=now; RecordPlayback(user.Id,Root(e.Item),r,now);
                 foreach(var scope in new[]{Root(e.Item),SeasonOf(e.Item)}.Distinct())
                     if(title.MalStates.TryGetValue(scope,out var remote) && remote.Status is "on_hold" or "dropped")title.MalResumedStatuses[scope]=remote.Status;
                 if(entry.State!="watched" && e.PlaybackPositionTicks is long startPos && startPos>0)entry.Position=startPos;
-                title.Changes.Add(new(DateTimeOffset.UtcNow,e.Item.Id,"start",r.Number)); Save(title,Root(e.Item));
+                title.Changes.Add(new(now,e.Item.Id,"start",r.Number)); Save(title,Root(e.Item));
             }
             if(!_active.TryGetValue(key,out var round) || round.Round!=r.Number) { if(stop){_active.Remove(key);_closed[key]=now;} continue; }
             _active[key]=(r.Number,now,round.FinaleChecked);
@@ -275,12 +278,13 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
                 if(r.Items.Values.Any(x=>x.State!="watched"))finaleCompleted=CompleteFinale(user,finale,title,r);
                 _active[key]=(r.Number,now,true);
             }
-            if(finaleCompleted || (completed && !earlyFinale && item.State!="watched") ||
-                (item.State!="watched" && e.PlaybackPositionTicks is long savedPos && (stop || Math.Abs(savedPos-item.Position)>=TimeSpan.TicksPerSecond*15)))
-                r.LastPlayback=now;
+            if(stop || finaleCompleted || (completed && !earlyFinale && item.State!="watched") ||
+                (item.State!="watched" && e.PlaybackPositionTicks is long savedPos && Math.Abs(savedPos-item.Position)>=TimeSpan.TicksPerSecond*15))
+                RecordPlayback(user.Id,Root(e.Item),r,now);
             if(finaleCompleted) Save(title,Root(e.Item));
-            else if(completed && !earlyFinale && item.State!="watched") { Credit(item); Recalculate(title,r); title.Changes.Add(new(DateTimeOffset.UtcNow,e.Item.Id,"complete",r.Number)); Save(title,Root(e.Item)); }
+            else if(completed && !earlyFinale && item.State!="watched") { Credit(item); Recalculate(title,r); title.Changes.Add(new(now,e.Item.Id,"complete",r.Number)); Save(title,Root(e.Item)); }
             else if(item.State!="watched" && e.PlaybackPositionTicks is long pos && (stop || Math.Abs(pos-item.Position)>=TimeSpan.TicksPerSecond*15)) { item.Position=Math.Max(0,pos); Save(title,Root(e.Item),false); }
+            else if(stop) Save(title,Root(e.Item),false); // accepted playback stop, even if already credited
             if(stop){_active.Remove(key);_closed[key]=now;}
         }
     }
@@ -348,8 +352,43 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
         return result;
     }
     public sealed record RootHistory(SearchSummary Summary, DateTimeOffset? LastPlayed);
-    // Only root-level stored summaries and playback timestamps; no episode queries,
-    // finale migration, MAL import or history writes on the listing path.
+    // Only genuine playback timestamps previously recorded by MisioFlix.
+    // "next", automatic finale credit/repair, manual and MAL changes are not
+    // evidence of playback time. Round.Started/Completed may also be synthetic.
+    private static DateTimeOffset? PlaybackDate(Title t) => t.Rounds.Select(r=>r.LastPlayback)
+        .Concat(t.Changes.Where(c=>c.Action is "start" or "complete").Select(c=>(DateTimeOffset?)c.At)).Max();
+    // All callers hold _gate. No historical DB migration or writes on reads.
+    private Dictionary<Guid,DateTimeOffset> PlaybackRoots(Guid userId)
+    {
+        if(_playbackRoots.TryGetValue(userId,out var cached))return cached;
+        var roots=new Dictionary<Guid,DateTimeOffset>();
+        if(Db.TryGetValue(userId,out var titles))
+            foreach(var (id,title) in titles)
+                if(PlaybackDate(title) is DateTimeOffset date)roots[id]=date;
+        _playbackRoots[userId]=roots;
+        return roots;
+    }
+    private void RecordPlayback(Guid userId,Guid root,Round round,DateTimeOffset at)
+    {
+        round.LastPlayback=at;
+        if(_playbackRoots.TryGetValue(userId,out var roots) &&
+            (!roots.TryGetValue(root,out var previous) || at>previous))roots[root]=at;
+    }
+    // A snapshot of positive root IDs and current watch summaries only.
+    // Never enumerates Jellyfin episodes or touches MAL during listing.
+    public Dictionary<Guid,RootHistory> ReadPlaybackRoots(Guid userId)
+    {
+        lock(_gate) {
+            var result=new Dictionary<Guid,RootHistory>();
+            if(!Db.TryGetValue(userId,out var titles))return result;
+            foreach(var (id,date) in PlaybackRoots(userId)) {
+                if(!titles.TryGetValue(id,out var t))continue;
+                t.SearchSummaries??=BuildSearchSummaries(t,id);
+                if(t.SearchSummaries.TryGetValue(id,out var summary))result[id]=new(summary,date);
+            }
+            return result;
+        }
+    }
     public RootHistory? ReadRootHistory(Guid userId, BaseItem item)
     {
         if(item is not (Movie or Series))return null;
@@ -357,10 +396,7 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
             if(!Db.TryGetValue(userId,out var titles)||!titles.TryGetValue(item.Id,out var t))return null;
             t.SearchSummaries??=BuildSearchSummaries(t,item.Id);
             if(!t.SearchSummaries.TryGetValue(item.Id,out var summary))return null;
-            var last=t.Rounds.Select(r=>r.LastPlayback).Concat(t.Changes
-                .Where(c=>c.Action is "start" or "complete" or "next" or "series-finale-80" or "season-finale-80")
-                .Select(c=>(DateTimeOffset?)c.At)).Max();
-            return new(summary,last);
+            return new(summary,PlaybackRoots(userId).TryGetValue(item.Id,out var date)?date:null);
         }
     }
     public SearchSummary? ReadSearchSummary(Guid userId,BaseItem item)

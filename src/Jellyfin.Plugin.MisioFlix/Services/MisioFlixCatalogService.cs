@@ -698,103 +698,42 @@ public sealed class MisioFlixCatalogService
         };
     }
 
-    // 181: one read-only, authorized root index shared by History and Home carousels.
-    // Only missing root summaries/dates fall back to Jellyfin root user data.
+    // 182: History and recent carousels share the positive playback index.
+    // Authorize only those roots; no full catalog, episode or native date scan.
     public async Task<List<HistoryIndexRow>> ReadHistoryIndexAsync(HttpRequest caller, CancellationToken cancel)
     {
         var (origin,auth,userId)=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);
         var uid=Guid.Parse(userId);
+        var roots=_history.ReadPlaybackRoots(uid);
+        var output=new List<HistoryIndexRow>();
+        if(roots.Count==0)return output;
         var views=await GetHomeLibrariesAsync(origin,auth,userId,cancel).ConfigureAwait(false);
         var visible=views.Select(v=>v.id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var roots=new Dictionary<Guid,(BaseItem Item,string Type,string Name,int? Children,string[] Libraries,MisioFlixWatchHistoryService.RootHistory? History)>();
-        const int pageSize=400;
-        for(int offset=0;;) {
+        var seen=new HashSet<Guid>();
+        foreach(var batch in roots.Keys.Chunk(80)) {
             cancel.ThrowIfCancellationRequested();
-            var path=$"Items?UserId={Uri.EscapeDataString(userId)}&Recursive=true&IncludeItemTypes=Movie,Series&CollapseBoxSetItems=false"+
-                "&EnableUserData=false&EnableImages=false&EnableTotalRecordCount=false&Fields=ChildCount&SortBy=SortName&SortOrder=Ascending"+
-                $"&StartIndex={offset}&Limit={pageSize}";
+            var path=$"Items?UserId={Uri.EscapeDataString(userId)}&Ids={Uri.EscapeDataString(string.Join(',',batch.Select(id=>id.ToString("N"))))}"+
+                "&Recursive=true&IncludeItemTypes=Movie,Series&CollapseBoxSetItems=false"+
+                $"&EnableUserData=false&EnableImages=false&EnableTotalRecordCount=false&Limit={batch.Length}";
             using var doc=await GetJsonAsync(origin,path,auth,cancel).ConfigureAwait(false);
             var rows=Get(doc.RootElement,"Items");
             if(rows.ValueKind!=JsonValueKind.Array)throw new HttpRequestException("Invalid history index page");
-            var n=rows.GetArrayLength(); if(n==0)break;
-            var before=roots.Count;
-            foreach(var row in rows.EnumerateArray()) {
-                cancel.ThrowIfCancellationRequested();
-                if(!Guid.TryParse(Text(Get(row,"Id")),out var id)||roots.ContainsKey(id)||_library.GetItemById(id) is not BaseItem local)continue;
-                var type=Text(Get(row,"Type"));if(type is not ("Movie" or "Series"))continue;
-                var libs=CollectionLibraryIds(_library,local).Where(visible.Contains).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-                roots[id]=(local,type,Text(Get(row,"Name")),PositiveInt(Get(row,"ChildCount")),libs,_history.ReadRootHistory(uid,local));
-            }
-            offset+=n;
-            if(n<pageSize)break;
-            if(roots.Count==before)throw new HttpRequestException("Repeated history index page");
-        }
-        var native=new Dictionary<Guid,(string State,DateTimeOffset? Date)>();
-        foreach(var batch in roots.Where(k=>k.Value.History is null ||
-            (k.Value.History.LastPlayed is null && (k.Value.History.Summary.State!="unwatched" || k.Value.History.Summary.Count>0 || k.Value.History.Summary.MalStatus is not null)))
-            .Select(k=>k.Key).Chunk(80)) {
-            cancel.ThrowIfCancellationRequested();
-            var path=$"Items?UserId={Uri.EscapeDataString(userId)}&Ids={Uri.EscapeDataString(string.Join(',',batch.Select(id=>id.ToString("N"))))}"+
-                "&IncludeItemTypes=Movie,Series&EnableUserData=true&EnableImages=false&EnableTotalRecordCount=false&CollapseBoxSetItems=false&Fields=RecursiveItemCount,ChildCount"+$"&Limit={batch.Length}";
-            using var doc=await GetJsonAsync(origin,path,auth,cancel).ConfigureAwait(false);
-            var rows=Get(doc.RootElement,"Items");
-            if(rows.ValueKind!=JsonValueKind.Array)throw new HttpRequestException("Invalid history fallback page");
             var allowed=batch.ToHashSet();
             foreach(var row in rows.EnumerateArray()) {
-                if(!Guid.TryParse(Text(Get(row,"Id")),out var id)||!allowed.Contains(id))continue;
-                DateTimeOffset? date=DateTimeOffset.TryParse(Text(Get(Get(row,"UserData"),"LastPlayedDate")),CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out var value)?value:null;
-                native[id]=(WatchStatus(row),date);
+                cancel.ThrowIfCancellationRequested();
+                if(!Guid.TryParse(Text(Get(row,"Id")),out var id)||!allowed.Contains(id)||!seen.Add(id)||
+                    !roots.TryGetValue(id,out var history)||history.LastPlayed is not DateTimeOffset date)continue;
+                var type=Text(Get(row,"Type"));if(type is not ("Movie" or "Series"))continue;
+                if(_library.GetItemById(id) is not BaseItem local)continue;
+                var libs=CollectionLibraryIds(_library,local).Where(visible.Contains).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                var summary=history.Summary;
+                // A manual reset does not erase real playback history. Status
+                // and MAL counts remain sourced from the normal saved summary.
+                output.Add(new(id.ToString("N"),type,summary.State,summary.Count,summary.Round,
+                    summary.MalPending,summary.MalStatus,date,libs,Text(Get(row,"Name"))));
             }
         }
-        var archive=_malArchive.ReadWatchStatuses(userId);
-        var user=_users.GetUserById(uid);
-        var output=new List<HistoryIndexRow>();
-        foreach(var (id,root) in roots) {
-            cancel.ThrowIfCancellationRequested();
-            var summary=root.History?.Summary;
-            var fallback=native.GetValueOrDefault(id);
-            var state=summary?.State??fallback.State??"unknown";
-            var count=summary?.Count??(state=="watched"?1:0);
-            var paused=summary?.MalStatus;
-            var pending=summary?.MalPending??false;
-            var date=root.History?.LastPlayed??fallback.Date;
-            if(AnimeSourceForLibraryMembership(root.Libraries,root.Item.Path).Length!=0) {
-                var targets=new List<int?>();
-                if(root.Type=="Series" && user is not null) {
-                    var seasons=_library.GetItemList(new InternalItemsQuery(user){ParentId=id,Recursive=false,
-                        IncludeItemTypes=new[]{BaseItemKind.Season},EnableTotalRecordCount=false});
-                    targets.AddRange(seasons.OfType<MediaBrowser.Controller.Entities.TV.Season>().Select(season=>ReadNfo(season.Path,"Season",requireMalId:true)?.MalId));
-                    if(targets.Count==1 && targets[0] is not >0)targets[0]=ReadNfo(root.Item.Path,"Series",requireMalId:true)?.MalId;
-                    if(targets.Count==0 && (root.Children??0)<=1)targets.Add(ReadNfo(root.Item.Path,"Series",requireMalId:true)?.MalId);
-                }else if(root.Type=="Movie")targets.Add(ReadNfo(root.Item.Path,"Movie",requireMalId:true)?.MalId);
-                var remote=new List<MisioFlixWatchHistoryService.MalProgress>();
-                DateTimeOffset? malDate=null;
-                foreach(var mid in targets.Where(x=>x is >0).Select(x=>x!.Value).GroupBy(x=>x).Where(g=>g.Count()==1).Select(g=>g.Key)) {
-                    var progress=_mal.CachedWatchProgress(userId,mid);
-                    if(progress is null && archive is not null) {
-                        if(archive.Progress.TryGetValue(mid,out var saved))progress=saved;
-                        else if(!archive.Entries.ContainsKey(mid))progress=new(0,null,false,"not_in_list");
-                    }
-                    if(progress is null)continue;
-                    remote.Add(progress);
-                    if(archive is not null && archive.ViewingDates.TryGetValue(mid,out var md) && (malDate is null || md>malDate.Value))malDate=md;
-                }
-                var allMapped=targets.Count>0 && remote.Count==targets.Count;
-                if(allMapped)count=Math.Max(count,remote.Min(x=>x.Count));
-                if(summary is null || !summary.HasLocalActivity) {
-                    var remoteStarted=remote.Any(x=>x.Rewatching||(x.Status is "watching" or "on_hold" or "dropped")||x.Count>0||(x.Episodes??0)>0);
-                    if(allMapped && remote.All(x=>x.Count>0 && x.Status=="completed" && !x.Rewatching)){state="watched";paused=null;}
-                    else if(remote.Any(x=>x.Rewatching)||(state!="watched"&&remoteStarted))state="started";
-                    if(state!="watched" && remote.Count>0)paused=remote.Any(x=>x.Status=="dropped")?"dropped":remote.Any(x=>x.Status=="on_hold")?"on_hold":null;
-                }
-                pending|=allMapped&&count>remote.Min(x=>x.Count);
-                if(malDate.HasValue && (!date.HasValue||malDate.Value>date.Value))date=malDate;
-            }
-            // A title awaiting a repeat has viewing history even when the new round is unwatched.
-            if(state is not ("watched" or "started") && count==0 && paused is null)continue;
-            output.Add(new(id.ToString("N"),root.Type,state,count,summary?.Round??0,pending,paused,date,root.Libraries,root.Name));
-        }
-        return output.OrderByDescending(x=>x.lastPlayed.HasValue).ThenByDescending(x=>x.lastPlayed)
+        return output.OrderByDescending(x=>x.lastPlayed)
             .ThenBy(x=>x.name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.id,StringComparer.Ordinal).ToList();
     }
 

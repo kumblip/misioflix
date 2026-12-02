@@ -18,7 +18,9 @@ vm.createContext(ctx);vm.runInContext(pick('  let historyIndexCache=null;','  fu
  const a=row(libA),b=row(libB);
  const first=ctx.loadShelf(a,'recent',true),second=ctx.loadShelf(b,'recent',true);
  assert.equal(indexCalls,1,'parallel carousels share a single pending index');
- resolveIndex(pool);await Promise.all([first,second]);
+ // Invalid or absent playback dates must never become history cards, regardless of watch state.
+ const invalid=[{...pool[0],id:id(700),lastPlayed:null},{...pool[1],id:id(701),lastPlayed:'invalid'}, {id:id(702),type:'Series',watchStatus:'watched',count:10,libraryIds:[libA]}];
+ resolveIndex([...pool].reverse().concat(invalid));await Promise.all([first,second]);
  const pa=pool.filter(x=>x.libraryIds[0]===libA),pb=pool.filter(x=>x.libraryIds[0]===libB);
  assert.equal(a.offset,10);assert.equal(b.offset,10);assert.equal(a.scroll.children.length,9,'deleted title does not prevent paging');
  assert.deepEqual(a.scroll.children.map(x=>x.item.id),pa.slice(1,10).map(x=>x.id));
@@ -35,5 +37,5 @@ vm.createContext(ctx);vm.runInContext(pick('  let historyIndexCache=null;','  fu
  const fresh=ctx.loadHistoryIndex();assert.equal(indexCalls,4);resolveIndex([pool[1]]);await fresh;oldResolve(pool);
  await assert.rejects(old,/odświeżona/);assert.equal((await ctx.loadHistoryIndex()).length,1,'old user result cannot replace new index');
  assert(cardCalls.every(ids=>ids.length<=25));
- console.log('PASS 181: 603 roots, two independent carousels, global history, shared index, pagination, refresh and user isolation');
+ console.log('PASS 182: 603 roots, two independent carousels, global history, shared index, pagination, refresh and user isolation');
 })().catch(err=>{console.error(err);process.exitCode=1;});

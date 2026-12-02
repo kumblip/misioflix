@@ -13,21 +13,32 @@ class HistoryCarousels181(unittest.TestCase):
   b=C.split('public async Task<List<HistoryIndexRow>> ReadHistoryIndexAsync',1)[1].split('public async Task<List<HomeTile>> ReadHomeRecommendationCardsAsync',1)[0]
   self.assertIn('AuthenticatedUserAsync(caller,cancel)',b)
   self.assertIn('Where(visible.Contains)',b)
-  self.assertIn('IncludeItemTypes=Movie,Series&EnableUserData=true',b)
   self.assertIn('IncludeItemTypes=Movie,Series&CollapseBoxSetItems=false',b)
-  self.assertIn('_history.ReadRootHistory(uid,local)',b)
-  for x in ('IncludeItemTypes=Episode','BaseItemKind.Episode','ImportMal(','ReadResumeForAuthenticatedUserAsync','Save('):self.assertNotIn(x,b)
+  self.assertIn('_history.ReadPlaybackRoots(uid)',b)
+  self.assertIn('roots.Keys.Chunk(80)',b)
+  self.assertIn('allowed.Contains(id)',b)
+  for x in ('IncludeItemTypes=Episode','BaseItemKind.Episode','ImportMal(','ReadResumeForAuthenticatedUserAsync','Save(','LastPlayedDate','ReadWatchStatuses','CachedWatchProgress','StartIndex=','GetItemList('):self.assertNotIn(x,b)
   self.assertIn('[HttpGet("api/home/history-index")]\n    [Authorize]',CONT)
  def test_chronology_and_historical_status(self):
-  self.assertIn('state is not ("watched" or "started") && count==0 && paused is null',C)
-  self.assertIn('OrderByDescending(x=>x.lastPlayed.HasValue).ThenByDescending(x=>x.lastPlayed)',C)
-  self.assertIn('LastPlayedDate',C)
+  b=C.split('public async Task<List<HistoryIndexRow>> ReadHistoryIndexAsync',1)[1].split('public async Task<List<HomeTile>> ReadHomeRecommendationCardsAsync',1)[0]
+  self.assertIn('history.LastPlayed is not DateTimeOffset date',b)
+  self.assertIn('OrderByDescending(x=>x.lastPlayed)',b)
+  self.assertNotIn('summary.State==',b)
   self.assertIn('new[]{"start_date","finish_date"}',A)
-  self.assertIn('Brak daty oglądania',W)
-  b=H.split('public RootHistory? ReadRootHistory',1)[1].split('public SearchSummary? ReadSearchSummary',1)[0]
+  self.assertIn('Number.isFinite(Date.parse(row.lastPlayed))',W)
+  b=H.split('private static DateTimeOffset? PlaybackDate',1)[1].split('public SearchSummary? ReadSearchSummary',1)[0]
   self.assertIn('t.Rounds.Select(r=>r.LastPlayback)',b)
-  self.assertNotIn('"mal-import"',b)
-  for x in ('_library.','Save(','Leaves(','UpgradeFinales('):self.assertNotIn(x,b)
+  self.assertIn('c.Action is "start" or "complete"',b)
+  self.assertIn('foreach(var (id,date) in PlaybackRoots(userId))',b)
+  self.assertIn('_playbackRoots.TryGetValue(userId,out var cached)',b)
+  for x in ('"mal-import"','"next"','"series-finale-80"','"season-finale-80"','_library.','Save(','Leaves(','UpgradeFinales('):self.assertNotIn(x,b)
+ def test_playback_updates_only_on_events(self):
+  b=H.split('private void Playback(',1)[1].split('public int? CurrentRound',1)[0]
+  self.assertIn('RecordPlayback(user.Id,Root(e.Item),r,now)',b)
+  self.assertIn('else if(stop) Save(title,Root(e.Item),false)',b)
+  self.assertIn('_playbackRoots.Clear()',H)
+  for method,end in [('public void ImportMal(', 'private void Manual('),('private void Manual(', 'private void Safe(')]:
+   self.assertNotIn('RecordPlayback(',H.split(method,1)[1].split(end,1)[0])
  def test_history_cards_use_existing_index(self):
   self.assertIn('mfHistorySummary',W)
   self.assertIn('search:search||history',L)

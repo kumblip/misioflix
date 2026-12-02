@@ -13,7 +13,7 @@ class MalPartialProgress177(unittest.TestCase):
     def test_paused_status_is_independent_and_persistent(self):
         self.assertIn('Dictionary<Guid,string> MalResumedStatuses',H)
         self.assertIn('oldRemote?.Status!=progress.Status',H)
-        self.assertIn('entry.LastStarted=now; r.LastPlayback=now;',H)
+        self.assertIn('entry.LastStarted=now; RecordPlayback(user.Id,Root(e.Item),r,now);',H)
     def test_next_episode_validated_against_parent_and_user(self):
         self.assertIn('history?.NextItem?.ToString("N")',C)
         self.assertIn('compact(next.SeriesId)===compact(seriesId)',D)
