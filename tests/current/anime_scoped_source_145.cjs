@@ -19,8 +19,8 @@ const ctx={compactId:x=>String(x||'').replace(/-/g,'').toLowerCase(),
 vm.createContext(ctx);
 for(const [a,b] of [['  function filterChoice(map, key){','  function makeFilterGroup('],
  ['  async function loadScopedCatalog(state){','  function closeSearch(){'],
- ['  function searchByType(item,state){','  // Source priority for each Jellyfin user:'],
- ['  function fitsSearch(item,state,withText=true){','  function closeWhenNavigate(state){']])vm.runInContext(slice(a,b),ctx);
+ ['  function searchByType(item,state){','  // 179: search uses the same authenticated per-user history'],
+ ['  function fitsSearch(item,state,withText=true,withWatch=true){','  function closeWhenNavigate(state){']])vm.runInContext(slice(a,b),ctx);
 (async()=>{
  const state={kind:'anime',scopedLibraries:libs,includeSeasons:{checked:true},lektor:{value:'lektor'},
   libraryStates:new Map(),typeStates:new Map(),genreStates:new Map(),input:{value:''}};

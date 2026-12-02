@@ -60,8 +60,8 @@ anime.input.value='ari';
 anime.includeSeasons.checked=true;
 assert.deepEqual(anime.pool.filter(i=>ctx.fitsSearch(i,anime)).map(i=>i.title),['Rok drugi'],
  'Separate seasons found by their own title aliases');
-// Distinguish completed/other MAL states, only for known MAL ids; nothing writes back.
-anime.watchSnapshot={connected:true,entries:{111:{mal_id:111,status:'completed'},222:{mal_id:222,status:'watching'}}};
+// Authenticated merged history replaces the old MAL-only filter.
+anime.watchSnapshot=new Map([[parentId,{watchStatus:'watched',count:1}],['b'.repeat(32),{watchStatus:'started',count:0}]]);
 assert.equal(ctx.watchClassification(animeItems[0],anime),'watched');
 assert.equal(ctx.watchClassification(animeItems[1],anime),'unwatched');
 assert.equal(ctx.watchClassification(animeItems[2],anime),'unknown');

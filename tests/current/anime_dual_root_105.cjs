@@ -8,7 +8,7 @@ function slice(from,to){
  const a=source.indexOf(from),b=source.indexOf(to,a+from.length);
  assert(a>=0&&b>a,`missing ${from}`);return source.slice(a,b);
 }
-const filter=slice('  function fitsSearch(item,state,withText=true){','  function closeWhenNavigate(state){');
+const filter=slice('  function fitsSearch(item,state,withText=true,withWatch=true){','  function closeWhenNavigate(state){');
 const context={
  allowGroup:()=>true,searchByType:()=>true,watchModeMatches:()=>true,compactId:v=>String(v||""),
  termsForFilter:()=>new Set(),normalized:()=>'',titleMatches:()=>true,

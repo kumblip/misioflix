@@ -1,45 +1,24 @@
-// v0.4.76: status selection must prefer MAL, then user's archive, then Jellyfin.
-const fs=require('node:fs');
-const vm=require('node:vm');
-const assert=require('node:assert/strict');
-const path=require('node:path');
+// Search uses the authenticated merged history endpoint, including offline archive.
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
 const root=path.resolve(__dirname,'../..');
 const source=fs.readFileSync(path.join(root,'src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
 const css=fs.readFileSync(path.join(root,'src/Jellyfin.Plugin.MisioFlix/Web/theme.css'),'utf8');
 const begin=source.indexOf('  function watchClassification(item,state){');
-const end=source.indexOf('  function fitsSearch(item,state,withText=true){',begin);
-assert(begin>=0&&end>begin);
-let activeSearch;
-const requests=[];
-const ctx={
- own:(t,c,txt)=>({tagName:t,className:c,textContent:txt||'',attributes:{},setAttribute(k,v){this.attributes[k]=v},addEventListener(){},replaceChildren(){}}),
- activeSearch:undefined,
- request:async path=>{requests.push(path); if(path.includes('/mal/status'))return {connected:false};if(path.includes('/archive/watch-status'))return {available:true,entries:{42:'completed',99:'plan_to_watch'},exportedAtUtc:'2026-11-16T00:00:00Z'};throw Error('Unexpected '+path)},
- paintSearchResults:()=>{},
-};
-vm.createContext(ctx);
-vm.runInContext(source.slice(begin,end),ctx);
-const state={kind:'anime',watchSnapshot:null,watchMode:1,watchLoading:false,watchRequestId:0,overlay:{isConnected:true},watchChoices:null};
-ctx.activeSearch=state;
-const online={id:'a',mal_id:42,watchStatus:'unwatched'};
-const planned={id:'b',mal_id:99,watchStatus:'watched'};
-const missing={id:'c',mal_id:300,watchStatus:'watched'};
-assert.equal(ctx.watchClassification(online,{kind:'anime',watchSnapshot:{connected:true,source:'mal',entries:{42:{status:'completed'}}}}),'watched');
-assert.equal(ctx.watchClassification(online,{kind:'anime',watchSnapshot:{connected:true,source:'archive',entries:{42:'completed'}}}),'watched');
-assert.equal(ctx.watchClassification(planned,{kind:'anime',watchSnapshot:{connected:true,source:'archive',entries:{99:'plan_to_watch'}}}),'unwatched');
-assert.equal(ctx.watchClassification(missing,{kind:'anime',watchSnapshot:{connected:true,source:'archive',entries:{}}}),'unwatched');
-assert.equal(ctx.watchClassification({watchStatus:'watched'},{kind:'anime',watchSnapshot:{connected:false}}),'watched');
-assert.equal(ctx.watchClassification({watchStatus:'watched'},{kind:'anime',watchSnapshot:{connected:true,entries:{}}}),'unknown');
+const end=source.indexOf('  function fitsSearch(',begin);assert(begin>=0&&end>begin);
+const a='a'.repeat(32),b='b'.repeat(32),c='c'.repeat(32),requests=[];
+const ctx={activeSearch:undefined,owner:'token',currentToken:()=> 'token',catalogScope:()=> 'server:user',compactId:x=>String(x||'').replace(/-/g,'').toLowerCase(),validId:x=>/^[a-f0-9]{32}$/.test(x),fitsSearch:()=>true,
+ request:async url=>{requests.push(url);if(url.startsWith('/mal/status'))throw Error('offline');if(url.startsWith('/local-watch?'))return [{id:a,watchStatus:'watched',count:3},{id:b,watchStatus:'started',count:0}];throw Error('Unexpected '+url);},paintSearchResults:()=>{}};
+vm.createContext(ctx);vm.runInContext(source.slice(begin,end),ctx);
+const state={kind:'anime',watchSnapshot:new Map(),watchLoaded:new Set(),watchMode:1,watchLoading:false,watchRequestId:0,overlay:{isConnected:true},pool:[{id:a},{id:b},{id:c}],status:{}};ctx.activeSearch=state;
 (async()=>{
  await ctx.loadWatchStatusSnapshot(state);
- assert.equal(state.watchSnapshot.source,'archive');
- assert.equal(state.watchSnapshot.entries[42],'completed');
- assert.equal(ctx.watchClassification(online,state),'watched');
- assert.deepEqual(requests,['/mal/status?refresh=false','/mal/archive/watch-status']);
- // User-specific status content is never persisted in the browser.
- assert(!source.includes('localStorage.setItem('));
- assert(source.includes('.slice(0,18);'),'Search suggestions expanded 8 to 18');
- assert(css.includes('max-height:min(55dvh,540px)'),'Scrollable expanded suggestions');
- assert(css.includes('overflow-wrap:anywhere!important'),'Long detail titles wrap without clipping');
- console.log('PASS v0.4.76: archive fallback, MAL statuses, 18 suggestions, full detail titles');
+ assert.equal(ctx.watchClassification({id:a},state),'watched');
+ assert.equal(ctx.watchClassification({id:b},state),'unwatched');
+ assert.equal(ctx.watchClassification({id:c},state),'unknown');
+ assert.equal(state.watchLoaded.size,3);assert.equal(state.watchError,undefined);
+ assert.deepEqual(requests,['/mal/status?refresh=false','/local-watch?includeNative=true&ids='+encodeURIComponent([a,b,c].join(','))]);
+ await ctx.loadWatchStatusSnapshot(state);assert.equal(requests.length,2,'no duplicate calls on the same snapshot');
+ assert(!source.includes('localStorage.setItem('));assert(source.includes('.slice(0,18);'));
+ assert(css.includes('max-height:min(55dvh,540px)'));assert(css.includes('overflow-wrap:anywhere!important'));
+ console.log('PASS 076/179: offline MAL cache fallback through authenticated merged history, no stale/unknown guesses');
 })().catch(e=>{console.error(e);process.exitCode=1});

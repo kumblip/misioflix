@@ -17,9 +17,15 @@
   const same=(a,b)=>a?.uid===b?.uid&&a?.token===b?.token&&a?.server===b?.server;
   const cache=new Map();let owner=null,busy=false,timer=0,revision=0,retryAt=0;
   const set=(node,attr,value)=>{if(value){if(node.getAttribute(attr)!==value)node.setAttribute(attr,value);}else if(node.hasAttribute(attr))node.removeAttribute(attr);};
+  // Badge ownership matters when the page itself has no badge (e.g. 1×)
+  // but nested episode cards have 2× or more.
+  const directCountBadge=anchor=>Array.from(anchor?.children||[]).find(child=>child.classList?.contains('mf-round-count')||child.className==='mf-round-count');
   function clearRound(node){
     for(const attr of ['data-mf-round-state','data-mf-round-count','data-mf-round-pending','data-mf-round-episode'])node.removeAttribute(attr);
-    node.querySelector?.('.mf-round-count')?.remove();
+    directCountBadge(node)?.remove();
+    const anchor=node.matches?.('.card')?node.querySelector('.cardScalable'):
+      (node.matches?.('#itemDetailPage')||node.dataset?.mfDetailId)?node.querySelector('.detailImageContainer'):null;
+    directCountBadge(anchor)?.remove();
     if(node.matches?.('.listItem,.episodeCard,.mf-mal-episode-row'))node.querySelector?.('.mf-round-episode-edges')?.remove();
   }
   function clear(){
@@ -111,8 +117,8 @@
           if(!edges){edges=document.createElement('span');edges.className='mf-round-episode-edges';edges.setAttribute('aria-hidden','true');edgeAnchor.appendChild(edges);}
         }else if(kind==='episode')node.querySelector('.mf-round-episode-edges')?.remove();
         const anchor=kind==='detail'?node.querySelector('.detailImageContainer'):kind==='native'?node.querySelector('.cardScalable'):node;
-        let badge=anchor?.querySelector('.mf-round-count');
-        if(anchor&&item.count>0&&typeof document.createElement==='function'){
+        let badge=directCountBadge(anchor);
+        if(anchor&&item.count>=2&&typeof document.createElement==='function'){
           if(!badge){badge=document.createElement('span');badge.className='mf-round-count';anchor.appendChild(badge);}
           if(badge.textContent!==item.count+'×')badge.textContent=item.count+'×';badge.title='Historyczna liczba ukończeń';
         }else badge?.remove();
@@ -136,7 +142,7 @@
     try{
       const token=who.token.replace(/["\r\n]/g,'');
       const response=await fetch('/MisioFlix/api/local-watch?ids='+encodeURIComponent(ids.join(',')),{
-        headers:{Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-local-watch", Version="0.4.178", Token="${token}"`},
+        headers:{Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-local-watch", Version="0.4.179", Token="${token}"`},
         cache:'no-store',credentials:'same-origin',signal:controller.signal
       });
       if(!response.ok)throw Error('Local watch HTTP '+response.status);

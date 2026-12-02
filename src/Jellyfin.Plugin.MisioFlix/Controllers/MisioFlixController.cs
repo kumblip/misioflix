@@ -81,13 +81,13 @@ public sealed class MisioFlixController : ControllerBase
 
     [HttpGet("api/local-watch")]
     [Authorize]
-    public async Task<IActionResult> LocalWatch([FromQuery] string? ids, CancellationToken cancel)
+    public async Task<IActionResult> LocalWatch([FromQuery] string? ids, CancellationToken cancel, [FromQuery] bool includeNative = false)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
         if (string.IsNullOrWhiteSpace(ids) || ids.Length > 3000 || ids.Split(',').Length > 80)
             return BadRequest(new { error = "Nieprawidłowa lista identyfikatorów" });
         Response.Headers.CacheControl = "private, no-store";
-        try { return Ok(await _catalog.ReadLocalWatchStatusesAsync(Request, ids, cancel).ConfigureAwait(false)); }
+        try { return Ok(await _catalog.ReadLocalWatchStatusesAsync(Request, ids, cancel, includeNative).ConfigureAwait(false)); }
         catch (UnauthorizedAccessException) { return Unauthorized(); }
         catch (HttpRequestException) { return StatusCode(502, new { error = "Nie można odczytać lokalnego stanu Jellyfin" }); }
         catch (InvalidOperationException) { return StatusCode(503, new { error = "Niedostępny stan oglądania" }); }

@@ -20,7 +20,7 @@ t.setCollect(()=>[{node:poster,id:a,kind:'poster'},{node:anime,id:b,kind:'poster
  assert.equal(t.roundState('unwatched',1),'rewatch-waiting');assert.equal(t.roundState('started',3),'rewatching');assert.equal(t.roundState('watched',4),'watched');
  anime.setAttribute('data-mf-watch','watched');
  answer=[{id:a,type:'Series',watchStatus:'started',count:1,round:2,malPending:false},{id:b,type:'Season',watchStatus:'unwatched',count:5,round:3,malPending:true}];
- await t.refresh();assert.equal(poster.getAttribute('data-mf-round-state'),'rewatching');assert.equal(poster.children[0].textContent,'1×');
+ await t.refresh();assert.equal(poster.getAttribute('data-mf-round-state'),'rewatching');assert.equal(poster.children.length,0);assert.equal(poster.getAttribute('data-mf-round-count'),'1');
  assert.equal(anime.getAttribute('data-mf-round-state'),'rewatch-waiting');assert.equal(anime.getAttribute('data-mf-round-pending'),'1');assert.equal(anime.getAttribute('data-mf-watch'),'watched');
  time+=31000;answer=[{id:a,type:'Series',watchStatus:'watched',count:2,round:2},{id:b,type:'Season',watchStatus:'started',count:6,round:3,malPending:true}];await t.refresh();
  assert.equal(poster.getAttribute('data-mf-round-state'),'watched');assert.equal(poster.children[0].textContent,'2×');assert.equal(poster.children.length,1);

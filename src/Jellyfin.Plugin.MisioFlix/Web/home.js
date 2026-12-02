@@ -1280,8 +1280,10 @@
     closeCardInfo();
     if(!searchModal)return;
     const opener=activeSearch?.opener;
-    if(activeSearch?.kind==='anime'&&activeSearch.watchCacheHandler)
+    if(activeSearch?.watchCacheHandler){
       window.removeEventListener('misioflix-mal-cache-changed',activeSearch.watchCacheHandler);
+      window.removeEventListener('misioflix-local-watch-changed',activeSearch.watchCacheHandler);
+    }
     if(activeSearch?.kind==='proposal')activeSearch.cleanup?.();
     searchModal.remove();searchModal=null;activeSearch=null;
     document.body.classList.remove('mf-home-search-open');
@@ -1372,91 +1374,101 @@
     if(state.type?.value==='seasons')return value==='Season'&&seasonOnly;
     return seasonOnly?kind==='seasons':kind!=='seasons';
   }
-  // Source priority for each Jellyfin user: connected MAL read-only API ->
-  // the same user's verified, persistent MAL archive -> Jellyfin only when no
-  // account-scoped MAL data is available. Nothing here updates MAL or backups.
+  // 179: search uses the same authenticated per-user history as the frames.
+  // Native Jellyfin is the fallback; MAL and its archive are merged server-side.
   function watchClassification(item,state){
-    const snapshot=state.watchSnapshot;
-    if(state.kind==='anime'&&snapshot?.connected){
-      const id=Number(item.mal_id??item.malId);
-      if(!Number.isSafeInteger(id)||id<=0)return 'unknown';
-      const entry=snapshot.entries?.[String(id)];
-      if(!entry)return 'unwatched'; // verified complete MAL list (online or archive)
-      // Online returns a MalEntry object; the archive endpoint returns a
-      // minimal status string. Never infer status from titles/descriptions.
-      const data=entry.entry||entry.Entry||entry;
-      const status=String(typeof data==='string'?data:(data.status??data.Status??'')).toLowerCase();
-      if(status==='completed')return 'watched';
-      if(['watching','on_hold','plan_to_watch','dropped'].includes(status))return 'unwatched';
-      return 'unknown';
-    }
-    const jellyfin=String(item.watch_status??item.watchStatus??'');
-    if(jellyfin==='watched')return 'watched';
-    if(jellyfin==='started'||jellyfin==='unwatched')return 'unwatched';
+    const row=state.watchSnapshot?.get(compactId(item.id));
+    if(row?.watchStatus==='watched')return 'watched';
+    if(row?.watchStatus==='started'||row?.watchStatus==='unwatched')return 'unwatched';
     return 'unknown';
+  }
+  function watchMinimum(value){
+    const n=Number(value);
+    return Number.isFinite(n)?Math.min(2147483647,Math.max(2,Math.floor(n))):2;
   }
   function watchModeMatches(item,state){
     if(!state.watchMode)return true;
     if(state.watchLoading)return false;
+    const row=state.watchSnapshot?.get(compactId(item.id));
+    if(state.watchMode===3)return Number.isSafeInteger(row?.count)&&row.count>=watchMinimum(state.watchMin);
     const status=watchClassification(item,state);
-    return status!=='unknown' && (state.watchMode===1
-      ? status==='watched' : status==='unwatched');
+    return status!=='unknown' && (state.watchMode===1?status==='watched':status==='unwatched');
   }
   function drawWatchFilter(state){
     if(!state.watchChoices)return;
-    const mode=state.watchMode||0;
-    const label=['Obojętnie','✓ Tak','✕ Nie'][mode];
-    const button=own('button',`mf-home-choice mf-home-watched-button ${mode===1?'mf-genre-on':mode===2?'mf-genre-no':''}`,label);
-    button.type='button';
-    button.setAttribute('data-filter-state',String(mode));
-    button.setAttribute('aria-label',`Obejrzane: ${['obojętnie','tak','nie'][mode]}`);
-    button.setAttribute('aria-pressed',String(mode!==0));
-    button.title='Klikaj: obojętnie → obejrzane (zielone) → nieobejrzane (czerwone) → obojętnie';
-    button.addEventListener('click',()=>{
-      state.watchMode=(mode+1)%3;
-      drawWatchFilter(state);
-      paintSearchResults(state);
-      if(state.watchMode&&!state.watchSnapshot)void loadWatchStatusSnapshot(state);
-    });
-    state.watchChoices.replaceChildren(button);
+    if(!state.watchSelect){
+      const select=own('select','mf-home-search-select mf-home-watch-select');
+      select.setAttribute('aria-label','Stan oglądania');
+      for(const [value,label] of [[0,'Wszystkie'],[1,'Obejrzane'],[2,'Nieobejrzane'],[3,'Obejrzane wielokrotnie']])
+        select.appendChild(optionNode(String(value),label));
+      const minLabel=own('label','mf-home-watch-min');
+      const min=own('input','mf-home-search-select mf-home-watch-min-input');
+      min.type='number';min.min='2';min.max='2147483647';min.step='1';
+      min.setAttribute('aria-label','Minimalna liczba pełnych obejrzeń');
+      append(minLabel,own('span','','Minimum'),min,own('span','','razy'));
+      select.addEventListener('change',()=>{
+        state.watchMode=Number(select.value)||0;drawWatchFilter(state);paintSearchResults(state);
+      });
+      min.addEventListener('change',()=>{
+        state.watchMin=watchMinimum(min.value);min.value=String(state.watchMin);paintSearchResults(state);
+      });
+      state.watchSelect=select;state.watchMinLabel=minLabel;state.watchMinInput=min;
+      state.watchChoices.replaceChildren(select,minLabel);
+    }
+    state.watchSelect.value=String(state.watchMode||0);
+    state.watchMinInput.value=String(watchMinimum(state.watchMin));
+    state.watchMinLabel.hidden=state.watchMode!==3;
+  }
+  function resetWatchStatusSnapshot(state){
+    state.watchSnapshot=new Map();state.watchLoaded=new Set();state.watchError=false;
+    state.watchLoading=false;state.watchMalPrimed=false;state.watchProgress='';++state.watchRequestId;
   }
   async function loadWatchStatusSnapshot(state){
-    if(state.kind!=='anime'||state.watchSnapshot||state.watchLoading)return;
-    const job=++state.watchRequestId;
-    state.watchLoading=true;
-    paintSearchResults(state);
+    if(!state.watchMode||state.watchLoading||state.watchError||state!==activeSearch||!state.overlay.isConnected)return;
+    // Only fetch titles that pass the other filters (including separate seasons).
+    // Never limit this to the 30 currently painted cards.
+    const ids=[...new Set(state.pool.filter(item=>fitsSearch(item,state,true,false))
+      .map(item=>compactId(item.id)).filter(validId))].filter(id=>!state.watchLoaded.has(id));
+    if(!ids.length)return;
+    const job=++state.watchRequestId, token=currentToken(), scope=catalogScope();
+    const alive=()=>state===activeSearch&&state.overlay.isConnected&&job===state.watchRequestId&&
+      token===owner&&token===currentToken()&&scope===catalogScope();
+    if(!alive())return;
+    state.watchLoading=true;state.watchProgress=`0/${ids.length}`;
     try{
-      // Online MAL only when the Jellyfin user has a connected account.
-      // An unavailable/disconnected MAL must not suppress offline backups.
-      let remote=null;
-      try{remote=await request('/mal/status?refresh=false','GET',undefined,60000);}
-      catch(_error){ /* offline or expired token: read archive below */ }
-      if(state!==activeSearch||!state.overlay.isConnected||job!==state.watchRequestId)return;
-      if(remote?.connected&&remote.entries){
-        state.watchSnapshot={connected:true,source:'mal',entries:remote.entries};
-        state.watchFallback=false;
-      }else{
-        // Server authenticates the CURRENT Jellyfin user and selects only
-        // the archive of their linked MAL ID (or sole historical MAL ID).
-        // Do NOT cache backup data across users or store it in localStorage.
-        let saved=null;
-        try{saved=await request('/mal/archive/watch-status','GET',undefined,30000);}
-        catch(_error){ /* missing/corrupt/ambiguous archive: use Jellyfin */ }
-        if(state!==activeSearch||!state.overlay.isConnected||job!==state.watchRequestId)return;
-        state.watchSnapshot=saved?.available&&saved.entries
-          ? {connected:true,source:'archive',entries:saved.entries,
-             exportedAtUtc:saved.exportedAtUtc}
-          : {connected:false,source:'jellyfin'};
-        state.watchFallback=true;
+      // Prime the authenticated MAL cache once per snapshot; if offline, the
+      // local-watch service already imports the same user's archived MAL data.
+      if(state.kind==='anime'&&!state.watchMalPrimed){
+        state.watchMalPrimed=true;
+        try{await request('/mal/status?refresh=false','GET',undefined,60000);}catch(_error){/* offline archive handled on server */}
       }
-    }finally{
-      if(state===activeSearch&&job===state.watchRequestId){
-        state.watchLoading=false;
-        paintSearchResults(state);
+      for(let offset=0;offset<ids.length;offset+=80){
+        if(!alive()||!state.watchMode)return;
+        const batch=ids.slice(offset,offset+80),allowed=new Set(batch);
+        const data=await request('/local-watch?includeNative=true&ids='+encodeURIComponent(batch.join(',')),'GET',undefined,60000);
+        if(!alive())return;
+        if(!Array.isArray(data))throw Error('Nieprawidłowa historia oglądania');
+        for(const row of data){
+          const id=compactId(row?.id);
+          if(allowed.has(id))state.watchSnapshot.set(id,row);
+        }
+        // Missing rows are unknown/unauthorized, never silently "unwatched".
+        for(const id of batch)state.watchLoaded.add(id);
+        state.watchProgress=`${Math.min(offset+batch.length,ids.length)}/${ids.length}`;
+        state.status.textContent='Odczyt historii oglądania: '+state.watchProgress;
       }
+    }catch(_error){if(alive())state.watchError=true;}
+    finally{
+      if(alive()){state.watchLoading=false;paintSearchResults(state);}
     }
   }
-  function fitsSearch(item,state,withText=true){
+  function watchSearchSource(state){
+    if(!state.watchMode)return '';
+    if(state.watchLoading)return ' · odczyt historii oglądania '+(state.watchProgress||'');
+    if(state.watchError)return ' · niepełne dane historii – użyj „Odśwież dane”';
+    return ' · wg historii MisioFlixa (Jellyfin / MAL)';
+  }
+  function fitsSearch(item,state,withText=true,withWatch=true){
     if(state.unmatchedGenre)return false;
     // Library role is set once by administrator. PL+ENG is visible in both
     // audio modes; library selection remains an independent filter by GUID.
@@ -1467,7 +1479,7 @@
     }
     if(state.libraryStates && !allowGroup(compactId(item.library_id),state.libraryStates))return false;
     if(!searchByType(item,state))return false;
-    if(!watchModeMatches(item,state))return false;
+    if(withWatch&&!watchModeMatches(item,state))return false;
     const terms=termsForFilter(item,state);
     for(const [term,mode] of state.genreStates){
       if(mode===1&&!terms.has(term))return false;
@@ -1488,19 +1500,15 @@
     });
   }
   function paintSearchResults(state){
+    if(state.watchMode)void loadWatchStatusSnapshot(state);
     state.matches=state.pool.filter(item=>fitsSearch(item,state));
     state.shown=Math.min(30,state.matches.length);
     state.grid.replaceChildren();
     for(const item of state.matches.slice(0,state.shown))state.grid.appendChild(makeCard(searchTile(item,state)));
-    if(!state.matches.length)state.grid.appendChild(own('p','mf-home-empty','Brak wyników dla wybranych warunków.'));
+    if(!state.matches.length)state.grid.appendChild(own('p','mf-home-empty',state.watchMode&&state.watchLoading?'Odczyt historii oglądania…':state.watchMode&&state.watchError?'Nie udało się odczytać pełnej historii. Odśwież dane.':'Brak wyników dla wybranych warunków.'));
     state.feed.hidden=state.shown>=state.matches.length;
     state.feed.textContent='Przewiń niżej, aby wczytać kolejne wyniki…';
-    const source=state.watchMode
-      ? state.watchLoading?' · odczyt statusów MAL / kopii lokalnej…'
-        : state.watchSnapshot?.source==='mal'?' · obejrzane wg MAL'
-        : state.watchSnapshot?.source==='archive'?' · obejrzane wg lokalnej kopii MAL'
-        : ' · obejrzane wg Jellyfin (brak dostępnej kopii MAL)'
-      : '';
+    const source=watchSearchSource(state);
     state.status.textContent=`Wyniki: ${state.matches.length} · pokazano ${state.shown} · lista źródłowa: ${state.pool.length}${source}`;
     suggestSearch(state);
     queueSearchAutoLoad(state);
@@ -1524,12 +1532,7 @@
     state.shown+=more.length;
     state.feed.hidden=state.shown>=state.matches.length;
     state.feed.textContent='Przewiń niżej, aby wczytać kolejne wyniki…';
-    const source=state.watchMode
-      ? state.watchLoading?' · odczyt statusów MAL / kopii lokalnej…'
-        : state.watchSnapshot?.source==='mal'?' · obejrzane wg MAL'
-        : state.watchSnapshot?.source==='archive'?' · obejrzane wg lokalnej kopii MAL'
-        : ' · obejrzane wg Jellyfin (brak dostępnej kopii MAL)'
-      : '';
+    const source=watchSearchSource(state);
     state.status.textContent=`Wyniki: ${state.matches.length} · pokazano ${state.shown} · lista źródłowa: ${state.pool.length}${source}`;
     queueSearchAutoLoad(state);
   }
@@ -1690,7 +1693,7 @@
     const libraryChoices=makeFilterGroup('Biblioteki', 'Zielony: uwzględnij · czerwony: wyklucz · ponownie: obojętne');
     const libraryOptions=scopedLibraries.map(lib=>({id:compactId(lib.id),label:lib.name}));
     const typeChoices=makeFilterGroup('Typy produkcji', 'Możesz zaznaczyć kilka typów jednocześnie');
-    const watchChoice=kind==='anime'?makeFilterGroup('Obejrzane','Trzy stany: tak · nie · obojętnie'):null;
+    const watchChoice=makeFilterGroup('Stan oglądania','Obejrzenie w bieżącej rundzie lub historyczna liczba ukończeń');
     if(watchChoice)watchChoice.wrap.classList.add('mf-home-choice-watched');
     const typeOptions=[{id:'series',label:'Serie'},{id:'movies',label:'Filmy'}];
     if(kind==='anime')typeOptions.push({id:'seasons',label:'Sezony / OVA / ONA / Specials'});
@@ -1739,7 +1742,7 @@
     const state={kind, overlay, input, suggestions, includeSeasons, lektor, reset, refresh,
       scopedLibraries, libraryOptions, typeOptions, libraryChoices, typeChoices,
       libraryStates:new Map(), typeStates:new Map(),watchChoices:watchChoice?.choices||null,
-      watchMode:0,watchSnapshot:null,watchLoading:false,watchRequestId:0,watchFallback:false,
+      watchMode:0,watchMin:2,watchSnapshot:new Map(),watchLoaded:new Set(),watchLoading:false,watchRequestId:0,watchError:false,watchMalPrimed:false,watchProgress:'',
       genres,genreStates:new Map(),genreNames:new Map(),genreCounts:new Map(),genresExpanded:true,
       toggle,summary,help,status,grid,feed,scroller:main,loadQueued:false,
       pool:[],matches:[],shown:0,requestId:0};
@@ -1776,7 +1779,7 @@
       input.value='';includeSeasons.checked=false;lektor.value='lektor';
       syncSearchPlaceholder();
       state.libraryStates.clear();state.typeStates.clear();state.genreStates.clear();
-      state.watchMode=0;drawWatchFilter(state);
+      state.watchMode=0;state.watchMin=2;drawWatchFilter(state);
       state.unmatchedGenre='';state.initialGenre='';
       renderChoiceGroup(libraryChoices.choices,libraryOptions,state.libraryStates,()=>paintSearchResults(state));
       renderChoiceGroup(typeChoices.choices,typeOptions,state.typeStates,()=>paintSearchResults(state));
@@ -1787,18 +1790,16 @@
     main.addEventListener('scroll',()=>queueSearchAutoLoad(state),{passive:true});
     refresh.addEventListener('click',()=>{
       // Explicit refresh bypasses all snapshots, including IndexedDB.
-      state.watchSnapshot=null;state.watchFallback=false;
-      ++state.watchRequestId;state.watchLoading=false;
+      resetWatchStatusSnapshot(state);
       loadSearch(state,true);
-      if(state.watchMode)void loadWatchStatusSnapshot(state);
     });
     state.watchCacheHandler=()=>{
-      if(state!==activeSearch||!state.watchMode)return;
-      state.watchSnapshot=null;state.watchLoading=false;
-      ++state.watchRequestId;
-      void loadWatchStatusSnapshot(state);
+      if(state!==activeSearch)return;
+      resetWatchStatusSnapshot(state);
+      if(state.watchMode)paintSearchResults(state);
     };
     if(kind==='anime')window.addEventListener('misioflix-mal-cache-changed',state.watchCacheHandler);
+    window.addEventListener('misioflix-local-watch-changed',state.watchCacheHandler);
     closeWhenNavigate(state);
     return state;
   }

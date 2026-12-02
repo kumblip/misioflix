@@ -744,7 +744,7 @@ public sealed class MisioFlixCatalogService
     // Read only the currently requested, authenticated Jellyfin items. The
     // native fallback is merged with the persistent, user-scoped history.
     public async Task<List<LocalWatchInfo>> ReadLocalWatchStatusesAsync(
-        HttpRequest caller, string ids, CancellationToken cancel)
+        HttpRequest caller, string ids, CancellationToken cancel, bool includeNative = false)
     {
         var requested = ids.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(x => Guid.TryParse(x, out _)).Select(Guid.Parse).Distinct().Take(80).ToHashSet();
@@ -801,13 +801,20 @@ public sealed class MisioFlixCatalogService
                     if(!archiveRead){archive=_malArchive.ReadWatchStatuses(userId);archiveRead=true;}
                     var remote=_mal.CachedWatchProgress(userId,mid);
                     if(remote is null && archive is not null){ if(archive.Progress.TryGetValue(mid,out var saved))remote=saved;else if(!archive.Entries.ContainsKey(mid))remote=new(0,null,false,"not_in_list"); }
-                    if(remote is not null)_history.ImportMal(Guid.Parse(userId),target.Item,remote);
+                    if(remote is not null) {
+                        // Search may examine thousands of unplayed titles. Do not initialize
+                        // empty histories just to classify a title with no remote/local progress.
+                        if(includeNative && remote.Count==0 && (remote.Episodes??0)==0 && !remote.Rewatching &&
+                            (remote.Status is "not_in_list" or "plan_to_watch") &&
+                            _history.Read(Guid.Parse(userId),target.Item,false) is null)continue;
+                        _history.ImportMal(Guid.Parse(userId),target.Item,remote);
+                    }
                 }
             }
-            var history=_history.Read(Guid.Parse(userId),local,requested.Count==1);
+            var history=_history.Read(Guid.Parse(userId),local,requested.Count==1 && !includeNative);
             var native=WatchStatus(item);
             // Until a local round exists, preserve the existing MAL decoration.
-            if(anime && history is null)continue;
+            if(anime && history is null && !includeNative)continue;
             result.Add(new LocalWatchInfo(id.ToString("N"), type, history?.State??native,
                 history?.Count??(native=="watched"||Get(Get(item,"UserData"),"Played").ValueKind==JsonValueKind.True?1:0),history?.Round??0,history?.Position??(long)Number(Get(Get(item,"UserData"),"PlaybackPositionTicks")),history?.MalPending??false,history?.MalStatus,history?.NextItem?.ToString("N"),history?.NextPosition??0));
         }
