@@ -1984,9 +1984,11 @@ html.misioflix-skin .mf-home-hero .mf-home-folder-button{
   padding:6px 14px;min-height:36px;
 }
 /* CSS ordering survives MAL mounting after the library list. */
-html.misioflix-skin .mf-home-hero .mf-home-folder-button:not(.mf-home-search-launch):not(.mf-home-mal-button){order:0}
+html.misioflix-skin .mf-home-hero .mf-home-folder-button:not(.mf-home-search-launch):not(.mf-home-mal-button):not(.mf-home-history-launch){order:0}
 html.misioflix-skin .mf-home-hero .mf-home-search-launch{order:1}
 html.misioflix-skin .mf-home-hero .mf-home-mal-button{order:2}
+html.misioflix-skin .mf-home-hero .mf-home-history-launch{order:3}
+html.misioflix-skin .mf-home-history-date{margin:4px 0 0;font-size:12px;opacity:.76}
 @media(max-width:920px){
   html.misioflix-skin .mf-home-hero{
     display:flex;flex-direction:row;align-items:center;gap:13px;padding:11px 13px;
@@ -3041,3 +3043,9 @@ html.misioflix-skin .mf-home-watch-min[hidden]{display:none!important}
 html.misioflix-skin .mf-home-watch-min-input{width:7em;max-width:100%;min-width:0;box-sizing:border-box}
 /* The 1× badge is hidden, not the independent pending MAL outline. */
 html.misioflix-skin #itemDetailPage .mf-mal-episode-row[data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"]{outline:2px solid #a855f7!important;outline-offset:1px}
+
+/* 181: keep the extra carousel switch usable on narrow displays. */
+@media(max-width:680px){
+  html.misioflix-skin .mf-home-shelf-history-heading{flex-wrap:wrap}
+  html.misioflix-skin .mf-home-shelf-history-heading .mf-home-actions{flex-wrap:wrap;flex-shrink:1;max-width:100%}
+}

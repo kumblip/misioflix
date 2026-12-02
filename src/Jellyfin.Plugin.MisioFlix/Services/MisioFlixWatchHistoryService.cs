@@ -275,6 +275,9 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
                 if(r.Items.Values.Any(x=>x.State!="watched"))finaleCompleted=CompleteFinale(user,finale,title,r);
                 _active[key]=(r.Number,now,true);
             }
+            if(finaleCompleted || (completed && !earlyFinale && item.State!="watched") ||
+                (item.State!="watched" && e.PlaybackPositionTicks is long savedPos && (stop || Math.Abs(savedPos-item.Position)>=TimeSpan.TicksPerSecond*15)))
+                r.LastPlayback=now;
             if(finaleCompleted) Save(title,Root(e.Item));
             else if(completed && !earlyFinale && item.State!="watched") { Credit(item); Recalculate(title,r); title.Changes.Add(new(DateTimeOffset.UtcNow,e.Item.Id,"complete",r.Number)); Save(title,Root(e.Item)); }
             else if(item.State!="watched" && e.PlaybackPositionTicks is long pos && (stop || Math.Abs(pos-item.Position)>=TimeSpan.TicksPerSecond*15)) { item.Position=Math.Max(0,pos); Save(title,Root(e.Item),false); }
@@ -343,6 +346,22 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
             result[root]=new(state,t.Count,r.Number,local,PendingScope(root,t.Count,entries),paused);
         }
         return result;
+    }
+    public sealed record RootHistory(SearchSummary Summary, DateTimeOffset? LastPlayed);
+    // Only root-level stored summaries and playback timestamps; no episode queries,
+    // finale migration, MAL import or history writes on the listing path.
+    public RootHistory? ReadRootHistory(Guid userId, BaseItem item)
+    {
+        if(item is not (Movie or Series))return null;
+        lock(_gate) {
+            if(!Db.TryGetValue(userId,out var titles)||!titles.TryGetValue(item.Id,out var t))return null;
+            t.SearchSummaries??=BuildSearchSummaries(t,item.Id);
+            if(!t.SearchSummaries.TryGetValue(item.Id,out var summary))return null;
+            var last=t.Rounds.Select(r=>r.LastPlayback).Concat(t.Changes
+                .Where(c=>c.Action is "start" or "complete" or "next" or "series-finale-80" or "season-finale-80")
+                .Select(c=>(DateTimeOffset?)c.At)).Max();
+            return new(summary,last);
+        }
     }
     public SearchSummary? ReadSearchSummary(Guid userId,BaseItem item)
     {

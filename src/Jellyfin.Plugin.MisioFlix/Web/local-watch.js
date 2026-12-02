@@ -61,10 +61,10 @@
   }
   function collect(){
     const rows=[];
-    const add=(node,id,kind,search=false)=>{if(valid(id)&&visible(node))rows.push({node,id:compact(id),kind,search});};
+    const add=(node,id,kind,search=false)=>{const history=node.dataset?.mfHistorySummary==='1';if(valid(id)&&visible(node))rows.push({node,id:compact(id),kind,search:search||history,history});};
     // Search has its own complete title snapshot. Never run full episode/MAL
     // import queries for cards behind the modal or its progressively rendered results.
-    const searchDialog=document.querySelector?.('.mf-home-search-dialog:not(.mf-home-recommendation-dialog)');
+    const searchDialog=document.querySelector?.('.mf-home-search-dialog:not(.mf-home-recommendation-dialog)')||document.querySelector?.('.mf-home-history-dialog');
     if(searchDialog){
       for(const node of searchDialog.querySelectorAll('.mf-home-poster[data-mf-local-id],.mf-home-poster[data-mf-item-id]'))add(node,node.dataset.mfLocalId||node.dataset.mfItemId,'poster',true);
       return rows;
@@ -142,7 +142,7 @@
   }
   function paintSearchRows(rows){
     const source=new Map();
-    for(const {id} of rows){const row=window.MisioFlixSearchWatchRow?.(id);if(row)source.set(id,normalizedRow(row));}
+    for(const {id,history} of rows){const row=history?window.MisioFlixHistoryWatchRow?.(id):window.MisioFlixSearchWatchRow?.(id);if(row)source.set(id,normalizedRow(row));}
     paint(rows,source);
   }
   window.MisioFlixPaintSearchHistory=()=>{if(checkOwner())paintSearchRows(collect().filter(row=>row.search));};

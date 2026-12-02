@@ -266,7 +266,10 @@ public sealed class MisioFlixMalArchiveService
     // historical MAL account exists. If relinked, prefer the linked account ID.
     // No archive endpoint here writes anything to MyAnimeList or Jellyfin.
     public sealed record ArchivedWatchStatuses(int MalUserId, string? Username,
-        string? ExportedAtUtc, Dictionary<int, string> Entries, Dictionary<int,MisioFlixWatchHistoryService.MalProgress> Progress);
+        string? ExportedAtUtc, Dictionary<int, string> Entries, Dictionary<int,MisioFlixWatchHistoryService.MalProgress> Progress)
+    {
+        public Dictionary<int,DateTimeOffset> ViewingDates { get; init; } = new();
+    }
 
     public ArchivedWatchStatuses? ReadWatchStatuses(string userId)
     {
@@ -314,6 +317,7 @@ public sealed class MisioFlixMalArchiveService
                 return null; // only a complete archive can classify missing IDs
             var statuses = new Dictionary<int, string>();
             var completions = new Dictionary<int,MisioFlixWatchHistoryService.MalProgress>();
+            var viewingDates = new Dictionary<int,DateTimeOffset>();
             foreach (var node in entries.EnumerateObject())
             {
                 if (!int.TryParse(node.Name, NumberStyles.None,
@@ -329,13 +333,18 @@ public sealed class MisioFlixMalArchiveService
                 int? count=info.TryGetProperty("num_times_rewatched",out var rewatches)&&rewatches.TryGetInt32(out var n)&&n>=0
                     ?n+((n>0||statuses[id]=="completed"||rewatching)?1:0):statuses[id]=="completed"?1:null;
                 completions[id]=new(count??(rewatching?1:0),episodes,rewatching,statuses[id]);
+                foreach(var field in new[]{"start_date","finish_date"})
+                    if(info.TryGetProperty(field,out var date) && date.ValueKind==JsonValueKind.String &&
+                        DateTimeOffset.TryParseExact(date.GetString(),"yyyy-MM-dd",CultureInfo.InvariantCulture,
+                            DateTimeStyles.AssumeUniversal,out var viewed) &&
+                        (!viewingDates.TryGetValue(id,out var previous)||viewed>previous))viewingDates[id]=viewed;
             }
             // A link change while we read invalidates the result; never leak
             // the archive of the old MAL identity to a newly linked account.
             var currentLinked = _mal.LinkedMalAccountId(user);
             if (currentLinked != linkedId) return null;
             return new ArchivedWatchStatuses(accountId, state.MalUsername,
-                state.LastSuccessUtc.ToString("O", CultureInfo.InvariantCulture), statuses, completions);
+                state.LastSuccessUtc.ToString("O", CultureInfo.InvariantCulture), statuses, completions) { ViewingDates=viewingDates };
         }
         catch (JsonException) { return null; }
         catch (IOException) { return null; }

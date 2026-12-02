@@ -175,6 +175,18 @@ public sealed class MisioFlixController : ControllerBase
         });
     }
 
+    [HttpGet("api/home/history-index")]
+    [Authorize]
+    public async Task<IActionResult> HomeHistoryIndex(CancellationToken cancel)
+    {
+        if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
+        Response.Headers.CacheControl="private, no-store";
+        try { return Ok(await _catalog.ReadHistoryIndexAsync(Request,cancel).ConfigureAwait(false)); }
+        catch(UnauthorizedAccessException){return Forbid();}
+        catch(HttpRequestException){return StatusCode(502,new {error="Nie udało się odczytać historii"});}
+        catch(InvalidOperationException){return StatusCode(503,new {error="Historia niedostępna"});}
+    }
+
     [HttpGet("api/home/shelf")]
     [MisioFlixMeasure("shelf")]
     [Authorize]

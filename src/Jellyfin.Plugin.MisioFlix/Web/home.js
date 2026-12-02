@@ -739,13 +739,56 @@
       scheduled=true;
       requestAnimationFrame(()=>{
         scheduled=false;
-        if (!row.busy && row.hasMore && (row.isGenre || row.mode==='latest') &&
+        if (!row.busy && row.hasMore && (row.isGenre || row.mode==='latest' || row.mode==='recent') &&
             scroll.scrollLeft + scroll.clientWidth >= scroll.scrollWidth-360) {
           if(row.isGenre)void loadRecommendationPage(row,false);
+          else if(row.mode==='recent')void loadShelf(row,'recent',false);
           else void loadShelf(row,'latest',false);
         }
       });
     },{passive:true});
+  }
+  // One authenticated index per Home mount. Switching rails or paging cards
+  // never reads the index again; account/route changes invalidate it by epoch.
+  let historyIndexCache=null;
+  function historyCacheCurrent(){return historyIndexCache?.epoch===epoch && historyIndexCache?.token===owner && owner===currentToken();}
+  async function loadHistoryIndex(force=false){
+    if(historyCacheCurrent() && historyIndexCache.promise)return historyIndexCache.promise;
+    if(!force && historyCacheCurrent() && historyIndexCache.rows)return historyIndexCache.rows;
+    const serial=epoch,token=owner;
+    const cache={epoch:serial,token,rows:historyCacheCurrent()?historyIndexCache.rows:null,map:historyCacheCurrent()?historyIndexCache.map:null,promise:null};
+    historyIndexCache=cache;
+    cache.promise=(async()=>{
+      const response=await request('/home/history-index','GET',undefined,60000);
+      if(!isCurrent(serial)||owner!==token||historyIndexCache!==cache)throw Error('Historia została odświeżona');
+      if(!Array.isArray(response))throw Error('Nieprawidłowa historia');
+      const map=new Map();
+      for(const row of response)if(validId(row?.id)&&['Movie','Series'].includes(row.type))map.set(compactId(row.id),row);
+      cache.map=map;cache.rows=[...map.values()];
+      return cache.rows;
+    })();
+    try{return await cache.promise;}finally{cache.promise=null;}
+  }
+  function historyCard(item,showDate=false){
+    const card=makeCard(item);
+    const poster=card.querySelector('.mf-home-poster');
+    if(poster)poster.dataset.mfHistorySummary='1';
+    const entry=historyCacheCurrent()?historyIndexCache.map?.get(compactId(item.id)):null;
+    if(showDate){
+      const date=entry?.lastPlayed?new Date(entry.lastPlayed):null;
+      const label=date&&!Number.isNaN(date.getTime())?date.toLocaleDateString('pl-PL'):'Brak daty oglądania';
+      card.querySelector('.mf-home-card-body')?.appendChild(own('p','mf-home-history-date',label));
+    }
+    return card;
+  }
+  async function historyCardPage(ordered,start,limit){
+    let next=start,items=[];
+    // Missing/deleted titles must not hide later entries from the carousel.
+    while(next<ordered.length && !items.length){
+      const batch=ordered.slice(next,next+limit);next+=batch.length;
+      items=await recommendationCards(batch.map(row=>compactId(row.id)));
+    }
+    return {items,nextStartIndex:next,hasMore:next<ordered.length};
   }
   function shelfShell(lib){
     const section=own('section','mf-home-shelf');
@@ -765,21 +808,24 @@
     reset.type='button';reset.classList.add('mf-home-view-active');
     const prev=own('button','mf-home-nav','‹');prev.type='button';prev.setAttribute('aria-label',`Przewiń ${lib.name} w lewo`);
     const next=own('button','mf-home-nav','›');next.type='button';next.setAttribute('aria-label',`Przewiń ${lib.name} w prawo`);
-    append(tools,shuffle,reset,prev,next);
+    const recent=lib.category==='collections'||isGlobalCollections?null:own('button','mf-home-button mf-home-recent','Ostatnio oglądane');
+    if(recent){top.classList.add('mf-home-shelf-history-heading');recent.type='button';recent.setAttribute('aria-pressed','false');append(tools,shuffle,reset,recent,prev,next);}
+    else append(tools,shuffle,reset,prev,next);
     append(top,head,tools);
     const scroll=nativeItemsContainer('mf-home-shelf-scroll');
     scroll.setAttribute('aria-label',lib.name);
     const message=own('p','mf-home-empty','Ładowanie pozycji…');
     scroll.appendChild(message);
     append(section,top,scroll);
-    const row={lib,section,scroll,shuffle,reset,prev,next,mode:'latest',offset:0,hasMore:false,busy:false};
+    const row={lib,section,scroll,shuffle,reset,recent,prev,next,mode:'latest',offset:0,hasMore:false,busy:false};
     enableShelfDrag(scroll,row);
     shuffle.addEventListener('click',()=>loadShelf(row,'random',true));
     reset.addEventListener('click',()=>loadShelf(row,'latest',true));
+    recent?.addEventListener('click',()=>loadShelf(row,'recent',true));
     prev.addEventListener('click',()=>scroll.scrollBy({left:-Math.max(460,scroll.clientWidth*1.12),behavior:'smooth'}));
     next.addEventListener('click',async()=>{
       const nearEnd=scroll.scrollLeft+scroll.clientWidth>=scroll.scrollWidth-220;
-      if(nearEnd&&row.hasMore&&!row.busy&&row.mode==='latest')await loadShelf(row,'latest',false);
+      if(nearEnd&&row.hasMore&&!row.busy&&['latest','recent'].includes(row.mode))await loadShelf(row,row.mode,false);
       scroll.scrollBy({left:Math.max(480,scroll.clientWidth*1.15),behavior:'smooth'});
     });
     return row;
@@ -787,15 +833,18 @@
   function acceptShelfResponse(row,data,mode,start){
     row.scroll.replaceChildren();
     const list=Array.isArray(data?.items)?data.items:[];
-    list.forEach(item=>row.scroll.appendChild(makeCard(item)));
+    if(mode==='recent')list.forEach(item=>row.scroll.appendChild(historyCard(item)));
+    else list.forEach(item=>row.scroll.appendChild(makeCard(item)));
     row.offset=Number.isInteger(data.nextStartIndex)&&data.nextStartIndex>start
       ?data.nextStartIndex:start+list.length;
     row.hasMore=Boolean(data.hasMore)&&list.length>0;
     row.mode=mode;
     row.reset.classList.toggle('mf-home-view-active',mode==='latest');
     row.shuffle.classList.toggle('mf-home-view-active',mode==='random');
+    row.recent?.classList.toggle('mf-home-view-active',mode==='recent');
+    row.recent?.setAttribute('aria-pressed',String(mode==='recent'));
     if(!row.scroll.childElementCount)
-      row.scroll.appendChild(own('p','mf-home-empty','Brak pozycji w tej bibliotece.'));
+      row.scroll.appendChild(own('p','mf-home-empty',mode==='recent'?'Brak historii oglądania w tej karuzeli.':'Brak pozycji w tej bibliotece.'));
   }
 
   // Shared authentication and /Views scope for visible first-page carousels.
@@ -808,7 +857,7 @@
     }
     const serial=epoch;
     for(const row of batched){
-      row.busy=true;row.shuffle.disabled=true;row.reset.disabled=true;
+      row.busy=true;row.shuffle.disabled=true;row.reset.disabled=true;if(row.recent)row.recent.disabled=true;
       row.scroll.replaceChildren(own('p','mf-home-empty','Ładowanie…'));
     }
     const fallback=[];
@@ -828,7 +877,7 @@
       if(isCurrent(serial))fallback.push(...batched.filter(row=>row.section.isConnected));
     }finally{
       for(const row of batched){
-        row.busy=false;row.shuffle.disabled=false;row.reset.disabled=false;
+        row.busy=false;row.shuffle.disabled=false;row.reset.disabled=false;if(row.recent)row.recent.disabled=false;
       }
     }
     if(isCurrent(serial))for(const row of fallback)void loadShelf(row,'latest',true);
@@ -848,6 +897,7 @@
     }
     row.shuffle.disabled=true;
     row.reset.disabled=true;
+    if(row.recent)row.recent.disabled=true;
     try{
       // Only the synthetic "collections" ID uses the global BoxSet endpoint.
       // A real Jellyfin Collections library uses the same ID-scoped shelf
@@ -855,14 +905,24 @@
       const endpoint=row.lib.id==='collections'
         ? '/home/collections?'
         : `/home/shelf?libraryId=${encodeURIComponent(row.lib.id)}&`;
-      const data=await request(endpoint+
+      let data;
+      if(mode==='recent'){
+        if(reset||!row.historyRows){
+          const entries=await loadHistoryIndex();
+          if(!isCurrent(serial)||!row.section.isConnected)return;
+          const lib=compactId(row.lib.id);
+          row.historyRows=entries.filter(entry=>Array.isArray(entry.libraryIds)&&entry.libraryIds.some(id=>compactId(id)===lib));
+        }
+        data=await historyCardPage(row.historyRows,start,reset?SHELF_LIMIT:SHELF_MORE_LIMIT);
+      }else data=await request(endpoint+
         `mode=${mode}&startIndex=${start}&limit=${mode==='random'?RANDOM_LIMIT:(reset?SHELF_LIMIT:SHELF_MORE_LIMIT)}`);
       if(!isCurrent(serial)||!row.section.isConnected)return;
       const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('carouselRender');
       if(reset)acceptShelfResponse(row,data,mode,start);
       else {
         const list=Array.isArray(data.items)?data.items:[];
-        list.forEach(item=>row.scroll.appendChild(makeCard(item)));
+        if(mode==='recent')list.forEach(item=>row.scroll.appendChild(historyCard(item)));
+        else list.forEach(item=>row.scroll.appendChild(makeCard(item)));
         row.offset=Number.isInteger(data.nextStartIndex)&&data.nextStartIndex>start
           ?data.nextStartIndex:start+list.length;
         row.hasMore=Boolean(data.hasMore)&&list.length>0;
@@ -878,7 +938,8 @@
       if(reset)row.scroll.replaceChildren(msg);
       else row.scroll.appendChild(msg);
     }finally{
-      row.busy=false;row.shuffle.disabled=false;row.reset.disabled=false;
+      row.busy=false;row.shuffle.disabled=false;row.reset.disabled=false;if(row.recent)row.recent.disabled=false;
+      if(mode==='recent')globalThis.window?.MisioFlixPaintSearchHistory?.();
     }
   }
   // Details remain available through the ordinary poster/title links.
@@ -1284,7 +1345,7 @@
       window.removeEventListener('misioflix-mal-cache-changed',activeSearch.watchCacheHandler);
       window.removeEventListener('misioflix-local-watch-changed',activeSearch.watchCacheHandler);
     }
-    if(activeSearch?.kind==='proposal')activeSearch.cleanup?.();
+    if(activeSearch?.kind==='proposal'||activeSearch?.kind==='history')activeSearch.cleanup?.();
     searchModal.remove();searchModal=null;activeSearch=null;
     document.body.classList.remove('mf-home-search-open');
     window.dispatchEvent(new Event('misioflix-search-toggle'));
@@ -1960,6 +2021,67 @@
     }
     return answer;
   }
+  function openHistory(){
+    if(!homeRoot?.isConnected)return;
+    closeSearch();
+    const serial=epoch,opener=document.activeElement;
+    const overlay=own('div','mf-home-search-overlay');overlay.setAttribute('role','presentation');
+    const dialog=own('section','mf-home-search-dialog mf-home-recommendation-dialog mf-home-history-dialog');
+    dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Historia oglądania');
+    const header=own('div','mf-home-search-modal-header');
+    const close=own('button','mf-home-button mf-home-search-close','✕ Zamknij');close.type='button';close.addEventListener('click',closeSearch);
+    append(header,own('h2','','Historia oglądania'),close);
+    const scroller=own('div','mf-home-search-modal-main');
+    const summary=own('p','mf-home-search-summary','Ostatnio oglądane · bez nieobejrzanych produkcji');
+    const refresh=own('button','mf-home-button','Odśwież historię');refresh.type='button';
+    const grid=nativeItemsContainer('mf-home-search-grid mf-home-recommendation-grid');
+    const status=own('p','mf-home-search-status','Odczyt historii oglądania…');status.setAttribute('role','status');
+    const more=own('button','mf-home-button','Wczytaj kolejne');more.type='button';more.hidden=true;
+    append(scroller,summary,refresh,grid,status,more);append(dialog,header,scroller);overlay.appendChild(dialog);
+    const state={kind:'history',opener,overlay,cleanup:null};
+    let ordered=[],offset=0,loading=false,observer=null,ready=false;
+    const alive=()=>activeSearch===state&&searchModal===overlay&&isCurrent(serial)&&overlay.isConnected;
+    async function next(){
+      if(!alive()||loading||!ready||offset>=ordered.length)return;
+      loading=true;more.disabled=true;refresh.disabled=true;status.textContent='Wczytywanie kolejnych pozycji…';
+      try{
+        const page=await historyCardPage(ordered,offset,24);
+        if(!alive())return;
+        offset=page.nextStartIndex;
+        for(const item of page.items){
+          const card=historyCard(item,true);card.classList.add('mf-home-genre-card');
+          card.querySelector('.mf-home-card-desc')?.remove();grid.appendChild(card);
+        }
+        globalThis.window?.MisioFlixPaintSearchHistory?.();
+        more.hidden=!page.hasMore;more.textContent='Wczytaj kolejne';
+        status.textContent='Wyświetlono '+grid.querySelectorAll('.mf-home-card').length+' z '+ordered.length+' pozycji'+(page.hasMore?'':' · koniec listy');
+      }catch{if(alive()){status.textContent='Nie udało się pobrać kart.';more.hidden=false;more.textContent='Spróbuj ponownie';}}
+      finally{loading=false;more.disabled=false;refresh.disabled=false;}
+    }
+    async function initialize(force=false){
+      if(loading||!alive())return;
+      loading=true;refresh.disabled=true;more.hidden=true;ready=false;
+      status.textContent='Odczyt historii oglądania…';grid.replaceChildren();offset=0;
+      try{
+        ordered=await loadHistoryIndex(force);if(!alive())return;
+        ready=true;summary.textContent='Ostatnio oglądane · '+ordered.length+' produkcji';
+        if(!ordered.length)status.textContent='Brak historii oglądania.';
+      }catch{if(alive())status.textContent='Nie udało się odczytać historii. Użyj przycisku Odśwież historię.';}
+      finally{loading=false;refresh.disabled=false;}
+      if(alive()&&ready)void next();
+    }
+    refresh.addEventListener('click',()=>void initialize(true));more.addEventListener('click',()=>void next());
+    scroller.addEventListener('scroll',()=>{if(scroller.scrollTop+scroller.clientHeight>=scroller.scrollHeight-500)void next();},{passive:true});
+    overlay.addEventListener('click',e=>{if(e.target===overlay)closeSearch();});
+    grid.addEventListener('click',e=>{if(e.target.closest?.('a[href^="#/details?"]'))closeSearch();});
+    state.cleanup=()=>observer?.disconnect();activeSearch=state;searchModal=overlay;
+    document.body.appendChild(overlay);document.body.classList.add('mf-home-search-open');
+    window.dispatchEvent(new Event('misioflix-search-toggle'));close.focus();
+    if(typeof IntersectionObserver==='function'){
+      observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting))void next();},{root:scroller,rootMargin:'360px 0px'});observer.observe(more);
+    }
+    void initialize();
+  }
   function paintFolderButtons(){
     const box=discoveryRefs?.folderButtons;
     if(!box)return;
@@ -1970,7 +2092,7 @@
     }
     // v0.4.113: all library shortcuts (including Collections) are alphabetic.
     // Search buttons follow them; MAL buttons are appended by independent
-    // modules and CSS order keeps them LAST regardless of mount timing.
+    // modules. CSS order keeps History last, after MAL, regardless of mount timing.
     const libraryLinks=[];
     for(const lib of librariesCache){
       if(lib.category==='collections')continue;
@@ -1989,6 +2111,8 @@
       btn.addEventListener('click',()=>openSearch(kind));
       box.appendChild(btn);
     }
+    const history=own('button','mf-home-folder-button mf-home-history-launch','Historia');
+    history.type='button';history.setAttribute('aria-haspopup','dialog');history.addEventListener('click',openHistory);box.appendChild(history);
   }
   function createCollectionsPage(){
     const section=own('section','mf-collections-page');
@@ -2911,7 +3035,7 @@
     if(mounting)return;
     mounting=true;
     try{
-      epoch++;
+      epoch++;historyIndexCache=null;
       const serial=epoch;
       homeRoot=own('div','mf-home-0412');
       homeRoot.id='mf-home-0412';
@@ -2965,7 +3089,7 @@
       recommendationGenresById.clear();recommendationAnimeIds.clear();clearRecommendationCardCache();
       homeRoot.remove();homeRoot=null;homeHost=null;
       librariesReadyPromise=null;
-      discoveryRefs=null;collectionsPage=null;collectionsLoad.requestId++;epoch++;rows.clear();
+      discoveryRefs=null;collectionsPage=null;collectionsLoad.requestId++;epoch++;historyIndexCache=null;rows.clear();
     }
     document.documentElement.classList.remove('mf-home-custom-active');
   }
@@ -2985,7 +3109,7 @@
       return;
     }
     if(owner!==token){
-      owner=token;epoch++;
+      owner=token;epoch++;historyIndexCache=null;
       closeSearch();recommendationObserver?.disconnect();recommendationObserver=null;recommendationRows.clear();recommendationInitialized=false;
       recommendationCandidates=[];recommendationPresets=[];recommendationSeasonGenres.clear();resetRecommendationWatchStatuses();
       recommendationGenresById.clear();recommendationAnimeIds.clear();clearRecommendationCardCache();
@@ -3048,6 +3172,7 @@
     if(homeRoot?.isConnected&&isCurrent(epoch)&&recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();
   });
   function start(){
+    window.MisioFlixHistoryWatchRow=id=>historyCacheCurrent()?historyIndexCache.map?.get(compactId(id))||null:null;
     window.MisioFlixSearchWatchRow=id=>{
       const state=activeSearch;
       if(!state?.watchSnapshot || owner!==currentToken() || state.watchSnapshotToken!==currentToken() || state.watchSnapshotScope!==catalogScope())return null;

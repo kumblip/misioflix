@@ -129,6 +129,15 @@ try {
  var reads=lib.ReadCalls;
  for(var i=0;i<100;i++){var aggregate=service.ReadSearchSummary(user.Id,rewTitle)!;Eq(aggregate.State,"started","legacy search state");Eq(aggregate.Count,2,"legacy search count");}
  Eq(lib.ReadCalls,reads,"legacy aggregate read without Jellyfin calls");Eq(File.ReadAllText(legacyIndexPath),oldBytes,"search never writes watch history");
+ // 181: only actual playback dates, root summary and per-user history; no episode reads or writes.
+ var historyMovie=service.ReadRootHistory(user.Id,movie)!;
+ Eq(historyMovie.Summary.Count,2,"history movie full count");Eq(historyMovie.LastPlayed.HasValue,true,"history playback date after restart");
+ var historySeries=service.ReadRootHistory(user.Id,title176)!;
+ Eq(historySeries.Summary.State,"watched","history series state");Eq(historySeries.LastPlayed.HasValue,true,"history finale date");
+ Eq(service.ReadRootHistory(user.Id,rewTitle)!.LastPlayed.HasValue,false,"MAL import does not invent a playback date");
+ Eq(service.ReadRootHistory(other.Id,movie) is null,true,"history user isolation");
+ Eq(service.ReadRootHistory(user.Id,first) is null,true,"history is root only");
+ Eq(lib.ReadCalls,reads,"history summary does not query episodes or library");Eq(File.ReadAllText(legacyIndexPath),oldBytes,"history reads do not write database");
  Eq(File.Exists(Path.Combine(dir,"misioflix","watch-history.json")),true,"database");Eq(File.Exists(Path.Combine(dir,"misioflix","watch-history.json.bak")),true,"backup");
  await service.StopAsync(default);
  Console.WriteLine("PASS 175/176/177 backend transitions, 80% finales, inferred credit, 175 migration, user/device isolation, duplicate stops, restart, MAL, manual reset, movies and backups");
