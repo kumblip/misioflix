@@ -13,6 +13,7 @@ class Node {
   }
   appendChild(child){this.children.push(child);return child}
   setAttribute(key,value){this.attrs[key]=String(value)}
+  removeAttribute(key){delete this.attrs[key]}
   addEventListener(event,cb){this.listeners[event]=cb}
   remove(){this.isConnected=false}
   focus(){this.focused=true}
@@ -28,7 +29,8 @@ const ctx={
   makePoster:()=>new Node('a','mf-home-poster'),
   imageFor:(item)=>item.hasPrimary?'/Items/'+item.id+'/Images/Primary?maxHeight=480&quality=84':'',
   closeSearch:()=>{},
-  document:{body,activeElement:null},
+  currentToken:()=>'',currentUserId:()=>'',
+  document:{body,activeElement:null,createElement:tag=>new Node(tag)},
 };
 vm.createContext(ctx);
 const modalSrc=src.slice(src.indexOf('  let cardInfoModal = null;'),src.indexOf('  function sortCatalog('));
@@ -67,7 +69,8 @@ assert.equal(content.children[1].children.length,5);
 assert.deepEqual(content.children[1].children.map(x=>x.textContent),item.genres);
 assert.equal(content.children[3].textContent,item.description);
 const actions=dialog.children[2];
-assert.equal(actions.children[0].textContent,'▶ Oglądaj');
+assert.equal(actions.children[0].children[0].children[0].textContent,'▶ Oglądaj');
+assert.equal(actions.children[0].attrs.is,'emby-itemscontainer');
 assert.equal(actions.children[1].textContent,'Otwórz');
 assert.equal(actions.children[2].textContent,'Zamknij');
 assert.equal(actions.children[1].attrs.href,'#/details?id='+item.id);

@@ -3091,3 +3091,20 @@ html.misioflix-skin .mf-home-card-info-watch{background:rgba(244,165,206,.13);fo
   html.misioflix-skin .mf-home-card-info-actions .mf-home-button{min-width:0;flex:1;padding:8px 6px;font-size:12px;white-space:nowrap}
   html.misioflix-skin .mf-home-card-info-watch{margin-right:0}
 }
+
+/* 190: visible native playback control; do not inherit shelf/card dimensions. */
+html.misioflix-skin .mf-home-card-info-play-container.itemsContainer {
+  display:inline-flex!important;flex:0 0 auto;align-items:center;margin:0 auto 0 0!important;
+  padding:0!important;min-width:0!important;width:auto!important;overflow:visible!important;
+}
+html.misioflix-skin .mf-home-card-info-play-card.card {
+  display:inline-flex!important;align-items:center;min-width:0!important;width:auto!important;
+  max-width:none!important;margin:0!important;padding:0!important;background:none!important;box-shadow:none!important;
+}
+html.misioflix-skin .mf-home-card-info-play-card .mf-home-card-info-watch {margin:0!important;white-space:nowrap;}
+html.misioflix-skin .mf-home-card-info-watch[aria-busy="true"] {opacity:.65;cursor:progress;}
+@media(max-width:560px){
+  html.misioflix-skin .mf-home-card-info-play-container.itemsContainer {flex:1; margin:0!important;}
+  html.misioflix-skin .mf-home-card-info-play-card.card {width:100%!important;}
+  html.misioflix-skin .mf-home-card-info-play-card .mf-home-card-info-watch {width:100%!important;}
+}

@@ -213,7 +213,7 @@
       svg.appendChild(node);
     }
     const foot=document.createElementNS(ns,'path');
-    foot.setAttribute('d','M12.2 10.6c-2.2 0-3.5 1.9-5.2 4-.9 1.1-1.8 2.3-1.8 3.6 0 1.6 1.3 2.7 2.8 2.7 1.4 0 2.5-.9 4-.9s2.6.9 4 .9c1.5 0 2.8-1.1 2.8-2.7 0-1.3-.9-2.5-1.8-3.6-1.7-2.1-3-4.8-4Z');
+    foot.setAttribute('d','M12.2 10.6c-2.2 0-3.5 1.9-5.2 4-.9 1.1-1.8 2.3-1.8 3.6 0 1.6 1.3 2.7 2.8 2.7 1.4 0 2.5-.9 4-.9s2.6.9 4 .9c1.5 0 2.8-1.1 2.8-2.7 0-1.3-.9-2.5-1.8-3.6-1.7-2.1-3-4-5.2-4Z');
     foot.setAttribute('fill','currentColor');svg.appendChild(foot);
     return svg;
   }
@@ -1081,62 +1081,140 @@
   let activeSearch = null;
   let cardInfoModal = null;
   let cardInfoOpener = null;
+  let cardInfoPlaybackAbort = null;
   function closeCardInfo(){
     if(!cardInfoModal)return;
+    cardInfoPlaybackAbort?.abort();cardInfoPlaybackAbort=null;
     cardInfoModal.remove();cardInfoModal=null;
     document.body.classList.remove('mf-home-card-info-active');
     const opener=cardInfoOpener;cardInfoOpener=null;
     if(opener?.isConnected)opener.focus();
   }
-  // Read-only preview; same pre-authorized tile data as the shelf/search tile.
-  // No secondary MAL call, no extra catalog requests and no new navigation.
-  // Resolve only the selected title, on an explicit Play click. Preview itself stays read-only.
-  async function playCardInfo(item, overlay, button){
-    if(button.disabled)return;
+  // Prepare the selected item's identity before the user's real Play click.
+  // 190: the visible native action bubbles through a mounted itemscontainer,
+  // exactly like the working Home resume / detail quick-play controls. Never
+  // dispatch a synthetic click on a hidden bridge or close the popup early.
+  function addCardInfoPlayback(item,overlay,actions){
+    const container=nativeItemsContainer('mf-home-card-info-play-container');
+    container.setAttribute('data-multiselect','false');
+    container.setAttribute('data-contextmenu','false');
+    const card=own('div','mf-home-card-info-play-card');
+    const button=createNativeElement('button','paper-icon-button-light');
+    button.setAttribute('is','paper-icon-button-light');
+    button.className='mf-home-button mf-home-card-info-watch itemAction paper-icon-button-light';
+    button.type='button';button.textContent='▶ Oglądaj';
+    button.setAttribute('data-action','resume');
+    button.disabled=true;button.setAttribute('aria-busy','true');
+    button.title='Ustalanie odcinka lub pozycji odtwarzania…';
+    card.appendChild(button);container.appendChild(card);actions.appendChild(container);
     const identity=nativePlayIdentity(item,item.id,item.type,item.positionTicks);
-    const token=currentToken(), uid=currentUserId(), route=window.location?.hash;
-    if(!identity||!token){showNativePlaybackWarning();return;}
+    const token=currentToken(),uid=currentUserId(),route=window.location?.hash;
     const current=()=>cardInfoModal===overlay&&overlay.isConnected&&currentToken()===token&&
       currentUserId()===uid&&window.location?.hash===route;
-    button.disabled=true;
-    const control=new AbortController();
-    const timeout=window.setTimeout(()=>control.abort(),12000);
-    const headers={Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-card-info", Version="1", Token="${token.replace(/["\r\n]/g,'')}"`};
-    const read=async url=>{
-      const response=await fetch(url,{headers,cache:'no-store',signal:control.signal});
-      if(!response.ok)throw Error('HTTP '+response.status);
-      return response.json();
-    };
-    try{
-      let target=identity,status=null;
-      try{
-        const rows=await read(API+'/local-watch?ids='+encodeURIComponent(identity.id));
-        status=Array.isArray(rows)?rows.find(x=>compactId(x.id)===identity.id):null;
-      }catch(_){ /* Native Jellyfin Resume remains available if the local index fails. */ }
-      if(!current())return;
-      const folder=['Series','Season'].includes(identity.type);
-      if(folder && validId(status?.nextItem)){
-        target=nativePlayIdentity(item,status.nextItem,'Episode',status.nextPosition)||identity;
-      }else if(!folder && status && status.positionTicks!=null){
-        target=nativePlayIdentity(item,identity.id,identity.type,status.positionTicks)||identity;
-      }else if(!folder){
-        // Catalog cards do not always include playback ticks. Read only the chosen item.
-        try{
-          const api=window.ApiClient||window.ConnectionManager?.getApiClient?.();
-          if(validId(uid)){
-            const relative='Users/'+uid+'/Items/'+identity.id;
-            const native=await read(typeof api?.getUrl==='function'?api.getUrl(relative):'/'+relative);
-            if(compactId(native?.Id)===identity.id&&native?.Type===identity.type)
-              target=nativePlayIdentity(item,identity.id,identity.type,native.UserData?.PlaybackPositionTicks)||identity;
-          }
-        }catch(_){ /* Fall back to the original native card identity. */ }
+    let target=null;
+    button.addEventListener('click',event=>{
+      const stop=()=>{event.preventDefault();event.stopImmediatePropagation();};
+      if(!target||button.disabled||!current()||Date.now()<nativePlayUntil){stop();return;}
+      const exact=nativePlayIdentity({serverId:target.server},target.id,target.type,target.ticks);
+      if(!exact){stop();showNativePlaybackWarning();return;}
+      nativePlayUntil=Date.now()+1800;
+      if(!nativeContainerReady(container)){
+        stop();
+        // Only when no native container can receive the event. The existing
+        // exact-ID details-button fallback must never run after native dispatch.
+        if(typeof window.MisioFlixPlayItem!=='function'){showNativePlaybackWarning();return;}
+        button.disabled=true;
+        void Promise.resolve(window.MisioFlixPlayItem(exact.id)).then(ok=>{
+          if(ok){if(cardInfoModal===overlay)closeCardInfo();}
+          else showNativePlaybackWarning();
+        }).catch(showNativePlaybackWarning).finally(()=>{if(current())button.disabled=false;});
+        return;
       }
-      // For a folder with no local next item, delegate NextUp/first episode
-      // selection to the existing native Jellyfin Resume action (including specials).
-      if(!current())return;
-      if(nativeCardResume(target)){closeCardInfo();closeSearch();}
-      else showNativePlaybackWarning();
-    }finally{window.clearTimeout(timeout);if(current())button.disabled=false;}
+      stampNativePlayCard(card,exact);
+      // Do not stop or cancel this genuine click. Jellyfin owns the playback
+      // request, including the exact start ticks. Only the route change closes
+      // the popup; a click by itself is not evidence that playback started.
+      window.setTimeout(()=>{
+        if(!current())return;
+        if(!event.defaultPrevented){showNativePlaybackWarning();return;}
+        // A consumed action may still fail inside the player. Keep the dialog
+        // usable when the route has not changed; never start a second request.
+        button.disabled=true;button.setAttribute('aria-busy','true');
+        button.textContent='Uruchamianie…';
+        window.setTimeout(()=>{
+          if(!current())return;
+          button.disabled=false;button.removeAttribute('aria-busy');button.textContent='▶ Oglądaj';
+          showNativePlaybackWarning();
+        },8000);
+      },0);
+    });
+    // Start only once the real dialog is mounted. A fast click cannot race
+    // the local history lookup or be replayed as an artificial gesture.
+    return async()=>{
+      if(!identity||!token||!validId(uid)||!current()){
+        button.removeAttribute('aria-busy');button.title='Odtwarzanie niedostępne';return;
+      }
+      const control=new AbortController();cardInfoPlaybackAbort=control;
+      const timeout=window.setTimeout(()=>control.abort(),12000);
+      const headers={Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-card-info", Version="1", Token="${token.replace(/["\r\n]/g,'')}"`};
+      const read=async url=>{
+        const response=await fetch(url,{headers,cache:'no-store',signal:control.signal});
+        if(!response.ok)throw Error('HTTP '+response.status);
+        return response.json();
+      };
+      const api=window.ApiClient||window.ConnectionManager?.getApiClient?.();
+      const nativeUrl=relative=>typeof api?.getUrl==='function'?api.getUrl(relative):'/'+relative;
+      try{
+        let resolved=identity,status=null;
+        try{
+          const rows=await read(API+'/local-watch?ids='+encodeURIComponent(identity.id));
+          status=Array.isArray(rows)?rows.find(x=>compactId(x.id)===identity.id):null;
+        }catch(_){ /* Native Jellyfin remains available if local history fails. */ }
+        if(!current())return;
+        const folder=['Series','Season'].includes(identity.type);
+        if(folder&&validId(status?.nextItem)){
+          resolved=nativePlayIdentity(item,status.nextItem,'Episode',status.nextPosition)||identity;
+        }else if(folder){
+          // If the local round supplies no next episode, ask Jellyfin only
+          // about this series. Never scan the library. Prefer an in-progress
+          // episode from the existing resume shelf when scoped to the series.
+          const saved=identity.type==='Series'&&[...resumeData.items,...resumeData.hidden]
+            .find(e=>compactId(e.item?.id)===identity.id&&e.resumeType==='Episode'&&validId(e.resumeId));
+          if(saved&&status?.watchStatus!=='watched'){
+            resolved=nativePlayIdentity(item,saved.resumeId,'Episode',saved.nextUp?0:saved.positionTicks)||identity;
+          }else if(status?.watchStatus!=='watched'){
+            try{
+              let seriesId=identity.id;
+              if(identity.type==='Season'){
+                const season=await read(nativeUrl('Users/'+uid+'/Items/'+identity.id));
+                seriesId=compactId(season?.SeriesId);
+              }
+              if(!current())return;
+              if(validId(seriesId)){
+                const next=await read(nativeUrl('Shows/NextUp?SeriesId='+seriesId+'&UserId='+uid+'&Limit=1&EnableUserData=true'));
+                const ep=Array.isArray(next?.Items)?next.Items.find(e=>e.Type==='Episode'&&validId(e.Id)&&
+                  compactId(e.SeriesId)===seriesId&&(identity.type!=='Season'||compactId(e.SeasonId)===identity.id)):null;
+                if(ep)resolved=nativePlayIdentity(item,ep.Id,'Episode',ep.UserData?.PlaybackPositionTicks)||identity;
+              }
+            }catch(_){ /* Native folder Play handles the first episode. */ }
+          }
+        }else if(status&&status.positionTicks!=null){
+          resolved=nativePlayIdentity(item,identity.id,identity.type,status.positionTicks)||identity;
+        }else{
+          try{
+            const native=await read(nativeUrl('Users/'+uid+'/Items/'+identity.id));
+            if(compactId(native?.Id)===identity.id&&native?.Type===identity.type)
+              resolved=nativePlayIdentity(item,identity.id,identity.type,native.UserData?.PlaybackPositionTicks)||identity;
+          }catch(_){ /* Use the original native card identity. */ }
+        }
+        if(!current())return;
+        target=resolved;stampNativePlayCard(card,target);
+        button.disabled=false;button.title='Odtwarzaj / wznów';button.removeAttribute('aria-busy');
+      }finally{
+        window.clearTimeout(timeout);
+        if(cardInfoPlaybackAbort===control)cardInfoPlaybackAbort=null;
+      }
+    };
   }
   function openCardInfo(item,opener){
     if(!item)return;
@@ -1182,11 +1260,8 @@
     open.addEventListener('click',()=>{closeCardInfo();closeSearch();});
     const close=own('button','mf-home-button mf-home-card-info-close','Zamknij');
     close.type='button';close.addEventListener('click',closeCardInfo);
-    if(['Movie','Series','Season','Episode'].includes(item.type)){
-      const watch=own('button','mf-home-button mf-home-card-info-watch','▶ Oglądaj');
-      watch.type='button';watch.addEventListener('click',()=>playCardInfo(item,overlay,watch));
-      actions.appendChild(watch);
-    }
+    const preparePlayback=['Movie','Series','Season','Episode'].includes(item.type)
+      ?addCardInfoPlayback(item,overlay,actions):null;
     append(actions,open,close);
     append(dialog,header,layout,actions);overlay.appendChild(dialog);
     overlay.addEventListener('click',event=>{if(event.target===overlay)closeCardInfo();});
@@ -1194,6 +1269,7 @@
     document.body.appendChild(overlay);
     document.body.classList.add('mf-home-card-info-active');
     close.focus();
+    if(preparePlayback)void preparePlayback().catch(error=>{console.warn('[MisioFlix] Przygotowanie odtwarzania z podglądu nie powiodło się.',error);});
   }
   // Reuse the existing read-only preview on native Jellyfin library cards.
   if(typeof window!=='undefined') window.MisioFlixOpenCardInfo = (item,opener) => openCardInfo(item,opener);
