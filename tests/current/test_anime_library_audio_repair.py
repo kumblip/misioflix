@@ -20,8 +20,8 @@ class AnimeLibraryAudioRepair(unittest.TestCase):
                      'public bool AudioClassificationComplete => _sawAudioTrack && !_unclassifiedAudio',
                      '!flags.AudioClassificationComplete',
                      'incomplete.Contains(key) || !union.AudioClassificationComplete',
-                     'foreach (var (seasonId,seriesId) in seasonToSeries)',
-                     'seriesFlags.Merge(seasonFlags)']:
+                     'seriesId = season.SeriesId',
+                     'Parent(parentId).Merge(flags)']:
             self.assertIn(code,s)
         self.assertIn('return flags.partial ? null : false',s)
         self.assertIn("if(typeof item?.pl_audio!=='boolean')return false",h)

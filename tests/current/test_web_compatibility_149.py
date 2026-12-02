@@ -9,7 +9,7 @@ DETAIL=(ROOT/'Web/details.js').read_text()
 class WebCompatibility149(unittest.TestCase):
     def test_settings_match_injection_and_default_on(self):
         keys=set(re.findall(r'data-mf-web-module="(Web\w+Enabled)"', ADMIN))
-        self.assertEqual(len(keys),8)
+        self.assertEqual(len(keys),10)
         self.assertEqual(keys,set(re.findall(r'public bool (Web\w+Enabled) \{ get; set; \} = true;',CONF)))
         self.assertEqual(keys,set(re.findall(r'config\.(Web\w+Enabled)',INJ)))
     def test_asset_order_and_single_injection(self):
@@ -21,7 +21,7 @@ class WebCompatibility149(unittest.TestCase):
         for flag, assets in [('WebHomeEnabled',['home.js']),('WebLibraryScrollEnabled',['library-scroll.js']),('WebMalEnabled',['mal.js','mal-archive.css','mal-frames.css']),('WebLanguageFlagsEnabled',['language-flags.css','language-flags.js'])]:
             for asset in assets:
                 self.assertRegex(INJ,rf'if \(config.WebSkinEnabled && config\.{flag}\)\s+inject.Append\([^\n]+assets/{re.escape(asset)}\?v=')
-        self.assertRegex(INJ,r'if \(config.WebSkinEnabled\)\s+inject.Append\([^\n]+assets/local-watch.js\?v=')
+        self.assertRegex(INJ,r'if \(config.WebSkinEnabled && config.WebLocalWatchEnabled\)\s+inject.Append\([^\n]+assets/local-watch.js\?v=')
         for flag, asset in [('WebNextWatchEnabled','next-episode-watch.js'),('WebPlayerBackEnabled','player-back.js')]:
             self.assertRegex(INJ,rf'if \(config\.{flag}\)\s+inject.Append\([^\n]+assets/{re.escape(asset)}\?v=')
     def test_details_helper_only_before_init(self):

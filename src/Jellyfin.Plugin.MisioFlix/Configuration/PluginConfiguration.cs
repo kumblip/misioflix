@@ -16,6 +16,9 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     public bool WebPlayerBackEnabled { get; set; } = true;
     public bool WebMalEnabled { get; set; } = true;
     public bool WebLanguageFlagsEnabled { get; set; } = true;
+    public bool WebLocalWatchEnabled { get; set; } = true;
+    public bool WebDiagnosticsEnabled { get; set; } = true;
+    public bool AutoRefreshLanguageFlags { get; set; } = true;
     // Only CHECK for updates every 15 minutes. Installation always requires admin action.
     public bool AutoCheckUpdates { get; set; } = true;
     // Synchronize native Jellyfin BoxSets bidirectionally from <set> tags; prune only tracked links.

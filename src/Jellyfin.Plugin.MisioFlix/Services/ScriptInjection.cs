@@ -32,13 +32,15 @@ public sealed class MisioFlixStartupFilter : IStartupFilter
                 var config = Plugin.Instance?.Configuration;
                 if (config is null || !config.Enabled ||
                     ctx.Request.Method != HttpMethods.Get ||
-                    !IsIndex(ctx.Request.Path.Value))
+                    !IsIndex(ctx.Request.Path.Value) ||
+                    !(config.WebSkinEnabled || config.WebNextWatchEnabled || config.WebPlayerBackEnabled || config.WebDiagnosticsEnabled))
                 {
                     await downstream().ConfigureAwait(false);
                     return;
                 }
 
                 // Avoid compressed HTML while buffering. This affects only index.html.
+                var hadEncoding = ctx.Request.Headers.TryGetValue("Accept-Encoding", out var encoding);
                 ctx.Request.Headers.Remove("Accept-Encoding");
                 var originalStream = ctx.Response.Body;
                 await using var memory = new MemoryStream();
@@ -47,10 +49,10 @@ public sealed class MisioFlixStartupFilter : IStartupFilter
                 {
                     await downstream().ConfigureAwait(false);
                 }
-                catch
+                finally
                 {
                     ctx.Response.Body = originalStream;
-                    throw;
+                    if (hadEncoding) ctx.Request.Headers["Accept-Encoding"] = encoding;
                 }
 
                 ctx.Response.Body = originalStream;
@@ -80,6 +82,11 @@ public sealed class MisioFlixStartupFilter : IStartupFilter
                     var at = input.LastIndexOf("</head>", StringComparison.OrdinalIgnoreCase);
                     input = input.Insert(at, inject);
                 }
+                else
+                {
+                    await memory.CopyToAsync(originalStream, ctx.RequestAborted).ConfigureAwait(false);
+                    return;
+                }
 
                 var bytes = Encoding.UTF8.GetBytes(input);
                 ctx.Response.Headers.Remove("ETag");
@@ -104,7 +111,8 @@ public sealed class MisioFlixStartupFilter : IStartupFilter
             inject.Append("<link data-misioflix=\"skin\" rel=\"stylesheet\" href=\"../MisioFlix/assets/theme.css?v=" + version + "\">");
         if (config.WebSkinEnabled)
             inject.Append("<script data-misioflix=\"skin\" defer src=\"../MisioFlix/assets/client.js?v=" + version + "\"></script>");
-        inject.Append("<script data-misioflix=\"diagnostics\" defer src=\"../MisioFlix/assets/diagnostics.js?v=" + version + "\"></script>");
+        if (config.WebDiagnosticsEnabled)
+            inject.Append("<script data-misioflix=\"diagnostics\" defer src=\"../MisioFlix/assets/diagnostics.js?v=" + version + "\"></script>");
         if (config.WebSkinEnabled && config.WebHomeEnabled)
             inject.Append("<script data-misioflix=\"home\" defer src=\"../MisioFlix/assets/home.js?v=" + version + "\"></script>");
         if (config.WebSkinEnabled && (config.WebDetailsEnabled || config.WebHomeEnabled))
@@ -121,7 +129,7 @@ public sealed class MisioFlixStartupFilter : IStartupFilter
             inject.Append("<link data-misioflix=\"mal-archive\" rel=\"stylesheet\" href=\"../MisioFlix/assets/mal-archive.css?v=" + version + "\">");
         if (config.WebSkinEnabled && config.WebMalEnabled)
             inject.Append("<link data-misioflix=\"mal-frames\" rel=\"stylesheet\" href=\"../MisioFlix/assets/mal-frames.css?v=" + version + "\">");
-        if (config.WebSkinEnabled)
+        if (config.WebSkinEnabled && config.WebLocalWatchEnabled)
             inject.Append("<script data-misioflix=\"local-watch\" defer src=\"../MisioFlix/assets/local-watch.js?v=" + version + "\"></script>");
         if (config.WebSkinEnabled && config.WebLanguageFlagsEnabled)
             inject.Append("<link data-misioflix=\"language-flags-css\" rel=\"stylesheet\" href=\"../MisioFlix/assets/language-flags.css?v=" + version + "\">");
@@ -154,6 +162,7 @@ public sealed class MisioFlixServiceRegistrator : IPluginServiceRegistrator
         services.AddSingleton<MisioFlixNativeCatalogRefreshService>();
         services.AddHostedService<MisioFlixUpdateService>(provider => provider.GetRequiredService<MisioFlixUpdateService>());
         services.AddHostedService<MisioFlixMalRefreshHostedService>();
+        services.AddHostedService<MisioFlixLanguageRefreshHostedService>();
         services.AddSingleton<MisioFlixMalArchiveService>();
         services.AddHostedService<MisioFlixMalArchiveHostedService>();
         services.AddSingleton<MisioFlixNfoCollectionsService>();

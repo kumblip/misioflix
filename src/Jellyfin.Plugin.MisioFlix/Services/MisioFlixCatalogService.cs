@@ -32,6 +32,7 @@ public sealed class MisioFlixCatalogService
     private readonly ILibraryManager _library;
     private readonly ICollectionManager _collections;
     private readonly IUserManager _users;
+    private readonly IMediaSourceManager _mediaSources;
     private readonly MisioFlixWatchHistoryService _history;
     private readonly MisioFlixMalService _mal;
     private readonly MisioFlixMalArchiveService _malArchive;
@@ -45,12 +46,13 @@ public sealed class MisioFlixCatalogService
     private static readonly SemaphoreSlim HiddenGate = new(1, 1);
 
     public MisioFlixCatalogService(HttpClient client, ILibraryManager library, IApplicationPaths applicationPaths,
-        ICollectionManager collections, IUserManager users, MisioFlixWatchHistoryService history, MisioFlixMalService mal, MisioFlixMalArchiveService malArchive)
+        ICollectionManager collections, IUserManager users, IMediaSourceManager mediaSources, MisioFlixWatchHistoryService history, MisioFlixMalService mal, MisioFlixMalArchiveService malArchive)
     {
         _client = client;
         _library = library;
         _collections = collections;
         _users = users;
+        _mediaSources = mediaSources;
         _history=history; _mal=mal; _malArchive=malArchive;
         // Separate JSON state, never the Jellyfin database, media or NFO files.
         _hiddenResumePath = Path.Combine(applicationPaths.DataPath, "misioflix", "hidden-resume.json");
@@ -1150,16 +1152,15 @@ public sealed class MisioFlixCatalogService
         return output;
     }
 
-    // v127: durable server-side language index. There is NO TTL and NO polling for
-    // media changes. A card performs a small, authenticated visibility check; only
-    // previously UNKNOWN items are indexed on first view. The administrator can
-    // explicitly rebuild the complete index in MisioFlix settings.
+    // Durable server-side language index. No per-card TTL or write on view.
+    // The full index is refreshed manually or by scheduled server work.
     // Store only availability flags, never file paths, tokens or watched state.
     private static readonly ConcurrentDictionary<string, LanguageFlagInfo> LanguageFlagsCache =
         new(StringComparer.OrdinalIgnoreCase);
     private static readonly SemaphoreSlim LanguageFlagsGate = new(1, 1);
     private static bool _languageFlagsLoaded;
     private static DateTimeOffset? _languageFlagsUpdatedUtc;
+    private static DateTimeOffset? _lastLanguageAutomaticAttemptUtc;
     public sealed class LanguageIndexFile
     {
         public int Schema { get; set; } = 2;
@@ -1259,7 +1260,7 @@ public sealed class MisioFlixCatalogService
             var key = id.ToString("N");
             // v128: the card endpoint is STRICTLY READ ONLY. It must never start
             // a media/episode scan or rewrite the whole JSON index while posters
-            // are loading. Index changes are made ONLY by the admin refresh.
+            // are loading. Index changes are made by manual/scheduled refresh.
             // An unknown item returns an empty availability object, so the web
             // client can memoize it instead of polling repeatedly on navigation.
             // Authorization was validated above, even for cached objects.
@@ -1365,107 +1366,79 @@ public sealed class MisioFlixCatalogService
         { return string.Empty; }
     }
 
-    // Run ONLY on explicit admin click. Read all visible media and rebuild
-    // series/season unions in a single paginated pass; never run on Home mount.
-    // Incomplete API responses do not replace a previously valid index.
+    // Manual endpoint remains elevated; scheduled work reads only native server metadata.
     public async Task<LanguageFlagIndexStatus> RefreshLanguageFlagsIndexAsync(
         HttpRequest caller, CancellationToken cancel)
     {
-        var (origin,auth,userId)=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);
+        await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);
+        return await RefreshLanguageFlagsNativeAsync(cancel).ConfigureAwait(false);
+    }
+
+    internal async Task<LanguageFlagIndexStatus> RefreshLanguageFlagsNativeAsync(
+        CancellationToken cancel, bool onlyIfDue = false)
+    {
         await EnsureLanguageIndexAsync(cancel).ConfigureAwait(false);
-        await LanguageFlagsGate.WaitAsync(cancel).ConfigureAwait(false);
+        if (!await LanguageFlagsGate.WaitAsync(0, cancel).ConfigureAwait(false))
+            throw new InvalidOperationException("Odświeżanie indeksu języków już trwa.");
         try
         {
+            if (onlyIfDue)
+            {
+                var now = DateTimeOffset.UtcNow;
+                if (!MisioFlixMaintenanceSchedule.IsDue(_languageFlagsUpdatedUtc, now) ||
+                    !MisioFlixMaintenanceSchedule.RetryAllowed(_lastLanguageAutomaticAttemptUtc, now))
+                    return new LanguageFlagIndexStatus(LanguageFlagsCache.Count, _languageFlagsUpdatedUtc);
+                _lastLanguageAutomaticAttemptUtc = now;
+            }
             var fresh = new Dictionary<string, LanguageFlagInfo>(StringComparer.OrdinalIgnoreCase);
             var parents = new Dictionary<string, TrackAvailability>(StringComparer.OrdinalIgnoreCase);
             var incomplete = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var typed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var seasonToSeries = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            const int pageSize = 250;
-            const int maxItems = 50000;
-            var reachedEnd = false;
-            for (var offset = 0; offset < maxItems; offset += pageSize)
+            var items = _library.GetItemList(new InternalItemsQuery {
+                Recursive = true, IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Video,
+                    BaseItemKind.Series, BaseItemKind.Season, BaseItemKind.Episode }, Limit = 50001, EnableTotalRecordCount = false }).ToArray();
+            if (items.Length > 50000 || (items.Length == 0 && LanguageFlagsCache.Count != 0))
+                throw new InvalidOperationException("Niepełny katalog — zachowano poprzedni indeks języków.");
+            TrackAvailability Parent(Guid id)
+            {
+                var key = id.ToString("N");
+                if (!parents.TryGetValue(key, out var value)) parents[key] = value = new TrackAvailability();
+                return value;
+            }
+            foreach (var item in items)
             {
                 cancel.ThrowIfCancellationRequested();
-                using var page=await GetJsonAsync(origin,
-                    $"Items?UserId={Uri.EscapeDataString(userId)}&Recursive=true" +
-                    "&IncludeItemTypes=Movie,Video,Series,Season,Episode" +
-                    "&Fields=MediaSources,MediaStreams,ParentId,SeriesId" +
-                    $"&EnableUserData=false&StartIndex={offset}&Limit={pageSize}",auth,cancel).ConfigureAwait(false);
-                var items=Get(page.RootElement,"Items");
-                if (items.ValueKind != JsonValueKind.Array)
-                    throw new InvalidOperationException("Jellyfin zwrócił niepełną listę mediów.");
-                foreach (var item in items.EnumerateArray())
+                if (item.Id == Guid.Empty || item is MediaBrowser.Controller.Entities.TV.Series or MediaBrowser.Controller.Entities.TV.Season) continue;
+                var flags = new TrackAvailability();
+                // Static sources include alternate versions; no playback, probing or file writes.
+                var sources = _mediaSources.GetStaticMediaSources(item, false);
+                var dto = JsonSerializer.SerializeToElement(new { MediaSources = sources.Select(source => new {
+                    MediaStreams = source.MediaStreams?.Select(stream => new {
+                        Type = stream.Type.ToString(), stream.Language, stream.Title, stream.DisplayTitle
+                    }) }) });
+                flags.AddItem(dto, LibraryAudioHint(item.Id));
+                var key = item.Id.ToString("N");
+                fresh[key] = new LanguageFlagInfo(key, flags.Mode("pl"), flags.Mode("en"), !flags.AudioClassificationComplete);
+                if (item is MediaBrowser.Controller.Entities.TV.Episode ep)
                 {
-                    if (!Guid.TryParse(Text(Get(item,"Id")),out var id)) continue;
-                    var idText = id.ToString("N");
-                    var type=Text(Get(item,"Type"));
-                    if (type is not ("Movie" or "Video" or "Series" or "Season" or "Episode")) continue;
-                    typed[idText]=type;
-                    if (type is "Series" or "Season")
+                    var seriesId = ep.SeriesId;
+                    if (seriesId == Guid.Empty && ep.SeasonId != Guid.Empty && _library.GetItemById(ep.SeasonId) is MediaBrowser.Controller.Entities.TV.Season season)
+                        seriesId = season.SeriesId;
+                    foreach (var parentId in new[] { ep.SeasonId, seriesId }.Where(id => id != Guid.Empty).Distinct())
                     {
-                        parents.TryAdd(idText,new TrackAvailability());
-                        if (type=="Season")
-                        {
-                            // Some Jellyfin Episode DTOs provide only SeasonId/ParentId.
-                            // Use the Season's actual authorized SeriesId/ParentId to
-                            // propagate verified episode flags up to its Series.
-                            var rawParent=Text(Get(item,"SeriesId"));
-                            if (!Guid.TryParse(rawParent,out var sid))
-                                Guid.TryParse(Text(Get(item,"ParentId")),out sid);
-                            if (sid!=Guid.Empty) seasonToSeries[idText]=sid.ToString("N");
-                        }
-                        continue;
-                    }
-                    var flags=new TrackAvailability();
-                    flags.AddItem(item,LibraryAudioHint(id));
-                    if (!flags.SawStreamInfo)
-                    {
-                        // Some Jellyfin installations omit streams from lists.
-                        // The manual refresh may issue a detail request for such an item.
-                        try
-                        {
-                            using var detail=await GetJsonAsync(origin,
-                                $"Items/{id:N}?UserId={Uri.EscapeDataString(userId)}"+
-                                "&Fields=MediaSources,MediaStreams",auth,cancel).ConfigureAwait(false);
-                            flags.AddItem(detail.RootElement,LibraryAudioHint(id));
-                        }
-                        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.BadRequest)
-                        { /* No invented tracks for inaccessible/unreadable files. */ }
-                    }
-                    fresh[idText]=new LanguageFlagInfo(idText,flags.Mode("pl"),flags.Mode("en"),!flags.AudioClassificationComplete);
-                    if (type=="Episode")
-                    {
-                        foreach (var parentKey in new[] {Text(Get(item,"ParentId")),Text(Get(item,"SeasonId")),Text(Get(item,"SeriesId"))})
-                        {
-                            if (!Guid.TryParse(parentKey,out var pid)) continue;
-                            var key=pid.ToString("N");
-                            if (!parents.TryGetValue(key,out var union)) parents[key]=union=new TrackAvailability();
-                            union.Merge(flags);
-                            if (!flags.AudioClassificationComplete) incomplete.Add(key);
-                        }
+                        Parent(parentId).Merge(flags);
+                        if (!flags.AudioClassificationComplete) incomplete.Add(parentId.ToString("N"));
                     }
                 }
-                if (items.GetArrayLength()<pageSize) { reachedEnd=true; break; }
             }
-            if (!reachedEnd) throw new InvalidOperationException("Zbyt wiele plików w bibliotece — nie zastąpiono bazy niepełnymi danymi.");
-            foreach (var (seasonId,seriesId) in seasonToSeries)
+            foreach (var item in items)
             {
-                if (!parents.TryGetValue(seasonId,out var seasonFlags)) continue;
-                if (!parents.TryGetValue(seriesId,out var seriesFlags))
-                    parents[seriesId]=seriesFlags=new TrackAvailability();
-                seriesFlags.Merge(seasonFlags); // Boolean union; duplicate Episode.SeriesId is harmless.
-                if (incomplete.Contains(seasonId)) incomplete.Add(seriesId);
-            }
-            foreach (var (key,type) in typed)
-            {
-                if (type is not ("Season" or "Series")) continue;
-                if (!parents.TryGetValue(key,out var union)) union=new TrackAvailability();
-                fresh[key]=new LanguageFlagInfo(key,union.Mode("pl"),union.Mode("en"),
+                if (item is not (MediaBrowser.Controller.Entities.TV.Series or MediaBrowser.Controller.Entities.TV.Season)) continue;
+                var key = item.Id.ToString("N");
+                var union = Parent(item.Id);
+                fresh[key] = new LanguageFlagInfo(key, union.Mode("pl"), union.Mode("en"),
                     incomplete.Contains(key) || !union.AudioClassificationComplete);
             }
-            // One atomic commit only after the COMPLETE scan succeeded.
-            var refreshedUtc=DateTimeOffset.UtcNow;
+            var refreshedUtc = DateTimeOffset.UtcNow;
             await SaveLanguageIndexUnderGateAsync(cancel,fresh,refreshedUtc).ConfigureAwait(false);
             LanguageFlagsCache.Clear();
             foreach (var (id,flags) in fresh) LanguageFlagsCache[id]=flags;

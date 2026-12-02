@@ -81,6 +81,35 @@
  }
  #misioflixConfigPage .mf-plugin-overview-return{display:inline-flex;align-items:center;gap:7px;margin:20px 0 30px;padding:12px 16px;border:1px solid rgba(245,167,207,.6);border-radius:11px;text-decoration:none!important;background:#43243e;color:#ffe9f6!important;font-weight:650}
  #misioflixConfigPage .mf-plugin-overview-return:hover{background:#5f3151}
+
+ /* 188: compact, scoped administration layout. No global Jellyfin styling. */
+ #misioflixConfigPage [data-role="content"]{font-size:13px;line-height:1.35;padding:6px 12px 14px}
+ #misioflixConfigPage [data-role="content"]>h1{font-size:19px;margin:4px 0 7px}
+ #misioflixConfigPage .mf-config-collapse{margin:3px 0;border-radius:6px;min-width:0}
+ #misioflixConfigPage .mf-config-collapse>summary{padding:6px 8px;font-size:13px;line-height:1.35;overflow-wrap:anywhere}
+ #misioflixConfigPage .mf-config-collapse>:not(summary){margin-left:7px;margin-right:7px}
+ #misioflixConfigPage .mf-config-collapse p{margin:4px 0 5px;line-height:1.35}
+ #misioflixConfigPage .mf-config-collapse section{padding:4px 0 6px!important}
+ #misioflixConfigPage .mf-config-collapse h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:0;padding:0}
+ #misioflixConfigPage .mf-config-collapse .inputContainer,#misioflixConfigPage .mf-config-collapse .checkboxContainer{margin:4px 0!important}
+ #misioflixConfigPage .mf-config-collapse button{font-size:12px;line-height:1.3;min-height:30px;padding:5px 9px;margin:3px 3px 3px 0}
+ #misioflixConfigPage .mf-config-collapse input:not([type="checkbox"]),#misioflixConfigPage .mf-config-collapse select{font-size:13px;min-height:30px;padding:4px 7px;box-sizing:border-box}
+ #misioflixConfigPage .mf-config-collapse label{font-size:13px;line-height:1.35}
+ #misioflixConfigPage .mf-config-help{margin:3px 0 4px;padding:0 6px}
+ #misioflixConfigPage .mf-config-help>summary{font-size:12px;padding:4px 0}
+ #misioflixConfigPage .mf-maintenance-toggle{display:inline-flex;align-items:center;gap:6px;margin:3px 10px 3px 0}
+ #misioflixConfigPage .mf-proposal{margin:4px 0;padding:0 7px 5px}
+ #misioflixConfigPage .mf-proposal>summary{padding:5px 3px;font-size:13px}
+ #misioflixConfigPage .mf-lib-entry>summary{min-height:32px;font-size:13px}
+ #misioflixConfigPage .mf-carousel-entry{min-height:32px;padding:3px 6px}
+ #misioflixConfigPage .mf-plugin-overview-return{margin:7px 0;padding:6px 9px;font-size:12px}
+ @media(min-width:950px){
+  #misioflixConfigPage [data-role="content"]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 8px;align-items:start}
+  #misioflixConfigPage [data-role="content"]>h1,#misioflixConfigPage [data-role="content"]>.mf-config-collapse[open],#misioflixConfigPage .mf-plugin-overview-navigation{grid-column:1/-1}
+  #misioflixConfigPage .mf-config-collapse{margin:0}
+  #misioflixConfigPage #mf-compatibility-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 10px}
+  #misioflixConfigPage #mf-compatibility-form>div:not(.checkboxContainer),#misioflixConfigPage #mf-compatibility-status{grid-column:1/-1}
+ }
  </style>
  <div data-role="content">
   <h1>MisioFlix — konfiguracja integracji</h1>
@@ -95,7 +124,8 @@
     <input class="emby-input" id="mf-mal-secret" type="password" autocomplete="new-password" /></div>
    <div class="inputContainer"><label class="inputLabel" for="mf-mal-redirect">Redirect URL — dokładnie taki jak w rejestracji aplikacji MAL</label>
     <input class="emby-input" id="mf-mal-redirect" type="url" placeholder="http://localhost:8765/callback" autocomplete="off" /></div>
-   <p><strong>Zalecany tryb bez domeny:</strong> wpisz <code>http://localhost:8765/callback</code> zarówno tutaj,
+   <details class="mf-config-help"><summary>Instrukcja połączenia MAL</summary>
+<p><strong>Zalecany tryb bez domeny:</strong> wpisz <code>http://localhost:8765/callback</code> zarówno tutaj,
       jak i w formularzu MAL. Każdy użytkownik loguje się na stronie MAL, kopiuje pełny adres localhost
       z paska przeglądarki (nawet jeśli strona nie odpowiada) i wkleja go w zakładce „Moje MAL”.
       Nie trzeba uruchamiać serwera na localhost ani skonfigurować Tailscale Serve.</p>
@@ -103,7 +133,8 @@
       <code>https://twoj-adres/MisioFlix/api/mal/callback</code> nadal działa.</p>
    <p><strong>Odnawianie:</strong> wtyczka sama kontroluje tokeny co 12 godzin, również bez aktywnych użytkowników.
       Wymaga działającego Jellyfin oraz internetu na NAS-ie. Odłączenie Tailscale na telefonie nie rozłącza konta MAL.</p>
-   <button type="submit" class="raised button-submit emby-button">Zapisz ustawienia MAL</button>
+   </details>
+    <button type="submit" class="raised button-submit emby-button">Zapisz ustawienia MAL</button>
    <p id="mf-config-status" aria-live="polite"></p>
   </form>
   </details>
@@ -142,8 +173,11 @@
   <details class="mf-config-collapse" id="mf-language-index-panel">
    <summary>Flagi PL / ENG — dźwięk i napisy</summary>
    <section style="padding:12px 0 20px">
-    <p>Małe flagi na kartach oznaczają rzeczywiste ścieżki audio i napisy. Dla filmu/odcinka z <strong>jedną</strong> ścieżką audio biblioteka kończąca się na PL albo ENG określa język dźwięku. Przy wielu ścieżkach rozstrzygają metadane Jellyfina.</p>
-    <p>MisioFlix przechowuje rozpoznane języki <strong>trwale na serwerze NAS</strong>. Przeglądanie wcześniej zapisanych kart nie uruchamia ponownego skanowania. Nowe karty indeksują się podczas pierwszego wyświetlenia. Zmiany już zapisanych pozycji są sprawdzane dopiero po kliknięciu przycisku poniżej.</p>
+    <details class="mf-config-help"><summary>Zasady rozpoznawania języków</summary>
+<p>Małe flagi na kartach oznaczają rzeczywiste ścieżki audio i napisy. Dla filmu/odcinka z <strong>jedną</strong> ścieżką audio biblioteka kończąca się na PL albo ENG określa język dźwięku. Przy wielu ścieżkach rozstrzygają metadane Jellyfina.</p>
+    <p>MisioFlix przechowuje rozpoznane języki <strong>trwale na serwerze NAS</strong>. Przeglądanie wcześniej zapisanych kart nie uruchamia ponownego skanowania. Nowe pozycje trafiają do indeksu podczas kolejnego odświeżenia. Pełny indeks odświeża się co 3 dni lub ręcznie.</p>
+    </details>
+    <label class="mf-maintenance-toggle"><input type="checkbox" id="mf-language-index-auto" checked disabled /> Automatycznie co 3 dni</label>
     <button type="button" class="raised emby-button" id="mf-language-index-refresh">Odśwież bazę języków audio i napisów</button>
     <p id="mf-language-index-status" role="status" aria-live="polite">Odczytuję stan indeksu…</p>
    </section>
@@ -152,13 +186,15 @@
   <details class="mf-config-collapse"><summary>Kolekcje Jellyfina z NFO</summary>
   <section id="mf-nfo-collections-panel" aria-labelledby="mf-nfo-collections-heading" style="padding:12px 0 20px">
    <h2 id="mf-nfo-collections-heading">Kolekcje Jellyfina z plików NFO</h2>
-   <p>MisioFlix odczytuje powtarzające się tagi <code>&lt;set&gt;</code> z <code>movie.nfo</code>, <code>tvshow.nfo</code> i <code>season.nfo</code>. Każdy sezon anime może należeć do osobnej kolekcji, niezależnie od całego serialu.
+   <details class="mf-config-help"><summary>Zasady synchronizacji NFO</summary>
+<p>MisioFlix odczytuje powtarzające się tagi <code>&lt;set&gt;</code> z <code>movie.nfo</code>, <code>tvshow.nfo</code> i <code>season.nfo</code>. Każdy sezon anime może należeć do osobnej kolekcji, niezależnie od całego serialu.
       Tworzy rzeczywiste kolekcje Jellyfina, dodaje brakujące filmy i seriale oraz usuwa nieaktualne powiązania po usunięciu tagu.
       Puste kolekcje utworzone przez MisioFlix są usuwane. Ręcznie utworzone kolekcje i powiązania spoza NFO pozostają nienaruszone.
       Przy uszkodzonym NFO lub niedostępnym dysku usuwanie jest blokowane. MisioFlix nie zmienia NFO ani filmów.</p>
-   <label class="inputContainer" style="display:flex;align-items:center;gap:10px;cursor:pointer">
+   </details>
+    <label class="inputContainer" style="display:flex;align-items:center;gap:10px;cursor:pointer">
     <input type="checkbox" id="mf-nfo-collections-auto" checked />
-    <span>Automatyczna synchronizacja po uruchomieniu Jellyfina i co 30 minut</span>
+    <span>Automatyczna synchronizacja co 3 dni</span>
    </label>
    <button type="button" class="raised emby-button" id="mf-nfo-collections-sync">Synchronizuj kolekcje z NFO teraz</button>
    <button type="button" class="raised emby-button" id="mf-nfo-collections-report">Pokaż raport bibliotek, filmów, seriali i sezonów</button>
@@ -171,9 +207,11 @@
   <details class="mf-config-collapse"><summary>Stałe okładki kolekcji Jellyfina</summary>
   <section id="mf-native-cover-panel" aria-labelledby="mf-native-cover-heading" style="padding:12px 0 22px">
    <h2 id="mf-native-cover-heading">Stałe okładki kolekcji Jellyfina</h2>
-   <p>Jeżeli BoxSet nie ma własnej okładki Primary, MisioFlix może połączyć 1–4 plakaty jego filmów i seriali w <strong>jeden obraz JPEG</strong> i zapisać go w Jellyfinie jako natywną okładkę kolekcji. Dzięki temu plakat pozostaje widoczny po przejściu między bibliotekami i w zwykłym Jellyfinie. <strong>Istniejące okładki nigdy nie są nadpisywane</strong>; wtyczka nie zmienia NFO ani plików wideo.</p>
+   <details class="mf-config-help"><summary>Jak działa generowanie okładek?</summary>
+<p>Jeżeli BoxSet nie ma własnej okładki Primary, MisioFlix może połączyć 1–4 plakaty jego filmów i seriali w <strong>jeden obraz JPEG</strong> i zapisać go w Jellyfinie jako natywną okładkę kolekcji. Dzięki temu plakat pozostaje widoczny po przejściu między bibliotekami i w zwykłym Jellyfinie. <strong>Istniejące okładki nigdy nie są nadpisywane</strong>; wtyczka nie zmienia NFO ani plików wideo.</p>
    <p>To osobne działanie administratora, nie automatyczna synchronizacja. Po późniejszym dodaniu filmów gotowa okładka pozostaje bez zmian; można ją ręcznie zmienić lub usunąć w edytorze obrazów Jellyfina.</p>
-   <button type="button" class="raised emby-button" id="mf-native-cover-generate">Wygeneruj i zapisz brakujące okładki kolekcji</button>
+   </details>
+    <button type="button" class="raised emby-button" id="mf-native-cover-generate">Wygeneruj i zapisz brakujące okładki kolekcji</button>
    <p id="mf-native-cover-status" role="status" aria-live="polite">Nie uruchomiono generowania okładek.</p>
   </section>
   </details>
@@ -251,9 +289,11 @@
  <details class="mf-config-collapse" id="mf-compatibility-panel">
   <summary>Kompatybilność z innymi wtyczkami — moduły Web</summary>
   <p>Wyłącz tylko moduł, który koliduje z inną wtyczką. Ustawienie dotyczy wszystkich klientów Jellyfin Web. Zapisz i odśwież całe okno (Ctrl+F5); nie wystarczy przejście do innej zakładki Jellyfin.</p>
-  <p>Motyw jest wspólną bazą wizualną. Jego wyłączenie wstrzymuje też Home, układ szczegółów, doładowywanie bibliotek, interfejsy MAL i flagi. Ustawienia podrzędne zostają zachowane. Wyłączenie samego układu szczegółów nie wyłącza Play/Resume na Home. Wyłączanie Home przywraca natywne widoki Jellyfina (sekcje ustawiasz w preferencjach użytkownika).</p>
-  <p>Te ustawienia dotyczą wyłącznie skryptów i stylów Web; zadania serwerowe MAL, NFO i diagnostyka pozostają bez zmian.</p>
-  <form id="mf-compatibility-form">
+  <details class="mf-config-help"><summary>Zależności modułów i wskazówki</summary>
+<p>Motyw jest wspólną bazą wizualną. Jego wyłączenie wstrzymuje też Home, układ szczegółów, doładowywanie bibliotek, interfejsy MAL i flagi. Ustawienia podrzędne zostają zachowane. Wyłączenie samego układu szczegółów nie wyłącza Play/Resume na Home. Wyłączanie Home przywraca natywne widoki Jellyfina (sekcje ustawiasz w preferencjach użytkownika).</p>
+  <p>Ustawienia dotyczą modułów Web. Wyłączenie ramek historii nie usuwa danych i nie zatrzymuje zapisu odtwarzania; wyłączenie diagnostyki Web nie wyłącza pomiarów serwera. Zadania MAL i NFO pozostają niezależne.</p>
+  </details>
+    <form id="mf-compatibility-form">
    <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebSkinEnabled" checked /> <span>Motyw CSS i dekoracje natywnych kart</span></label></div>
    <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebHomeEnabled" checked /> <span>Strona główna, karuzele i wyszukiwarka</span></label></div>
    <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebDetailsEnabled" checked /> <span>Rozszerzony układ szczegółów</span></label></div>
@@ -262,6 +302,8 @@
    <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebPlayerBackEnabled" checked /> <span>Powrót z odtwarzacza do sezonu</span></label></div>
    <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebMalEnabled" checked /> <span>Interfejs MyAnimeList</span></label></div>
    <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebLanguageFlagsEnabled" checked /> <span>Flagi audio i napisów</span></label></div>
+   <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebLocalWatchEnabled" checked /> <span>Ramki i liczniki historii MisioFlix</span></label></div>
+   <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebDiagnosticsEnabled" checked /> <span>Diagnostyka przeglądarki</span></label></div>
    <div style="display:flex;flex-wrap:wrap;gap:8px">
     <button type="submit" class="raised button-submit" id="mf-compatibility-save" disabled>Zapisz moduły</button>
     <button type="button" class="raised" id="mf-compatibility-reset" disabled>Włącz wszystkie</button>
@@ -1155,6 +1197,7 @@
    const panel=view.querySelector('#mf-language-index-panel');
    const button=view.querySelector('#mf-language-index-refresh');
    const status=view.querySelector('#mf-language-index-status');
+   const auto=view.querySelector('#mf-language-index-auto');
    const api=path=>typeof ApiClient?.getUrl==='function'?ApiClient.getUrl(path):'/'+path;
    function auth(){
     const token=typeof ApiClient?.accessToken==='function'?ApiClient.accessToken():ApiClient?.accessToken;
@@ -1168,10 +1211,19 @@
     if(!response.ok){let reason='HTTP '+response.status;try{const body=await response.json();reason=body?.error||body?.message||reason;}catch(_){}throw Error(reason);}
     return await response.json();
    }
-   async function activate(){if(!panel)return;try{status.textContent=format(await query('GET','index-status'));}catch(e){status.textContent='Nie można odczytać bazy języków: '+e.message;}}
+   async function activate(){if(!panel)return;try{
+    if(auto){const config=await ApiClient.getPluginConfiguration(pluginId);auto.checked=config.AutoRefreshLanguageFlags!==false;auto.disabled=false;}
+    status.textContent=format(await query('GET','index-status'));
+   }catch(e){status.textContent='Nie można odczytać bazy języków: '+e.message;}}
+   auto?.addEventListener('change',async()=>{
+    const selected=auto.checked;auto.disabled=true;
+    try{const config=await ApiClient.getPluginConfiguration(pluginId);config.AutoRefreshLanguageFlags=selected;await ApiClient.updatePluginConfiguration(pluginId,config);status.textContent=selected?'Włączono odświeżanie co 3 dni.':'Wyłączono automatyczne odświeżanie; ręczne nadal dostępne.';}
+    catch(e){auto.checked=!selected;status.textContent='Błąd zapisu: '+e.message;}
+    finally{auto.disabled=false;}
+   });
    button?.addEventListener('click',async()=>{
     if(button.disabled)return;
-    button.disabled=true;status.textContent='Skanuję ścieżki audio i napisy w bibliotekach Jellyfina. Poprzedni indeks pozostaje aktywny do zakończenia skanowania…';
+    button.disabled=true;status.textContent='Odświeżam języki z metadanych Jellyfin… Poprzedni indeks pozostaje aktywny.';
     try{const data=await query('POST','refresh');status.textContent='Odświeżono. '+format(data)+' Odśwież widok wtyczki, aby zobaczyć nowe flagi.';}
     catch(e){status.textContent='Odświeżanie nie powiodło się: '+e.message+'. Zachowano poprzedni indeks.';}
     finally{button.disabled=false;}
@@ -1460,7 +1512,7 @@
    const api=path=>typeof ApiClient?.getUrl==='function'?ApiClient.getUrl('MisioFlix/api/backups'+path):'/MisioFlix/api/backups'+path;
    function headers(){const t=typeof ApiClient?.accessToken==='function'?ApiClient.accessToken():ApiClient?.accessToken;
     if(!t)throw Error('Brak tokenu Jellyfin.');
-    return {Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-backups", Version="0.4.187", Token="'+String(t).replace(/["\r\n]/g,'')+'"'};}
+    return {Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-backups", Version="0.4.188", Token="'+String(t).replace(/["\r\n]/g,'')+'"'};}
    async function request(path='',method='GET',body){
     const h=headers(); if(body!==undefined)h['Content-Type']='application/json';
     const response=await fetch(api(path),{method,headers:h,cache:'no-store',...(body!==undefined?{body:JSON.stringify(body)}:{})});

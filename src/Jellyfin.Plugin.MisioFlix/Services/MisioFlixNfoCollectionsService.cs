@@ -35,6 +35,7 @@ public sealed class MisioFlixNfoCollectionsService : BackgroundService
     private readonly ILogger<MisioFlixNfoCollectionsService> _logger;
     private readonly string _statePath;
     private readonly SemaphoreSlim _runGate = new(1, 1);
+    private DateTimeOffset? _lastAutomaticAttemptUtc;
     private readonly object _statusLock = new();
     private NfoCollectionSyncStatus _last = new(false, null, 0, 0, 0, 0, 0, null);
     private NfoCollectionSyncDiagnostic? _lastDiagnostic;
@@ -46,6 +47,7 @@ public sealed class MisioFlixNfoCollectionsService : BackgroundService
     {
         public int Schema { get; set; } = 1;
         public DateTimeOffset? LastFullParseUtc { get; set; }
+        public DateTimeOffset? LastSuccessfulSyncUtc { get; set; }
         public HashSet<string> CreatedBoxSetIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, List<string>> ManagedMembers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, NfoSnapshot> NfoCache { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -91,7 +93,7 @@ public sealed class MisioFlixNfoCollectionsService : BackgroundService
             if (Plugin.Instance?.Configuration.Enabled == true &&
                 Plugin.Instance.Configuration.AutoSyncNfoCollections)
             {
-                try { await SynchronizeAsync(stoppingToken).ConfigureAwait(false); }
+                try { await SynchronizeAsync(stoppingToken, onlyIfDue: true).ConfigureAwait(false); }
                 catch (InvalidOperationException) { /* another synchronization or unsafe cache */ }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
                 catch (Exception ex) { _logger.LogWarning(ex, "MisioFlix NFO collection synchronization failed"); }
@@ -101,16 +103,23 @@ public sealed class MisioFlixNfoCollectionsService : BackgroundService
         }
     }
 
-    public async Task<NfoCollectionSyncStatus> SynchronizeAsync(CancellationToken cancellationToken)
+    public async Task<NfoCollectionSyncStatus> SynchronizeAsync(CancellationToken cancellationToken, bool onlyIfDue = false)
     {
         if (!await _runGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
             throw new InvalidOperationException("Synchronizacja kolekcji NFO już trwa.");
-        lock (_statusLock) _last = _last with { Running = true, Error = null };
         try
         {
             var ledger = await LoadLedgerAsync(cancellationToken).ConfigureAwait(false);
-            // Check NFO mtime and size every 30 minutes; once daily reparse
-            // the XML even when metadata timestamps were preserved externally.
+            if (onlyIfDue)
+            {
+                var now = DateTimeOffset.UtcNow;
+                if (!MisioFlixMaintenanceSchedule.IsDue(ledger.LastSuccessfulSyncUtc ?? ledger.LastFullParseUtc, now) ||
+                    !MisioFlixMaintenanceSchedule.RetryAllowed(_lastAutomaticAttemptUtc, now)) return Status;
+                _lastAutomaticAttemptUtc = now;
+            }
+            lock (_statusLock) _last = _last with { Running = true, Error = null };
+            // A manual or due scheduled run checks file metadata. Reparse periodically
+            // even when an external editor preserved timestamps.
             var fullParse = !ledger.LastFullParseUtc.HasValue ||
                 DateTimeOffset.UtcNow - ledger.LastFullParseUtc.Value >= TimeSpan.FromHours(24);
             var scanned = 0;
@@ -596,6 +605,7 @@ public sealed class MisioFlixNfoCollectionsService : BackgroundService
                 foreach (var id in ledger.NfoCache.Keys.Where(id => !scannedIds.Contains(id)).ToArray())
                     ledger.NfoCache.Remove(id);
             if (fullParse && canRemove) ledger.LastFullParseUtc = DateTimeOffset.UtcNow;
+            if (canRemove && invalidNfo == 0) ledger.LastSuccessfulSyncUtc = DateTimeOffset.UtcNow;
             await SaveLedgerAsync(ledger, cancellationToken).ConfigureAwait(false);
             var error = !canRemove ? "Niepełny/niepoprawny odczyt — bez usuwania powiązań ani kolekcji."
                 : invalidNfo > 0 ? $"Pominięto {invalidNfo} błędnych NFO lub operacji." : null;
