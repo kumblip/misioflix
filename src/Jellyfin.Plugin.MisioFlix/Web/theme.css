@@ -3083,3 +3083,11 @@ html.misioflix-skin #itemDetailPage .mf-detail-personal-rating-message {
   position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;
   overflow:hidden!important;clip-path:inset(50%);white-space:nowrap!important;border:0!important;
 }
+
+/* 189: direct playback action in the card preview; compact three-button footer. */
+html.misioflix-skin .mf-home-card-info-watch{background:rgba(244,165,206,.13);font-weight:700;margin-right:auto}
+@media(max-width:560px){
+  html.misioflix-skin .mf-home-card-info-actions{gap:6px;padding:10px}
+  html.misioflix-skin .mf-home-card-info-actions .mf-home-button{min-width:0;flex:1;padding:8px 6px;font-size:12px;white-space:nowrap}
+  html.misioflix-skin .mf-home-card-info-watch{margin-right:0}
+}

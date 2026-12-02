@@ -1090,6 +1090,54 @@
   }
   // Read-only preview; same pre-authorized tile data as the shelf/search tile.
   // No secondary MAL call, no extra catalog requests and no new navigation.
+  // Resolve only the selected title, on an explicit Play click. Preview itself stays read-only.
+  async function playCardInfo(item, overlay, button){
+    if(button.disabled)return;
+    const identity=nativePlayIdentity(item,item.id,item.type,item.positionTicks);
+    const token=currentToken(), uid=currentUserId(), route=window.location?.hash;
+    if(!identity||!token){showNativePlaybackWarning();return;}
+    const current=()=>cardInfoModal===overlay&&overlay.isConnected&&currentToken()===token&&
+      currentUserId()===uid&&window.location?.hash===route;
+    button.disabled=true;
+    const control=new AbortController();
+    const timeout=window.setTimeout(()=>control.abort(),12000);
+    const headers={Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-card-info", Version="1", Token="${token.replace(/["\r\n]/g,'')}"`};
+    const read=async url=>{
+      const response=await fetch(url,{headers,cache:'no-store',signal:control.signal});
+      if(!response.ok)throw Error('HTTP '+response.status);
+      return response.json();
+    };
+    try{
+      let target=identity,status=null;
+      try{
+        const rows=await read(API+'/local-watch?ids='+encodeURIComponent(identity.id));
+        status=Array.isArray(rows)?rows.find(x=>compactId(x.id)===identity.id):null;
+      }catch(_){ /* Native Jellyfin Resume remains available if the local index fails. */ }
+      if(!current())return;
+      const folder=['Series','Season'].includes(identity.type);
+      if(folder && validId(status?.nextItem)){
+        target=nativePlayIdentity(item,status.nextItem,'Episode',status.nextPosition)||identity;
+      }else if(!folder && status && status.positionTicks!=null){
+        target=nativePlayIdentity(item,identity.id,identity.type,status.positionTicks)||identity;
+      }else if(!folder){
+        // Catalog cards do not always include playback ticks. Read only the chosen item.
+        try{
+          const api=window.ApiClient||window.ConnectionManager?.getApiClient?.();
+          if(validId(uid)){
+            const relative='Users/'+uid+'/Items/'+identity.id;
+            const native=await read(typeof api?.getUrl==='function'?api.getUrl(relative):'/'+relative);
+            if(compactId(native?.Id)===identity.id&&native?.Type===identity.type)
+              target=nativePlayIdentity(item,identity.id,identity.type,native.UserData?.PlaybackPositionTicks)||identity;
+          }
+        }catch(_){ /* Fall back to the original native card identity. */ }
+      }
+      // For a folder with no local next item, delegate NextUp/first episode
+      // selection to the existing native Jellyfin Resume action (including specials).
+      if(!current())return;
+      if(nativeCardResume(target)){closeCardInfo();closeSearch();}
+      else showNativePlaybackWarning();
+    }finally{window.clearTimeout(timeout);if(current())button.disabled=false;}
+  }
   function openCardInfo(item,opener){
     if(!item)return;
     closeCardInfo();
@@ -1134,7 +1182,13 @@
     open.addEventListener('click',()=>{closeCardInfo();closeSearch();});
     const close=own('button','mf-home-button mf-home-card-info-close','Zamknij');
     close.type='button';close.addEventListener('click',closeCardInfo);
-    append(actions,open,close);append(dialog,header,layout,actions);overlay.appendChild(dialog);
+    if(['Movie','Series','Season','Episode'].includes(item.type)){
+      const watch=own('button','mf-home-button mf-home-card-info-watch','▶ Oglądaj');
+      watch.type='button';watch.addEventListener('click',()=>playCardInfo(item,overlay,watch));
+      actions.appendChild(watch);
+    }
+    append(actions,open,close);
+    append(dialog,header,layout,actions);overlay.appendChild(dialog);
     overlay.addEventListener('click',event=>{if(event.target===overlay)closeCardInfo();});
     cardInfoModal=overlay;
     document.body.appendChild(overlay);

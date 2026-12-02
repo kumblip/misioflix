@@ -1,11 +1,11 @@
 {
   "guid": "97d15b37-b868-492b-83da-eb67b16a0d44",
   "name": "MisioFlix",
-  "description": "MisioFlix 0.4.188: odświeżanie co 3 dni, kompaktowe ustawienia i moduły zgodności",
+  "description": "MisioFlix 0.4.189: widoczne flagi odcinka i odtwarzanie z podglądu",
   "overview": "Native Jellyfin 12.4 skin, native cards, NFO anime overlays and personalized ratings",
   "owner": "kumblip",
   "category": "General",
-  "version": "0.4.188.0",
+  "version": "0.4.189.0",
   "targetAbi": "12.4.0.0",
   "status": "Active",
   "autoUpdate": false,

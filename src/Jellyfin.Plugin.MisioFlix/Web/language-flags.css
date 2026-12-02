@@ -22,10 +22,11 @@ html.misioflix-skin svg.mf-language-flag {
 }
 /* Respect native overlays, genre chips and Jellyfin card input controls. */
 html.misioflix-skin .card[data-mf-card="1"] .mf-language-flags {max-width:calc(100% - 8px)}
-/* 'Continue watching' has a horizontal cover, not a portrait poster. */
+/* Resume tile: horizontal flag row in the reserved header, clear of i and ×. */
 html.misioflix-skin .mf-home-resume-card > .mf-language-flags {
-  position:absolute!important;left:6px!important;right:auto!important;top:8px!important;bottom:auto!important;
-  z-index:2;display:flex;flex-direction:column;gap:2px;padding:0;background:transparent;
+  position:absolute!important;left:36px!important;right:auto!important;top:6px!important;bottom:auto!important;
+  z-index:4;display:flex;flex-direction:row;flex-wrap:nowrap;align-items:center;gap:3px;
+  width:max-content;max-width:none;padding:0;background:transparent;
   border:0;box-shadow:none;pointer-events:none;line-height:0;
 }
 html.misioflix-skin .mf-home-resume-card svg.mf-language-flag {width:14px;height:14px}

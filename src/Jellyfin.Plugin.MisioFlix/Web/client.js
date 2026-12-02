@@ -310,6 +310,8 @@
         const genres=Array.isArray(meta?.genres)?meta.genres:
           [...card.querySelectorAll('.mf-native-genre')].map(text).filter(Boolean);
         const item={id,serverId:mfServerId(),title,genres,
+          type:card.getAttribute('data-type')||card.getAttribute('data-itemtype')||meta?.type,
+          positionTicks:Number(card.getAttribute('data-positionticks'))||0,
           description:meta?.description||text(card.querySelector('.mf-native-description')),
           hasPrimary:meta?.hasPrimary!==false};
         if(typeof window.MisioFlixOpenCardInfo==='function')
