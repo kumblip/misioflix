@@ -447,7 +447,7 @@ public sealed class MisioFlixMalService
         if(entry is null && ListCache.TryGetValue(user,out var list)&&list.Expires>DateTimeOffset.UtcNow) { if(!list.Entries.TryGetValue(malId,out entry)&&list.Entries.Count<20000)return new(0,null,false,"not_in_list"); }
         if(entry is null)return null;
         int? count=entry.times_rewatched is int n && n>=0 ? n+((n>0||entry.status=="completed"||entry.is_rewatching==true)?1:0) : entry.status=="completed"?1:null;
-        return count.HasValue?new(count.Value,entry.episodes_watched,entry.is_rewatching==true,entry.status):null;
+        return new(count??(entry.is_rewatching==true?1:0),entry.episodes_watched,entry.is_rewatching==true,entry.status);
     }
 
     public async Task<Dictionary<int, MalEntry>> ReadAllAsync(string userId, bool refresh, CancellationToken cancel)

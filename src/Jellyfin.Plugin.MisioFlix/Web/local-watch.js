@@ -97,7 +97,7 @@
       const anime=node.dataset.mfAnime==='1'||node.hasAttribute('data-mf-mal-id')||node.classList?.contains('mf-detail-mal-rating')||node.classList?.contains('mf-mal-episode-row');
       if(state&&(item.round>0||(!anime&&item.count>0)||(!anime&&item.type==='Episode'))){
         set(node,'data-mf-round-episode',item.type==='Episode'?'1':null);
-        set(node,'data-mf-round-state',roundState(state,item.count));
+        set(node,'data-mf-round-state',item.pendingStatus||roundState(state,item.count));
         set(node,'data-mf-round-count',item.count>0?String(item.count):null);
         set(node,'data-mf-round-pending',item.pending?'1':null);
         // A list row is wider than its artwork: attach the non-clickable edge
@@ -136,7 +136,7 @@
     try{
       const token=who.token.replace(/["\r\n]/g,'');
       const response=await fetch('/MisioFlix/api/local-watch?ids='+encodeURIComponent(ids.join(',')),{
-        headers:{Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-local-watch", Version="0.4.176", Token="${token}"`},
+        headers:{Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-local-watch", Version="0.4.177", Token="${token}"`},
         cache:'no-store',credentials:'same-origin',signal:controller.signal
       });
       if(!response.ok)throw Error('Local watch HTTP '+response.status);
@@ -148,8 +148,9 @@
       for(const id of ids){
         const row=found.get(id),old=cache.get(id);
         const state=states.has(row?.watchStatus)?row.watchStatus:null;
-        if(old&&(old.state!==state||old.count!==row?.count||old.round!==row?.round||old.pending!==row?.malPending))changed=true;
-        cache.set(id,{state,type:row?.type||null,count:Math.max(0,Number(row?.count)||0),round:Number(row?.round)||0,pending:row?.malPending===true,at:Date.now()});
+        const current={state,type:row?.type||null,count:Math.max(0,Number(row?.count)||0),round:Number(row?.round)||0,pending:row?.malPending===true,pendingStatus:['on_hold','dropped'].includes(row?.malStatus)?row.malStatus:null,at:Date.now()};
+        if(old&&(old.state!==current.state||old.count!==current.count||old.round!==current.round||old.pending!==current.pending||old.pendingStatus!==current.pendingStatus))changed=true;
+        cache.set(id,current);
       }
       // Bound the in-memory cache; never save private viewing state to browser storage.
       while(cache.size>1200)cache.delete(cache.keys().next().value);
@@ -168,6 +169,8 @@
       invalidate();schedule();
     });
     window.addEventListener('pageshow',invalidate);
+    window.addEventListener('misioflix-mal-cache-changed',invalidate);
+    window.addEventListener('misioflix-mal-updated',invalidate);
     window.addEventListener('scroll',()=>schedule(),{passive:true,capture:true});
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)invalidate();});
     document.addEventListener('viewshow',()=>schedule());

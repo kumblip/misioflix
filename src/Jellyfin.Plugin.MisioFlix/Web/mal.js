@@ -47,8 +47,8 @@
     if(!entry)return 'unknown';
     const x=entryFields(entry);
     if(x.status==='completed')return 'watched';
-    if(x.status==='watching'||x.status==='on_hold')return 'started';
-    if(x.status==='plan_to_watch'||x.status==='dropped')return 'unwatched';
+    if(x.status==='watching'||x.status==='on_hold'||x.status==='dropped')return 'started';
+    if(x.status==='plan_to_watch')return 'unwatched';
     return 'unknown';
   };
   const statusLabel=status=>Object.fromEntries(statuses)[status]||'Nieznany';
@@ -314,6 +314,9 @@
       const {entry,state}=malCardStatus(uid,snapshot,bindings,mediaId,card.dataset.mfMalId);
       if(card.getAttribute('data-mf-watch')!==state){card.setAttribute('data-mf-watch',state);overlayChanged=true;}
       markMalCardFrame(card,state,mediaId);
+      const paused=entry?entryFields(entry).status:'';
+      if(['on_hold','dropped'].includes(paused))card.setAttribute('data-mf-mal-pause',paused);
+      else card.removeAttribute('data-mf-mal-pause');
       if(!isHome){
         const rating=entry?entryFields(entry).score:0;
         const displayed=rating>0?String(rating):'';
@@ -375,6 +378,7 @@
   function onUserSwitch(){
     const uid=compact(userId());
     if(uid===currentUser)return;
+    document.querySelectorAll('[data-mf-mal-pause]').forEach(n=>n.removeAttribute('data-mf-mal-pause'));
     currentUser=uid;connection=null;connectionPromise=null;homeButton=null;
     malResumeCatalogs=new Set();malResumeSeasons=new Map();malResumeEpisodes=new Set();malResumeReadAt=0;malResumePromise=null;
     malEpisodeIndexes.clear();clearMalEpisodeFrames();
@@ -557,6 +561,9 @@
     // or as an omitted `entry` property (undefined). Both mean unwatched.
     // Loading, disconnected, failed and unverified states never call here.
     page.setAttribute('data-mf-mal-watch',entry==null?'unwatched':statusState(entry));
+    const paused=entry?entryFields(entry).status:'';
+    if(['on_hold','dropped'].includes(paused))page.setAttribute('data-mf-mal-pause',paused);
+    else page.removeAttribute('data-mf-mal-pause');
     const mixed=entry!=null && statusState(entry)==='watched' &&
       malHasActiveResume(ctx.catalogId,ctx.seasonId?ctx.seasonNumber:null);
     if(mixed)page.setAttribute('data-mf-mal-frame','mixed');
@@ -795,7 +802,14 @@
         const cached=loadCache(uid,malId);
         if(cached&&Date.now()-cached.at<cacheTime){
           updateSession(session,'ready','',{entry:cached.entry,fromCache:true});
-          ensureIndexFromSelectedAnime(uid);return;
+          ensureIndexFromSelectedAnime(uid);
+          // The browser cache may outlive a NAS restart. Populate the server's
+          // own user-scoped MAL cache via the normal cached item endpoint once.
+          try{
+            const fresh=await request(`/item?catalogId=${catalogId}${seasonId?'&seasonId='+seasonId:''}&refresh=false`);
+            if(fresh.connected&&compact(userId())===uid){storeVisible(uid,malId,fresh.entry);updateSession(session,'ready','',{entry:fresh.entry,fromCache:false});}
+          }catch{/* Keep the visible cached entry when MAL is unavailable. */}
+          return;
         }
         updateSession(session,'loading','Wczytywanie danych tego anime z MyAnimeList…');
         const data=await request(`/item?catalogId=${catalogId}${seasonId?'&seasonId='+seasonId:''}&refresh=false`);
@@ -848,7 +862,7 @@
   function clearHeaderForPreviousDetail(){
     document.querySelectorAll('#itemDetailPage.mf-detail-mal-rating').forEach(p=>{
       p.classList.remove('mf-detail-mal-rating');p.removeAttribute('data-mf-mal-watch');
-      p.removeAttribute('data-mf-mal-frame');
+      p.removeAttribute('data-mf-mal-frame');p.removeAttribute('data-mf-mal-pause');
       p.querySelector('.mf-detail-mal-badge')?.remove();
     });
   }

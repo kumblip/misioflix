@@ -560,11 +560,13 @@
       slot.replaceChildren(container);
     }else slot.replaceChildren(card);
   }
+  let quickRequest=0;
   async function loadQuick(page, itemId, rail, serial) {
+    const requestId=++quickRequest;
     const slot=rail.querySelector('.mf-detail-quick-slot');
     if (!slot || serial!==generation) return;
     const owner=compact(userId()),ownerToken=token(),ownerServer=serverId();
-    const current=()=>serial===generation&&rail.isConnected&&itemRoute()===compact(itemId)&&
+    const current=()=>requestId===quickRequest&&serial===generation&&rail.isConnected&&itemRoute()===compact(itemId)&&
       compact(userId())===owner&&token()===ownerToken&&serverId()===ownerServer;
     slot.replaceChildren(create('span','mf-detail-loading','Wczytywanie odcinka…'));
     let item;
@@ -593,6 +595,26 @@
     const seriesId=type==='Series'?itemId:compact(item?.SeriesId);
     if (!valid(seriesId)) {slot.replaceChildren();return;}
     const seasonNo=type==='Season'?item?.IndexNumber:null;
+    try {
+      // Imported MAL progress is not a native Jellyfin resume point. Ask the
+      // authenticated history API before using native NextUp or first episode.
+      const response=await fetch(API+'/local-watch?ids='+encodeURIComponent(compact(itemId)),{headers:headers(),cache:'no-store'});
+      if(response.ok){
+        const rows=await response.json();
+        const status=Array.isArray(rows)?rows.find(x=>compact(x.id)===compact(itemId)):null;
+        if(!current())return;
+        if(valid(status?.nextItem)){
+          const next=await getItem(status.nextItem);
+          if(!current())return;
+          if(next?.Type==='Episode'&&compact(next.SeriesId)===compact(seriesId)&&(type!=='Season'||compact(next.SeasonId)===compact(itemId))){
+            const ticks=Math.max(0,Number(status.nextPosition)||0);
+            setQuickCard(rail,{id:next.Id,label:'Kontynuuj oglądanie',subtitle:`S${next.ParentIndexNumber??'?'}:E${next.IndexNumber??'?'}`,active:ticks>0,progress:ticks>0&&Number(next.RunTimeTicks)>0?Math.min(99.9,100*ticks/Number(next.RunTimeTicks)):0,positionTicks:ticks,image:true},serial,'episode');
+            page.classList.add('mf-detail-has-quick-episode');return;
+          }
+        }
+      }
+    } catch(error) {console.warn('[MisioFlix] History next episode unavailable',error);}
+    if(!current())return;
     try {
       const recent=await recentEpisode(seriesId,seasonNo);
       if (!current())return;
@@ -890,6 +912,15 @@
       schedule();
     });
     document.addEventListener('viewshow',schedule);
+    let malQuickTimer=0;
+    window.addEventListener('misioflix-mal-cache-changed',()=>{
+      clearTimeout(malQuickTimer);
+      malQuickTimer=window.setTimeout(()=>{
+        const page=lastPage,id=itemRoute();
+        const rail=page?.querySelector('.mf-detail-poster-rail');
+        if(rail&&page.isConnected&&id===lastItem&&['Series','Season'].includes(page.dataset.mfDetailType))void loadQuick(page,id,rail,generation);
+      },300);
+    });
     window.addEventListener('resize',()=>{
       if(lastPage?.isConnected) queueRailPosition(lastPage);
     },{passive:true});

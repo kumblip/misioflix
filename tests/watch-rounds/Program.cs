@@ -82,9 +82,40 @@ try {
  State(oldTitle,"watched",2,2);State(oldFirst,"watched",2,2);State(oldFinal,"watched",2,2);State(oldSeason,"watched",2,2);
  State(oldTitle,"watched",2,2); // repeated read must not credit again
  var historyText=File.ReadAllText(historyPath);Eq(historyText.Contains("finale-repair-175"),true,"legacy evidence recorded");Eq(historyText.Contains("finale-inferred"),true,"inferred viewing recorded");
+ // 177: restore an earlier zero-count MAL-only baseline; never credit the separate OVA.
+ var malTitle=new Series();var malSeason=new Season{SeriesId=malTitle.Id};var ovaSeason=new Season{SeriesId=malTitle.Id};
+ var malEps=Enumerable.Range(1,12).Select(n=>new Episode{SeriesId=malTitle.Id,SeasonId=malSeason.Id,ParentIndexNumber=1,IndexNumber=n}).ToArray();
+ var ova=new Episode{SeriesId=malTitle.Id,SeasonId=ovaSeason.Id,ParentIndexNumber=2,IndexNumber=1};
+ lib.Items.AddRange(new BaseItem[]{malTitle,malSeason,ovaSeason,ova});lib.Items.AddRange(malEps);
+ service.ImportMal(user.Id,malSeason,new(0,0,false,"plan_to_watch"));State(malTitle,"unwatched",0,1);
+ service.ImportMal(user.Id,malSeason,new(0,3,false,"on_hold"));
+ State(malTitle,"started",0,1);State(malSeason,"started",0,1);State(ovaSeason,"unwatched",0,1);
+ for(var n=0;n<12;n++)State(malEps[n],n<3?"watched":"unwatched",n<3?1:0,1);
+ Eq(service.Read(user.Id,malTitle)!.MalStatus,"on_hold","parent pause");Eq(service.Read(user.Id,malSeason)!.MalStatus,"on_hold","season pause");
+ Eq(service.Read(user.Id,ova)!.MalStatus,null,"OVA independent");Eq(service.Read(user.Id,malEps[0])!.MalPending,false,"imported partial not pending");
+ Eq(service.Read(user.Id,malTitle)!.NextItem,(Guid?)malEps[3].Id,"next episode after MAL import");
+ service.ImportMal(user.Id,malSeason,new(0,3,false,"on_hold"));State(malEps[0],"watched",1,1);
+ service.ImportMal(user.Id,malSeason,new(0,3,false,"dropped"));Eq(service.Read(user.Id,malTitle)!.MalStatus,"dropped","abandoned colour");
+ sessions.Start(user,malEps[3],"mal177");sessions.Stop(user,malEps[3],"mal177",false,TimeSpan.TicksPerMinute*2);
+ Eq(service.Read(user.Id,malTitle)!.MalStatus,null,"resume clears pause overlay");State(malEps[3],"started",0,1);
+ service.ImportMal(user.Id,malSeason,new(0,5,false,"dropped"));State(malEps[3],"started",0,1);State(malEps[4],"unwatched",0,1);
+ Eq(service.Read(user.Id,malTitle)!.NextPosition,TimeSpan.TicksPerMinute*2,"preserved local resume");
+ service.ImportMal(user.Id,malSeason,new(3,5,false,"dropped"));State(malEps[3],"started",3,1);State(malEps[4],"unwatched",3,1);
+ Eq(service.Read(user.Id,malTitle)!.MalStatus,null,"same remote pause does not hide resumed playback");
+ Eq(service.Read(other.Id,malTitle) is null,true,"MAL user isolation");
+ await service.StopAsync(default);service=New();await service.StartAsync(default);
+ Eq(service.Read(user.Id,malTitle)!.MalStatus,null,"resume suppression survives restart");
+ Eq(service.Read(user.Id,malTitle)!.NextItem,(Guid?)malEps[3].Id,"next episode survives restart");
+ // A remote rewatch is initialized once, with historical counts intact.
+ var rewTitle=new Series();var rewSeason=new Season{SeriesId=rewTitle.Id};
+ var rewEps=Enumerable.Range(1,4).Select(n=>new Episode{SeriesId=rewTitle.Id,SeasonId=rewSeason.Id,ParentIndexNumber=1,IndexNumber=n}).ToArray();
+ lib.Items.AddRange(new BaseItem[]{rewTitle,rewSeason});lib.Items.AddRange(rewEps);
+ service.ImportMal(user.Id,rewSeason,new(2,4,false,"completed"));State(rewTitle,"watched",2,1);
+ service.ImportMal(user.Id,rewSeason,new(2,1,true,"on_hold"));State(rewTitle,"started",2,2);State(rewEps[0],"watched",3,2);State(rewEps[1],"unwatched",2,2);
+ service.ImportMal(user.Id,rewSeason,new(2,1,true,"on_hold"));State(rewEps[0],"watched",3,2);
  Eq(File.Exists(Path.Combine(dir,"misioflix","watch-history.json")),true,"database");Eq(File.Exists(Path.Combine(dir,"misioflix","watch-history.json.bak")),true,"backup");
  await service.StopAsync(default);
- Console.WriteLine("PASS 175/176 backend transitions, 80% finales, inferred credit, 175 migration, user/device isolation, duplicate stops, restart, MAL, manual reset, movies and backups");
+ Console.WriteLine("PASS 175/176/177 backend transitions, 80% finales, inferred credit, 175 migration, user/device isolation, duplicate stops, restart, MAL, manual reset, movies and backups");
 }finally{Directory.Delete(dir,true);}
 sealed record Paths(string DataPath):IApplicationPaths;
 sealed class Library:ILibraryManager{public List<BaseItem> Items{get;}=new();public BaseItem? GetItemById(Guid id)=>Items.FirstOrDefault(x=>x.Id==id);public IReadOnlyList<BaseItem> GetItemList(InternalItemsQuery q)=>Items.OfType<Episode>().Where(e=>e.SeriesId==q.ParentId).Cast<BaseItem>().ToArray();}

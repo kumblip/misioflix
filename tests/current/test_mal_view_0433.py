@@ -28,7 +28,7 @@ class MalView0433(unittest.TestCase):
         self.assertNotIn('WriteAllText',nfo_reader)
     def test_mal_status_authoritative_for_anime_only(self):
         self.assertIn("if(x.status==='completed')return 'watched'",MAL)
-        self.assertIn("if(x.status==='watching'||x.status==='on_hold')return 'started'",MAL)
+        self.assertIn("if(x.status==='watching'||x.status==='on_hold'||x.status==='dropped')return 'started'",MAL)
         self.assertIn("if(!entry)return 'unknown'",MAL)
         self.assertIn("item.anime?'unknown':(globalThis.window?.MisioFlixLocalWatchState",HOME)
         self.assertNotIn("addStat(item.userRating",HOME)

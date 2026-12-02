@@ -3015,3 +3015,19 @@ html.misioflix-skin #itemDetailPage .mf-round-episode-edges{
 html.misioflix-skin #itemDetailPage.mf-detail-compact[data-mf-round-state][data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"] :is(.detailPagePrimaryContainer,.mf-detail-poster-rail) > .detailImageContainer,
 html.misioflix-skin .card[data-mf-round-state][data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"] .cardScalable,
 html.misioflix-skin .mf-home-poster[data-mf-round-state][data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"]{outline:2px solid #a855f7!important;outline-offset:1px}
+
+/* 177: MAL pause/abandon is independent of historical count and pending outline. */
+html.misioflix-skin [data-mf-round-state="on_hold"]{--mf-round-color:linear-gradient(90deg,#93939d 0 50%,#e6a23c 50% 100%);--mf-episode-left:#93939d;--mf-episode-bottom:#e6a23c}
+html.misioflix-skin [data-mf-round-state="dropped"]{--mf-round-color:linear-gradient(90deg,#e04444 0 50%,#e6a23c 50% 100%);--mf-episode-left:#e04444;--mf-episode-bottom:#e6a23c}
+/* Fallback while the authenticated round endpoint is loading; never override it. */
+html.misioflix-skin [data-mf-mal-pause="on_hold"]:not([data-mf-round-state]){--mf-round-color:linear-gradient(90deg,#93939d 0 50%,#e6a23c 50% 100%)}
+html.misioflix-skin [data-mf-mal-pause="dropped"]:not([data-mf-round-state]){--mf-round-color:linear-gradient(90deg,#e04444 0 50%,#e6a23c 50% 100%)}
+html.misioflix-skin .mf-home-poster[data-mf-mal-pause]:not([data-mf-round-state]),
+html.misioflix-skin .card[data-mf-mal-pause]:not([data-mf-round-state]) .cardScalable,
+html.misioflix-skin #itemDetailPage[data-mf-mal-pause]:not([data-mf-round-state]) .detailImageContainer{position:relative!important;outline:0!important;box-shadow:none!important}
+html.misioflix-skin .mf-home-poster[data-mf-mal-pause]:not([data-mf-round-state])::before,
+html.misioflix-skin .card[data-mf-mal-pause]:not([data-mf-round-state]) .cardScalable::after,
+html.misioflix-skin #itemDetailPage.mf-detail-compact[data-mf-mal-pause]:not([data-mf-round-state]) :is(.detailPagePrimaryContainer,.mf-detail-poster-rail) > .detailImageContainer::after{
+content:""!important;position:absolute;inset:0;z-index:9;pointer-events:none;box-sizing:border-box;border-radius:inherit;padding:3px;background:var(--mf-round-color)!important;border:0!important;outline:0!important;box-shadow:none!important;
+-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude;
+}

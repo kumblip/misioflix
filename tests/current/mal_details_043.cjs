@@ -37,7 +37,7 @@ function posterStatus(entry) {
 assert.deepEqual(posterStatus(null), ['unwatched','★ Bez oceny · MAL']);
 assert.equal(posterStatus(undefined)[0], 'unwatched', 'Omitted entry after successful MAL read must turn pink');
 assert.equal(posterStatus({status:'plan_to_watch'})[0], 'unwatched');
-assert.equal(posterStatus({status:'dropped'})[0], 'unwatched');
+assert.equal(posterStatus({status:'dropped'})[0], 'started');
 assert.equal(posterStatus({status:'watching'})[0], 'started');
 assert.equal(posterStatus({status:'on_hold'})[0], 'started');
 assert.equal(posterStatus({status:'completed',score:9})[0], 'watched');

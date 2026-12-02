@@ -49,9 +49,10 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
         public List<Change> Changes { get; set; } = new();
         public Dictionary<Guid,int> MalCounts { get; set; } = new();
         public Dictionary<Guid,MalProgress> MalStates { get; set; } = new();
+        public Dictionary<Guid,string> MalResumedStatuses { get; set; } = new();
     }
     public sealed record Change(DateTimeOffset At, Guid Item, string Action, int Round);
-    public sealed record Snapshot(string State, int Count, int Round, long Position, bool MalPending = false);
+    public sealed record Snapshot(string State, int Count, int Round, long Position, bool MalPending = false, string? MalStatus = null, Guid? NextItem = null, long NextPosition = 0, bool HasLocalActivity = false);
     public sealed record MalProgress(int Count,int? Episodes,bool Rewatching,string Status);
     private static readonly AsyncLocal<int> NativeToggleDepth = new();
     public void NativeNextMark(Action action){NativeToggleDepth.Value++;try{action();}finally{NativeToggleDepth.Value--;}}
@@ -243,6 +244,8 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
                 _active[key]=(r.Number,now,false);
                 var entry=r.Items[e.Item.Id]; if(entry.State!="watched") { if(entry.State=="unwatched"&&entry.Credited)entry.Credited=false; entry.State="started"; }
                 entry.LastStarted=now; r.LastPlayback=now;
+                foreach(var scope in new[]{Root(e.Item),SeasonOf(e.Item)}.Distinct())
+                    if(title.MalStates.TryGetValue(scope,out var remote) && remote.Status is "on_hold" or "dropped")title.MalResumedStatuses[scope]=remote.Status;
                 if(entry.State!="watched" && e.PlaybackPositionTicks is long startPos && startPos>0)entry.Position=startPos;
                 title.Changes.Add(new(DateTimeOffset.UtcNow,e.Item.Id,"start",r.Number)); Save();
             }
@@ -287,27 +290,53 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
     }
     private static bool Pending(Title t,Guid root,Guid id,Entry entry)
     {
-        if(!t.MalStates.TryGetValue(entry.Season!=Guid.Empty?entry.Season:root,out var remote) && !t.MalStates.TryGetValue(root,out remote))return false;
+        if(!t.MalStates.TryGetValue(entry.Season!=Guid.Empty?entry.Season:root,out var remote) &&
+            (t.Rounds[^1].Items.Values.Select(e=>e.Season).Distinct().Count()!=1 || !t.MalStates.TryGetValue(root,out remote)))return false;
         if(entry.Count<=remote.Count)return false;
         return !(entry.Season!=Guid.Empty && entry.Count==remote.Count+1 && entry.Number>0 && remote.Episodes>=entry.Number &&
-            (remote.Rewatching || (remote.Count==0 && remote.Status=="watching")));
+            (remote.Rewatching || remote.Status is "watching" or "on_hold" or "dropped"));
     }
-    public Snapshot? Read(Guid userId, BaseItem item)
+    private static string? PausedStatus(Title t, Guid scope)
+    {
+        if(!t.MalStates.TryGetValue(scope,out var remote) || remote.Status is not ("on_hold" or "dropped"))return null;
+        return t.MalResumedStatuses.GetValueOrDefault(scope)==remote.Status?null:remote.Status;
+    }
+    public Snapshot? Read(Guid userId, BaseItem item, bool includeNext = true)
     {
         lock(_gate) {
             if(!Db.TryGetValue(userId,out var titles) || !titles.TryGetValue(Root(item),out var t)) return null;
             if(t.FinaleRulesVersion<176 && _users.GetUserById(userId) is User user)UpgradeFinales(user,item,t);
             var r=t.Rounds[^1];
-            if(item is Movie or Episode) return r.Items.TryGetValue(item.Id,out var e)?new(e.State,e.Count,r.Number,e.Position,Pending(t,Root(item),item.Id,e)):null;
+            bool localActivity=t.Changes.Any(c=>c.Action!="mal-import") || r.LastPlayback.HasValue || r.Items.Values.Any(e=>e.LastStarted.HasValue || e.Position>0);
+            if(item is Movie or Episode) return r.Items.TryGetValue(item.Id,out var e)?new(e.State,e.Count,r.Number,e.Position,Pending(t,Root(item),item.Id,e),item is Movie && e.State!="watched"?PausedStatus(t,item.Id):null,HasLocalActivity:localActivity):null;
             var entries=r.Items.Values.Where(e=>item is not Season || e.Season==item.Id).ToArray();
             if(entries.Length==0)return null;
             var state=entries.All(e=>e.State=="watched")?"watched":entries.Any(e=>e.State!="unwatched")?"started":"unwatched";
             var count=item is Season?t.SeasonCounts.GetValueOrDefault(item.Id):t.Count;
-            return new(state,count,r.Number,0,(t.MalCounts.TryGetValue(item.Id,out var remoteCount)&&count>remoteCount)||entries.Any(e=>Pending(t,Root(item),item.Id,e)));
+            var next=r.Items.Where(k=>includeNext && (item is not Season || k.Value.Season==item.Id) && k.Value.State!="watched")
+                .Select(k=>(Id:k.Key,Entry:k.Value,Episode:_library.GetItemById(k.Key) as Episode))
+                .Where(x=>x.Episode is not null)
+                .OrderByDescending(x=>x.Entry.State=="started").ThenByDescending(x=>x.Entry.LastStarted)
+                .ThenBy(x=>x.Episode!.ParentIndexNumber is >0?x.Episode.ParentIndexNumber:int.MaxValue)
+                .ThenBy(x=>x.Episode!.IndexNumber??int.MaxValue).FirstOrDefault();
+            var scopedSeries=item is Series && entries.Any(e=>t.MalStates.ContainsKey(e.Season));
+            var paused=state=="watched" || scopedSeries?null:PausedStatus(t,item.Id);
+            if(paused is null && state!="watched" && item is Series) {
+                var scopes=entries.Where(e=>e.State!="watched").Select(e=>e.Season).Distinct().Select(id=>PausedStatus(t,id)).ToArray();
+                paused=scopes.Contains("dropped")?"dropped":scopes.Contains("on_hold")?"on_hold":null;
+            }
+            // A one-season series may use the root MAL mapping for its season.
+            if(paused is null && state!="watched" && item is Season && !t.MalStates.ContainsKey(item.Id) && r.Items.Values.Select(e=>e.Season).Distinct().Count()==1)
+                paused=PausedStatus(t,Root(item));
+            if(state=="unwatched" && (paused is not null || (!localActivity && (
+                (t.MalStates.TryGetValue(item.Id,out var own) && own.Status=="watching") ||
+                (item is Series && entries.Any(e=>t.MalStates.TryGetValue(e.Season,out var scoped) && scoped.Status=="watching"))))))state="started";
+            return new(state,count,r.Number,0,(t.MalCounts.TryGetValue(item.Id,out var remoteCount)&&count>remoteCount)||entries.Any(e=>Pending(t,Root(item),item.Id,e)),paused,
+                state=="started" && next.Episode is not null?next.Id:null,next.Episode is not null?next.Entry.Position:0,localActivity);
         }
     }
     public bool IsLocallyWatched(Guid userId, BaseItem item)
-    { try{return Read(userId,item)?.State=="watched";}catch(Exception ex){_log.LogWarning(ex,"MisioFlix watch history unavailable for native resume filtering");return false;} }
+    { try{return Read(userId,item,false)?.State=="watched";}catch(Exception ex){_log.LogWarning(ex,"MisioFlix watch history unavailable for native resume filtering");return false;} }
     public sealed record ResumeCandidate(Guid Catalog,Guid Item,long Position,DateTimeOffset LastPlayback);
     public ResumeCandidate[] ResumeCandidates(Guid userId)
     {
@@ -334,18 +363,46 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
         var user=_users.GetUserById(userId);if(user is null)return;
         lock(_gate) {
             var t=Ensure(user,item);var r=t.Rounds[^1];bool changed=!t.MalStates.TryGetValue(item.Id,out var oldRemote)||oldRemote!=progress;
+            if(oldRemote?.Status!=progress.Status)t.MalResumedStatuses.Remove(item.Id);
+            if(oldRemote is null && (progress.Status is "on_hold" or "dropped") && r.Items.Values.Any(e=>(item is not Season || e.Season==item.Id) && e.State=="started" && (e.LastStarted.HasValue || e.Position>0)))
+                t.MalResumedStatuses[item.Id]=progress.Status;
             t.MalCounts[item.Id]=count;t.MalStates[item.Id]=progress;
             // Only establish an imported baseline before any local viewing/manual edit.
             // Never change a locally active round or a native resumable position.
-            bool baseline=count>0 && r.LastPlayback is null && !t.Changes.Any(c=>c.Action!="mal-import") && !r.Items.Values.Any(e=>e.State=="started");
+            bool baseline=r.LastPlayback is null && !t.Changes.Any(c=>c.Action!="mal-import") && !r.Items.Values.Any(e=>e.State=="started");
+            bool partial=progress.Rewatching || progress.Status is "watching" or "on_hold" or "dropped";
+            // MAL episodes are sequential within one mapped season. Do not spread a
+            // remote episode count across several seasons or guess duplicate numbering.
+            var scope=r.Items.Values.Where(e=>item is not Season || e.Season==item.Id).ToArray();
+            bool numbered=scope.Length>0 && scope.Select(e=>e.Season).Distinct().Count()==1 && scope.All(e=>e.Number>0) && scope.Select(e=>e.Number).Distinct().Count()==scope.Length;
+            bool partialBaseline=item is not Movie && baseline && partial && numbered && progress.Episodes is >=0;
+            bool remoteIncomplete=partialBaseline && scope.Any(e=>e.Number>progress.Episodes);
+            // If all items already represent an older completed baseline, open a
+            // remote rewatch only when the remote progress is actually incomplete.
+            // Never reopen a locally played or manually changed title.
+            if(remoteIncomplete && count>0 && scope.All(e=>e.State=="watched" && e.Count<=count)) {
+                if(r.Completed is not null && r.Items.Values.All(e=>e.State=="watched")) {r=Next(t,r);changed=true;}
+                else {
+                    foreach(var e in scope){e.State="unwatched";e.Credited=false;e.Position=0;}
+                    foreach(var season in scope.Select(e=>e.Season).Distinct())r.CreditedSeasons.Remove(season);
+                    changed=true;
+                }
+            }
+
             if((item is Series or Movie) && t.Count<count){t.Count=count;changed=true;}
             foreach(var group in r.Items.Values.Where(e=>item is not Season || e.Season==item.Id).GroupBy(e=>e.Season)) {
                 if(group.Key!=Guid.Empty && t.SeasonCounts.GetValueOrDefault(group.Key)<count){t.SeasonCounts[group.Key]=count;changed=true;}
                 foreach(var e in group){
                     if(e.Count<count){e.Count=count;changed=true;}
-                    if(baseline && e.State!="watched"){e.State="watched";e.Credited=true;e.Position=0;changed=true;}
+                    if(partialBaseline && e.Number<=progress.Episodes && e.State!="watched") {
+                        e.Count=Math.Max(e.Count,count+1);e.State="watched";e.Credited=true;e.Position=0;changed=true;
+                    } else if(baseline && count>0 && !partial && e.State!="watched") {e.State="watched";e.Credited=true;e.Position=0;changed=true;}
+                    else if(partialBaseline && e.Number<=progress.Episodes && e.Count<count+1){e.Count=count+1;changed=true;}
                 }
-                if(baseline && group.Key!=Guid.Empty && group.All(e=>e.State=="watched"))r.CreditedSeasons.Add(group.Key);
+                if(baseline && group.Key!=Guid.Empty && group.All(e=>e.State=="watched")) {
+                    r.CreditedSeasons.Add(group.Key);
+                    var floor=group.Min(e=>e.Count);if(t.SeasonCounts.GetValueOrDefault(group.Key)<floor){t.SeasonCounts[group.Key]=floor;changed=true;}
+                }
             }
             var seasons=r.Items.Values.Select(e=>e.Season).Where(id=>id!=Guid.Empty).Distinct().ToArray();
             if(seasons.Length>0) {

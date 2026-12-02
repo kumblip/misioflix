@@ -774,7 +774,7 @@ public sealed class MisioFlixCatalogService
                 if(local is MediaBrowser.Controller.Entities.TV.Episode ep) {
                     var season=_library.GetItemById(ep.SeasonId);
                     if(season is not null)targets.Add((season,"Season"));
-                }else if(type=="Series" && Number(Get(item,"ChildCount"))>1) {
+                }else if(type=="Series") {
                     var user=_users.GetUserById(Guid.Parse(userId));
                     if(user is not null) {
                         var seasons=_library.GetItemList(new InternalItemsQuery(user){ParentId=id,Recursive=false,
@@ -782,8 +782,20 @@ public sealed class MisioFlixCatalogService
                         targets.AddRange(seasons.OfType<MediaBrowser.Controller.Entities.TV.Season>().Select(season=>((BaseItem)season,"Season")));
                     }
                 }else targets.Add((local,type));
-                var mappings=targets.Select(t=>(t.Item,MalId:ReadNfo(t.Item.Path,t.Type,requireMalId:true)?.MalId))
-                    .Where(t=>t.MalId>0).GroupBy(t=>t.MalId!.Value).Where(g=>g.Count()==1).Select(g=>g.Single());
+                var mapped=targets.Select(t=>(t.Item,MalId:ReadNfo(t.Item.Path,t.Type,requireMalId:true)?.MalId)).ToList();
+                // Prefer a season's exact mapping. A series mapping is only safe
+                // as a fallback when there is exactly one season in the library.
+                if(type=="Series" && mapped.Count==1 && mapped[0].MalId is not >0)
+                    mapped[0]=(mapped[0].Item,ReadNfo(local.Path,"Series",requireMalId:true)?.MalId);
+                if(type=="Series" && mapped.Count==0 && Number(Get(item,"ChildCount"))<=1)
+                    mapped.Add((local,ReadNfo(local.Path,"Series",requireMalId:true)?.MalId));
+                if(type is "Season" or "Episode" && mapped.Count==1 && mapped[0].MalId is not >0 && mapped[0].Item is MediaBrowser.Controller.Entities.TV.Season single) {
+                    var user=_users.GetUserById(Guid.Parse(userId));
+                    var parent=_library.GetItemById(single.SeriesId);
+                    if(user is not null && parent is not null && _library.GetItemList(new InternalItemsQuery(user){ParentId=single.SeriesId,Recursive=false,IncludeItemTypes=new[]{BaseItemKind.Season},EnableTotalRecordCount=false}).OfType<MediaBrowser.Controller.Entities.TV.Season>().Count()==1)
+                        mapped[0]=(single,ReadNfo(parent.Path,"Series",requireMalId:true)?.MalId);
+                }
+                var mappings=mapped.Where(t=>t.MalId>0).GroupBy(t=>t.MalId!.Value).Where(g=>g.Count()==1).Select(g=>g.Single());
                 foreach(var target in mappings) {
                     var mid=target.MalId!.Value;
                     if(!archiveRead){archive=_malArchive.ReadWatchStatuses(userId);archiveRead=true;}
@@ -792,12 +804,12 @@ public sealed class MisioFlixCatalogService
                     if(remote is not null)_history.ImportMal(Guid.Parse(userId),target.Item,remote);
                 }
             }
-            var history=_history.Read(Guid.Parse(userId),local);
+            var history=_history.Read(Guid.Parse(userId),local,requested.Count==1);
             var native=WatchStatus(item);
             // Until a local round exists, preserve the existing MAL decoration.
             if(anime && history is null)continue;
             result.Add(new LocalWatchInfo(id.ToString("N"), type, history?.State??native,
-                history?.Count??(native=="watched"||Get(Get(item,"UserData"),"Played").ValueKind==JsonValueKind.True?1:0),history?.Round??0,history?.Position??(long)Number(Get(Get(item,"UserData"),"PlaybackPositionTicks")),history?.MalPending??false));
+                history?.Count??(native=="watched"||Get(Get(item,"UserData"),"Played").ValueKind==JsonValueKind.True?1:0),history?.Round??0,history?.Position??(long)Number(Get(Get(item,"UserData"),"PlaybackPositionTicks")),history?.MalPending??false,history?.MalStatus,history?.NextItem?.ToString("N"),history?.NextPosition??0));
         }
         // A series/season can have no aggregate resume position while one of
         // its episodes is in progress. Read the actual local resumable episodes,
@@ -901,7 +913,10 @@ public sealed class MisioFlixCatalogService
             int? malId = anime && malEnabled ? ReadNfo(local.Path, type)?.MalId ?? FirstSeasonMalId(local.Path) : null;
             var fallback = WatchStatus(item);
             if (!anime && localResuming.Contains(key)) fallback = "started";
-            result[key] = new RecommendationFrameInput(anime, malId, fallback, anime ? resuming.Contains(key) : localResuming.Contains(key));
+            var history=_history.Read(Guid.Parse(userId),local,false);
+            result[key] = new RecommendationFrameInput(anime, malId, fallback, anime ? resuming.Contains(key) : localResuming.Contains(key),
+                history?.MalStatus is "on_hold" or "dropped"?"started":
+                history is not null && (!anime || history.HasLocalActivity || history.State!="unwatched")?history.State:null);
         }).ConfigureAwait(false);
         return result;
     }
@@ -2502,6 +2517,6 @@ public sealed record HomeResumeTile(HomeTile item, string resumeId, double progr
 public sealed record HomeResumeResponse(List<HomeResumeTile> items, List<HomeResumeTile> hidden);
 
 public sealed record RecommendationFrameInput(bool anime, int? malId, string watchStatus,
-    bool resuming);
+    bool resuming, string? localState=null);
 
-public sealed record LocalWatchInfo(string id, string type, string watchStatus, int count=0, int round=0, long positionTicks=0, bool malPending=false);
+public sealed record LocalWatchInfo(string id, string type, string watchStatus, int count=0, int round=0, long positionTicks=0, bool malPending=false, string? malStatus=null, string? nextItem=null, long nextPosition=0);

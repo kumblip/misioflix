@@ -2252,6 +2252,7 @@
   }
   function recommendationFrameStatus(id,input,malFrame){
     if(!input||typeof input!=='object')return 'unknown';
+    if(['unwatched','started','watched'].includes(input.localState))return input.localState;
     if(input.anime)return malFrame?malFrame(id,input.malId,input.resuming===true):'unknown';
     return input.resuming===true?'started':input.watchStatus;
   }

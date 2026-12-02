@@ -328,7 +328,7 @@ public sealed class MisioFlixMalArchiveService
                 int? episodes=info.TryGetProperty("num_episodes_watched",out var eps)&&eps.TryGetInt32(out var ep)&&ep>=0?ep:null;
                 int? count=info.TryGetProperty("num_times_rewatched",out var rewatches)&&rewatches.TryGetInt32(out var n)&&n>=0
                     ?n+((n>0||statuses[id]=="completed"||rewatching)?1:0):statuses[id]=="completed"?1:null;
-                if(count.HasValue)completions[id]=new(count.Value,episodes,rewatching,statuses[id]);
+                completions[id]=new(count??(rewatching?1:0),episodes,rewatching,statuses[id]);
             }
             // A link change while we read invalidates the result; never leak
             // the archive of the old MAL identity to a newly linked account.
