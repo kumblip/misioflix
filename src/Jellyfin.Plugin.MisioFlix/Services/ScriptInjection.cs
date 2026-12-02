@@ -147,6 +147,9 @@ public sealed class MisioFlixServiceRegistrator : IPluginServiceRegistrator
         services.AddTransient<IStartupFilter, MisioFlixStartupFilter>();
         services.AddHttpClient("MisioFlixUpdates", http => { http.Timeout=TimeSpan.FromSeconds(15); })
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect=false });
+        // Restore pending data before any other MisioFlix hosted service loads it.
+        services.AddSingleton<MisioFlixBackupService>();
+        services.AddHostedService<MisioFlixBackupService>(sp => sp.GetRequiredService<MisioFlixBackupService>());
         services.AddSingleton<MisioFlixUpdateService>();
         services.AddSingleton<MisioFlixNativeCatalogRefreshService>();
         services.AddHostedService<MisioFlixUpdateService>(provider => provider.GetRequiredService<MisioFlixUpdateService>());

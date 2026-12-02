@@ -41,7 +41,7 @@ class ReadOnlyArchive060(unittest.TestCase):
         self.assertIn('FileGate(user)', ARCHIVE)
         self.assertIn('downloaded.MalUserId != connection.MalUserId', ARCHIVE)
     def test_periodic_backups_and_failure_retention(self):
-        for literal in ['TimeSpan.FromHours(72)', 'TimeSpan.FromMinutes(15)', '"daily"', '"monthly"', 'Prune(Path.Combine(dir, "daily"), 30)', 'Prune(Path.Combine(dir, "monthly"), 12)']:
+        for literal in ['TimeSpan.FromHours(72)', 'TimeSpan.FromMinutes(15)', '"daily"', '"monthly"', 'Prune(Path.Combine(dir, "daily"), DateTime.DaysInMonth(now.Year, now.Month))', 'Prune(Path.Combine(dir, "monthly"), MisioFlixBackupService.MonthlyKeep)']:
             self.assertIn(literal, ARCHIVE)
         self.assertLess(ARCHIVE.index('FetchFullArchiveAsync'), ARCHIVE.index('AtomicWriteAsync(Path.Combine(target, "current.json"), bytes'))
         self.assertIn('_rerun.TryRemove', ARCHIVE)

@@ -6,6 +6,8 @@ using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
 using Microsoft.Extensions.Logging.Abstractions;
+using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.Dto;
 using User=Jellyfin.Database.Implementations.Entities.User;
 var dir=Path.Combine(Path.GetTempPath(),"misioflix-test-"+Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(dir);
@@ -171,12 +173,13 @@ try {
  Eq(File.ReadAllText(legacyIndexPath),beforePlaybackReads,"positive index reads no database writes");
  Eq(File.Exists(Path.Combine(dir,"misioflix","watch-history.json")),true,"database");Eq(File.Exists(Path.Combine(dir,"misioflix","watch-history.json.bak")),true,"backup");
  await service.StopAsync(default);
+ await BackupFixtures.Run();
  Console.WriteLine("PASS 175/176/177 backend transitions, 80% finales, inferred credit, 175 migration, user/device isolation, duplicate stops, restart, MAL, manual reset, movies and backups");
 }finally{Directory.Delete(dir,true);}
 sealed record Paths(string DataPath):IApplicationPaths;
-sealed class Library:ILibraryManager{public List<BaseItem> Items{get;}=new();public int ReadCalls{get;private set;}public BaseItem? GetItemById(Guid id){ReadCalls++;return Items.FirstOrDefault(x=>x.Id==id);}public IReadOnlyList<BaseItem> GetItemList(InternalItemsQuery q){ReadCalls++;return Items.OfType<Episode>().Where(e=>e.SeriesId==q.ParentId).Cast<BaseItem>().ToArray();}}
-sealed class Users(params User[] values):IUserManager{public User? GetUserById(Guid id)=>values.FirstOrDefault(u=>u.Id==id);}
-sealed class Data:IUserDataManager{public Dictionary<(Guid,Guid),UserItemData> Values{get;}=new();public event EventHandler<UserDataSaveEventArgs>? UserDataSaved;public UserItemData? GetUserData(User u,BaseItem i)=>Values.GetValueOrDefault((u.Id,i.Id));public void Toggle(User u,BaseItem i,bool played){var d=new UserItemData{Played=played};Values[(u.Id,i.Id)]=d;UserDataSaved?.Invoke(this,new(){UserId=u.Id,Item=i,UserData=d,SaveReason=UserDataSaveReason.TogglePlayed});}}
+sealed class Library:ILibraryManager{public List<BaseItem> Items{get;}=new();public int ReadCalls{get;private set;}public BaseItem? GetItemById(Guid id){ReadCalls++;return Items.FirstOrDefault(x=>x.Id==id);}public IReadOnlyList<BaseItem> GetItemList(InternalItemsQuery q){ReadCalls++;return q.ParentId==Guid.Empty?Items.ToArray():Items.OfType<Episode>().Where(e=>e.SeriesId==q.ParentId).Cast<BaseItem>().ToArray();}}
+sealed class Users(params User[] values):IUserManager{public User? GetUserById(Guid id)=>values.FirstOrDefault(u=>u.Id==id);public IEnumerable<User> GetUsers()=>values;}
+sealed class Data:IUserDataManager{public Dictionary<(Guid,Guid),UserItemData> Values{get;}=new();public event EventHandler<UserDataSaveEventArgs>? UserDataSaved;public UserItemData? GetUserData(User u,BaseItem i)=>Values.GetValueOrDefault((u.Id,i.Id));public Dictionary<Guid,UserItemData> GetUserDataBatch(IReadOnlyList<BaseItem> items,User u)=>items.Where(i=>Values.ContainsKey((u.Id,i.Id))).ToDictionary(i=>i.Id,i=>Values[(u.Id,i.Id)]);public void SaveUserData(User u,BaseItem i,UpdateUserItemDataDto dto,UserDataSaveReason reason){var d=GetUserData(u,i)??new UserItemData();d.Rating=dto.Rating;Values[(u.Id,i.Id)]=d;}public void Toggle(User u,BaseItem i,bool played){var d=new UserItemData{Played=played};Values[(u.Id,i.Id)]=d;UserDataSaved?.Invoke(this,new(){UserId=u.Id,Item=i,UserData=d,SaveReason=UserDataSaveReason.TogglePlayed});}}
 sealed class Sessions:ISessionManager{
  public event EventHandler<PlaybackProgressEventArgs>? PlaybackStart;public event EventHandler<PlaybackProgressEventArgs>? PlaybackProgress;public event EventHandler<PlaybackStopEventArgs>? PlaybackStopped;
  public void Start(User u,BaseItem i,string s)=>PlaybackStart?.Invoke(this,new(){Users=new(){u},Item=i,PlaySessionId=s});

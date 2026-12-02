@@ -91,14 +91,9 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
                 File.Copy(_path,_path+".bak.tmp",true); File.Move(_path+".bak.tmp",_path+".bak",true);
             }
             File.Move(tmp,_path,true);
-            try {
-                var dir=Path.Combine(Path.GetDirectoryName(_path)!,"watch-history-backups");Directory.CreateDirectory(dir);
-                var daily=Path.Combine(dir,DateTime.UtcNow.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture)+".json");
-                if(!File.Exists(daily)) {
-                    File.Copy(_path,daily+".tmp",true);File.Move(daily+".tmp",daily,true);
-                    foreach(var old in Directory.GetFiles(dir,"????-??-??.json").OrderByDescending(x=>x,StringComparer.Ordinal).Skip(14))File.Delete(old);
-                }
-            } catch(Exception ex){_log.LogWarning(ex,"MisioFlix watch history daily backup failed");}
+            // Legacy watch-history-backups files are retained. The full ZIP scheduler
+            // now creates daily/monthly backups; keep only the atomic .bak here.
+
         } catch { _db=null; _active.Clear(); _playbackRoots.Clear(); throw; }
         finally { if(File.Exists(tmp)) File.Delete(tmp); }
     }

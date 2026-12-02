@@ -219,6 +219,19 @@
    <p><small>Instalacja odbywa się wyłącznie przez mechanizm Jellyfina, z repozytorium MisioFlix. Nie jest możliwa, dopóki odpowiednia zgodna wersja nie pojawi się w jego katalogu. Po instalacji może być wymagany restart serwera.</small></p>
   </section>
   </details>
+ <details class="mf-config-collapse" id="mf-backups-panel">
+  <summary>Kopie zapasowe MisioFlix</summary>
+  <p>Pełne kopie ZIP: historia, konfiguracja, oceny Jellyfin i bieżące archiwum MAL. Kopie zawierają dane prywatne i tokeny MAL — nie udostępniaj ich publicznie.</p>
+  <p>Dzienne: długość bieżącego miesiąca · miesięczne: 6 · przed aktualizacją: 20 przejść między wersjami.</p>
+  <div style="display:flex;flex-wrap:wrap;gap:8px">
+   <button type="button" class="raised emby-button" id="mf-backup-refresh">Odśwież</button>
+   <button type="button" class="raised emby-button" id="mf-backup-create">Utwórz kopię</button>
+   <button type="button" class="emby-button" id="mf-backup-cancel" hidden>Anuluj przywracanie</button>
+  </div>
+  <p id="mf-backup-status" role="status" aria-live="polite">Otwórz panel, aby wczytać kopie.</p>
+  <div id="mf-backup-list"></div>
+  <p><small>Przywrócenie wymaga tej samej wersji MisioFlixa, z której pochodzi kopia. Po zatwierdzeniu uruchom ponownie Jellyfin; przed przywróceniem powstanie dodatkowa kopia zabezpieczająca. Kopie nie obejmują całej bazy ani kont Jellyfin.</small></p>
+ </details>
  <details class="mf-config-collapse" id="mf-diagnostics-panel">
   <summary>Diagnostyka wydajności</summary>
   <p>Domyślnie wyłączona. Dane zbiorcze serwera do restartu; dane przeglądarki tylko w tej karcie (do godziny, również po przeładowaniu). Bez zapisu tytułów, tokenów ani adresów. Pomiary ostatnich 256 próbek na metrykę.</p>
@@ -579,6 +592,8 @@
     if(!window.confirm('Zlecić instalację MisioFlix '+version+' przez Jellyfin? Po zakończeniu może być wymagany restart serwera.'))return;
     refs.install.disabled=true;
     try{
+     status('Tworzenie i weryfikacja kopii przed aktualizacją '+snapshot.installed+' → '+version+'…');
+     await query('MisioFlix/api/backups/before-update','POST',{targetVersion:version});
      const params=new URLSearchParams({assemblyGuid:GUID,version,repositoryUrl:snapshot.catalog.repoUrl});
      await query('Packages/Installed/MisioFlix?'+params.toString(),'POST');
      status('Jellyfin przyjął zlecenie instalacji '+version+'. Sprawdź stan instalacji w panelu wtyczek. Po aktualizacji może być wymagany restart.');
@@ -1434,7 +1449,51 @@
    return {activate(){void load();}};
   })();
 
+  const backups=(function(){
+   const panel=view.querySelector('#mf-backups-panel');
+   if(!panel||typeof panel.querySelector!=='function'||typeof panel.addEventListener!=='function')return {activate(){}};
+   const status=panel.querySelector('#mf-backup-status'), list=panel.querySelector('#mf-backup-list');
+   const create=panel.querySelector('#mf-backup-create'), refresh=panel.querySelector('#mf-backup-refresh'), cancel=panel.querySelector('#mf-backup-cancel');
+   if(!status||!list||!create||!refresh||!cancel)return {activate(){}};
+   const get=(o,k)=>o?.[k]??o?.[k[0].toUpperCase()+k.slice(1)];
+   let busy=false;
+   const api=path=>typeof ApiClient?.getUrl==='function'?ApiClient.getUrl('MisioFlix/api/backups'+path):'/MisioFlix/api/backups'+path;
+   function headers(){const t=typeof ApiClient?.accessToken==='function'?ApiClient.accessToken():ApiClient?.accessToken;
+    if(!t)throw Error('Brak tokenu Jellyfin.');
+    return {Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-backups", Version="0.4.187", Token="'+String(t).replace(/["\r\n]/g,'')+'"'};}
+   async function request(path='',method='GET',body){
+    const h=headers(); if(body!==undefined)h['Content-Type']='application/json';
+    const response=await fetch(api(path),{method,headers:h,cache:'no-store',...(body!==undefined?{body:JSON.stringify(body)}:{})});
+    if(!response.ok){let msg='HTTP '+response.status;try{msg=(await response.json()).error||msg;}catch(_){}throw Error(msg);}
+    return response;
+   }
+   function button(label,fn){const b=document.createElement('button');b.type='button';b.className='emby-button';b.textContent=label;b.addEventListener('click',fn);return b;}
+   async function load(){
+    const data=await (await request()).json();
+    const pending=!!get(data,'pendingRestore'); cancel.hidden=!pending; create.disabled=pending;
+    const files=get(data,'files')||[]; list.replaceChildren();
+    const current=get(data,'version');
+    status.textContent='Wersja '+current+' · '+files.length+' kopii · limit dzienny '+get(data,'dailyKeep')+(pending?' · Oczekuje restartu Jellyfin.':'')+(get(data,'restoreResult')?' · '+get(data,'restoreResult'):'')+(get(data,'error')?' · Ostatni błąd: '+get(data,'error'):'');
+    for(const entry of files){
+     const name=get(entry,'name'), version=get(entry,'version'), target=get(entry,'targetVersion');
+     const row=document.createElement('div'); row.style.cssText='display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #77526c';
+     const label=document.createElement('span');label.style.cssText='flex:1;min-width:180px;overflow-wrap:anywhere';
+     label.textContent=name+' · '+(Number(get(entry,'bytes'))/1024/1024).toFixed(2)+' MB · '+new Date(get(entry,'created')).toLocaleString('pl-PL')+' · '+version+(target?' → '+target:'');row.appendChild(label);
+     row.appendChild(button('Pobierz',()=>run(async()=>{const blob=await (await request('/download?name='+encodeURIComponent(name))).blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);} )));
+     const restore=button('Przywróć',()=>{if(window.confirm('Przywrócić '+name+'? Zastąpi aktualną historię, ustawienia i oceny po restarcie Jellyfin.'))void run(async()=>{await request('/restore','POST',{name});await load();});});
+     restore.disabled=pending||!get(entry,'canRestore');if(!get(entry,'canRestore'))restore.title='Wymagana wersja MisioFlix '+version;row.appendChild(restore);list.appendChild(row);
+    }
+   }
+   async function run(fn){if(busy)return;busy=true;refresh.disabled=true;create.disabled=true;try{await fn();}catch(e){status.textContent='Błąd kopii: '+e.message;}finally{busy=false;refresh.disabled=false;create.disabled=!cancel.hidden;}}
+   panel.addEventListener('toggle',()=>{if(panel.open)void run(load);});
+   refresh.addEventListener('click',()=>void run(load));
+   create.addEventListener('click',()=>void run(async()=>{status.textContent='Tworzenie i weryfikacja kopii…';await request('/create','POST');await load();}));
+   cancel.addEventListener('click',()=>void run(async()=>{await request('/cancel-restore','POST');await load();}));
+   return {activate(){if(panel.open)void run(load);}};
+  })();
+
   view.addEventListener('pageshow',async()=>{
+   backups.activate();
    updates.activate();
    diagnostics.activate();
    compatibility.activate();

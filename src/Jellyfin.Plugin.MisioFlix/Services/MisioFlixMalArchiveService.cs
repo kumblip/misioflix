@@ -135,8 +135,8 @@ public sealed class MisioFlixMalArchiveService
             CopyOnce(source, daily);
             CopyOnce(source, monthly);
         }
-        Prune(Path.Combine(dir, "daily"), 30);
-        Prune(Path.Combine(dir, "monthly"), 12);
+        Prune(Path.Combine(dir, "daily"), DateTime.DaysInMonth(now.Year, now.Month));
+        Prune(Path.Combine(dir, "monthly"), MisioFlixBackupService.MonthlyKeep);
     }
 
     /// <summary>Schedule a nonblocking refresh on first activity or when 72 hours passed.
