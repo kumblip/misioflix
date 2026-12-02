@@ -191,8 +191,10 @@
     }
     // Ratings are PERSONAL: do not use CommunityRating or the like button.
     const rawRating=card.getAttribute('data-mf-user-rating');
-    const rating=shortNumber(rawRating,kind!=='anime'||!Number.isInteger(Number(rawRating)));
+    const rating=shortNumber(rawRating,!Number.isInteger(Number(rawRating)));
     if(kind==='anime'&&rating)result.push({value:rating,label:'Moja ocena MAL',cls:'rating',color:'#ee9fc9'});
+    else if(['film','serial','odcinek'].includes(kind)&&rating&&Number(rawRating)>=1&&Number(rawRating)<=10)
+      result.push({value:rating,label:'Moja ocena Jellyfin',cls:'rating',color:'#ee9fc9'});
     return result;
   }
   function genres(card){
@@ -216,7 +218,7 @@
     const collectionSize=Number.isInteger(memberCount)&&memberCount>0?memberCount:0;
     // The effective displayed label, not the raw format, owns the signature:
     // a reused card updates correctly after navigating in/out of /mixed.
-    const stamp=JSON.stringify([kind,year,format,pawStats.map(s=>s.value),chips,collectionSize]);
+    const stamp=JSON.stringify([kind,year,format,pawStats.map(s=>[s.cls,s.value,s.label]),chips,collectionSize]);
     let overlay=surface.querySelector(':scope > .mf-native-overlay');
     if(overlay?.getAttribute('data-mf-signature')===stamp)return;
     if(overlay)overlay.remove();
@@ -457,6 +459,15 @@
   let overlayDisabled=false;
   let ownerToken='';
   const metadataCache=new Map();
+  // Confirmed scores bridge already-loaded cards and cached catalog DTOs.
+  const personalRatingOverrides=new Map();
+  let personalRatingToken="";
+  function personalRatingFor(id){
+    const t=apiToken();
+    if(t!==personalRatingToken){personalRatingOverrides.clear();personalRatingToken=t;}
+    return t?personalRatingOverrides.get(String(id||'').replace(/-/g,'').toLowerCase()):undefined;
+  }
+  window.MisioFlixPersonalRatingFor=personalRatingFor;
   function apiToken(){
     const c=window.ApiClient||window.ConnectionManager?.getApiClient?.();
     const t=c?(typeof c.accessToken==='function'?c.accessToken():c.accessToken):'';
@@ -539,7 +550,7 @@
     set('data-mf-member-collection-name',data.memberCollectionName);
     set('data-mf-mal-series',data.anime?data.malSeriesId:null);
     set('data-mf-mal-season',data.anime?data.malSeasonNumber:null);
-    set('data-mf-user-rating',data.anime?null:data.userRating);
+    set('data-mf-user-rating',data.anime?null:(personalRatingFor(data.id)??data.userRating));
     set('data-mf-mal-id',data.anime?data.malId:null);
     set('data-mf-genres',Array.isArray(data.genres)?data.genres.slice(0,3).join('|'):'');
     attachDescription(card,data.description);
@@ -650,6 +661,7 @@
     const t=apiToken();
     if(t===ownerToken)return;
     ownerToken=t;
+    personalRatingFor(''); // discard scores from the previous authenticated account
     overlayQueue.clear();metadataCache.clear();
     if(io){io.disconnect();io=null;}
     seenCards=new WeakSet();overlayDisabled=false;
@@ -1037,6 +1049,18 @@
       }
       schedule();
     },{passive:true});
+    window.addEventListener('misioflix-personal-rating-changed',event=>{
+      const id=String(event.detail?.id||'').replace(/-/g,'').toLowerCase();
+      const score=Number(event.detail?.rating);
+      if(!apiToken()||!/^[0-9a-f]{32}$/.test(id)||!Number.isInteger(score)||score<1||score>10)return;
+      personalRatingFor(id);personalRatingOverrides.set(id,score);
+      const cached=metadataCache.get(id);
+      if(cached&&!cached.anime)metadataCache.set(id,{...cached,userRating:score});
+      for(const card of document.querySelectorAll('.card[data-mf-local-media="1"]:not([data-mf-anime="1"])')){
+        if(String(card.getAttribute('data-id')||'').replace(/-/g,'').toLowerCase()!==id)continue;
+        card.setAttribute('data-mf-user-rating',String(score));attachOverlay(card);
+      }
+    });
     // MAL JS updates only the personal anime attributes; rebuild their decorative
     // overlay after those attributes change. Other libraries remain untouched.
     window.addEventListener('misioflix-mal-cards-updated',()=>{

@@ -11,6 +11,8 @@ const id='a'.repeat(32), uid='b'.repeat(32), row=new Element('div'),year=new Ele
 let route=id,owner=uid,eligible=true,initial=null,calls=[],reads=0,fail=false,mismatch=false,hasRow=true,readFail=false;
 const page={isConnected:true,querySelector(q){return q==='.mf-detail-personal-rating'?row.children.find(e=>e.className.includes('mf-detail-personal-rating')):hasRow&&q.includes('.itemMiscInfo-primary')?row:null;}};
 const create=(...args)=>new Element(...args);
+const ratingEvents=[];globalThis.window={dispatchEvent:e=>ratingEvents.push(e)};
+globalThis.CustomEvent=class {constructor(type,options){this.type=type;this.detail=options.detail;}};
 const api=new Function('create','serverId','compact','userId','token','itemRoute','activeDetailsPage','fetch','headers','API',`let generation=1,ratingContext=null;${src.slice(a,b)};return {preparePersonalRating,mountPersonalRating,clearPersonalRating,createPersonalRating};`)(create,()=> 'server',x=>x,()=>owner,()=> 'token',()=>route,()=>page,async(url,options)=>{if(options.method!=='POST'){reads++;return {ok:!readFail,json:async()=>({eligible,rating:initial})};}calls.push({url,options});return {ok:!fail,status:fail?500:200,json:async()=>({rating:mismatch?1:JSON.parse(options.body).rating})};},()=>({Authorization:'token'}),'/MisioFlix/api');
 (async()=>{
  for(const type of ['BoxSet','Folder','Person'])await api.preparePersonalRating(page,{Type:type},id,1);
@@ -29,6 +31,7 @@ const api=new Function('create','serverId','compact','userId','token','itemRoute
  fail=true;await save.handlers.click();assert.equal(save.disabled,false);assert.match(notice.textContent,/Nie zapisano/);
  fail=false;mismatch=true;await save.handlers.click();assert.match(notice.textContent,/Nie zapisano/);
  mismatch=false;await save.handlers.click();assert.equal(notice.textContent,'Zapisano');assert.equal(save.disabled,true);
+ assert.deepEqual(ratingEvents.map(e=>({type:e.type,detail:e.detail})),[{type:'misioflix-personal-rating-changed',detail:{id,rating:9}}]);
  assert.equal(calls.at(-1).url,`/MisioFlix/api/item/${id}/rating`);assert.deepEqual(JSON.parse(calls.at(-1).options.body),{rating:9});
  select.value='10';select.handlers.change();owner='other';await save.handlers.click();assert.equal(calls.length,3,'old account must not submit');
  owner=uid;api.clearPersonalRating(page);assert.equal(row.children.length,1);

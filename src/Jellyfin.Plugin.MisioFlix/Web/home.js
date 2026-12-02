@@ -483,6 +483,12 @@
         addStat(item.seasons,'Sezony','#f7b449');
         addStat(item.episodes,'Odcinki','#6bd1f6');
       }
+      // Personal Jellyfin rating, not a community score or MAL score.
+      if(nonAnimeMedia){
+        const score=Number(globalThis.window?.MisioFlixPersonalRatingFor?.(item.id)??item.userRating);
+        if(Number.isFinite(score)&&score>=1&&score<=10)
+          addStat(score,'Moja ocena Jellyfin','#ee9fc9',true,String(score));
+      }
       // Films and series use local playback state.
       // A real BoxSet membership is independent of watched state and local playback.
       const size=Number(item.memberCollectionCount);
@@ -3196,6 +3202,22 @@
   // Actual MAL data changes still invalidate above via mal-cache-changed.
   window.addEventListener('misioflix-local-watch-changed',()=>{
     if(homeRoot?.isConnected&&isCurrent(epoch)&&recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();
+  });
+  window.addEventListener('misioflix-personal-rating-changed',event=>{
+    const id=compactId(event.detail?.id),score=Number(event.detail?.rating);
+    if(!currentToken()||!validId(id)||!Number.isInteger(score)||score<1||score>10)return;
+    for(const poster of document.querySelectorAll('.mf-home-poster.mf-local-media-poster[data-mf-local-id]')){
+      if(compactId(poster.dataset.mfLocalId)!==id)continue;
+      let holder=poster.querySelector('.mf-home-stats');
+      if(!holder){holder=own('div','mf-home-stats mf-local-media-stats');poster.appendChild(holder);}
+      let stat=holder.querySelector('[title="Moja ocena Jellyfin"]');
+      if(!stat){
+        stat=own('div','mf-home-stat mf-local-media-stat');stat.setAttribute('title','Moja ocena Jellyfin');
+        const collection=holder.querySelector('.mf-home-member-collection');
+        holder.insertBefore(stat,collection||null);
+      }
+      stat.replaceChildren(own('span','',String(score)),paw('#ee9fc9'));
+    }
   });
   function start(){
     window.MisioFlixHistoryWatchRow=id=>historyCacheCurrent()?historyIndexCache.map?.get(compactId(id))||null:null;

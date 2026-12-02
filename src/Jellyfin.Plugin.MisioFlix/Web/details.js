@@ -431,6 +431,7 @@
         if(result.rating!==rating)throw new Error('Rating not confirmed');
         if(!ratingIsCurrent(ctx))return;
         saved=rating;select.value=String(saved);feedback('Zapisano','saved');
+        globalThis.window?.dispatchEvent?.(new CustomEvent('misioflix-personal-rating-changed',{detail:{id:ctx.id,rating}}));
       }catch(error){
         if(ratingIsCurrent(ctx))feedback('Nie zapisano. Spróbuj ponownie.','error');
       }finally{pending=false;if(ratingIsCurrent(ctx))sync();}
