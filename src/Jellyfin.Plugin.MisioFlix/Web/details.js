@@ -15,6 +15,8 @@
   let playbackGeneration = 0;
   let lastItem = '';
   let lastPage = null;
+  let lastDetailsOwner = "";
+  let ratingContext = null;
   let observer;
   const kindRequests = new Map();
   const nfoOverlayCache = new Map();
@@ -369,6 +371,91 @@
     const response = await fetch(url, {headers:headers(),cache:'no-store'});
     return response.ok ? response.json() : null;
   }
+  // A personal rating belongs to the authenticated user and the exact media item.
+  // The backend verifies the configured library classification, regardless of MAL ID.
+  const ratingOwner = () => `${serverId()}:${compact(userId())}:${token()}`;
+  function ratingIsCurrent(ctx) {
+    return ctx.serial===generation && ctx.page.isConnected && itemRoute()===ctx.id &&
+      ratingOwner()===ctx.owner && activeDetailsPage(ctx.id)===ctx.page;
+  }
+  function clearPersonalRating(page) {
+    page?.querySelector('.mf-detail-personal-rating')?.remove();
+    if(ratingContext?.page===page)ratingContext=null;
+  }
+  function mountPersonalRating(page) {
+    const ctx=ratingContext;
+    if(!ctx||ctx.page!==page||!ratingIsCurrent(ctx))return;
+    const row=page.querySelector('.detailRibbon .itemMiscInfo-primary') ||
+      page.querySelector('.itemMiscInfo-primary');
+    if(row&&ctx.node.parentElement!==row)row.prepend(ctx.node);
+  }
+  function createPersonalRating(ctx, initial) {
+    const node=create('span','mediaInfoItem mf-detail-personal-rating');
+    const select=create('select','mf-detail-personal-rating-select');
+    select.setAttribute('aria-label','Moja ocena od 1 do 10');
+    const current=Number(initial);
+    let saved=Number.isFinite(current)&&current>=1&&current<=10?current:null;
+    const placeholder=create('option','','★ Oceń');placeholder.value='';placeholder.disabled=true;
+    select.append(placeholder);
+    // Preserve a previously stored fractional score until the user explicitly chooses an integer.
+    if(saved!==null&&!Number.isInteger(saved)){
+      const previous=create('option','',`★ ${saved}/10`);previous.value=String(saved);previous.disabled=true;select.append(previous);
+    }
+    for(let i=1;i<=10;i++){
+      const option=create('option','',`★ ${i}/10`);option.value=String(i);select.append(option);
+    }
+    select.value=saved===null?'':String(saved);
+    const save=create('button','mf-detail-personal-rating-save','✓');save.type='button';
+    save.title='Zapisz ocenę';save.setAttribute('aria-label','Zapisz ocenę');
+    const notice=create('span','mf-detail-personal-rating-message');notice.setAttribute('role','status');notice.setAttribute('aria-live','polite');
+    let pending=false;
+    const feedback=(message,state='')=>{
+      notice.textContent=message;
+      node.setAttribute('data-rating-state',state);
+      save.title=message||'Zapisz ocenę';
+    };
+    const canSave=()=>Number.isInteger(Number(select.value))&&Number(select.value)>=1&&Number(select.value)<=10&&Number(select.value)!==saved;
+    const sync=()=>{select.disabled=pending;save.disabled=pending||!canSave();};
+    select.addEventListener('change',()=>{feedback('');sync();});
+    save.addEventListener('click',async()=>{
+      if(pending||!canSave()||!ratingIsCurrent(ctx))return;
+      const rating=Number(select.value);
+      pending=true;feedback('Zapisywanie…','pending');sync();
+      try{
+        const response=await fetch(API+'/item/'+encodeURIComponent(ctx.id)+'/rating',{
+          method:'POST',headers:{...headers(),'Content-Type':'application/json'},
+          body:JSON.stringify({rating}),cache:'no-store'
+        });
+        if(!response.ok)throw new Error('Rating HTTP '+response.status);
+        const result=await response.json();
+        if(result.rating!==rating)throw new Error('Rating not confirmed');
+        if(!ratingIsCurrent(ctx))return;
+        saved=rating;select.value=String(saved);feedback('Zapisano','saved');
+      }catch(error){
+        if(ratingIsCurrent(ctx))feedback('Nie zapisano. Spróbuj ponownie.','error');
+      }finally{pending=false;if(ratingIsCurrent(ctx))sync();}
+    });
+    node.append(select,save,notice);sync();return node;
+  }
+  async function preparePersonalRating(page,item,id,serial) {
+    if(!['Movie','Series','Season','Episode'].includes(item?.Type))return;
+    const ctx={page,id,serial,owner:ratingOwner(),node:null};
+    if(ratingContext?.page===page&&ratingContext.id===id&&ratingIsCurrent(ratingContext)){
+      mountPersonalRating(page);return;
+    }
+    let target;
+    try {
+      const response=await fetch(API+'/item/'+encodeURIComponent(id)+'/rating',{headers:headers(),cache:'no-store'});
+      if(!response.ok)return;
+      target=await response.json();
+    } catch {return;}
+    // Fail closed on unknown eligibility or a stale account/SPA page.
+    if(target?.eligible!==true||!ratingIsCurrent(ctx))return;
+    if(ratingContext?.page===page&&ratingContext.id===id&&ratingIsCurrent(ratingContext))return;
+    clearPersonalRating(page);
+    ctx.node=createPersonalRating(ctx,target.rating);
+    ratingContext=ctx;mountPersonalRating(page);
+  }
   // v0.4.98: BoxSet poster preview is display-only. It does not upload an
   // image, modify a BoxSet or move any Jellyfin-owned DOM node.
   async function showCollectionDetailPreview(page,item,id,serial){
@@ -576,6 +663,7 @@
     const type=String(item?.Type||'');
     page.dataset.mfDetailType = type;
     void syncAnimeDetailsControls(page,item,itemId,serial);
+    void preparePersonalRating(page,item,itemId,serial);
     if (type && !['Movie','Episode','Series','Season'].includes(type)) {
       restoreLayout(page);
       // A collection is otherwise untouched except for its title and a
@@ -713,6 +801,7 @@
   function restoreLayout(page){
     if(!page) return;
     stopPosterRail(page);
+    clearPersonalRating(page);
     page.querySelector('.mf-detail-back')?.remove();
     page.querySelector('.mf-detail-poster-rail')?.remove();
     page.querySelector('.mf-detail-cast-button')?.remove();
@@ -818,8 +907,10 @@
     ensureBackButton(page);
     clampSimilar(page);
     syncCastButton(page);
-    if (id===lastItem && page===lastPage) return;
-    lastItem=id;lastPage=page;
+    const owner=ratingOwner();
+    if (id===lastItem && page===lastPage && owner===lastDetailsOwner) {mountPersonalRating(page);return;}
+    clearPersonalRating(page);
+    lastItem=id;lastPage=page;lastDetailsOwner=owner;
     const serial=++generation;
     void itemKind(id);
     page.dataset.mfDetailId=id;

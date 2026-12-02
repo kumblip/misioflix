@@ -2023,68 +2023,58 @@ public sealed class MisioFlixCatalogService
             : "Brak MAL ID w NFO serii lub jej pierwszego sezonu");
     }
 
-    /// <summary>Update per-user numeric rating in Jellyfin; never CommunityRating or NFO.</summary>
+    // Follow the configured library role (the same classification as catalog/search).
+    // Anime never gets a Jellyfin score, even without an NFO or MAL identifier.
+    private async Task<(Uri origin, string auth, string userId, bool eligible, double? rating)> PersonalRatingTargetAsync(
+        HttpRequest caller, Guid itemId, CancellationToken cancel)
+    {
+        var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
+        using var items = await GetJsonAsync(origin,
+            $"Items?UserId={Uri.EscapeDataString(userId)}&Ids={itemId:N}&Recursive=true&IncludeItemTypes=Movie,Series,Season,Episode&CollapseBoxSetItems=false&EnableUserData=true&Limit=1",
+            auth, cancel).ConfigureAwait(false);
+        var rows = Get(items.RootElement, "Items");
+        var found = rows.ValueKind == JsonValueKind.Array ? rows.EnumerateArray().FirstOrDefault(item =>
+            Guid.TryParse(Text(Get(item, "Id")), out var id) && id == itemId &&
+            (Text(Get(item, "Type")) is "Movie" or "Series" or "Season" or "Episode")) : default;
+        if (found.ValueKind != JsonValueKind.Object)
+            throw new UnauthorizedAccessException("Media not accessible");
+        var local = _library.GetItemById(itemId);
+        if (local is null) throw new UnauthorizedAccessException("Media not accessible");
+        var eligible = AnimeSourceForItem(_library, local).Length == 0;
+        return (origin, auth, userId, eligible, PersonalRating(found));
+    }
+
+    public async Task<(bool eligible, double? rating)> ReadPersonalRatingAsync(HttpRequest caller, Guid itemId, CancellationToken cancel)
+    {
+        var target = await PersonalRatingTargetAsync(caller, itemId, cancel).ConfigureAwait(false);
+        return (target.eligible, target.eligible ? target.rating : null);
+    }
+
+    /// <summary>Update the authenticated user's local score, never the MAL score.</summary>
     public async Task<double?> SetPersonalRatingAsync(HttpRequest caller, Guid itemId, double? score, CancellationToken cancel)
     {
-        if (score.HasValue && (!double.IsFinite(score.Value) || score.Value < 1 || score.Value > 10 ||
-            Math.Abs(score.Value * 2 - Math.Round(score.Value * 2)) > 0.00001))
-            throw new ArgumentOutOfRangeException(nameof(score), "Ocena: 1–10, skok 0,5");
-        var catalog = await ReadForAuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
-        if (!catalog.items.Any(x => SameGuid(x.id, itemId)))
-            throw new UnauthorizedAccessException("Item not accessible");
-        var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
-        return await UpdateRatingForItemAsync(origin, auth, userId, itemId, score, cancel).ConfigureAwait(false);
-    }
-
-    public async Task<double?> SetSeasonRatingAsync(HttpRequest caller, Guid parentId, Guid seasonId,
-        double? score, CancellationToken cancel)
-    {
-        if (score.HasValue && (!double.IsFinite(score.Value) || score.Value < 1 || score.Value > 10 ||
-            Math.Abs(score.Value * 2 - Math.Round(score.Value * 2)) > 0.00001))
-            throw new ArgumentOutOfRangeException(nameof(score));
-        var catalog = await ReadForAuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
-        if (!catalog.items.Any(x => SameGuid(x.id, parentId) && x.type == "Series"))
-            throw new UnauthorizedAccessException("Series not accessible");
-        var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
-        using var doc = await GetJsonAsync(origin,
-            $"Shows/{parentId}/Seasons?UserId={Uri.EscapeDataString(userId)}&Fields=Overview&EnableUserData=true", auth, cancel)
-            .ConfigureAwait(false);
-        var seasons = Get(doc.RootElement, "Items");
-        if (seasons.ValueKind != JsonValueKind.Array || !seasons.EnumerateArray().Any(x =>
-            Text(Get(x,"Id")).Equals(seasonId.ToString("N"), StringComparison.OrdinalIgnoreCase) ||
-            Text(Get(x,"Id")).Equals(seasonId.ToString(), StringComparison.OrdinalIgnoreCase)))
-            throw new UnauthorizedAccessException("Season not accessible");
-        return await UpdateRatingForItemAsync(origin, auth, userId, seasonId, score, cancel).ConfigureAwait(false);
-    }
-
-    private async Task<double?> UpdateRatingForItemAsync(Uri origin, string auth, string userId, Guid id,
-        double? score, CancellationToken cancel)
-    {
-        var route = $"UserItems/{id}/UserData?userId={Uri.EscapeDataString(userId)}";
-        using var current = await GetJsonAsync(origin, route, auth, cancel).ConfigureAwait(false);
-        // Jellyfin UserData updates use a complete DTO. Preserve every existing playback field.
-        var original = current.RootElement;
-        var props = new Dictionary<string, object?>
-        {
-            ["ItemId"] = id,
-            ["Key"] = Text(Get(original, "Key")),
-            ["Played"] = Get(original,"Played").ValueKind == JsonValueKind.True,
-            ["PlayCount"] = (int)Number(Get(original,"PlayCount")),
-            ["PlaybackPositionTicks"] = (long)Number(Get(original,"PlaybackPositionTicks")),
-            ["IsFavorite"] = Get(original,"IsFavorite").ValueKind == JsonValueKind.True,
-            ["Rating"] = score,
-        };
-        var last = Text(Get(original, "LastPlayedDate"));
-        if (!string.IsNullOrEmpty(last)) props["LastPlayedDate"] = last;
+        if (!score.HasValue || !double.IsFinite(score.Value) || score.Value < 1 || score.Value > 10 ||
+            Math.Truncate(score.Value) != score.Value)
+            throw new ArgumentOutOfRangeException(nameof(score), "Ocena: 1–10, liczba całkowita");
+        var (origin, auth, userId, eligible, _) = await PersonalRatingTargetAsync(caller, itemId, cancel).ConfigureAwait(false);
+        if (!eligible) throw new UnauthorizedAccessException("Ocena tej pozycji należy do MAL");
+        var route = $"UserItems/{itemId:N}/UserData?userId={Uri.EscapeDataString(userId)}";
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(origin, route));
         request.Headers.TryAddWithoutValidation("Authorization", auth);
-        request.Content = new System.Net.Http.StringContent(JsonSerializer.Serialize(props),
+        // UpdateUserItemDataDto accepts a partial update. Sending Rating alone avoids
+        // overwriting play state, favorites or dates with a stale snapshot.
+        request.Content = new System.Net.Http.StringContent(JsonSerializer.Serialize(new { Rating = score.Value }),
             System.Text.Encoding.UTF8, "application/json");
         using var response = await _client.SendAsync(request, cancel).ConfigureAwait(false);
         if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
             throw new UnauthorizedAccessException("Jellyfin denied rating update");
         response.EnsureSuccessStatusCode();
-        return score;
+        // Never tell the browser a score was saved until Jellyfin reads it back.
+        using var saved = await GetJsonAsync(origin, route, auth, cancel).ConfigureAwait(false);
+        var actual = Get(saved.RootElement, "Rating");
+        if (actual.ValueKind != JsonValueKind.Number || Number(actual) != score.Value)
+            throw new HttpRequestException("Jellyfin did not confirm the personal rating");
+        return score.Value;
     }
 
     public async Task<List<SeasonInfo>> ReadSeasonsAsync(HttpRequest caller, Guid seriesId, CancellationToken cancel)

@@ -3049,3 +3049,37 @@ html.misioflix-skin #itemDetailPage .mf-mal-episode-row[data-mf-round-state][dat
   html.misioflix-skin .mf-home-shelf-history-heading{flex-wrap:wrap}
   html.misioflix-skin .mf-home-shelf-history-heading .mf-home-actions{flex-wrap:wrap;flex-shrink:1;max-width:100%}
 }
+
+/* 185: compact personal rating, exclusively inside the native primary metadata row. */
+html.misioflix-skin #itemDetailPage .itemMiscInfo-primary:has(> .mf-detail-personal-rating) {
+  display:flex!important;flex-direction:row!important;flex-wrap:wrap;align-items:center;
+}
+html.misioflix-skin #itemDetailPage .itemMiscInfo-primary > .mf-detail-personal-rating {
+  display:inline-flex!important;align-items:center;justify-content:center;gap:3px;
+  flex:0 0 auto!important;align-self:center;white-space:nowrap;vertical-align:middle;
+  width:max-content!important;min-width:0!important;max-width:100%;margin:0 8px 0 0!important;
+  padding:2px 3px!important;box-sizing:border-box;position:relative;
+  border:1px solid rgba(245,153,200,.65);border-radius:8px;background:#39243a;
+}
+html.misioflix-skin #itemDetailPage .itemMiscInfo-primary > .mf-detail-personal-rating :is(select,button) {
+  box-sizing:border-box;display:inline-block!important;flex:0 0 auto!important;
+  font:inherit;font-size:12px!important;font-weight:650;color:#ffbedb;
+  background:transparent;border:0;border-radius:4px;padding:0 2px!important;margin:0!important;
+  height:23px!important;min-height:0!important;line-height:1.2!important;
+}
+html.misioflix-skin #itemDetailPage .itemMiscInfo-primary > .mf-detail-personal-rating select {
+  cursor:pointer;color-scheme:dark;width:78px!important;min-width:0!important;max-width:78px!important;
+}
+html.misioflix-skin #itemDetailPage .mf-detail-personal-rating select option {background:#302034;color:#ffdeee;}
+html.misioflix-skin #itemDetailPage .itemMiscInfo-primary > .mf-detail-personal-rating button {
+  cursor:pointer;width:24px!important;min-width:24px!important;max-width:24px!important;background:#563048;
+}
+html.misioflix-skin #itemDetailPage .mf-detail-personal-rating button:disabled {opacity:.55;cursor:default;}
+html.misioflix-skin #itemDetailPage .mf-detail-personal-rating :is(select,button):focus-visible {outline:2px solid #ffbedb;outline-offset:1px;}
+html.misioflix-skin #itemDetailPage .itemMiscInfo-primary > .mf-detail-personal-rating[data-rating-state="error"] {border-color:#f16b78!important;}
+html.misioflix-skin #itemDetailPage .itemMiscInfo-primary > .mf-detail-personal-rating[data-rating-state="saved"] {border-color:#45b879!important;}
+/* Accessible status without growing the metadata row or covering other items. */
+html.misioflix-skin #itemDetailPage .mf-detail-personal-rating-message {
+  position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;
+  overflow:hidden!important;clip-path:inset(50%);white-space:nowrap!important;border:0!important;
+}

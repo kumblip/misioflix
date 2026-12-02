@@ -430,6 +430,19 @@ public sealed class MisioFlixController : ControllerBase
 
     // Numeric personal rating — Jellyfin UserData.Rating, NOT CommunityRating.
     public sealed record RatingRequest(double? Rating,Guid? SeasonId);
+    [HttpGet("api/item/{id:guid}/rating")]
+    [Authorize]
+    public async Task<IActionResult> ReadRating(Guid id,CancellationToken cancel)
+    {
+        if(Plugin.Instance?.Configuration.Enabled != true)return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        try {
+            var (eligible,rating)=await _catalog.ReadPersonalRatingAsync(Request,id,cancel).ConfigureAwait(false);
+            return Ok(new {eligible,rating});
+        }
+        catch(UnauthorizedAccessException){return Forbid();}
+        catch(HttpRequestException){return StatusCode(502);}
+    }
     [HttpPost("api/item/{id:guid}/rating")]
     [Authorize]
     public async Task<IActionResult> Rating(Guid id,[FromBody] RatingRequest request,CancellationToken cancel)
@@ -437,13 +450,12 @@ public sealed class MisioFlixController : ControllerBase
         if(Plugin.Instance?.Configuration.Enabled != true)return NotFound();
         try
         {
-            var value=request.SeasonId.HasValue
-                ? await _catalog.SetSeasonRatingAsync(Request,id,request.SeasonId.Value,request.Rating,cancel).ConfigureAwait(false)
-                : await _catalog.SetPersonalRatingAsync(Request,id,request.Rating,cancel).ConfigureAwait(false);
+            if(request.SeasonId.HasValue)return BadRequest(new {error="Ocena dotyczy pozycji wskazanej w adresie"});
+            var value=await _catalog.SetPersonalRatingAsync(Request,id,request.Rating,cancel).ConfigureAwait(false);
             return Ok(new {rating=value});
         }
         catch(UnauthorizedAccessException){return Forbid();}
-        catch(ArgumentOutOfRangeException){return BadRequest(new {error="Ocena 1–10 (co 0,5)"});}
+        catch(ArgumentOutOfRangeException){return BadRequest(new {error="Ocena 1–10 (liczba całkowita)"});}
         catch(HttpRequestException){return StatusCode(502,new{error="Nie udało się zapisać oceny w Jellyfin"});}
     }
 

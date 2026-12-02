@@ -26,7 +26,7 @@ class MalNfo0432(unittest.TestCase):
         self.assertNotIn('x.id.Equals(id.ToString(), StringComparison.OrdinalIgnoreCase)',CTRL)
 
     def test_user_authorized_only_one_id(self):
-        method=SERVICE.split('public async Task<int> AuthorizedMalIdAsync(',1)[1].split('/// <summary>Update per-user',1)[0]
+        method=SERVICE.split('public async Task<int> AuthorizedMalIdAsync(',1)[1].split('PersonalRatingTargetAsync(',1)[0]
         self.assertIn('AuthenticatedUserAsync(caller, cancel)',method)
         self.assertIn('&Ids={itemId:N}',method)
         self.assertIn('&Limit=2',method)
@@ -35,7 +35,7 @@ class MalNfo0432(unittest.TestCase):
         self.assertNotIn('ReadForAuthenticatedUserAsync(caller',method)
 
     def test_season_parent_verified(self):
-        method=SERVICE.split('public async Task<int> AuthorizedMalIdAsync(',1)[1].split('/// <summary>Update per-user',1)[0]
+        method=SERVICE.split('public async Task<int> AuthorizedMalIdAsync(',1)[1].split('PersonalRatingTargetAsync(',1)[0]
         self.assertIn('SameGuid(Text(Get(season.RootElement, "SeriesId")), catalogId)',method)
         self.assertIn('ReadNfo(local.Path, type, requireMalId: true)',method)
         self.assertIn('Number(Get(x, "IndexNumber")) == 1', method)
