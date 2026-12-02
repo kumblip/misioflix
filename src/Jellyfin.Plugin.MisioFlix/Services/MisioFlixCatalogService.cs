@@ -1555,6 +1555,9 @@ public sealed class MisioFlixCatalogService
                 result.Add(entry);
             }
         }
+        // A finale can credit skipped episodes locally. Native Jellyfin may still
+        // advertise their old resume points. Keep unknown/new episodes eligible.
+        result.RemoveAll(x=>Guid.TryParse(x.id,out var id) && _library.GetItemById(id) is BaseItem media && _history.IsLocallyWatched(Guid.Parse(userId),media));
         var hidden = await ReadHiddenForUserAsync(userId, cancel).ConfigureAwait(false);
         var removed = await ReadRemovedForUserAsync(userId, cancel).ConfigureAwait(false);
         // A removed series stays out even when other unfinished episodes exist.

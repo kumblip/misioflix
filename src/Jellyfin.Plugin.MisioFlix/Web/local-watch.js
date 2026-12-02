@@ -18,8 +18,9 @@
   const cache=new Map();let owner=null,busy=false,timer=0,revision=0,retryAt=0;
   const set=(node,attr,value)=>{if(value){if(node.getAttribute(attr)!==value)node.setAttribute(attr,value);}else if(node.hasAttribute(attr))node.removeAttribute(attr);};
   function clearRound(node){
-    for(const attr of ['data-mf-round-state','data-mf-round-count','data-mf-round-pending'])node.removeAttribute(attr);
+    for(const attr of ['data-mf-round-state','data-mf-round-count','data-mf-round-pending','data-mf-round-episode'])node.removeAttribute(attr);
     node.querySelector?.('.mf-round-count')?.remove();
+    if(node.matches?.('.listItem,.episodeCard,.mf-mal-episode-row'))node.querySelector?.('.mf-round-episode-edges')?.remove();
   }
   function clear(){
     cache.clear();revision++;retryAt=0;
@@ -94,10 +95,21 @@
       if(!item){clearRound(node);continue;}
       const state=states.has(item.state)?item.state:null;
       const anime=node.dataset.mfAnime==='1'||node.hasAttribute('data-mf-mal-id')||node.classList?.contains('mf-detail-mal-rating')||node.classList?.contains('mf-mal-episode-row');
-      if(state&&(item.round>0||(!anime&&item.count>0))){
+      if(state&&(item.round>0||(!anime&&item.count>0)||(!anime&&item.type==='Episode'))){
+        set(node,'data-mf-round-episode',item.type==='Episode'?'1':null);
         set(node,'data-mf-round-state',roundState(state,item.count));
         set(node,'data-mf-round-count',item.count>0?String(item.count):null);
         set(node,'data-mf-round-pending',item.pending?'1':null);
+        // A list row is wider than its artwork: attach the non-clickable edge
+        // decoration to the thumbnail, not the text/actions of the episode.
+        if(kind==='episode'&&item.type==='Episode'&&typeof document.createElement==='function'){
+          let thumb=node.querySelector('.listItemImage, .episodeCardImage, .cardScalable');
+          if(thumb?.tagName==='IMG')thumb=thumb.parentElement;
+          const edgeAnchor=thumb||node;
+          let edges=node.querySelector('.mf-round-episode-edges');
+          if(edges&&edges.parentElement!==edgeAnchor){edges.remove();edges=null;}
+          if(!edges){edges=document.createElement('span');edges.className='mf-round-episode-edges';edges.setAttribute('aria-hidden','true');edgeAnchor.appendChild(edges);}
+        }else if(kind==='episode')node.querySelector('.mf-round-episode-edges')?.remove();
         const anchor=kind==='detail'?node.querySelector('.detailImageContainer'):kind==='native'?node.querySelector('.cardScalable'):node;
         let badge=anchor?.querySelector('.mf-round-count');
         if(anchor&&item.count>0&&typeof document.createElement==='function'){
@@ -124,7 +136,7 @@
     try{
       const token=who.token.replace(/["\r\n]/g,'');
       const response=await fetch('/MisioFlix/api/local-watch?ids='+encodeURIComponent(ids.join(',')),{
-        headers:{Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-local-watch", Version="0.4.175", Token="${token}"`},
+        headers:{Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-local-watch", Version="0.4.176", Token="${token}"`},
         cache:'no-store',credentials:'same-origin',signal:controller.signal
       });
       if(!response.ok)throw Error('Local watch HTTP '+response.status);

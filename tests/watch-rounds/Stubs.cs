@@ -4,7 +4,7 @@ namespace Jellyfin.Plugin.MisioFlix { public sealed class Plugin { public static
 namespace Jellyfin.Data.Enums { public enum BaseItemKind {Episode} }
 namespace Jellyfin.Database.Implementations.Entities { public sealed class User {public Guid Id{get;set;}=Guid.NewGuid();} }
 namespace MediaBrowser.Common.Configuration { public interface IApplicationPaths {string DataPath{get;}} }
-namespace MediaBrowser.Controller.Entities {public class BaseItem {public Guid Id{get;set;}=Guid.NewGuid();public string Path{get;set;}="fixture";} }
+namespace MediaBrowser.Controller.Entities {public class BaseItem {public Guid Id{get;set;}=Guid.NewGuid();public string Path{get;set;}="fixture";public long? RunTimeTicks{get;set;}} }
 namespace MediaBrowser.Controller.Entities.Movies {public sealed class Movie:MediaBrowser.Controller.Entities.BaseItem{} }
 namespace MediaBrowser.Controller.Entities.TV {
  public sealed class Episode:MediaBrowser.Controller.Entities.BaseItem {public Guid SeriesId{get;set;}public Guid SeasonId{get;set;}public int? IndexNumber{get;set;}public int? ParentIndexNumber{get;set;}}

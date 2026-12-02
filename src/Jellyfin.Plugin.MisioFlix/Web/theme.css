@@ -2991,6 +2991,27 @@ html.misioflix-skin [data-mf-round-pending="1"] .mf-round-count{outline:2px soli
 html.misioflix-skin .mf-round-count{position:absolute;right:6px;top:6px;z-index:12;background:#19231e;color:#a8efbd;border-radius:6px;padding:2px 6px;font-size:12px;font-weight:700;pointer-events:none;line-height:1.3}
 html.misioflix-skin .mf-home-poster[data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"],html.misioflix-skin .card[data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"] .cardScalable,html.misioflix-skin #itemDetailPage[data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"] .detailImageContainer,html.misioflix-skin #itemDetailPage :is(.listItem,.episodeCard)[data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"]{outline:2px solid #a855f7!important;outline-offset:1px}
 
-/* Two tones remain distinguishable on the narrow native episode status strip. */
-html.misioflix-skin #itemDetailPage [data-mf-round-state="rewatch-waiting"]{--mf-round-color:linear-gradient(180deg,#45b879 0 50%,#f4a5ce 50% 100%)}
-html.misioflix-skin #itemDetailPage [data-mf-round-state="rewatching"]{--mf-round-color:linear-gradient(180deg,#45b879 0 50%,#e6a23c 50% 100%)}
+/* 176: keep full posters unchanged; episode artwork uses LEFT and BOTTOM edges.
+   Variables are set for every state to prevent inherited colors from parent cards. */
+html.misioflix-skin [data-mf-round-state="unwatched"]{--mf-episode-left:#f4a5ce;--mf-episode-bottom:transparent}
+html.misioflix-skin [data-mf-round-state="started"]{--mf-episode-left:#e6a23c;--mf-episode-bottom:transparent}
+html.misioflix-skin [data-mf-round-state="watched"]{--mf-episode-left:#45b879;--mf-episode-bottom:transparent}
+html.misioflix-skin [data-mf-round-state="rewatch-waiting"]{--mf-episode-left:#45b879;--mf-episode-bottom:#f4a5ce}
+html.misioflix-skin [data-mf-round-state="rewatching"]{--mf-episode-left:#45b879;--mf-episode-bottom:#e6a23c}
+/* Single episode poster and episode cards inside details (not Home/library). */
+html.misioflix-skin #itemDetailPage.mf-detail-compact[data-mf-round-episode="1"][data-mf-round-state][data-mf-round-state][data-mf-round-state] :is(.detailPagePrimaryContainer,.mf-detail-poster-rail) > .detailImageContainer::after,
+html.misioflix-skin #itemDetailPage .card[data-mf-round-episode="1"][data-mf-round-state][data-mf-round-state][data-mf-round-state] .cardScalable::after{
+  padding:0!important;background:linear-gradient(var(--mf-episode-left),var(--mf-episode-left)) left / 4px 100% no-repeat,linear-gradient(var(--mf-episode-bottom),var(--mf-episode-bottom)) bottom / 100% 4px no-repeat!important;
+  -webkit-mask:none!important;mask:none!important;
+}
+/* Native list in the season view: suppress the old split strip, keep MAL independent. */
+html.misioflix-skin #itemDetailPage :is(.listItem,.episodeCard,.mf-mal-episode-row)[data-mf-round-episode="1"][data-mf-round-state][data-mf-round-state][data-mf-round-state]:has(.mf-round-episode-edges)::before{content:none!important}
+html.misioflix-skin #itemDetailPage :is(.listItem,.episodeCard,.mf-mal-episode-row)[data-mf-round-episode="1"] :has(> .mf-round-episode-edges){position:relative}
+html.misioflix-skin #itemDetailPage .mf-round-episode-edges{
+  position:absolute;inset:0;z-index:9;pointer-events:none;border-radius:inherit;
+  background:linear-gradient(var(--mf-episode-left),var(--mf-episode-left)) left / 4px 100% no-repeat,linear-gradient(var(--mf-episode-bottom),var(--mf-episode-bottom)) bottom / 100% 4px no-repeat;
+}
+/* MAL's later-loaded mixed-poster rules must not erase the independent pending outline. */
+html.misioflix-skin #itemDetailPage.mf-detail-compact[data-mf-round-state][data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"] :is(.detailPagePrimaryContainer,.mf-detail-poster-rail) > .detailImageContainer,
+html.misioflix-skin .card[data-mf-round-state][data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"] .cardScalable,
+html.misioflix-skin .mf-home-poster[data-mf-round-state][data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"]{outline:2px solid #a855f7!important;outline-offset:1px}

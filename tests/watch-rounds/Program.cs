@@ -38,9 +38,53 @@ try {
  sessions.Start(other,e1,"g");Eq(service.Read(other.Id,e1)!.Count,0,"other user");State(e1,"unwatched",6,3);
  var movie=new Movie();lib.Items.Add(movie);sessions.Start(user,movie,"m");sessions.Stop(user,movie,"m",true);State(movie,"watched",1,1);
  sessions.Start(user,movie,"m2");State(movie,"started",1,2);sessions.Stop(user,movie,"m2",true);State(movie,"watched",2,2);
+ // 176: an out-of-order finale at 80% closes only its season, or the whole title.
+ var title176=new Series();var seasonA=new Season{SeriesId=title176.Id};var seasonB=new Season{SeriesId=title176.Id};
+ var first=new Episode{SeriesId=title176.Id,SeasonId=seasonA.Id,ParentIndexNumber=1,IndexNumber=1,RunTimeTicks=TimeSpan.TicksPerMinute*50};
+ var endA=new Episode{SeriesId=title176.Id,SeasonId=seasonA.Id,ParentIndexNumber=1,IndexNumber=2,RunTimeTicks=TimeSpan.TicksPerMinute*50};
+ var skipped=new Episode{SeriesId=title176.Id,SeasonId=seasonB.Id,ParentIndexNumber=2,IndexNumber=1,RunTimeTicks=TimeSpan.TicksPerMinute*50};
+ var finale=new Episode{SeriesId=title176.Id,SeasonId=seasonB.Id,ParentIndexNumber=2,IndexNumber=2,RunTimeTicks=TimeSpan.TicksPerMinute*50};
+ // Deliberately unordered library enumeration, and a special after the last regular episode.
+ var specialSeason=new Season{SeriesId=title176.Id};var special=new Episode{SeriesId=title176.Id,SeasonId=specialSeason.Id,ParentIndexNumber=0,IndexNumber=99,RunTimeTicks=TimeSpan.TicksPerMinute*50};
+ lib.Items.AddRange(new BaseItem[]{title176,seasonA,seasonB,specialSeason,finale,endA,special,first,skipped});
+ var threshold=TimeSpan.TicksPerMinute*40;
+ sessions.Start(user,endA,"a176");sessions.Stop(user,endA,"a176",true,threshold-1);
+ State(endA,"started",0,1);State(first,"unwatched",0,1);State(seasonA,"started",0,1);
+ sessions.Start(user,endA,"b176");sessions.Progress(user,endA,"b176",threshold);
+ State(endA,"watched",1,1);State(first,"watched",1,1);State(seasonA,"watched",1,1);State(seasonB,"unwatched",0,1);
+ sessions.Stop(user,endA,"b176",true,threshold);State(endA,"watched",1,1);
+ sessions.Start(user,finale,"c176");sessions.Start(user,skipped,"d176");sessions.Progress(user,skipped,"d176",TimeSpan.TicksPerMinute*10);
+ sessions.Progress(user,finale,"c176",threshold-1);State(title176,"started",0,1);State(skipped,"started",0,1);
+ sessions.Progress(user,finale,"c176",threshold);State(title176,"watched",1,1);State(seasonA,"watched",1,1);State(seasonB,"watched",1,1);State(skipped,"watched",1,1);State(special,"watched",1,1);
+ Eq(service.Read(user.Id,skipped)!.Position,0L,"inferred completion clears local resume");
+ sessions.Stop(user,skipped,"d176",true);sessions.Stop(user,finale,"c176",true,threshold);State(title176,"watched",1,1);State(skipped,"watched",1,1);
+ Eq(service.ResumeCandidates(user.Id).Any(x=>x.Catalog==title176.Id),false,"no local resume after finale");
+ sessions.Start(user,first,"e176");sessions.Stop(user,first,"e176",false,TimeSpan.TicksPerMinute*5);
+ sessions.Start(user,finale,"f176");sessions.Stop(user,finale,"f176",false,threshold);
+ State(title176,"watched",2,2);State(first,"watched",2,2);State(finale,"watched",2,2);State(skipped,"watched",2,2);
+ Eq(service.Read(other.Id,title176) is null,true,"finale does not affect a second user");
+ // Emulate an open 175 round: native completion of finale was recorded but
+ // the old format did not cascade. No original position survives Credit().
+ var oldTitle=new Series();var oldSeason=new Season{SeriesId=oldTitle.Id};
+ var oldFirst=new Episode{SeriesId=oldTitle.Id,SeasonId=oldSeason.Id,ParentIndexNumber=1,IndexNumber=1};
+ var oldFinal=new Episode{SeriesId=oldTitle.Id,SeasonId=oldSeason.Id,ParentIndexNumber=1,IndexNumber=2};
+ lib.Items.AddRange(new BaseItem[]{oldTitle,oldSeason,oldFirst,oldFinal});
+ foreach(var ep in new[]{oldFirst,oldFinal})data.Values[(user.Id,ep.Id)]=new(){Played=true};
+ sessions.Start(user,oldFirst,"old1");sessions.Stop(user,oldFirst,"old1",false,TimeSpan.TicksPerMinute*5);
+ sessions.Start(user,oldFinal,"old2");sessions.Stop(user,oldFinal,"old2",true);State(oldTitle,"started",1,2);State(oldFinal,"watched",2,2);
+ await service.StopAsync(default);
+ var historyPath=Path.Combine(dir,"misioflix","watch-history.json");
+ var persisted=System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(historyPath))!;
+ persisted[user.Id.ToString()]![oldTitle.Id.ToString()]!.AsObject().Remove("FinaleRulesVersion");
+ File.WriteAllText(historyPath,persisted.ToJsonString());
+ service=New();await service.StartAsync(default);
+ Eq(service.ResumeCandidates(user.Id).Any(x=>x.Catalog==oldTitle.Id),false,"repair open 175 finale before shelf");
+ State(oldTitle,"watched",2,2);State(oldFirst,"watched",2,2);State(oldFinal,"watched",2,2);State(oldSeason,"watched",2,2);
+ State(oldTitle,"watched",2,2); // repeated read must not credit again
+ var historyText=File.ReadAllText(historyPath);Eq(historyText.Contains("finale-repair-175"),true,"legacy evidence recorded");Eq(historyText.Contains("finale-inferred"),true,"inferred viewing recorded");
  Eq(File.Exists(Path.Combine(dir,"misioflix","watch-history.json")),true,"database");Eq(File.Exists(Path.Combine(dir,"misioflix","watch-history.json.bak")),true,"backup");
  await service.StopAsync(default);
- Console.WriteLine("PASS 175 backend transitions, user/device isolation, duplicate stops, restart, MAL, manual reset, movies and backups");
+ Console.WriteLine("PASS 175/176 backend transitions, 80% finales, inferred credit, 175 migration, user/device isolation, duplicate stops, restart, MAL, manual reset, movies and backups");
 }finally{Directory.Delete(dir,true);}
 sealed record Paths(string DataPath):IApplicationPaths;
 sealed class Library:ILibraryManager{public List<BaseItem> Items{get;}=new();public BaseItem? GetItemById(Guid id)=>Items.FirstOrDefault(x=>x.Id==id);public IReadOnlyList<BaseItem> GetItemList(InternalItemsQuery q)=>Items.OfType<Episode>().Where(e=>e.SeriesId==q.ParentId).Cast<BaseItem>().ToArray();}

@@ -43,6 +43,7 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
     public sealed class Title
     {
         public int Count { get; set; }
+        public int FinaleRulesVersion { get; set; }
         public Dictionary<Guid,int> SeasonCounts { get; set; } = new();
         public List<Round> Rounds { get; set; } = new();
         public List<Change> Changes { get; set; } = new();
@@ -64,7 +65,7 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
     private readonly ILogger<MisioFlixWatchHistoryService> _log;
     private Dictionary<Guid, Dictionary<Guid, Title>>? _db;
     // Session identifiers are only used to reject late/duplicate events; never own a round.
-    private readonly Dictionary<(Guid,string,Guid),(int Round,DateTimeOffset Seen)> _active = new();
+    private readonly Dictionary<(Guid,string,Guid),(int Round,DateTimeOffset Seen,bool FinaleChecked)> _active = new();
     public MisioFlixWatchHistoryService(IApplicationPaths paths, ILibraryManager library, IUserDataManager data,
         IUserManager users, ISessionManager sessions, ILogger<MisioFlixWatchHistoryService> log)
     { _path = Path.Combine(paths.DataPath,"misioflix","watch-history.json"); _library=library; _data=data; _users=users; _sessions=sessions; _log=log; }
@@ -117,8 +118,8 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
     {
         if(!Db.TryGetValue(user.Id,out var titles)) Db[user.Id]=titles=new();
         var root=Root(item);
-        if(titles.TryGetValue(root,out var title)) return title;
-        title=new Title(); var r=new Round();
+        if(titles.TryGetValue(root,out var title)) { UpgradeFinales(user,item,title); return title; }
+        title=new Title { FinaleRulesVersion=176 }; var r=new Round();
         foreach(var leaf in Leaves(user,item)) r.Items[leaf.Id]=Seed(user,leaf,leaf.Id==item.Id?overridePlayed:null);
         if((item is Movie or Episode) && !r.Items.ContainsKey(item.Id)) r.Items[item.Id]=Seed(user,item,overridePlayed);
         title.Rounds.Add(r);
@@ -148,6 +149,64 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
     }
     private static void Credit(Entry e)
     { if(!e.Credited){e.Count++;e.Credited=true;} e.State="watched";e.Position=0; }
+    // A finale is identified by season/episode numbering, never by enumeration order.
+    // Missing or ambiguous numbering is not evidence that an episode is the last one.
+    private static bool IsLast(Episode current, Episode[] candidates)
+    {
+        if(candidates.Length==0 || candidates.Any(x=>x.ParentIndexNumber is null || x.ParentIndexNumber<0 || x.IndexNumber is null || x.IndexNumber<=0))return false;
+        var ordered=candidates.OrderByDescending(x=>x.ParentIndexNumber).ThenByDescending(x=>x.IndexNumber).ToArray();
+        return ordered[0].Id==current.Id && (ordered.Length==1 || ordered[0].ParentIndexNumber!=ordered[1].ParentIndexNumber || ordered[0].IndexNumber!=ordered[1].IndexNumber);
+    }
+    private static bool AtFinaleThreshold(long? position,long? runtime) =>
+        position is long p && runtime is long duration && duration>0 && p>=0 && (decimal)p*5 >= (decimal)duration*4;
+    private (Episode[] Leaves,bool LastSeason,bool LastSeries) FinaleScope(User user,Episode episode)
+    {
+        if(episode.SeasonId==Guid.Empty || episode.ParentIndexNumber is null || episode.IndexNumber is null)return (Array.Empty<Episode>(),false,false);
+        var leaves=Leaves(user,episode).OfType<Episode>().ToArray();
+        var lastSeason=IsLast(episode,leaves.Where(x=>x.SeasonId==episode.SeasonId).ToArray());
+        // A special in season zero cannot end a series that has regular seasons.
+        // Unknown season numbering remains ambiguous; do not guess the finale.
+        var regular=leaves.Where(x=>x.ParentIndexNumber!=0).ToArray();
+        var lastSeries=IsLast(episode,regular.Length>0?regular:leaves);
+        return (leaves,lastSeason,lastSeries);
+    }
+    private bool CompleteFinale(User user, Episode episode, Title t, Round r, bool legacy=false, DateTimeOffset? evidenceAt=null)
+    {
+        var (leaves,lastSeason,lastSeries)=FinaleScope(user,episode);
+        if(!lastSeason && !lastSeries)return false;
+        var scope=leaves.Where(x=>lastSeries || x.SeasonId==episode.SeasonId).ToArray();
+        if(legacy) {
+            // Old completion events are the only evidence available in 175. A later
+            // explicit unwatch or a newly added episode must not be overwritten.
+            if(scope.Any(x=>!r.Items.ContainsKey(x.Id)) || t.Changes.Any(c=>c.Round==r.Number && evidenceAt.HasValue && c.At>evidenceAt.Value && c.Action=="manual-unwatched" && r.Items.TryGetValue(c.Item,out var entry) && (lastSeries || entry.Season==episode.SeasonId)))return false;
+        }
+        foreach(var leaf in scope)if(!r.Items.ContainsKey(leaf.Id))r.Items[leaf.Id]=Seed(user,leaf);
+        var affected=r.Items.Where(k=>lastSeries || k.Value.Season==episode.SeasonId).ToArray();
+        if(affected.All(k=>k.Value.State=="watched"))return false;
+        // Credit is idempotent even when another device, NEXT, or a previous
+        // episode has already credited the entry. Store inferred vs actual separately.
+        Credit(r.Items[episode.Id]);
+        foreach(var (id,entry) in affected) {
+            if(id==episode.Id || entry.State=="watched")continue;
+            Credit(entry);t.Changes.Add(new(DateTimeOffset.UtcNow,id,legacy?"finale-inferred-175":"finale-inferred",r.Number));
+        }
+        Recalculate(t,r);
+        t.Changes.Add(new(DateTimeOffset.UtcNow,episode.Id,legacy?"finale-repair-175":lastSeries?"series-finale-80":"season-finale-80",r.Number));
+        return true;
+    }
+    private void UpgradeFinales(User user,BaseItem item,Title t)
+    {
+        if(t.FinaleRulesVersion>=176)return;
+        var r=t.Rounds[^1];
+        if(r.Completed is null && item is not Movie) {
+            foreach(var change in t.Changes.Where(c=>c.Round==r.Number && c.Action=="complete").OrderBy(c=>c.At).ToArray()) {
+                if(r.Completed is not null)break;
+                if(r.Items.TryGetValue(change.Item,out var entry) && entry.State=="watched" && _library.GetItemById(change.Item) is Episode episode)
+                    CompleteFinale(user,episode,t,r,true,change.At);
+            }
+        }
+        t.FinaleRulesVersion=176;Save();
+    }
     private static string Session(PlaybackProgressEventArgs e) => !string.IsNullOrEmpty(e.PlaySessionId)?e.PlaySessionId:e.Session?.Id??e.DeviceId??"";
     private void Playback(PlaybackProgressEventArgs e,bool start,bool stop,bool completed)
     {
@@ -166,7 +225,7 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
                 if(!Db.TryGetValue(user.Id,out var saved)||!saved.TryGetValue(Root(e.Item),out var savedTitle))continue;
                 var savedRound=savedTitle.Rounds[^1];
                 if(!savedRound.Items.TryGetValue(e.Item.Id,out var savedEntry)||savedEntry.State!="started")continue;
-                _active[key]=(savedRound.Number,now);
+                _active[key]=(savedRound.Number,now,false);
             }
             var title=Ensure(user,e.Item); var r=title.Rounds[^1];
             if(start) {
@@ -181,16 +240,37 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
                     foreach(var leaf in Leaves(user,e.Item)) if(!r.Items.ContainsKey(leaf.Id)) r.Items[leaf.Id]=Seed(user,leaf);
                     if(r.Items.Values.All(x=>x.State=="watched")) r=Next(title,r);
                 }
-                _active[key]=(r.Number,now);
+                _active[key]=(r.Number,now,false);
                 var entry=r.Items[e.Item.Id]; if(entry.State!="watched") { if(entry.State=="unwatched"&&entry.Credited)entry.Credited=false; entry.State="started"; }
                 entry.LastStarted=now; r.LastPlayback=now;
                 if(entry.State!="watched" && e.PlaybackPositionTicks is long startPos && startPos>0)entry.Position=startPos;
                 title.Changes.Add(new(DateTimeOffset.UtcNow,e.Item.Id,"start",r.Number)); Save();
             }
             if(!_active.TryGetValue(key,out var round) || round.Round!=r.Number) { if(stop){_active.Remove(key);_closed[key]=now;} continue; }
-            _active[key]=(r.Number,now);
+            _active[key]=(r.Number,now,round.FinaleChecked);
             var item=r.Items[e.Item.Id];
-            if(completed && item.State!="watched") { Credit(item); Recalculate(title,r); title.Changes.Add(new(DateTimeOffset.UtcNow,e.Item.Id,"complete",r.Number)); Save(); }
+            var at80=e.Item is Episode && AtFinaleThreshold(e.PlaybackPositionTicks,e.Item.RunTimeTicks);
+            // On progress or stop, explicitly evaluate the 80% threshold. Do not
+            // use PlayedToCompletion alone for a new automatic series closure.
+            // A stop with no position may use the last saved playback position.
+            if(!at80 && stop && e.Item is Episode && !(e.PlaybackPositionTicks is long reported && reported>0))
+                at80=AtFinaleThreshold(item.Position,e.Item.RunTimeTicks);
+            // Keep Jellyfin's ordinary episode completion behaviour, but a
+            // known-length finale must not close early even if Jellyfin uses a
+            // lower native watched threshold. No guessed threshold for unknown length.
+            var earlyFinale=false;
+            if(completed && !at80 && item.State!="watched" && e.Item is Episode known && known.RunTimeTicks is >0) {
+                var scope=FinaleScope(user,known);earlyFinale=scope.LastSeason||scope.LastSeries;
+            }
+            var finaleCompleted=false;
+            if(at80 && !round.FinaleChecked && e.Item is Episode finale) {
+                // The episode's place in the catalogue is evaluated once per
+                // playback session, not on every progress callback above 80%.
+                if(r.Items.Values.Any(x=>x.State!="watched"))finaleCompleted=CompleteFinale(user,finale,title,r);
+                _active[key]=(r.Number,now,true);
+            }
+            if(finaleCompleted) Save();
+            else if(completed && !earlyFinale && item.State!="watched") { Credit(item); Recalculate(title,r); title.Changes.Add(new(DateTimeOffset.UtcNow,e.Item.Id,"complete",r.Number)); Save(); }
             else if(item.State!="watched" && e.PlaybackPositionTicks is long pos && (stop || Math.Abs(pos-item.Position)>=TimeSpan.TicksPerSecond*15)) { item.Position=Math.Max(0,pos); Save(); }
             if(stop){_active.Remove(key);_closed[key]=now;}
         }
@@ -216,6 +296,7 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
     {
         lock(_gate) {
             if(!Db.TryGetValue(userId,out var titles) || !titles.TryGetValue(Root(item),out var t)) return null;
+            if(t.FinaleRulesVersion<176 && _users.GetUserById(userId) is User user)UpgradeFinales(user,item,t);
             var r=t.Rounds[^1];
             if(item is Movie or Episode) return r.Items.TryGetValue(item.Id,out var e)?new(e.State,e.Count,r.Number,e.Position,Pending(t,Root(item),item.Id,e)):null;
             var entries=r.Items.Values.Where(e=>item is not Season || e.Season==item.Id).ToArray();
@@ -225,6 +306,8 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
             return new(state,count,r.Number,0,(t.MalCounts.TryGetValue(item.Id,out var remoteCount)&&count>remoteCount)||entries.Any(e=>Pending(t,Root(item),item.Id,e)));
         }
     }
+    public bool IsLocallyWatched(Guid userId, BaseItem item)
+    { try{return Read(userId,item)?.State=="watched";}catch(Exception ex){_log.LogWarning(ex,"MisioFlix watch history unavailable for native resume filtering");return false;} }
     public sealed record ResumeCandidate(Guid Catalog,Guid Item,long Position,DateTimeOffset LastPlayback);
     public ResumeCandidate[] ResumeCandidates(Guid userId)
     {
@@ -232,6 +315,7 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
             if(!Db.TryGetValue(userId,out var titles))return Array.Empty<ResumeCandidate>();
             var result=new List<ResumeCandidate>();
             foreach(var (id,t) in titles) {
+                if(t.FinaleRulesVersion<176 && _users.GetUserById(userId) is User user && _library.GetItemById(id) is BaseItem root)UpgradeFinales(user,root,t);
                 var r=t.Rounds[^1];if(r.LastPlayback is not DateTimeOffset last)continue;
                 var next=r.Items.Where(k=>k.Value.State!="watched").Select(k=>(Item:_library.GetItemById(k.Key),Entry:k.Value))
                     .Where(x=>x.Item is Movie or Episode)

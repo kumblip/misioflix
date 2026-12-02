@@ -1,0 +1,16 @@
+# MisioFlix 0.4.176.0 — finał rundy i krawędzie odcinków
+
+Baza: pełne źródła 0.4.175.0. ABI Jellyfin 12.4.0.0, .NET 10.
+
+## Zmiany
+- Próg 80% czasu trwania ostatniego odcinka sezonu kończy sezon. Próg 80% ostatniego odcinka całej produkcji kończy bieżącą rundę całego serialu/anime, także przy oglądaniu poza kolejnością. Sprawdzamy pozycję podczas odtwarzania i zatrzymania; porównanie jest dokładne, bez zaokrąglania. Przy braku wiarygodnego czasu trwania/pozycji nie zgadujemy progu. Pozostałe odcinki, filmy, ręczne oznaczanie i dotychczasowe NEXT zachowują zasady 175.
+- Zaliczenie automatyczne zapisuje stan `watched`, zeruje lokalną pozycję, zwiększa historyczne liczniki raz na rundę (już zaliczone odcinki/sezony nie są naliczane drugi raz). Historia rozróżnia zakończenie finału (`series-finale-80`, `season-finale-80`) i zaliczenie pominiętych odcinków (`finale-inferred`).
+- Finał ustalamy według numeracji sezonów/odcinków dostępnych w bibliotece użytkownika. Jeśli są zwykłe sezony, odcinki specjalne sezonu 0 nie wyznaczają finału całej produkcji. Po zakończeniu produkcji również śledzone dodatki są zaliczone. Nie zgadujemy finału przy brakującej lub niejednoznacznej numeracji.
+- Jednorazowe rozliczenie otwartej rundy 175 przy odczycie/odtwarzaniu, jeżeli lokalna historia zawiera zdarzenie `complete` ostatniego odcinka i nadal ma on stan `watched`. W 175 zapis nie przechowuje pozycji po zakończeniu, więc korzystamy z istniejącego zapisu ukończenia jako dowodu zastępczego. Nie rekonstruujemy arbitralnie powtórek z samego MAL lub natywnego Played. Nie nadpisujemy późniejszego ręcznego odznaczenia ani nie zaliczamy przez migrację nowych odcinków, których nie było w rundzie. Zapis naprawy: `finale-repair-175`, `finale-inferred-175`; znacznik `FinaleRulesVersion` zapobiega powtórzeniu migracji.
+- Nie resetujemy ani masowo nie przepisujemy flag/pozycji w natywnej bazie Jellyfin; zaliczenie dotyczy historii MisioFlixa. Półka MisioFlix odfiltrowuje stare natywne kandydatury odcinków oznaczonych lokalnie jako ukończone. Nieznane/nowe odcinki pozostają dostępne. Natywne wskaźniki i odtwarzanie Jellyfin mogą nadal wykorzystywać własne dane.
+- W widoku pojedynczego odcinka, karcie odcinka w szczegółach oraz na liście odcinków sezonu: jednokolorowy status to lewa krawędź; przy powtórce lewa jest zielona, dolna różowa lub złota. Pasek dolny na liście obejmuje miniaturę, nie opis ani przyciski. Główne plakaty seriali/sezonów, karty Home i bibliotek zachowują pełną ramkę. Fioletowa obwódka MAL i licznik są odrębne; poprawiono priorytet CSS fioletowego konturu przy późniejszym ładowaniu arkusza MAL. Nie ma automatycznego zapisu do MAL.
+
+## Testy i ograniczenia
+- Aktywny zestaw Python/Node: 552 testy Python i 76 skryptów Node.js.
+- W Chromium sprawdzono kaskadę rzeczywistych arkuszy CSS na kontrolowanej makiecie (wszystkie kolory, miniatura listy, pojedynczy odcinek, karta powiązanego odcinka, pełna ramka plakatu i niezależny kontur MAL). Nie jest to test natywnego DOM na rzeczywistym NAS-ie.
+- Rozszerzono harness .NET o testy 79,999%/80%, dwóch sezonów, pominiętych odcinków, powtórki, innego użytkownika, zdarzeń duplikowanych, kopii historii i migracji 175. Lokalnie nie ma SDK .NET: harness i kompilacja DLL wymagają GitHub Actions. Nie oznaczamy aktualizacji jako STABLE przed kompilacją i testem na serwerze.
