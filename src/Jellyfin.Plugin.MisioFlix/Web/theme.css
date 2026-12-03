@@ -3518,3 +3518,28 @@ html.misioflix-skin .mf-menu-editing .mf-menu-second-level{
 html.misioflix-skin .mf-menu-editing .mf-menu-second-level::before{
   content:'Poziom 2';flex:0 0 100%;order:-1;color:#e5bfd8;font-size:12px;
 }
+
+/* 0.4.211: desktop card density. Layout-aware zoom scales the entire tile
+   (including poster, metadata and controls), unlike a CSS transform.
+   Keep phone touch targets and the existing three-column layout unchanged. */
+@media (min-width:681px){
+  html.misioflix-skin .mf-home-0412 .mf-home-shelf-scroll.mf-native-play-container > .mf-home-card{
+    zoom:.75;
+  }
+  html.misioflix-skin.mf-native-library-route .itemsContainer{
+    grid-template-columns:repeat(auto-fill,minmax(clamp(124px,10.35vw,180px),1fr))!important;
+  }
+  html.misioflix-skin.mf-native-library-route .itemsContainer > .card[data-mf-card="1"]{
+    zoom:.75;
+    width:clamp(165px,13.8vw,240px)!important;
+    flex:0 0 clamp(165px,13.8vw,240px)!important;
+    max-width:100%!important;min-width:0!important;box-sizing:border-box!important;
+  }
+  html.misioflix-skin .mf-home-recommendation-dialog[aria-label^="Przefiltrowana biblioteka:"] .mf-home-recommendation-grid,
+  html.misioflix-skin .mf-home-recommendation-dialog[aria-label^="Wszystkie propozycje:"] .mf-home-recommendation-grid,
+  html.misioflix-skin .mf-collections-page-grid{
+    grid-template-columns:repeat(auto-fill,minmax(124px,1fr))!important;
+  }
+  html.misioflix-skin .mf-home-recommendation-dialog:is([aria-label^="Przefiltrowana biblioteka:"],[aria-label^="Wszystkie propozycje:"]) .mf-home-recommendation-grid > .mf-home-card,
+  html.misioflix-skin .mf-collections-page-grid > .mf-home-card{zoom:.75;}
+}
