@@ -185,6 +185,76 @@
     finally{clearTimeout(timeout);busy=false;schedule(400);}
   }
   function invalidate(){for(const item of cache.values())item.at=0;schedule(700);}
+  // Native Jellyfin manual playstate, never playback reporting or a MAL write.
+  // The existing TogglePlayed history listener retains all historic counts.
+  window.MisioFlixMountPopupWatch=async(host,item,alive,onChanged)=>{
+    const who=identity(),id=compact(item.id);
+    const current=()=>host.isConnected&&alive()&&same(who,identity());
+    if(!who||!valid(id)||!current())return;
+    const button=document.createElement('button');button.type='button';button.className='mf-home-button mf-home-card-info-mark';button.disabled=true;button.textContent='Sprawdzanie statusu…';
+    const note=document.createElement('span');note.className='mf-home-card-info-quick-note';note.setAttribute('role','status');host.append(button,note);
+    const a=api();const url=path=>typeof a?.getUrl==='function'?a.getUrl(path):'/'+path;
+    const headers={Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-local-watch", Version="1", Token="${who.token.replace(/["\r\n]/g,'')}"`};
+    const read=async(path,method='GET')=>{
+      const response=await fetch(url(path),{method,cache:'no-store',credentials:'same-origin',headers});
+      if(!response.ok)throw Error('HTTP '+response.status);
+      if(method==='GET')return response.json();
+    };
+    const path=`Users/${who.uid}/Items/${id}`;
+    let played,affected=[];
+    const draw=()=>{button.textContent=played?'Oznacz jako nieobejrzane':'Oznacz jako obejrzane';button.setAttribute('aria-pressed',String(played));button.title='Lokalny status Jellyfin (nie zmienia MAL)';};
+    const refresh=async()=>{
+      const data=await read(path);
+      if(!current())return false;
+      if(compact(data?.Id)!==id||data.Type!==item.type||typeof data.UserData?.Played!=='boolean')throw Error('Nieprawidłowy status');
+      played=data.UserData.Played;affected=[id,data.SeriesId,data.SeasonId].map(compact).filter(valid);draw();return true;
+    };
+    try{if(!await refresh())return;button.disabled=false;}catch{if(current()){button.hidden=true;note.textContent='Status Jellyfin niedostępny.';}return;}
+    button.addEventListener('click',async()=>{
+      if(!current()||button.disabled)return;
+      const target=!played;
+      if(['Series','Season'].includes(item.type)&&!window.confirm(target?'Oznaczyć wszystkie odcinki jako obejrzane?':'Oznaczyć wszystkie odcinki jako nieobejrzane? Historia poprzednich obejrzeń zostanie zachowana.'))return;
+      button.disabled=true;note.textContent='Zapisywanie…';
+      const overlay=host.closest('.mf-home-card-info-overlay');overlay?.setAttribute('data-mf-manual-watch-busy','true');
+      let changed=false;
+      try{
+        await read(`Users/${who.uid}/PlayedItems/${id}`,target?'POST':'DELETE');changed=true;
+        if(!current())return;
+        if(!await refresh())return;
+        if(played!==target)throw Error('Status niepotwierdzony');
+        note.textContent='Zapisano w Jellyfin.';
+      }catch{if(current()){
+        note.textContent='Nie potwierdzono zmiany. Sprawdź status i spróbuj ponownie.';
+        try{await refresh();}catch{}
+      }}finally{
+        try{
+          if(same(who,identity())){
+            revision++;invalidate();
+            // Re-read only the affected root/season summaries for cached
+            // search/history cards. No catalogue refresh or MAL write.
+            if(changed){
+              const ids=[...new Set(affected)].filter(x=>item.type!=='Episode'||x!==id);
+              if(ids.length){
+                const response=await fetch('/MisioFlix/api/local-watch?includeNative=true&summaryOnly=true&ids='+encodeURIComponent(ids.join(',')),{headers,cache:'no-store'});
+                if(response.ok){
+                  const result=await response.json();
+                  if(Array.isArray(result)&&same(who,identity())){
+                    checkOwner();
+                    const rows=result.filter(row=>ids.includes(compact(row?.id)));
+                    for(const row of rows)cache.set(compact(row.id),normalizedRow(row));
+                    const event=new Event('misioflix-local-watch-changed');event.detail={rows};window.dispatchEvent(event);schedule(0);
+                  }
+                }
+              }
+            }
+          }
+        }catch{/* Next normal visible-state refresh will retry. */}
+        try{if(current()&&changed)await onChanged?.();}catch{}
+        overlay?.removeAttribute('data-mf-manual-watch-busy');
+        if(current())button.disabled=false;
+      }
+    });
+  };
   function init(){
     const observer=new MutationObserver(()=>schedule());observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-id','data-mf-overlay-ready','data-mf-detail-id','data-played']});
     window.addEventListener('hashchange',()=>{

@@ -9,7 +9,7 @@ const ctx={own,append,nativeItemsContainer:cls=>own('div',cls),enableShelfDrag()
 vm.createContext(ctx);vm.runInContext(js.slice(a,b)+'\nthis.make=makeWatchlistShelf;this.paint=paintWatchlistShelf;',ctx);
 const settle=()=>new Promise(setImmediate);
 (async()=>{
- const shelf=ctx.make(),tools=shelf.children[0].children[1],toggle=tools.children[0],controls=tools.children[1],scroll=shelf.children[1];
+ const shelf=ctx.make(),titleGroup=shelf.children[0].children[0],tools=shelf.children[0].children[1],toggle=titleGroup.children[1],controls=tools.children[0],scroll=shelf.children[1];
  assert.equal(shelf.hidden,true);assert.equal(scroll.hidden,true);assert.equal(controls.hidden,true);assert.equal(toggle.attrs['aria-expanded'],'false');
  let pending=ctx.paint(true);resolveLoad([]);await pending;assert.equal(shelf.hidden,true);assert.equal(pages,0);
  pending=ctx.paint();resolveLoad(['id']);await pending;assert.equal(shelf.hidden,false);assert.equal(scroll.hidden,true);assert.equal(pages,0);

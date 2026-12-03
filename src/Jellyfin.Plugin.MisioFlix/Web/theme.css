@@ -3162,3 +3162,27 @@ html.misioflix-skin .mf-home-0412 > .mf-home-watchlist-shelf .mf-home-card .mf-h
 @media(max-width:680px){
   html.misioflix-skin .mf-home-0412 > .mf-home-watchlist-shelf > .mf-home-shelf-scroll.mf-native-play-container > .mf-home-card{--mf-shelf-card-width:clamp(168px,48vw,220px)}
 }
+
+/* 195: keep the show/hide control next to the shelf title, not at screen edge. */
+html.misioflix-skin .mf-home-watchlist-title-group{display:flex;align-items:center;gap:12px;min-width:0;flex-wrap:wrap}
+html.misioflix-skin .mf-home-watchlist-title-group h2{flex:0 1 auto}
+html.misioflix-skin .mf-home-watchlist-title-group .mf-home-watchlist-toggle{flex:0 0 auto}
+html.misioflix-skin .mf-home-watchlist-shelf .mf-home-actions:has(> .mf-home-watchlist-controls[hidden]){display:none!important}
+/* Selected title actions inside the existing scroll owner, not a second dialog. */
+html.misioflix-skin .mf-home-card-info-quick[hidden]{display:none!important}
+html.misioflix-skin .mf-home-card-info-quick{display:grid;gap:8px;margin-top:12px;border-top:1px solid rgba(244,165,206,.24);padding-top:10px}
+html.misioflix-skin .mf-home-card-info-quick-watch,html.misioflix-skin .mf-home-card-info-quick-rating{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+html.misioflix-skin .mf-home-card-info-quick-watch:empty,html.misioflix-skin .mf-home-card-info-quick-rating:empty{display:none}
+html.misioflix-skin .mf-home-card-info-quick-note,html.misioflix-skin .mf-home-card-info-quick-label{font-size:12px;color:#e8c9dd}
+html.misioflix-skin .mf-home-card-info-quick .mf-detail-personal-rating{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
+html.misioflix-skin .mf-home-card-info-quick .mf-detail-personal-rating :is(select,button){border:1px solid #98617d;border-radius:7px;background:#302034;color:#ffdeee;padding:5px 8px;font:inherit;font-size:13px}
+html.misioflix-skin .mf-home-card-info-quick .mf-detail-personal-rating button:disabled{opacity:.55}
+html.misioflix-skin .mf-home-card-info-quick .mf-detail-personal-rating-message{font-size:12px}
+html.misioflix-skin .mf-home-card-info-quick .mf-mal-popup-panel{width:100%;min-width:0}
+html.misioflix-skin .mf-home-card-info-quick .mf-mal-readonly{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:6px 0}
+html.misioflix-skin .mf-home-card-info-quick .mf-mal-form{grid-template-columns:minmax(0,1fr)}
+html.misioflix-skin .mf-home-card-info-quick .mf-mal-field :is(input,select){max-width:100%;min-width:0;box-sizing:border-box}
+
+html.misioflix-skin .mf-home-card-info-quick{margin-bottom:14px}
+html.misioflix-skin .mf-home-card-info-overlay[data-mf-manual-watch-busy="true"] .mf-home-card-info-watch{opacity:.55;pointer-events:none;cursor:progress}
+@media(max-width:560px){html.misioflix-skin .mf-home-card-info-quick .mf-mal-readonly{grid-template-columns:minmax(0,1fr)}}

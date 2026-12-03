@@ -599,10 +599,10 @@
     window.setTimeout(()=>toast.remove(),4500);
   }
   function renderEntry(panel,entry,ctx,fromCache=false,editorOpen=false,notice=''){
-    if(!panel.isConnected||ctx.generation!==detailGeneration||detailId()!==ctx.pageId)return;
+    if(!panel.isConnected||(ctx.popupCurrent?!ctx.popupCurrent():ctx.generation!==detailGeneration||detailId()!==ctx.pageId))return;
     const main=panel.querySelector('.mf-mal-content');main.replaceChildren();
     const data=entry?entryFields(entry):null;
-    showDetailMalRating(panel,entry,ctx);
+    if(!ctx.popupCurrent)showDetailMalRating(panel,entry,ctx);
     const view=el('div','mf-mal-readonly');view.setAttribute('aria-label','Moje dane MAL');
     // MAL's num_times_rewatched is already the count of REWATCHES.
     // Display it verbatim. Do not add the initial viewing to this field.
@@ -652,9 +652,9 @@
     const save=el('button','mf-mal-action','Zapisz w MAL');save.type='submit';
     const message=el('span','mf-mal-save-message');message.setAttribute('role','status');
     saveArea.append(save,message);form.append(saveArea);editor.append(form);main.append(editor);
-    const isSame=()=>ctx.generation===detailGeneration&&currentUser===ctx.userId&&panel.isConnected;
+    const isSame=()=>panel.isConnected&&(ctx.popupCurrent?ctx.popupCurrent():ctx.generation===detailGeneration&&currentUser===ctx.userId);
     form.addEventListener('submit',async event=>{
-      event.preventDefault();if(!form.isConnected)return;
+      event.preventDefault();if(!form.isConnected||!isSame()||save.disabled)return;
       const optionalInput=(element,edited)=>!edited||element.value.trim()===''?null:Number(element.value);
       const fields=[Number(score.value),optionalInput(episodes,episodesEdited),optionalInput(rewatches,rewatchesEdited)];
       if(!Number.isSafeInteger(fields[0])||fields[0]<0||fields[0]>10||
@@ -677,7 +677,8 @@
       finally{save.disabled=false;refresh.disabled=false;}
     });
     refresh.addEventListener('click',async()=>{
-      refresh.disabled=true;liveMessage.textContent='Sprawdzanie MAL…';
+      if(!isSame()||refresh.disabled)return;
+      refresh.disabled=true;save.disabled=true;liveMessage.textContent='Sprawdzanie MAL…';
       try{
         const result=await request(`/item?catalogId=${ctx.catalogId}${ctx.seasonId?'&seasonId='+ctx.seasonId:''}&refresh=true`);
         if(result.connected&&isSame()){
@@ -688,9 +689,48 @@
           renderEntry(panel,result.entry,ctx,false,editor.open,'Odświeżono z MyAnimeList.');
         }else liveMessage.textContent='MAL nie jest połączony.';
       }catch(e){liveMessage.textContent=e.message;}
-      finally{refresh.disabled=false;}
+      finally{refresh.disabled=false;save.disabled=false;}
     });
   }
+  // Explicit click opens the existing MAL form within the card popup. No
+  // MAL lookup is made merely by rendering the Home cards or opening preview.
+  window.MisioFlixMountPopupMal=(host,item,alive)=>{
+    const uid=compact(userId()),capturedToken=token(),id=compact(item.id);
+    const current=()=>host.isConnected&&alive()&&compact(userId())===uid&&token()===capturedToken;
+    if(!valid(uid)||!valid(id)||!capturedToken||!current())return;
+    const button=el('button','mf-home-button','Edytuj MAL');button.type='button';
+    const panel=el('section','mf-mal-detail-panel mf-mal-popup-panel');panel.hidden=true;
+    const content=el('div','mf-mal-content');panel.append(content);host.append(button,panel);
+    button.setAttribute('aria-expanded','false');let ready=false,pending=false;
+    button.addEventListener('click',async()=>{
+      if(!current()||pending)return;
+      if(!panel.hidden){panel.hidden=true;button.setAttribute('aria-expanded','false');button.textContent='Edytuj MAL';return;}
+      panel.hidden=false;button.setAttribute('aria-expanded','true');button.textContent='Ukryj edycję MAL';
+      if(ready)return;
+      pending=true;button.disabled=true;content.textContent='Wczytywanie danych MAL…';
+      try{
+        let catalogId=id,seasonId='';
+        if(item.type==='Season'){
+          const metadata=await readJson(`/Users/${uid}/Items/${id}`);
+          if(!current())return;
+          if(compact(metadata.Id)!==id||metadata.Type!=='Season'||!valid(metadata.SeriesId))throw Error('Nie można ustalić sezonu.');
+          catalogId=compact(metadata.SeriesId);seasonId=id;
+        }
+        const query=`catalogId=${catalogId}${seasonId?'&seasonId='+seasonId:''}`;
+        const target=await readJson(`/MisioFlix/api/mal/resolve?${query}`);
+        if(!current())return;
+        const malId=Number(target?.malId);
+        if(target?.anime!==true||!Number.isSafeInteger(malId)||malId<=0)throw Error('Brak MAL ID w NFO.');
+        const data=await request(`/item?${query}&refresh=false`);
+        if(!current())return;
+        if(!data.connected)throw Error('MAL nie jest połączony z tym użytkownikiem.');
+        rememberBinding(uid,seasonId||catalogId,malId);storeVisible(uid,malId,data.entry);
+        const ctx={catalogId,seasonId,malId,userId:uid,sessionKey:`${uid}:${id}`,popupCurrent:current};
+        renderEntry(panel,data.entry,ctx,false,true);ready=true;
+      }catch(error){if(current())content.textContent=error.message||'Nie można otworzyć MAL.';}
+      finally{pending=false;if(current())button.disabled=false;}
+    });
+  };
   // Stable lookup state, keyed by the authenticated Jellyfin user AND media item.
   // A panel disappearing during React reconciliation must not launch the same
   // catalogue/MAL queries again. Only a deliberate Retry/Refresh can retry errors.

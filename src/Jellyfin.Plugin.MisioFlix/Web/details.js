@@ -375,6 +375,7 @@
   // The backend verifies the configured library classification, regardless of MAL ID.
   const ratingOwner = () => `${serverId()}:${compact(userId())}:${token()}`;
   function ratingIsCurrent(ctx) {
+    if(typeof ctx.isCurrent==='function')return ctx.isCurrent()&&ratingOwner()===ctx.owner;
     return ctx.serial===generation && ctx.page.isConnected && itemRoute()===ctx.id &&
       ratingOwner()===ctx.owner && activeDetailsPage(ctx.id)===ctx.page;
   }
@@ -457,6 +458,18 @@
     ctx.node=createPersonalRating(ctx,target.rating);
     ratingContext=ctx;mountPersonalRating(page);
   }
+  // Share the exact same rating control, save endpoint and cache event.
+  window.MisioFlixMountPopupRating=async(host,id,alive)=>{
+    const ctx={id:compact(id),owner:ratingOwner(),isCurrent:()=>host.isConnected&&alive()};
+    if(!ratingIsCurrent(ctx))return;
+    try{
+      const response=await fetch(API+'/item/'+encodeURIComponent(ctx.id)+'/rating',{headers:headers(),cache:'no-store'});
+      if(!response.ok)return;
+      const target=await response.json();
+      if(target?.eligible!==true||!ratingIsCurrent(ctx))return;
+      host.append(create('span','mf-home-card-info-quick-label','Moja ocena'),createPersonalRating(ctx,target.rating));
+    }catch{/* Unavailable or unauthorized rating is not editable. */}
+  };
   // v0.4.98: BoxSet poster preview is display-only. It does not upload an
   // image, modify a BoxSet or move any Jellyfin-owned DOM node.
   async function showCollectionDetailPreview(page,item,id,serial){

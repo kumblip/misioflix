@@ -815,7 +815,8 @@
     const all=own('button','mf-home-button','Wszystkie');all.type='button';all.addEventListener('click',openWatchlist);
     const refresh=own('button','mf-home-button','Odśwież');refresh.type='button';refresh.addEventListener('click',()=>void paintWatchlistShelf(true));
     const prev=own('button','mf-home-nav','‹'),next=own('button','mf-home-nav','›');prev.type=next.type='button';
-    append(controls,all,refresh,prev,next);append(tools,toggle,controls);append(head,title,tools);
+    append(controls,all,refresh,prev,next);append(tools,controls);
+    const titleGroup=own('div','mf-home-watchlist-title-group');append(titleGroup,title,toggle);append(head,titleGroup,tools);
     const scroll=nativeItemsContainer('mf-home-shelf-scroll');scroll.id='mf-home-watchlist-content';scroll.hidden=true;append(section,head,scroll);
     enableShelfDrag(scroll,{prev,next,busy:true,hasMore:false,mode:'watchlist'});
     prev.addEventListener('click',()=>scroll.scrollBy({left:-scroll.clientWidth,behavior:'smooth'}));
@@ -1214,7 +1215,7 @@
     let target=null;
     button.addEventListener('click',event=>{
       const stop=()=>{event.preventDefault();event.stopImmediatePropagation();};
-      if(!target||button.disabled||!current()||Date.now()<nativePlayUntil){stop();return;}
+      if(!target||button.disabled||overlay.getAttribute?.('data-mf-manual-watch-busy')==='true'||!current()||Date.now()<nativePlayUntil){stop();return;}
       const exact=nativePlayIdentity({serverId:target.server},target.id,target.type,target.ticks);
       if(!exact){stop();showNativePlaybackWarning();return;}
       nativePlayUntil=Date.now()+1800;
@@ -1251,6 +1252,7 @@
     // Start only once the real dialog is mounted. A fast click cannot race
     // the local history lookup or be replayed as an artificial gesture.
     return async()=>{
+      target=null;button.disabled=true;button.setAttribute('aria-busy','true');button.textContent='▶ Oglądaj';
       if(!identity||!token||!validId(uid)||!current()){
         button.removeAttribute('aria-busy');button.title='Odtwarzanie niedostępne';return;
       }
@@ -1329,6 +1331,35 @@
         note.textContent='Zapisano lokalnie.';
       }catch{if(alive())note.textContent='Nie udało się zapisać listy.';}finally{if(alive())button.disabled=false;}});
   }
+  // One selected title only. Role/eligibility is verified by the server, not
+  // by a missing MAL id or the card's display metadata.
+  function addCardInfoQuickActions(item,overlay,details,refreshPlayback,before){
+    if(!globalThis.window?.MisioFlixMountPopupRating&&!globalThis.window?.MisioFlixMountPopupMal&&!globalThis.window?.MisioFlixMountPopupWatch)return;
+    const id=compactId(item.id),uid=currentUserId(),token=currentToken(),route=window.location?.hash;
+    if(!['Movie','Series','Season','Episode'].includes(item.type)||!validId(id)||!validId(uid)||!token)return;
+    const alive=()=>cardInfoModal===overlay&&overlay.isConnected&&currentToken()===token&&currentUserId()===uid&&window.location?.hash===route;
+    const host=own('div','mf-home-card-info-quick');host.hidden=true;
+    details.insertBefore(host,before);
+    const watchHost=own('div','mf-home-card-info-quick-watch'),ratingHost=own('div','mf-home-card-info-quick-rating');
+    append(host,watchHost,ratingHost);
+    const show=()=>{if(alive())host.hidden=false;};
+    if(typeof window.MisioFlixMountPopupWatch==='function'){
+      show();void window.MisioFlixMountPopupWatch(watchHost,item,alive,refreshPlayback).catch(()=>{});
+    }
+    void (async()=>{
+      try{
+        const response=await fetch(API+'/overlays?ids='+encodeURIComponent(id),{cache:'no-store',headers:{Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-card-info", Version="1", Token="${token.replace(/["\r\n]/g,'')}"`}});
+        if(!response.ok||!alive())return;
+        const rows=await response.json();if(!alive()||!Array.isArray(rows))return;
+        const row=rows.find(x=>compactId(x.id)===id);if(!row)return;
+        if(row.anime===true&&typeof window.MisioFlixMountPopupMal==='function'&&item.type!=='Episode'){
+          show();window.MisioFlixMountPopupMal(ratingHost,item,alive);
+        }else if(row.anime===false&&typeof window.MisioFlixMountPopupRating==='function'){
+          await window.MisioFlixMountPopupRating(ratingHost,id,alive);if(ratingHost.children.length)show();
+        }
+      }catch{/* No fallback to a different rating system on error. */}
+    })();
+  }
   function openCardInfo(item,opener){
     if(!item)return;
     closeCardInfo();
@@ -1383,7 +1414,18 @@
     document.body.appendChild(overlay);
     document.body.classList.add('mf-home-card-info-active');
     close.focus();
-    if(preparePlayback)void preparePlayback().catch(error=>{console.warn('[MisioFlix] Przygotowanie odtwarzania z podglądu nie powiodło się.',error);});
+    let playbackWork=Promise.resolve();
+    const refreshPlayback=()=>{
+      if(!preparePlayback||cardInfoModal!==overlay)return playbackWork;
+      playbackWork=playbackWork.then(async()=>{
+        if(cardInfoModal!==overlay)return;
+        if(homeRoot?.isConnected&&isCurrent(epoch))await loadResume(epoch);
+        if(cardInfoModal===overlay)await preparePlayback();
+      }).catch(error=>{console.warn('[MisioFlix] Przygotowanie odtwarzania z podglądu nie powiodło się.',error);});
+      return playbackWork;
+    };
+    if(preparePlayback)playbackWork=preparePlayback().catch(error=>{console.warn('[MisioFlix] Przygotowanie odtwarzania z podglądu nie powiodło się.',error);});
+    addCardInfoQuickActions(item,overlay,details,refreshPlayback,descriptionLabel);
   }
   // Reuse the existing read-only preview on native Jellyfin library cards.
   if(typeof window!=='undefined') window.MisioFlixOpenCardInfo = (item,opener) => openCardInfo(item,opener);
@@ -3535,7 +3577,15 @@
   // It does not change the authenticated Jellyfin tile DTO. Invalidating here
   // made ordinary rendering evict the cache and discard other rails' requests.
   // Actual MAL data changes still invalidate above via mal-cache-changed.
-  window.addEventListener('misioflix-local-watch-changed',()=>{
+  window.addEventListener('misioflix-local-watch-changed',event=>{
+    // Update an existing history row, without creating a playback event.
+    if(historyCacheCurrent()&&Array.isArray(event.detail?.rows)){
+      for(const row of event.detail.rows){
+        const existing=historyIndexCache.map?.get(compactId(row.id));
+        if(existing&&['watched','unwatched','started'].includes(row.watchStatus))Object.assign(existing,row);
+      }
+      globalThis.window?.MisioFlixPaintSearchHistory?.();
+    }
     if(homeRoot?.isConnected&&isCurrent(epoch)&&recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();
   });
   window.addEventListener('misioflix-personal-rating-changed',event=>{
