@@ -3464,3 +3464,38 @@ html.misioflix-skin .mf-home-resume-card-hidden > .mf-home-resume-card-actions{g
 html.misioflix-skin .mf-home-resume-card .mf-home-native-play{display:none!important;pointer-events:none!important}
 html.misioflix-skin .mf-home-resume-card :is(.cardOverlayContainer,.cardOverlayButton):not(.mf-home-native-play){pointer-events:none!important}
 html.misioflix-skin .mf-home-resume-card::before,html.misioflix-skin .mf-home-resume-card::after{pointer-events:none!important}
+
+/* 0.4.209: same cycle, sequential visual positions (both shelves). */
+html.misioflix-skin .mf-home-watch-toggle[data-mf-watch-mode="unwatched"] .mf-home-libraries-track::after{transform:translateX(28px)}
+html.misioflix-skin .mf-home-watch-toggle[data-mf-watch-mode="started"] .mf-home-libraries-track::after{transform:translateX(14px)}
+html.misioflix-skin .mf-home-watch-toggle[data-mf-watch-mode="completed"] .mf-home-libraries-track::after{transform:translateX(0)}
+@media(max-width:560px){
+ html.misioflix-skin .mf-home-watch-toggle[data-mf-watch-mode="unwatched"] .mf-home-libraries-track::after{transform:translateX(22px)}
+ html.misioflix-skin .mf-home-watch-toggle[data-mf-watch-mode="started"] .mf-home-libraries-track::after{transform:translateX(11px)}
+}
+html.misioflix-skin .mf-home-switches :is(.mf-home-genre-picker-toggle,.mf-home-library-picker-toggle){background:rgba(34,108,70,.38);border:1px solid #45b879;color:#e7fff0;border-radius:999px}
+html.misioflix-skin .mf-home-switches :is(.mf-home-genre-picker-toggle,.mf-home-library-picker-toggle):hover{background:rgba(38,135,84,.50)}
+html.misioflix-skin #mf-floating-legend{position:fixed;right:clamp(16px,2.5vw,38px);bottom:calc(20px + env(safe-area-inset-bottom,0px));z-index:100005;width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,202,231,.72);background:rgba(77,32,67,.96);color:#fff1f8;font-size:21px;cursor:pointer;padding:0;box-shadow:0 6px 22px #0009}
+html:not(.misioflix-skin) #mf-floating-legend{display:none}
+html.misioflix-skin #mf-scroll-to-top{right:calc(clamp(16px,2.5vw,38px) + 52px)!important}
+@media(max-width:700px){html.misioflix-skin #mf-floating-legend{right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));width:40px;height:40px}html.misioflix-skin #mf-scroll-to-top{right:60px!important}}
+html.misioflix-skin .mf-home-discovery{position:relative;padding-bottom:24px}
+html.misioflix-skin .mf-home-menu-edit{position:absolute;right:0;bottom:0;background:transparent;color:#e5a8d1;border:1px solid #946b88;border-radius:6px;cursor:pointer;padding:2px 7px;line-height:1.2;font-size:16px}
+html.misioflix-skin .mf-home-menu-edit[aria-pressed="true"]{background:#71385f;color:#fff}
+html.misioflix-skin .mf-menu-editing .mf-home-folder-button{touch-action:none;user-select:none;cursor:grab}
+html.misioflix-skin .mf-menu-editing .mf-home-folder-button.mf-menu-hidden-choice{background:#70232c!important;border-color:#ee6674!important;color:#fff!important}
+html.misioflix-skin .mf-home-folder-button.mf-menu-hidden{display:none!important}
+html.misioflix-skin .mf-home-logo img{display:block;width:auto;height:auto;max-width:100%;max-height:inherit;object-fit:contain}
+/* Native Jellyfin legacy logo, only when that known element exists. */
+html.misioflix-skin .skinHeader .pageTitleWithLogo{background-image:url('/MisioFlix/assets/logo.png')!important;background-size:contain!important;background-repeat:no-repeat!important}
+@media(min-width:701px){html.misioflix-skin:has(.skinHeader .pageTitleWithLogo) .mf-home-hero .mf-home-logo{display:none!important}}
+/* React header: replace only the logo inside a native home link, keep link/text. */
+html.misioflix-skin :is(.skinHeader,header,.MuiAppBar-root) :is(a.headerHomeButton,a[href="#/"],a[href="#/home"],a[href="#/home?tab=0"]):has(:is(svg,img))::before{content:"";display:inline-block;width:36px;height:36px;flex:0 0 36px;background:url('/MisioFlix/assets/logo.png') center/contain no-repeat;margin-right:5px}
+html.misioflix-skin :is(.skinHeader,header,.MuiAppBar-root) :is(a.headerHomeButton,a[href="#/"],a[href="#/home"],a[href="#/home?tab=0"]) :is(svg,img){display:none!important}
+@media(min-width:701px){html.misioflix-skin:has(:is(.skinHeader,header,.MuiAppBar-root) :is(a.headerHomeButton,a[href="#/"],a[href="#/home"],a[href="#/home?tab=0"]) :is(svg,img)) .mf-home-hero .mf-home-logo{display:none!important}}
+
+/* Keep the legend preference in the editor only; reclaim the arrow slot. */
+html.misioflix-skin .mf-menu-legend-choice{margin-top:8px;touch-action:manipulation;cursor:pointer}
+html.misioflix-skin .mf-menu-legend-choice[hidden]{display:none!important}
+html.misioflix-skin:not(.mf-has-floating-legend) #mf-scroll-to-top{right:clamp(16px,2.5vw,38px)!important}
+@media(max-width:700px){html.misioflix-skin:not(.mf-has-floating-legend) #mf-scroll-to-top{right:12px!important}}

@@ -296,6 +296,7 @@
   function interceptLibraryNavigation(event){
     const link=event.target.closest?.('a[href]');
     if(!link)return;
+    if(link.closest?.('.mf-menu-editing'))return;
     const href=link.getAttribute('href')||'';
     if(!LIBRARY_ROUTE.test(href))return;
     let id='';
@@ -1081,7 +1082,7 @@
     homeRoot?.querySelector('#mf-home-rows')?.before(panel);
   }
   function genrePickerToggle(){
-    const button=own('button','mf-home-button mf-home-genre-picker-toggle','Wybierz gatunki');button.type='button';button.disabled=true;button.setAttribute('aria-expanded','false');
+    const button=own('button','mf-home-button mf-home-genre-picker-toggle','🎞️ Karuzele');button.type='button';button.disabled=true;button.setAttribute('aria-expanded','false');
     button.addEventListener('click',async()=>{
       if(!homePreferencesReady||homePreferencesBusy)return;
       if(recommendationCatalogReady){openGenrePicker();return;}
@@ -1091,7 +1092,7 @@
     });return button;
   }
   function libraryPickerToggle(){
-    const button=own('button','mf-home-button mf-home-library-picker-toggle','Wybierz biblioteki');button.type='button';button.disabled=true;button.hidden=true;button.setAttribute('aria-expanded','false');button.addEventListener('click',openLibraryPicker);return button;
+    const button=own('button','mf-home-button mf-home-library-picker-toggle','🎞️ Karuzele');button.type='button';button.disabled=true;button.hidden=true;button.setAttribute('aria-expanded','false');button.addEventListener('click',openLibraryPicker);return button;
   }
   let historyIndexCache=null;
   function historyCacheCurrent(){return historyIndexCache?.epoch===epoch && historyIndexCache?.token===owner && owner===currentToken();}
@@ -2698,17 +2699,45 @@
     processedGenreLink=signature;
     openSearch(selected.kind,selected.genre);
   }
+  function installShortcutEditor(section,box){
+    const api=window.ApiClient||window.ConnectionManager?.getApiClient?.();
+    const server=typeof api?.serverId==='function'?api.serverId():api?.serverId;
+    const uid=currentUserId(), storageKey=server&&uid?'mf-shortcuts-v1:'+server+':'+uid:null;
+    let saved={order:[],hidden:[]};
+    try{const x=storageKey&&JSON.parse(localStorage.getItem(storageKey));if(Array.isArray(x?.order)&&Array.isArray(x?.hidden))saved=x;}catch{}
+    let editing=false,drag=null,suppress=false;
+    const edit=own('button','mf-home-menu-edit','☰');edit.type='button';edit.title='Edytuj menu';edit.setAttribute('aria-label','Edytuj menu');edit.setAttribute('aria-pressed','false');section.appendChild(edit);
+    const legendKey='floating-legend';
+    const legendChoice=own('button','mf-home-folder-button mf-menu-legend-choice','📜 Legenda');legendChoice.type='button';section.appendChild(legendChoice);
+    legendChoice.addEventListener('click',()=>{if(!editing)return;saved.hidden=saved.hidden.includes(legendKey)?saved.hidden.filter(x=>x!==legendKey):[...saved.hidden,legendKey];apply();});
+    const key=node=>node.classList.contains('mf-home-mal-button')?'mal':node.tagName==='A'? 'link:'+node.getAttribute('href'): 'button:'+node.textContent;
+    const buttons=()=>Array.from(box.querySelectorAll(':scope > .mf-home-folder-button'));
+    const defaults=node=>node.classList.contains('mf-home-search-launch')?1:node.classList.contains('mf-home-mal-button')?2:node.classList.contains('mf-home-history-launch')?3:node.classList.contains('mf-home-watchlist-launch')?4:0;
+    function ordered(){return buttons().sort((a,b)=>{const ia=saved.order.indexOf(key(a)),ib=saved.order.indexOf(key(b));return (ia<0?10000+defaults(a):ia)-(ib<0?10000+defaults(b):ib);});}
+    function apply(){const legendHidden=saved.hidden.includes(legendKey);legendChoice.hidden=!editing;legendChoice.classList.toggle('mf-menu-hidden',!editing);legendChoice.classList.toggle('mf-menu-hidden-choice',legendHidden&&editing);legendChoice.setAttribute('aria-pressed',String(!legendHidden));legendChoice.title=legendHidden?'Pokaż legendę':'Ukryj legendę';for(const [i,node] of ordered().entries()){const order=String(i+1);if(node.style.order!==order)node.style.order=order;const hidden=saved.hidden.includes(key(node));node.classList.toggle('mf-menu-hidden-choice',hidden&&editing);node.classList.toggle('mf-menu-hidden',hidden&&!editing);}}
+    function persist(){try{if(storageKey)localStorage.setItem(storageKey,JSON.stringify(saved));}catch{}}
+    edit.addEventListener('click',()=>{editing=!editing;section.classList.toggle('mf-menu-editing',editing);edit.setAttribute('aria-pressed',String(editing));edit.title=editing?'Zakończ edycję menu':'Edytuj menu';if(!editing){persist();window.MisioFlixSyncFloatingLegend?.();if(saved.hidden.includes(legendKey))window.MisioFlixCloseLegend?.();}apply();});
+    const target=e=>e.target.closest?.('.mf-home-folder-button');
+    box.addEventListener('click',e=>{if(!editing)return;const node=target(e);if(!node)return;e.preventDefault();e.stopImmediatePropagation();if(suppress){suppress=false;return;}const id=key(node);saved.hidden=saved.hidden.includes(id)?saved.hidden.filter(x=>x!==id):[...saved.hidden,id];apply();},true);
+    box.addEventListener('dragstart',e=>{if(editing)e.preventDefault();});
+    box.addEventListener('pointerdown',e=>{if(!editing||e.button!==0)return;const node=target(e);if(!node)return;suppress=false;drag={node,id:e.pointerId,x:e.clientX,y:e.clientY,moved:false,lastHit:null};node.setPointerCapture?.(e.pointerId);});
+    box.addEventListener('pointermove',e=>{if(!drag||drag.id!==e.pointerId)return;if(!drag.moved&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<7)return;drag.moved=true;const hit=document.elementFromPoint(e.clientX,e.clientY)?.closest('.mf-home-folder-button');if(!hit||hit===drag.node||hit===drag.lastHit||!box.contains(hit))return;const list=ordered(),from=list.indexOf(drag.node),to=list.indexOf(hit);if(from<0||to<0)return;drag.lastHit=hit;list.splice(from,1);list.splice(to,0,drag.node);const live=list.map(key);saved.order=[...live,...saved.order.filter(x=>!live.includes(x))];apply();});
+    function finish(e){if(!drag||drag.id!==e.pointerId)return;suppress=drag.moved;drag=null;}
+    box.addEventListener('pointerup',finish);box.addEventListener('pointercancel',finish);box.addEventListener('lostpointercapture',finish);
+    new MutationObserver(apply).observe(box,{childList:true});apply();
+  }
   function discoverySection(){
     const section=own('nav','mf-home-discovery');
     section.setAttribute('aria-label','Biblioteki i wyszukiwarki MisioFlix');
     const folderButtons=own('div','mf-home-folder-buttons');
     // The logo is the FIRST item in the SAME wrapping row as library buttons.
     // It occupies only its own flex row, never a permanent left-side column.
-    const logo=own('img','mf-home-logo');
-    logo.src='/MisioFlix/assets/logo.png';logo.alt='MisioFlix';
+    const logo=own('a','mf-home-logo');logo.href='#/home';logo.setAttribute('aria-label','Strona główna MisioFlixa');
+    const image=own('img','');image.src='/MisioFlix/assets/logo.png';image.alt='MisioFlix';logo.appendChild(image);
     folderButtons.appendChild(logo);
     folderButtons.appendChild(own('p','mf-home-search-helper','Ładowanie bibliotek…'));
     section.appendChild(folderButtons);
+    installShortcutEditor(section,folderButtons);
     return {section,folderButtons,logo};
   }
   // Jellyfin's /Users/{userId}/Views can temporarily return both labels of a
@@ -2858,7 +2887,6 @@
     if(dialog.open)dialog.close();dialog.remove();
   }
   function openLegend(){
-    if(!homeRoot?.isConnected)return;
     closeLegend();closeSearch();
     const dialog=own('dialog','mf-rating-offer-dialog mf-home-legend-dialog');
     if(typeof dialog.showModal!=='function')return;
@@ -2932,7 +2960,6 @@
     const history=own('button','mf-home-folder-button mf-home-history-launch','Historia');
     history.type='button';history.setAttribute('aria-haspopup','dialog');history.addEventListener('click',openHistory);box.appendChild(history);
     const planned=own('button','mf-home-folder-button mf-home-watchlist-launch','Do obejrzenia');planned.type='button';planned.setAttribute('aria-haspopup','dialog');planned.addEventListener('click',openWatchlist);box.appendChild(planned);
-    const legend=own('button','mf-home-folder-button mf-home-legend-launch','Legenda');legend.type='button';legend.setAttribute('aria-haspopup','dialog');legend.addEventListener('click',openLegend);box.appendChild(legend);
   }
   function createCollectionsPage(){
     const section=own('section','mf-collections-page');
@@ -3120,7 +3147,7 @@
     const control=own('div','mf-home-libraries-control mf-home-library-filter-control');control.hidden=true;
     const button=own('button','mf-home-libraries-toggle mf-home-'+kind+'-toggle');button.type='button';
     const track=own('span','mf-home-libraries-track');track.setAttribute('aria-hidden','true');const label=own('span','mf-home-libraries-label');append(button,track,label);
-    const labels=kind==='audio'?{default:'🔊 Audio',pl:'🔊 PL',original:'🔊 niePL',all:'🔊 Wszystkie'}:kind==='subtitles'?{default:'Napisy',pl:'PL',other:'niePL',all:'Wszystkie'}:{all:'📹 Wszystkie',unwatched:'Stan: Nierozpoczęte',started:'Stan: Rozpoczęte',completed:'Stan: Zakończone'};
+    const labels=kind==='audio'?{default:'🔊 Audio',pl:'🔊 PL',original:'🔊 niePL',all:'🔊 Wszystkie'}:kind==='subtitles'?{default:'Napisy',pl:'PL',other:'niePL',all:'Wszystkie'}:{all:'🚦 Status',unwatched:'🚦 Nierozpoczęte',started:'🚦 Rozpoczęte',completed:'🚦 Zakończone'};
     const modes=Object.keys(labels);const dataKey=kind==='audio'?'mfAudioMode':kind==='subtitles'?'mfSubtitlesMode':'mfWatchMode';
     function show(){const mode=libraryFilters[kind];button.dataset[dataKey]=mode;button.setAttribute('aria-pressed',String(mode!=='all'&&mode!=='default'));button.setAttribute('aria-label','Filtr bibliotek: '+kind+' '+labels[mode]);button.title='Filtr bibliotek: '+labels[mode];label.textContent=labels[mode];}
     show();button.addEventListener('click',()=>{libraryFilters[kind]=modes[(modes.indexOf(libraryFilters[kind])+1)%modes.length];show();libraryFilterIndex=null;if(libraryChoicesReady)renderLibraryRows();if(kind!=='watch')void globalThis.window?.MisioFlixCheckHomeLanguageRevision?.();});control.appendChild(button);return control;
@@ -3293,10 +3320,10 @@
     const label=own('span','mf-home-libraries-label');
     append(button,track,label);
     const titles={
-      all:'📹 Wszystkie',
-      unwatched:'Stan: Nierozpoczęte',
-      started:'Stan: Rozpoczęte',
-      completed:'Stan: Zakończone'
+      all:'🚦 Status',
+      unwatched:'🚦 Nierozpoczęte',
+      started:'🚦 Rozpoczęte',
+      completed:'🚦 Zakończone'
     };
     function showState(){
       const mode=recommendationWatchMode;
@@ -3714,7 +3741,7 @@
     recommendationObserver?.disconnect();recommendationObserver=null;
     if(!recommendationPresets.length){
       for(const row of recommendationRows.values()){row.generation++;row.hasMore=false;row.section.remove();}
-      recommendationRows.clear();area.replaceChildren(own('p','mf-home-empty','Nie wybrano gatunków. Użyj przycisku Wybierz gatunki.'));return;
+      recommendationRows.clear();area.replaceChildren(own('p','mf-home-empty','Nie wybrano gatunków. Użyj przycisku 🎞️ Karuzele.'));return;
     }
     if(recommendationWatchMode!=='all'&&!recommendationWatchSnapshot){
       // Keep the existing DOM for keyed reuse, but never display an unverified result.
@@ -3789,7 +3816,7 @@
     });
     syncPinButtons();
     if(!recommendationRows.size){
-      if(homePreferences.genres!==null&&!homePreferences.genres.length)area.appendChild(own('p','mf-home-empty','Nie wybrano gatunków. Użyj przycisku Wybierz gatunki.'));
+      if(homePreferences.genres!==null&&!homePreferences.genres.length)area.appendChild(own('p','mf-home-empty','Nie wybrano gatunków. Użyj przycisku 🎞️ Karuzele.'));
       else if(recommendationWatchMode!=='all')area.appendChild(own('p','mf-home-empty','Brak propozycji dla wybranego stanu oglądania i aktywnych filtrów.'));
       else if((recommendationAudioMode==='pl'&&recommendationCandidates.some(item=>!proposalTrackKnown(item,'pl_audio'))) ||
          (recommendationAudioMode==='original'&&recommendationCandidates.some(item=>!proposalTrackKnown(item,'other_audio'))) ||
@@ -3851,7 +3878,7 @@
     const area=homeRoot?.querySelector('#mf-home-recommendations');if(!area)return;
     if(!homePreferencesReady){area.replaceChildren(own('p','mf-home-empty','Nie udało się odczytać preferencji. Odśwież stronę.'));return;}
     if(homePreferences.genreOrder?.length||homePreferences.genres?.length){await initializeRecommendations(serial);return;}
-    area.replaceChildren(own('p','mf-home-empty','Nie wybrano gatunków. Użyj przycisku Wybierz gatunki.'));syncPinButtons();
+    area.replaceChildren(own('p','mf-home-empty','Nie wybrano gatunków. Użyj przycisku 🎞️ Karuzele.'));syncPinButtons();
   }
   async function initializeRecommendations(serial){
     const area=homeRoot?.querySelector('#mf-home-recommendations');
@@ -3915,7 +3942,7 @@
       if(!alive())return;
       recommendationInitialized=false;recommendationCandidates=[];recommendationPresets=[];
       recommendationCatalogReady=false;syncPinButtons();
-      area.replaceChildren(own('p','mf-home-empty','Nie udało się pobrać propozycji. Użyj przycisku Wybierz gatunki, aby spróbować jeszcze raz.'));
+      area.replaceChildren(own('p','mf-home-empty','Nie udało się pobrać propozycji. Użyj przycisku 🎞️ Karuzele, aby spróbować jeszcze raz.'));
     }
   }
 
@@ -3958,7 +3985,7 @@
     const sections=[...rows.values()].map(row=>row.section);const keep=new Set(sections);
     for(const child of [...container.children])if(!keep.has(child))child.remove();
     sections.forEach((section,i)=>{const current=container.children[i];if(current!==section)container.insertBefore(section,current||null);});
-    if(!rows.size){container.appendChild(own('p','mf-home-empty','Nie wybrano bibliotek. Użyj przycisku Wybierz biblioteki.'));return;}
+    if(!rows.size){container.appendChild(own('p','mf-home-empty','Nie wybrano bibliotek. Użyj przycisku 🎞️ Karuzele.'));return;}
     if(typeof IntersectionObserver==='function'){
       const observer=new IntersectionObserver(entries=>{
         if(libraryObserver!==observer)return;const ready=[];
@@ -4210,6 +4237,8 @@
       return state.watchSnapshot.get(compactId(id))||null;
     };
     window.MisioFlixNativeCardResume=nativeCardResume;
+    window.MisioFlixOpenLegend=openLegend;
+    window.MisioFlixCloseLegend=closeLegend;
     if(!normalizeLibraryRoute())reconcile();
     document.addEventListener('keydown',event=>{
       if(event.key==='Escape' && cardInfoModal){event.preventDefault();closeCardInfo();}

@@ -48,16 +48,16 @@ const btn=ctx.recommendationWatchToggle().children[0],click=()=>btn.listeners.cl
 const row=()=>ctx.recommendationRows.get('proposal-1');const matches=()=>Array.from(row()?.matching||[],x=>x.id);
 (async()=>{
   const label=()=>btn.children[1].textContent;
-  ctx.paintRecommendationSets();assert.equal(pending.length,0);assert.deepEqual(matches(),candidates.map(x=>x.id));const first=row();assert.equal(label(),'📹 Wszystkie');
-  click();assert.equal(btn.dataset.mfWatchMode,'unwatched');assert.equal(label(),'Stan: Nierozpoczęte');assert.equal(pending.length,1);assert.equal(row(),first);assert.equal(row().section.hidden,true);
-  click();assert.equal(btn.dataset.mfWatchMode,'started');assert.equal(label(),'Stan: Rozpoczęte');assert.equal(pending.length,1);
+  ctx.paintRecommendationSets();assert.equal(pending.length,0);assert.deepEqual(matches(),candidates.map(x=>x.id));const first=row();assert.equal(label(),'🚦 Status');
+  click();assert.equal(btn.dataset.mfWatchMode,'unwatched');assert.equal(label(),'🚦 Nierozpoczęte');assert.equal(pending.length,1);assert.equal(row(),first);assert.equal(row().section.hidden,true);
+  click();assert.equal(btn.dataset.mfWatchMode,'started');assert.equal(label(),'🚦 Rozpoczęte');assert.equal(pending.length,1);
   pending[0].resolve({[id(1)]:media('watched'),[id(2)]:anime(1,true),[id(3)]:media('unwatched'),[id(4)]:media('watched',true),[id(17001)]:media('started')});await tick();assert.equal(row(),first);assert.deepEqual(matches(),[id(2),id(4),id(17001)]);assert.equal(row().section.hidden,false);assert.equal(ctx.recommendationWatchError,false);
   ctx.recommendationIncludeAnime=false;ctx.paintRecommendationSets();assert.deepEqual(matches(),[id(4),id(17001)]);ctx.recommendationIncludeAnime=true;
-  click();assert.equal(btn.dataset.mfWatchMode,'completed');assert.equal(label(),'Stan: Zakończone');assert.deepEqual(matches(),[id(1),id(2)]);
+  click();assert.equal(btn.dataset.mfWatchMode,'completed');assert.equal(label(),'🚦 Zakończone');assert.deepEqual(matches(),[id(1),id(2)]);
   assert.equal(ctx.recommendationWatchSnapshot.get(id(2)),'mixed');assert.equal(ctx.recommendationWatchSnapshot.get(id(4)),'started');
   assert.equal(ctx.recommendationHasRequestedWatchStatus({id:id(99999)}),false);
   ctx.recommendationWatchMode='unwatched';assert.equal(ctx.recommendationHasRequestedWatchStatus({id:id(2)}),false);assert.equal(ctx.recommendationHasRequestedWatchStatus({id:id(4)}),false);ctx.recommendationWatchMode='completed';assert.equal(pending.length,1);
-  click();assert.equal(label(),'📹 Wszystkie');assert.deepEqual(matches(),candidates.map(x=>x.id));assert.equal(pending.length,1);
+  click();assert.equal(label(),'🚦 Status');assert.deepEqual(matches(),candidates.map(x=>x.id));assert.equal(pending.length,1);
   click();assert.equal(pending.length,2);pending[1].resolve({[id(1)]:native('unwatched'),[id(2)]:anime(2),[id(3)]:media('watched'),[id(4)]:native('unwatched'),[id(17001)]:media('unwatched')});await tick();assert.deepEqual(matches(),[id(1),id(4),id(17001)]);
   ctx.recommendationAudioMode='pl';ctx.paintRecommendationSets();assert.deepEqual(matches(),[id(1),id(17001)]);ctx.recommendationAudioMode='all';
   click();assert.deepEqual(matches(),[id(2)]);click();assert.deepEqual(matches(),[id(3)]);click();assert.deepEqual(matches(),candidates.map(x=>x.id));

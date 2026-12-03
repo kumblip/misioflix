@@ -908,6 +908,7 @@
     if(!document.body)return;
     syncPlayerSkin();
     accountGuard();
+    installFloatingLegend();
     markSections();
     markCards();
     mfBackButton();
@@ -1007,9 +1008,25 @@
     scheduleRefresh();
   }
 
+  function installFloatingLegend(){
+    if(typeof document.getElementById!=='function'||typeof document.body?.append!=='function')return;
+    const api=window.ApiClient||window.ConnectionManager?.getApiClient?.();
+    const server=typeof api?.serverId==='function'?api.serverId():api?.serverId;
+    const raw=typeof api?.getCurrentUserId==='function'?api.getCurrentUserId():'';
+    const uid=String(raw||'').replace(/-/g,'').toLowerCase();
+    let enabled=true;
+    try{if(server&&uid){const saved=JSON.parse(localStorage.getItem('mf-shortcuts-v1:'+server+':'+uid));enabled=!Array.isArray(saved?.hidden)||!saved.hidden.includes('floating-legend');}}catch{}
+    const existing=document.getElementById('mf-floating-legend');
+    document.documentElement.classList.toggle('mf-has-floating-legend',enabled);
+    if(!enabled){existing?.remove();return;}
+    if(existing)return;
+    const b=document.createElement('button');b.type='button';b.id='mf-floating-legend';b.textContent='📜';b.title='Legenda oznaczeń';b.setAttribute('aria-label','Legenda oznaczeń');b.addEventListener('click',()=>window.MisioFlixOpenLegend?.());document.body.append(b);
+  }
+  window.MisioFlixSyncFloatingLegend=installFloatingLegend;
   function init(){
     document.documentElement.classList.add('misioflix-skin');
     installScrollTopControl();
+    installFloatingLegend();
     // Optional cleanup of older pre-0.4.7 portal artifacts only.
     document.querySelector('#mf-portal')?.remove();
     document.querySelector('#mf-launch')?.remove();
