@@ -3526,14 +3526,27 @@ html.misioflix-skin .mf-menu-editing .mf-menu-second-level::before{
   html.misioflix-skin .mf-home-0412 .mf-home-shelf-scroll.mf-native-play-container > .mf-home-card{
     zoom:.85;
   }
-  html.misioflix-skin.mf-native-library-route .itemsContainer{
-    grid-template-columns:repeat(auto-fill,minmax(clamp(140px,11.73vw,204px),1fr))!important;
+  /* 0.4.213: eight equal library columns in either native flex or grid layout. */
+  html.misioflix-skin.mf-native-library-route .itemsContainer:has(> .card){
+    grid-template-columns:repeat(8,minmax(0,1fr))!important;
+    column-gap:12px!important;row-gap:24px!important;
+    flex-wrap:wrap!important;justify-content:flex-start!important;
   }
-  html.misioflix-skin.mf-native-library-route .itemsContainer > .card[data-mf-card="1"]{
-    zoom:.85;
-    width:clamp(165px,13.8vw,240px)!important;
-    flex:0 0 clamp(165px,13.8vw,240px)!important;
+  html.misioflix-skin.mf-native-library-route .itemsContainer > .card{
+    zoom:1;
+    width:100%!important;
+    flex:0 0 calc((100% - 84px)/8)!important;
     max-width:100%!important;min-width:0!important;box-sizing:border-box!important;
+    margin:0!important;padding:0!important;
+  }
+  html.misioflix-skin.mf-native-library-route .itemsContainer > .card > .cardBox{
+    width:100%!important;max-width:100%!important;min-width:0!important;
+    margin:0!important;box-sizing:border-box!important;
+  }
+  html.misioflix-skin.mf-native-library-route .card[data-mf-card="1"] .mf-native-description{
+    font-size:14px!important;line-height:1.45!important;
+    display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4!important;
+    overflow:hidden;min-height:5.8em;max-height:5.8em;
   }
   html.misioflix-skin .mf-home-recommendation-dialog[aria-label^="Przefiltrowana biblioteka:"] .mf-home-recommendation-grid,
   html.misioflix-skin .mf-home-recommendation-dialog[aria-label^="Wszystkie propozycje:"] .mf-home-recommendation-grid,
