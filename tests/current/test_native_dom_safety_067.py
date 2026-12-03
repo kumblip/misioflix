@@ -51,5 +51,6 @@ class NativeDOMSafety067(unittest.TestCase):
         service=(ROOT/'src/Jellyfin.Plugin.MisioFlix/Services/MisioFlixMalService.cs').read_text()
         original=service[:service.index('    // No network calls from local frame polling.')]+service[service.index('    public async Task<Dictionary<int, MalEntry>> ReadAllAsync'):]
         original=original.replace('OptionalCount(e, "num_times_rewatched"),\n            e.TryGetProperty("is_rewatching",out var rw)&&rw.ValueKind is JsonValueKind.True or JsonValueKind.False ? rw.GetBoolean():null);','OptionalCount(e, "num_times_rewatched"));').replace('int? times_rewatched, bool? is_rewatching=null);','int? times_rewatched);')
+        original=original[:original.index("    // Explicit watchlist add:")]+original[original.index("    private static MalEntry ReadEntry("):]
         self.assertEqual(hashlib.sha256(original.encode()).hexdigest(),'99bf11defee628df411df4d0428c23697b96da6ec5f9814d458ee86a8e9ef193')
 if __name__=='__main__':unittest.main()

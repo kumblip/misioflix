@@ -2430,6 +2430,30 @@ public sealed class MisioFlixCatalogService
         return (date.Year, date.Month switch { <= 3 => "winter", <= 6 => "spring", <= 9 => "summer", _ => "autumn" });
     }
 
+    public async Task<Dictionary<Guid,DateTimeOffset>> ReadWatchlistAsync(HttpRequest caller,CancellationToken cancel)
+    {
+        var (_,_,userId)=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);
+        // Own stored IDs only. Card hydration rechecks the caller's current library access.
+        return _history.ReadWatchlist(Guid.Parse(userId));
+    }
+    public async Task<(bool planned, string mal)> SetWatchlistAsync(HttpRequest caller,Guid id,bool add,CancellationToken cancel)
+    {
+        var target=await PersonalRatingTargetAsync(caller,id,cancel).ConfigureAwait(false);
+        if(_library.GetItemById(id) is not (MediaBrowser.Controller.Entities.Movies.Movie or MediaBrowser.Controller.Entities.TV.Series))
+            throw new ArgumentException("Lista dotyczy całej produkcji");
+        var planned=_history.SetWatchlist(Guid.Parse(target.userId),id,add);
+        var status="local";
+        // An explicit add may create Plan to Watch on MAL, but never changes an existing status.
+        if(add&&!target.eligible){
+            try {
+                var malId=await AuthorizedMalIdAsync(caller,id,null,cancel).ConfigureAwait(false);
+                status=await _mal.PlanIfAbsentAsync(target.userId,malId,cancel).ConfigureAwait(false);
+                if(status=="planned")_malArchive.CheckDue(target.userId,force:true);
+            }catch(Exception ex) when(ex is ArgumentException or UnauthorizedAccessException or InvalidOperationException or HttpRequestException or IOException){status="mal-unavailable";}
+        }
+        return (planned,status);
+    }
+
     private static double? ParseNfoRating(XElement nfo)
     {
         // Anime descriptive ratings are NFO-only; never fall back to Jellyfin.

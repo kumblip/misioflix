@@ -172,6 +172,17 @@ try {
  Eq(lib.ReadCalls,reads,"positive index reads no Jellyfin items");
  Eq(File.ReadAllText(legacyIndexPath),beforePlaybackReads,"positive index reads no database writes");
  Eq(File.Exists(Path.Combine(dir,"misioflix","watch-history.json")),true,"database");Eq(File.Exists(Path.Combine(dir,"misioflix","watch-history.json.bak")),true,"backup");
+ var plannedMovie=new Movie();lib.Items.Add(plannedMovie);
+ Eq(service.SetWatchlist(user.Id,plannedMovie.Id,true),true,"watchlist add");
+ Eq(service.ReadWatchlist(other.Id).ContainsKey(plannedMovie.Id),false,"watchlist isolated");
+ service.SetWatchlist(other.Id,plannedMovie.Id,true);
+ await service.StopAsync(default);service=New();await service.StartAsync(default);
+ Eq(service.ReadWatchlist(user.Id).ContainsKey(plannedMovie.Id),true,"watchlist survives restart");
+ data.Toggle(user,plannedMovie,true);
+ Eq(service.ReadWatchlist(user.Id).ContainsKey(plannedMovie.Id),true,"manual toggle retains plan");
+ sessions.Start(user,plannedMovie,"plan192");
+ Eq(service.ReadWatchlist(user.Id).ContainsKey(plannedMovie.Id),false,"actual playback removes own plan");
+ Eq(service.ReadWatchlist(other.Id).ContainsKey(plannedMovie.Id),true,"other user retains plan");
  await service.StopAsync(default);
  await BackupFixtures.Run();
  Console.WriteLine("PASS 175/176/177 backend transitions, 80% finales, inferred credit, 175 migration, user/device isolation, duplicate stops, restart, MAL, manual reset, movies and backups");

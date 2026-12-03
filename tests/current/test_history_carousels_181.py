@@ -44,7 +44,7 @@ class HistoryCarousels181(unittest.TestCase):
   self.assertIn('search:search||history',L)
   self.assertIn('history?window.MisioFlixHistoryWatchRow?.(id)',L)
   self.assertIn('mf-home-history-launch{order:3}',CSS)
-  self.assertIn(':not(.mf-home-history-launch){order:0}',CSS)
+  self.assertIn(':not(.mf-home-history-launch):not(.mf-home-watchlist-launch){order:0}',CSS)
   self.assertIn('historyIndexCache=null',W)
   self.assertIn('row.historyRows=entries.filter',W)
 if __name__=='__main__':unittest.main()

@@ -61,6 +61,8 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
     private readonly Dictionary<(Guid,string,Guid),DateTimeOffset> _closed = new();
     private readonly object _gate = new();
     private readonly string _path;
+    private readonly string _personalPath;
+    private Dictionary<Guid,Dictionary<Guid,DateTimeOffset>>? _planned;
     private readonly ILibraryManager _library;
     private readonly IUserDataManager _data;
     private readonly IUserManager _users;
@@ -74,7 +76,7 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
     private readonly Dictionary<(Guid,string,Guid),(int Round,DateTimeOffset Seen,bool FinaleChecked)> _active = new();
     public MisioFlixWatchHistoryService(IApplicationPaths paths, ILibraryManager library, IUserDataManager data,
         IUserManager users, ISessionManager sessions, ILogger<MisioFlixWatchHistoryService> log)
-    { _path = Path.Combine(paths.DataPath,"misioflix","watch-history.json"); _library=library; _data=data; _users=users; _sessions=sessions; _log=log; }
+    { _path = Path.Combine(paths.DataPath,"misioflix","watch-history.json"); _personalPath=Path.Combine(paths.DataPath,"misioflix","watchlist.json"); _library=library; _data=data; _users=users; _sessions=sessions; _log=log; }
     private Dictionary<Guid, Dictionary<Guid, Title>> Db => _db ??= File.Exists(_path)
         ? JsonSerializer.Deserialize<Dictionary<Guid, Dictionary<Guid, Title>>>(File.ReadAllText(_path)) ?? throw new IOException("Invalid watch history")
         : new();
@@ -96,6 +98,35 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
 
         } catch { _db=null; _active.Clear(); _playbackRoots.Clear(); throw; }
         finally { if(File.Exists(tmp)) File.Delete(tmp); }
+    }
+    private Dictionary<Guid,Dictionary<Guid,DateTimeOffset>> Planned => _planned ??= File.Exists(_personalPath)
+        ? JsonSerializer.Deserialize<Dictionary<Guid,Dictionary<Guid,DateTimeOffset>>>(File.ReadAllText(_personalPath)) ?? throw new IOException("Invalid watchlist")
+        : new();
+    public Dictionary<Guid,DateTimeOffset> ReadWatchlist(Guid user)
+    {
+        lock(_gate) return Planned.TryGetValue(user,out var list) ? new(list) : new();
+    }
+    public bool SetWatchlist(Guid user,Guid root,bool add)
+    {
+        if(user==Guid.Empty||root==Guid.Empty)throw new ArgumentException("Invalid watchlist identity");
+        lock(_gate) {
+            if(!Planned.TryGetValue(user,out var list)) {
+                if(!add)return false;
+                Planned[user]=list=new();
+            }
+            var changed=add?list.TryAdd(root,DateTimeOffset.UtcNow):list.Remove(root);
+            if(!changed)return add;
+            var tmp=_personalPath+".tmp";
+            try {
+                Directory.CreateDirectory(Path.GetDirectoryName(_personalPath)!);
+                using(var stream=new FileStream(tmp,FileMode.Create,FileAccess.Write,FileShare.None)) {
+                    JsonSerializer.Serialize(stream,Planned);stream.Flush(true);
+                }
+                File.Move(tmp,_personalPath,true);
+            }catch{_planned=null;throw;}
+            finally{if(File.Exists(tmp))File.Delete(tmp);}
+            return add;
+        }
     }
     private static Guid Root(BaseItem item) => item switch { Episode e => e.SeriesId, Season s => s.SeriesId, _ => item.Id };
     private static Guid SeasonOf(BaseItem item) => item is Episode e ? e.SeasonId : Guid.Empty;
@@ -249,6 +280,9 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
                     if(title.MalStates.TryGetValue(scope,out var remote) && remote.Status is "on_hold" or "dropped")title.MalResumedStatuses[scope]=remote.Status;
                 if(entry.State!="watched" && e.PlaybackPositionTicks is long startPos && startPos>0)entry.Position=startPos;
                 title.Changes.Add(new(now,e.Item.Id,"start",r.Number)); Save(title,Root(e.Item));
+                // Local plan is consumed by a genuine playback start, not a manual mark or MAL import.
+                try { SetWatchlist(user.Id,Root(e.Item),false); }
+                catch(Exception ex){_log.LogWarning(ex,"MisioFlix watchlist removal failed");}
             }
             if(!_active.TryGetValue(key,out var round) || round.Round!=r.Number) { if(stop){_active.Remove(key);_closed[key]=now;} continue; }
             _active[key]=(r.Number,now,round.FinaleChecked);

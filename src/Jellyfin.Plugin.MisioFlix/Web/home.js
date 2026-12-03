@@ -775,6 +775,82 @@
     })();
     try{return await cache.promise;}finally{cache.promise=null;}
   }
+  let watchlistCache=null,watchlistShelf=null;
+  async function loadWatchlist(force=false){
+    const token=currentToken();
+    if(!token||token!==owner)throw Error('Zmieniono użytkownika');
+    if(watchlistCache?.token===token&&watchlistCache.promise)return watchlistCache.promise;
+    if(!force&&watchlistCache?.token===token&&watchlistCache.ids)return watchlistCache.ids;
+    const cache={token,ids:null,promise:null};watchlistCache=cache;
+    cache.promise=(async()=>{
+      const data=await request('/home/watchlist');
+      if(token!==currentToken()||cache!==watchlistCache)throw Error('Zmieniono użytkownika');
+      if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Nieprawidłowa lista');
+      cache.ids=Object.entries(data).filter(([id,date])=>validId(id)&&Number.isFinite(Date.parse(date)))
+        .sort((a,b)=>Date.parse(b[1])-Date.parse(a[1])).map(([id])=>compactId(id));
+      return cache.ids;
+    })();
+    try{return await cache.promise;}finally{cache.promise=null;}
+  }
+  async function changeWatchlist(id,planned){
+    const token=currentToken();if(token!==owner||!token)throw Error('Zmieniono użytkownika');
+    const result=await request('/home/watchlist/'+compactId(id),'POST',{planned},60000);
+    if(token!==currentToken())throw Error('Zmieniono użytkownika');
+    watchlistCache=null;
+    void paintWatchlistShelf();
+    if(activeSearch?.kind==='watchlist')activeSearch.reload?.();
+    if(result.mal==='planned')window.dispatchEvent(new Event('misioflix-mal-cache-changed'));
+    return result;
+  }
+  function makeWatchlistShelf(){
+    const section=own('section','mf-home-shelf mf-home-watchlist-shelf');
+    const head=own('div','mf-home-shelf-heading'),title=own('h2','','Do obejrzenia');
+    const tools=own('div','mf-home-actions');
+    const all=own('button','mf-home-button','Wszystkie');all.type='button';all.addEventListener('click',openWatchlist);
+    const refresh=own('button','mf-home-button','Odśwież');refresh.type='button';refresh.addEventListener('click',()=>void paintWatchlistShelf(true));
+    const prev=own('button','mf-home-nav','‹'),next=own('button','mf-home-nav','›');prev.type=next.type='button';
+    append(tools,all,refresh,prev,next);append(head,title,tools);
+    const scroll=nativeItemsContainer('mf-home-shelf-scroll');append(section,head,scroll);
+    enableShelfDrag(scroll,{prev,next,busy:true,hasMore:false,mode:'watchlist'});
+    prev.addEventListener('click',()=>scroll.scrollBy({left:-scroll.clientWidth,behavior:'smooth'}));
+    next.addEventListener('click',()=>scroll.scrollBy({left:scroll.clientWidth,behavior:'smooth'}));
+    watchlistShelf={section,scroll,refresh,job:0};return section;
+  }
+  async function paintWatchlistShelf(force=false){
+    const row=watchlistShelf;if(!row?.section.isConnected)return;
+    const serial=epoch,job=++row.job;row.refresh.disabled=true;
+    try{
+      const ids=await loadWatchlist(force);
+      if(!isCurrent(serial)||job!==row.job)return;
+      const page=await historyCardPage(ids.map(id=>({id})),0,SHELF_LIMIT);
+      if(!isCurrent(serial)||job!==row.job)return;
+      row.scroll.replaceChildren(...page.items.map(makeCard));
+      if(!page.items.length)row.scroll.appendChild(own('p','mf-home-empty','Brak produkcji na liście Do obejrzenia.'));
+    }catch{if(isCurrent(serial)&&job===row.job)row.scroll.replaceChildren(own('p','mf-home-empty','Lista niedostępna – odśwież.'));}
+    finally{if(job===row.job)row.refresh.disabled=false;}
+  }
+  function openWatchlist(){
+    if(!homeRoot?.isConnected)return;closeSearch();
+    const serial=epoch,opener=document.activeElement,overlay=own('div','mf-home-search-overlay');
+    const dialog=own('section','mf-home-search-dialog mf-home-watchlist-dialog');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Do obejrzenia');
+    const header=own('div','mf-home-search-modal-header'),close=own('button','mf-home-button mf-home-search-close','✕ Zamknij');close.type='button';close.addEventListener('click',closeSearch);append(header,own('h2','','Do obejrzenia'),close);
+    const main=own('div','mf-home-search-modal-main'),refresh=own('button','mf-home-button','Odśwież listę');refresh.type='button';
+    const grid=nativeItemsContainer('mf-home-search-grid'),status=own('p','mf-home-search-status'),more=own('button','mf-home-button','Wczytaj kolejne');more.type='button';more.hidden=true;
+    append(main,refresh,grid,status,more);append(dialog,header,main);overlay.appendChild(dialog);
+    const state={kind:'watchlist',opener,overlay,reload:null};let ids=[],offset=0,busy=false,job=0;
+    const alive=()=>activeSearch===state&&isCurrent(serial)&&overlay.isConnected;
+    async function next(){if(!alive()||busy||offset>=ids.length)return;busy=true;more.disabled=true;const j=job;
+      try{const page=await historyCardPage(ids.map(id=>({id})),offset,24);if(!alive()||j!==job)return;offset=page.nextStartIndex;for(const item of page.items)grid.appendChild(makeCard(item));more.hidden=!page.hasMore;status.textContent='Na liście: '+ids.length;}
+      catch{if(alive())status.textContent='Nie udało się odczytać kart.';}finally{if(j===job){busy=false;more.disabled=false;}}}
+    async function reload(force=false){const j=++job;busy=true;more.hidden=true;grid.replaceChildren();status.textContent='Wczytywanie…';offset=0;
+      try{ids=await loadWatchlist(force);if(!alive()||j!==job)return;status.textContent=ids.length?'Na liście: '+ids.length:'Brak produkcji na liście.';}
+      catch{if(alive())status.textContent='Lista niedostępna.';return;}finally{if(j===job)busy=false;}
+      if(alive()&&j===job)void next();}
+    state.reload=reload;refresh.addEventListener('click',()=>void reload(true));more.addEventListener('click',()=>void next());
+    main.addEventListener('scroll',()=>{if(main.scrollTop+main.clientHeight>=main.scrollHeight-400)void next();},{passive:true});
+    overlay.addEventListener('click',e=>{if(e.target===overlay)closeSearch();});grid.addEventListener('click',e=>{if(e.target.closest?.('a[href^="#/details?"]'))closeSearch();});
+    activeSearch=state;searchModal=overlay;document.body.appendChild(overlay);document.body.classList.add('mf-home-search-open');window.dispatchEvent(new Event('misioflix-search-toggle'));close.focus();void reload();
+  }
   function historyCard(item,showDate=false){
     const card=makeCard(item);
     const poster=card.querySelector('.mf-home-poster');
@@ -1216,6 +1292,19 @@
       }
     };
   }
+  function addWatchlistAction(item,overlay,actions){
+    if(!['Movie','Series'].includes(item.type)||!currentToken()||!validId(item.id))return;
+    const button=own('button','mf-home-button mf-home-watchlist-action','Do obejrzenia');button.type='button';button.disabled=true;
+    const note=own('span','mf-home-watchlist-note','');note.setAttribute('role','status');
+    append(actions,button,note);let planned=false;
+    const token=currentToken();const alive=()=>overlay.isConnected&&token===currentToken();
+    const draw=()=>{button.textContent=planned?'Usuń z Do obejrzenia':'＋ Do obejrzenia';button.setAttribute('aria-pressed',String(planned));};
+    void loadWatchlist().then(ids=>{if(!alive())return;planned=ids.includes(compactId(item.id));draw();button.disabled=false;}).catch(()=>{if(alive())note.textContent='Lista niedostępna.';});
+    button.addEventListener('click',async()=>{if(!alive()||button.disabled)return;button.disabled=true;note.textContent='';
+      try{const result=await changeWatchlist(item.id,!planned);if(!alive())return;planned=result.planned===true;draw();
+        note.textContent=result.mal==='planned'?'Zapisano także w MAL.':result.mal==='mal-unavailable'?'Zapisano lokalnie; MAL niedostępny.':result.mal==='existing-status'?'Zachowano status MAL.':'';
+      }catch{if(alive())note.textContent='Nie udało się zapisać listy.';}finally{if(alive())button.disabled=false;}});
+  }
   function openCardInfo(item,opener){
     if(!item)return;
     closeCardInfo();
@@ -1263,6 +1352,7 @@
     const preparePlayback=['Movie','Series','Season','Episode'].includes(item.type)
       ?addCardInfoPlayback(item,overlay,actions):null;
     append(actions,open,close);
+    addWatchlistAction(item,overlay,actions);
     append(dialog,header,layout,actions);overlay.appendChild(dialog);
     overlay.addEventListener('click',event=>{if(event.target===overlay)closeCardInfo();});
     cardInfoModal=overlay;
@@ -2329,6 +2419,7 @@
     }
     const history=own('button','mf-home-folder-button mf-home-history-launch','Historia');
     history.type='button';history.setAttribute('aria-haspopup','dialog');history.addEventListener('click',openHistory);box.appendChild(history);
+    const planned=own('button','mf-home-folder-button mf-home-watchlist-launch','Do obejrzenia');planned.type='button';planned.setAttribute('aria-haspopup','dialog');planned.addEventListener('click',openWatchlist);box.appendChild(planned);
   }
   function createCollectionsPage(){
     const section=own('section','mf-collections-page');
@@ -3277,7 +3368,7 @@
     if(mounting)return;
     mounting=true;
     try{
-      epoch++;historyIndexCache=null;
+      epoch++;historyIndexCache=null;watchlistCache=null;
       const serial=epoch;
       homeRoot=own('div','mf-home-0412');
       homeRoot.id='mf-home-0412';
@@ -3288,6 +3379,7 @@
       showHiddenResume=false;
       resumeData={items:[],hidden:[]};nativePlayUntil=0;
       homeRoot.appendChild(resumeShelf());
+      homeRoot.appendChild(makeWatchlistShelf());
       recommendationIncludeAnime=true; // ON by default on every Home mount.
       recommendationAudioMode='pl'; // First mode: only confirmed Polish audio.
       recommendationSubtitlesMode='all'; // Subtitles are unfiltered by default.
@@ -3318,6 +3410,7 @@
       librariesReadyPromise=loadLibraries(serial).catch(()=>{});
       void librariesReadyPromise; // Library revision must be known before catalog snapshots.
       void loadResume(serial);
+      void paintWatchlistShelf();
       void initializeRecommendations(serial); // Visible on Home from the first mount.
     }finally{mounting=false;}
   }
@@ -3331,7 +3424,7 @@
       recommendationGenresById.clear();recommendationAnimeIds.clear();clearRecommendationCardCache();
       homeRoot.remove();homeRoot=null;homeHost=null;
       librariesReadyPromise=null;
-      discoveryRefs=null;collectionsPage=null;collectionsLoad.requestId++;epoch++;historyIndexCache=null;rows.clear();
+      discoveryRefs=null;collectionsPage=null;collectionsLoad.requestId++;epoch++;historyIndexCache=null;watchlistCache=null;watchlistShelf=null;rows.clear();
     }
     document.documentElement.classList.remove('mf-home-custom-active');
   }
@@ -3351,7 +3444,7 @@
       return;
     }
     if(owner!==token){
-      owner=token;epoch++;historyIndexCache=null;
+      owner=token;epoch++;historyIndexCache=null;watchlistCache=null;watchlistShelf=null;
       closeSearch();recommendationObserver?.disconnect();recommendationObserver=null;recommendationRows.clear();recommendationInitialized=false;
       recommendationCandidates=[];recommendationPresets=[];recommendationSeasonGenres.clear();resetRecommendationWatchStatuses();
       recommendationGenresById.clear();recommendationAnimeIds.clear();clearRecommendationCardCache();
@@ -3397,6 +3490,7 @@
   document.addEventListener('visibilitychange',()=>{
     if(!document.hidden){
       clearRecommendationCardCache();
+      if(homeRoot?.isConnected&&isCurrent(epoch))void paintWatchlistShelf(true);
       if(homeRoot?.isConnected&&isCurrent(epoch)&&recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();
     }
   });

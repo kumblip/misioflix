@@ -1984,7 +1984,7 @@ html.misioflix-skin .mf-home-hero .mf-home-folder-button{
   padding:6px 14px;min-height:36px;
 }
 /* CSS ordering survives MAL mounting after the library list. */
-html.misioflix-skin .mf-home-hero .mf-home-folder-button:not(.mf-home-search-launch):not(.mf-home-mal-button):not(.mf-home-history-launch){order:0}
+html.misioflix-skin .mf-home-hero .mf-home-folder-button:not(.mf-home-search-launch):not(.mf-home-mal-button):not(.mf-home-history-launch):not(.mf-home-watchlist-launch){order:0}
 html.misioflix-skin .mf-home-hero .mf-home-search-launch{order:1}
 html.misioflix-skin .mf-home-hero .mf-home-mal-button{order:2}
 html.misioflix-skin .mf-home-hero .mf-home-history-launch{order:3}
@@ -3124,3 +3124,9 @@ html.misioflix-skin .mf-home-search-dialog .mf-home-search-advanced[hidden]{disp
   html.misioflix-skin .mf-home-search-date-title{flex-basis:100%}
   html.misioflix-skin .mf-home-search-date-group{max-width:100%}
 }
+
+/* 192: personal plan list, separate from viewing history. */
+html.misioflix-skin .mf-home-hero .mf-home-watchlist-launch{order:4}
+html.misioflix-skin .mf-home-card-info-actions .mf-home-watchlist-action{order:-1}
+html.misioflix-skin .mf-home-watchlist-note{font-size:12px;flex-basis:100%}
+html.misioflix-skin .mf-home-watchlist-action[aria-pressed="true"]{border-color:#e6a23c;color:#f4d097}

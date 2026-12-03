@@ -175,6 +175,30 @@ public sealed class MisioFlixController : ControllerBase
         });
     }
 
+    [HttpGet("api/home/watchlist")]
+    [Authorize]
+    public async Task<IActionResult> HomeWatchlist(CancellationToken cancel)
+    {
+        if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
+        Response.Headers.CacheControl="private, no-store";
+        try{return Ok(await _catalog.ReadWatchlistAsync(Request,cancel).ConfigureAwait(false));}
+        catch(UnauthorizedAccessException){return Forbid();}
+        catch(IOException){return StatusCode(503,new{error="Lista niedostępna"});}
+        catch(HttpRequestException){return StatusCode(502);}
+    }
+    public sealed record WatchlistEdit(bool Planned);
+    [HttpPost("api/home/watchlist/{id:guid}")]
+    [Authorize]
+    public async Task<IActionResult> HomeWatchlistEdit(Guid id,[FromBody] WatchlistEdit input,CancellationToken cancel)
+    {
+        if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
+        try{var (planned,mal)=await _catalog.SetWatchlistAsync(Request,id,input.Planned,cancel).ConfigureAwait(false);return Ok(new{planned,mal});}
+        catch(UnauthorizedAccessException){return Forbid();}
+        catch(ArgumentException ex){return BadRequest(new{error=ex.Message});}
+        catch(IOException){return StatusCode(503,new{error="Nie zapisano listy"});}
+        catch(HttpRequestException){return StatusCode(502);}
+    }
+
     [HttpGet("api/home/history-index")]
     [Authorize]
     public async Task<IActionResult> HomeHistoryIndex(CancellationToken cancel)
