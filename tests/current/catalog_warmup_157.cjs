@@ -9,7 +9,7 @@ const A=id(1),B=id(2),C=id(3),D=id(4);
 function setup(){
   const timers=[],calls=[],jobs=[],token={value:'token-a'},scope={value:'user-a'},now={serial:1};
   const context={window:{setTimeout:(fn,ms)=>timers.push({fn,ms})},document:{hidden:false},
-    currentToken:()=>token.value,catalogScope:()=>scope.value,isCurrent:s=>s===now.serial,
+    currentToken:()=>token.value,catalogFullKey:()=>'',catalogScope:()=>scope.value,isCurrent:s=>s===now.serial,
     validId:x=>/^[a-f0-9]{32}$/i.test(x),compactId:x=>x,
     librariesCache:[{id:A,category:'anime'},{id:B,category:'movies'},{id:A,category:'anime'},{id:C,category:'collections'},{id:D,category:'series'}],
     nativePlayUntil:0,activeSearch:null,recommendationCardInFlight:new Map(),recommendationWatchPending:null,

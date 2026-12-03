@@ -27,7 +27,7 @@ class RenameLibrariesAndTen112(unittest.TestCase):
         self.assertNotIn('localStorage.setItem(\'libraries',HOME)
     def test_versioning(self):
         meta=json.loads((ROOT/'meta.json').read_text(encoding='utf-8'))
-        self.assertRegex(meta['version'],r'^0\.4\.(?:11[2-9]|1[2-9][0-9])\.0$')
+        self.assertRegex(meta['version'],r'^0\.4\.(?:11[2-9]|1[2-9][0-9]|[2-9][0-9]{2}|[1-9][0-9]{3,})\.0$')
         project=(ROOT/'src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj').read_text(encoding='utf-8')
         self.assertIn(f"<AssemblyVersion>{meta['version']}</AssemblyVersion>",project)
 

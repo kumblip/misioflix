@@ -22,12 +22,33 @@ class PersonalHome198(unittest.TestCase):
   self.assertIn('File.Move(temporary, _homePreferencesPath, overwrite: true)',C)
   self.assertIn('HomePreferencesGate.Release()',C)
   self.assertIn('"home-preferences.json"',B.split('RootFiles =',1)[1].split(';',1)[0])
- def test_pins_and_genres_use_existing_catalog(self):
-  self.assertIn('addShelfPin(section,head,libraryPinKey(lib),shelfTitle)',H)
-  self.assertIn('addShelfPin(section,heading,pinKey,genre)',H)
-  part=H.split('function applyPersonalGenres(){',1)[1].split('function closeGenrePicker()',1)[0]
+ def test_layout_and_genres_use_existing_catalog(self):
+  self.assertIn('setShelfKey(section,libraryPinKey(lib))',H)
+  self.assertIn('preferenceOrder(Array.from(nextRows.values()',H)
+  part=H.split('function personalGenrePresets(genres){',1)[1].split('function closeGenrePicker()',1)[0]
   self.assertIn('defaultRecommendationPresets',part)
-  self.assertIn('recommendationGenreOptions',part)
+  self.assertIn('defaultRecommendationPresets.filter',part)
   self.assertNotIn('request(',part)
-  self.assertIn('homePreferences.genres===null',part)
-  self.assertIn('if(!isCurrent(serial))return false',H.split('async function editHomePreferences(edit)',1)[1].split('function addShelfPin',1)[0])
+  self.assertIn('if(genres===null)',part)
+  self.assertIn('if(!isCurrent(serial))return false',H.split('async function editHomePreferences(edit)',1)[1].split('function setShelfKey',1)[0])
+ def test_new_layout_actions_and_mode_controls(self):
+  self.assertIn('case "library-layout":',C)
+  self.assertIn('case "genre-layout":',C)
+  self.assertIn('Libraries = edit.Order?.Distinct',C)
+  self.assertIn('GenreOrder = edit.Order.Distinct',C)
+  self.assertIn("libraryFilterToggle('watch'),genrePickerToggle(),libraryPickerToggle()",H)
+  self.assertIn('control.hidden=!showProposals',H)
+  self.assertIn('control.hidden=showProposals',H)
+  self.assertIn('list.setPointerCapture(pointer)',H)
+  self.assertNotIn('function addShelfPin(',H)
+
+ def test_admin_layout_moved_to_home_with_dynamic_defaults(self):
+  admin=(ROOT/'Web/configPage.html').read_text()
+  self.assertNotIn('id="mf-carousel-layout-panel"',admin)
+  self.assertNotIn('id="mf-recommendation-config"',admin)
+  self.assertIn('id="mf-library-paths-panel"',admin)
+  self.assertIn('id="mf-library-save"',admin)
+  self.assertIn('libraryChoices=defaultOrder',H)
+  self.assertNotIn('defaultVisible:!hidden.has',H)
+  self.assertIn('section.hidden=selection!==null&&!selection.includes(section.dataset.mfPin)',H)
+  self.assertIn('homePreferences.libraries??entries.map(x=>x.key)',H)

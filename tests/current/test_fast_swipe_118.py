@@ -34,5 +34,5 @@ class FasterSwipe118(unittest.TestCase):
   self.assertIn('data-mf-watch',CSS)
   self.assertIn('data-mf-local-watch',CSS)
   self.assertIn('function makeCard(item)',WEB)
-  self.assertRegex(json.loads((ROOT/'meta.json').read_text(encoding='utf8'))['version'],r'^0\.4\.(?:11[8-9]|1[2-9][0-9])\.0$')
+  self.assertRegex(json.loads((ROOT/'meta.json').read_text(encoding='utf8'))['version'],r'^0\.4\.(?:11[8-9]|1[2-9][0-9]|[2-9][0-9]{2}|[1-9][0-9]{3,})\.0$')
 if __name__=='__main__':unittest.main()

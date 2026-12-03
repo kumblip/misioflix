@@ -20,12 +20,12 @@ class CarouselLibrarySettings(unittest.TestCase):
     self.assertNotIn('SimklClientId',public)
     self.assertIn('config.HomeCarouselOrder=rows.map(row=>row.id)',ADMIN)
     self.assertIn('config.HiddenHomeCarousels=rows.filter(row=>!row.visible)',ADMIN)
-  def test_known_order_hidden_and_new_library_append(self):
+  def test_live_library_list_does_not_read_global_order_or_hidden(self):
     self.assertIn("request('/home/libraries')",WEB)
-    self.assertIn("request('/home/carousel-layout')",WEB)
+    self.assertNotIn("request('/home/carousel-layout')",WEB)
     self.assertIn('const defaultOrder=[...animeViews,collectionsShelf,...otherViews]',WEB)
-    self.assertIn('for(const lib of defaultOrder)',WEB)
-    self.assertIn('ordered.filter(lib=>!hidden.has(',WEB)
+    self.assertIn('libraryChoices=defaultOrder',WEB)
+    self.assertIn('homePreferences.libraries??entries.map(x=>x.key)',WEB)
     self.assertIn('mf-carousel-reload',ADMIN)
     self.assertIn('mf-carousel-list',ADMIN)
     self.assertIn('Ścieżki:',ADMIN)

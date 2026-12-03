@@ -147,26 +147,13 @@
     <p>Ścieżki podawaj <strong>w formie widocznej z kontenera Jellyfin</strong> (np. <code>/media/raid/anime_lektor</code>), po jednej w wierszu. <strong>Zapis zmienia wyłącznie rozpoznawanie pozycji w MisioFlixie; nie przenosi folderów ani nie edytuje bibliotek Jellyfina.</strong></p>
     <p><strong>Rola całej biblioteki</strong> — wybierz Filmy i seriale (lokalna baza Jellyfina), Anime PL, Anime ENG albo Anime PL+ENG. Wszystkie tytuły z biblioteki anime korzystają z NFO + MAL. Biblioteka PL+ENG będzie widoczna przy obu filtrach języka w wyszukiwarce anime.</p>
     </details>
+    <p>Widoczność i kolejność karuzel każdy użytkownik ustawia na stronie głównej przez „Wybierz biblioteki” lub „Wybierz gatunki”. Dotychczasowy zapis globalny pozostaje domyślnym układem; uprawnienia nadal określa Jellyfin.</p>
     <button type="button" class="raised emby-button" id="mf-library-reload">Odśwież listę bibliotek z Jellyfina</button>
     <button type="button" class="raised button-submit emby-button" id="mf-library-save-top">Zapisz ścieżki i role w MisioFlixie</button>
     <p id="mf-library-save-state" role="status" aria-live="polite">Sprawdzanie zapisanych ról…</p>
     <div id="mf-library-list" aria-label="Wykryte biblioteki"></div>
     <button type="button" class="raised button-submit emby-button" id="mf-library-save">Zapisz ścieżki i role w MisioFlixie</button>
     <p id="mf-library-status" role="status" aria-live="polite">Odczytywanie bibliotek…</p>
-   </section>
-  </details>
-  <hr style="margin:26px 0;border-color:#77526c" />
-  <details class="mf-config-collapse" id="mf-carousel-layout-panel">
-   <summary>Karuzele strony głównej — kolejność, widoczność i źródła</summary>
-   <section style="padding:8px 0 20px">
-    <details class="mf-config-help"><summary>Jak działają źródła i kolejność?</summary>
-    <p>Wybierz kolejność karuzel przyciskami ↑ i ↓ oraz zdecyduj, które są widoczne. Nowe biblioteki pojawią się automatycznie po odświeżeniu listy.</p>
-    <p>Źródłem każdej karuzeli jest <strong>identyfikator biblioteki Jellyfina</strong>, a nie nazwa wpisana w kodzie. Wyjątkiem jest wirtualna karuzela <code>collections</code> ze wszystkimi BoxSetami; biblioteka kolekcji Jellyfina jest osobnym źródłem z własnym ID. Obie można niezależnie włączać i przestawiać. Aby zmienić ścieżkę, użyj sekcji „Biblioteki Jellyfin — ścieżki i klasyfikacja”. Nie zmienia to rzeczywistych katalogów Jellyfina.</p>
-    </details>
-    <button type="button" class="raised emby-button" id="mf-carousel-reload">Odśwież listę karuzel</button>
-    <div id="mf-carousel-list" aria-label="Kolejność karuzel strony głównej"></div>
-    <button type="button" class="raised button-submit emby-button" id="mf-carousel-save">Zapisz kolejność i widoczność karuzel</button>
-    <p id="mf-carousel-status" role="status" aria-live="polite">Odczytywanie karuzel…</p>
    </section>
   </details>
   <hr style="margin:26px 0;border-color:#77526c" />
@@ -213,24 +200,6 @@
    </details>
     <button type="button" class="raised emby-button" id="mf-native-cover-generate">Wygeneruj i zapisz brakujące okładki kolekcji</button>
    <p id="mf-native-cover-status" role="status" aria-live="polite">Nie uruchomiono generowania okładek.</p>
-  </section>
-  </details>
-  <hr style="margin:26px 0;border-color:#77526c" />
-  <details class="mf-config-collapse"><summary>Propozycje według gatunków — strona główna</summary>
-  <section id="mf-recommendation-config" aria-labelledby="mf-recommendation-heading" style="padding:10px 0 22px">
-   <h2 id="mf-recommendation-heading">Zestawy propozycji</h2>
-   <p>Każdy zestaw to osobna karuzela na stronie głównej. Dodaj kilka gatunków i wybierz, czy tytuł ma mieć
-    <strong>wszystkie wskazane gatunki</strong>, czy wystarczy <strong>co najmniej jeden</strong>.
-    Dostępne tytuły są filtrowane według uprawnień zalogowanego użytkownika. Domyślnie propozycje na stronie głównej są ukryte.</p>
-   <div id="mf-recommendation-list" aria-label="Zestawy propozycji"></div>
-   <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:16px 0">
-    <button type="button" class="emby-button raised" id="mf-recommendation-add">+ Dodaj propozycję</button>
-    <button type="button" class="raised button-submit emby-button" id="mf-recommendation-save">Zapisz propozycje</button>
-   </div>
-   <p><small>Każda propozycja domyślnie obejmuje wszystkie biblioteki Jellyfina. Możesz niezależnie ograniczyć ją do wybranych bibliotek. Nazwy bibliotek nie są używane jako identyfikatory.</small></p>
-   <p><small>Lista gatunków pochodzi z NFO anime oraz gatunków Jellyfina dla filmów, seriali i innych animacji.
-    Wybór „Uwzględnij anime” na stronie głównej działa niezależnie od definicji zestawów.</small></p>
-   <p id="mf-recommendation-status" role="status" aria-live="polite"></p>
   </section>
   </details>
   <hr style="margin:26px 0;border-color:#77526c" />

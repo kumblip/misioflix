@@ -37,7 +37,7 @@ const context={
 context.recommendationAnimeIds=new Set();
 context.recommendationGenresById=new Map(testItems.map(item=>[item.id,new Set(['isekai'])]));
 Object.assign(context, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
-    syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),addShelfPin:()=>{},closeGenrePicker:()=>{},
+    syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),setShelfKey:()=>{},closeGenrePicker:()=>{},
     applyPersonalGenres:()=>{context.recommendationPresets=context.defaultRecommendationPresets;}});
   vm.createContext(context);
 const start=src.indexOf('  function recommendationAudioToggle(){');

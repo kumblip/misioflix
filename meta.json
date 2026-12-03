@@ -1,11 +1,11 @@
 {
   "guid": "97d15b37-b868-492b-83da-eb67b16a0d44",
   "name": "MisioFlix",
-  "description": "MisioFlix 0.4.198: osobiste pinezki karuzel i wybór gatunków na stronie głównej",
+  "description": "MisioFlix 0.4.199: indywidualny układ bibliotek i gatunków, dynamiczny katalog i pozioma kolejność",
   "overview": "Native Jellyfin 12.4 skin, native cards, NFO anime overlays and personalized ratings",
   "owner": "kumblip",
   "category": "General",
-  "version": "0.4.198.0",
+  "version": "0.4.199.0",
   "targetAbi": "12.4.0.0",
   "status": "Active",
   "autoUpdate": false,

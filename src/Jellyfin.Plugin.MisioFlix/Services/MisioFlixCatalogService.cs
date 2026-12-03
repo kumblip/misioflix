@@ -67,8 +67,8 @@ public sealed class MisioFlixCatalogService
         _languageFlagsPath = Path.Combine(applicationPaths.DataPath, "misioflix", "language-flags-index.json");
     }
 
-    public sealed record HomePreferences(string[] Pins, string[]? Genres);
-    public sealed record HomePreferenceEdit(string Action, string? Key, bool? Pinned, string[]? Genres);
+    public sealed record HomePreferences(string[] Pins, string[]? Genres, string[]? Libraries = null, string[]? GenreOrder = null);
+    public sealed record HomePreferenceEdit(string Action, string? Key, bool? Pinned, string[]? Genres, string[]? Order = null);
 
     private async Task<Dictionary<Guid, HomePreferences>> ReadHomePreferencesFileAsync(CancellationToken cancel)
     {
@@ -102,9 +102,25 @@ public sealed class MisioFlixCatalogService
                     }
                     state = state with { Pins = pins.ToArray() };
                     break;
+                case "library-layout":
+                    if (edit.Order is not null && (edit.Order.Length > 4096 || edit.Order.Any(x =>
+                        string.IsNullOrEmpty(x) || !x.StartsWith("library:", StringComparison.Ordinal) ||
+                        (x != "library:collections" && !Guid.TryParseExact(x[8..], "N", out _)))))
+                        throw new ArgumentException("Nieprawidłowa kolejność bibliotek");
+                    state = state with { Libraries = edit.Order?.Distinct(StringComparer.Ordinal).ToArray(),
+                        Pins = state.Pins.Where(x => !x.StartsWith("library:", StringComparison.Ordinal)).ToArray() };
+                    break;
+                case "genre-layout":
+                    if (edit.Genres is not null && (edit.Genres.Length > 4096 || edit.Genres.Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 1024)))
+                        throw new ArgumentException("Nieprawidłowa lista gatunków (limit bezpieczeństwa 4096)");
+                    if (edit.Order is null || edit.Order.Length > 4096 || edit.Order.Any(x => string.IsNullOrEmpty(x) || x.Length > 20000 || !x.StartsWith("genre:", StringComparison.Ordinal)))
+                        throw new ArgumentException("Nieprawidłowa kolejność gatunków");
+                    state = state with { Genres = edit.Genres?.Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+                        GenreOrder = edit.Order.Distinct(StringComparer.Ordinal).ToArray() };
+                    break;
                 case "genres":
-                    if (edit.Genres is null || edit.Genres.Length > 48 || edit.Genres.Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 100))
-                        throw new ArgumentException("Wybierz maksymalnie 48 gatunków");
+                    if (edit.Genres is null || edit.Genres.Length > 4096 || edit.Genres.Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 100))
+                        throw new ArgumentException("Nieprawidłowa lista gatunków (limit bezpieczeństwa 4096)");
                     state = state with { Genres = edit.Genres.Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() };
                     break;
                 case "defaults":

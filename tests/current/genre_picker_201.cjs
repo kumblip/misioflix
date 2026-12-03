@@ -1,0 +1,59 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+const {treeMethods}=require('./dom_fixture_147.js');
+class El{
+  constructor(tag='div',cls='',text=''){this.tag=tag;this.className=cls;this.textContent=text;this.children=[];this.dataset={};this.attrs={};this.listeners={};this.isConnected=true;this.classList={add:n=>this.className+=' '+n};}
+  setAttribute(n,v){this.attrs[n]=String(v);}
+  addEventListener(n,f){this.listeners[n]=f;}
+  querySelectorAll(q){return this.children.flatMap(n=>[...(q[0]==='.'?n.className.split(' ').includes(q.slice(1))?[n]:[]:q[0]==='#'?n.id===q.slice(1)?[n]:[]:n.tag===q?[n]:[]),...n.querySelectorAll(q)]);}
+  before(node){this.parentNode.insertBefore(node,this);}
+  get firstElementChild(){return this.children[0]||null;}
+}
+treeMethods(El);
+const root=new El(),libArea=new El(),genreArea=new El();libArea.id='mf-home-rows';genreArea.id='mf-home-recommendations';root.appendChild(libArea);root.appendChild(genreArea);
+const id='1'.repeat(32),id2='2'.repeat(32);
+const preset=(genres,scope={})=>({genres,normalizedGenres:genres.map(x=>x.toLowerCase()),matchAll:genres.length>1,allLibraries:true,libraryIds:[],excludedLibraryIds:[],...scope});
+const defaultRecommendationPresets=['Fantasy','Komedia','Horror','Akcja',...Array.from({length:60},(_,i)=>'Gatunek '+i)].map(x=>preset([x]));
+let user='a',serial=1,paints=0,fail=false,delay=null;
+const remote=new Map();const messages=[];const calls=[];
+const defaultState=()=>({pins:[],genres:null,libraries:null,genreOrder:null});
+const ctx={homeRoot:root,epoch:1,isCurrent:n=>n===serial,homePreferences:defaultState(),homePreferencesReady:false,homePreferencesBusy:false,
+  recommendationCatalogReady:true,libraryChoicesReady:true,libraryChoices:[],genrePicker:null,rows:new Map(),recommendationRows:new Map(),defaultRecommendationPresets,recommendationPresets:[],
+  recommendationGenreOptions:new Map([['fantasy','Fantasy'],['akcja','Akcja'],['komedia','Komedia'],['horror','Horror']]),
+  normalized:x=>x.toLowerCase(),compactId:x=>x.replace(/-/g,'').toLowerCase(),own:(...args)=>new El(...args),append:(p,...kids)=>kids.forEach(k=>p.appendChild(k)),
+  paintRecommendationSets:()=>paints++,IntersectionObserver:function(){},window:{alert:x=>messages.push(x)},
+  request:async(path,method,payload)=>{const who=user;calls.push({path,method,payload,who});if(fail)throw Error('offline');const current=remote.get(who)||defaultState();
+    if(method==='POST'){
+      if(payload.action==='pin'){current.pins=current.pins.filter(x=>x!==payload.key);if(payload.pinned)current.pins.push(payload.key);}
+      if(payload.action==='genre-layout'){current.genres=payload.genres;current.genreOrder=payload.order;}if(payload.action==='library-layout'){current.libraries=payload.order;current.pins=current.pins.filter(x=>!x.startsWith('library:'));}remote.set(who,current);
+    }
+    if(delay)await delay;return JSON.parse(JSON.stringify(current));}
+};
+vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  // Preferences contain no item data'),source.indexOf('  let historyIndexCache=null;')),ctx);
+
+const flush=()=>new Promise(resolve=>setImmediate(resolve));
+(async()=>{
+  await ctx.loadHomePreferences(1);
+  await ctx.editHomePreferences({action:'genre-layout',genres:['Fantasy','Komedia'],order:[ctx.genrePinKey(defaultRecommendationPresets[1]),ctx.genrePinKey(defaultRecommendationPresets[0])]});
+  ctx.openGenrePicker();
+  const panel=ctx.genrePicker, chips=panel.querySelectorAll('.mf-home-personal-genre');
+  const button=text=>panel.querySelectorAll('button').find(b=>b.textContent===text);
+  const names=()=>panel.querySelectorAll('.mf-home-layout-row').map(row=>row.querySelectorAll('.mf-home-layout-label')[0].children[0].textContent);
+  assert.equal(chips.length,64);assert.deepEqual(names(),['Komedia','Fantasy']);
+  const chip=name=>chips.find(b=>b.textContent===name);
+  assert.equal(chip('Horror').attrs['aria-pressed'],'false');
+  const search=panel.querySelectorAll('.mf-home-genre-picker-search')[0];search.value='horror';search.listeners.input();assert.equal(chips.filter(b=>!b.hidden).length,1);
+  chip('Horror').listeners.click();assert.deepEqual(names(),['Komedia','Fantasy','Horror']);assert.equal(chip('Horror').attrs['aria-pressed'],'true');
+  panel.querySelectorAll('.mf-home-layout-row')[2].children[3].listeners.click();assert.deepEqual(names(),['Komedia','Horror','Fantasy']);
+  chip('Komedia').listeners.click();assert.deepEqual(names(),['Horror','Fantasy']);assert.equal(chip('Komedia').attrs['aria-pressed'],'false');
+  assert.equal(chips.length,64);assert.equal(calls.filter(c=>c.method==='POST').length,1);
+  button('Zapisz').listeners.click();await flush();assert.equal(ctx.genrePicker,null);assert.deepEqual(Array.from(ctx.homePreferences.genres),['Horror','Fantasy']);assert.equal(ctx.homePreferences.genreOrder.length,2);
+  ctx.openGenrePicker();let next=ctx.genrePicker;const find=t=>next.querySelectorAll('button').find(b=>b.textContent===t);
+  find('Wyczyść').listeners.click();assert.equal(next.querySelectorAll('.mf-home-layout-row').length,0);
+  find('Zaznacz wszystkie').listeners.click();assert.equal(next.querySelectorAll('.mf-home-layout-row').length,64);
+  find('Anuluj').listeners.click();assert.deepEqual(Array.from(ctx.homePreferences.genres),['Horror','Fantasy']);
+  assert.equal(calls.filter(c=>c.method==='POST').length,2);
+  ctx.openGenrePicker();next=ctx.genrePicker;find('Zaznacz wszystkie').listeners.click();find('Zapisz').listeners.click();await flush();assert.equal(ctx.homePreferences.genres,null);assert.equal(ctx.homePreferences.genreOrder.length,64);
+  console.log('PASS 201: compact searchable choices, selected-only horizontal order, save, cancel and dynamic all selection');
+})().catch(e=>{console.error(e);process.exitCode=1;});

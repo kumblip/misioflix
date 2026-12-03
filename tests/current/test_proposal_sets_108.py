@@ -73,11 +73,11 @@ class ProposalSets108(unittest.TestCase):
         document = _ConfigCollapseParser()
         document.feed(ADMIN)
         document.close()
-        self.assertEqual(len(document.groups), 11)
+        self.assertEqual(len(document.groups), 9)
         self.assertTrue(all(group['direct_summaries'] == 1 for group in document.groups))
         self.assertTrue(all(not group['open'] for group in document.groups))
-        names = ['mf-config-form', 'mf-library-list', 'mf-carousel-list', 'mf-language-index-refresh', 'mf-nfo-collections-panel',
-                 'mf-native-cover-panel', 'mf-recommendation-config', 'mf-updates-panel', 'mf-backup-status', 'mf-diag-status', 'mf-compatibility-form']
+        names = ['mf-config-form', 'mf-library-list', 'mf-language-index-refresh', 'mf-nfo-collections-panel',
+                 'mf-native-cover-panel', 'mf-updates-panel', 'mf-backup-status', 'mf-diag-status', 'mf-compatibility-form']
         for index, name in enumerate(names):
             self.assertEqual(document.parent_group_by_id.get(name), index, name)
         self.assertIn('mf-proposal-genre-toggle',ADMIN)
@@ -85,7 +85,8 @@ class ProposalSets108(unittest.TestCase):
         self.assertIn('Propozycja ',ADMIN)
         self.assertIn('Co najmniej jeden z wybranych gatunków',ADMIN)
         self.assertIn('Wszystkie wybrane gatunki',ADMIN)
-        self.assertIn('+ Dodaj propozycję',ADMIN)
+        self.assertNotIn('id="mf-carousel-layout-panel"',ADMIN)
+        self.assertNotIn('id="mf-recommendation-config"',ADMIN)
         self.assertIn('cfg.RecommendationSets=',ADMIN)
 
     def test_home_three_switches_in_one_row_and_random_by_default(self):
