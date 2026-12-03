@@ -3130,3 +3130,7 @@ html.misioflix-skin .mf-home-hero .mf-home-watchlist-launch{order:4}
 html.misioflix-skin .mf-home-card-info-actions .mf-home-watchlist-action{order:-1}
 html.misioflix-skin .mf-home-watchlist-note{font-size:12px;flex-basis:100%}
 html.misioflix-skin .mf-home-watchlist-action[aria-pressed="true"]{border-color:#e6a23c;color:#f4d097}
+
+/* 193: collapsed watchlist must override native flex layouts. */
+html.misioflix-skin .mf-home-watchlist-shelf [hidden]{display:none!important}
+html.misioflix-skin .mf-home-watchlist-controls{display:flex;flex-wrap:wrap;gap:6px;align-items:center}

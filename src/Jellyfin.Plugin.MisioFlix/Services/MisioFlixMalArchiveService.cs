@@ -202,6 +202,7 @@ public sealed class MisioFlixMalArchiveService
             .ConfigureAwait(false);
         if (!connection.Connected || connection.MalUserId is not > 0) return;
         // Complete pagination must finish BEFORE the current archive is replaced.
+        var readStarted = DateTimeOffset.UtcNow;
         var downloaded = await _mal.FetchFullArchiveAsync(user, cancel).ConfigureAwait(false);
         if (downloaded.MalUserId != connection.MalUserId ||
             _mal.LinkedMalAccountId(user) != downloaded.MalUserId)
@@ -213,6 +214,7 @@ public sealed class MisioFlixMalArchiveService
             source = "MyAnimeList",
             readOnly = true,
             exportedAtUtc = now.ToString("O", CultureInfo.InvariantCulture),
+            readStartedAtUtc = readStarted.ToString("O", CultureInfo.InvariantCulture),
             account = new { malUserId = downloaded.MalUserId, username = downloaded.Username },
             itemCount = downloaded.Entries.Count,
             entries = downloaded.Entries
@@ -270,6 +272,7 @@ public sealed class MisioFlixMalArchiveService
     {
         public Dictionary<int,DateTimeOffset> ViewingDates { get; init; } = new();
         public Dictionary<int,DateTimeOffset> PlanDates { get; init; } = new();
+        public DateTimeOffset ReadStartedAtUtc { get; init; } = DateTimeOffset.MinValue;
         // Release date (node), not the user's viewing start_date (list_status).
         public Dictionary<int,string> PremiereDates { get; init; } = new();
     }
@@ -318,6 +321,9 @@ public sealed class MisioFlixMalArchiveService
                 !total.TryGetInt32(out var expected) ||
                 expected != entries.EnumerateObject().Count())
                 return null; // only a complete archive can classify missing IDs
+            var readStarted = root.TryGetProperty("readStartedAtUtc",out var started) && started.ValueKind==JsonValueKind.String &&
+                DateTimeOffset.TryParse(started.GetString(),CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out var stamp)
+                ? stamp : DateTimeOffset.MinValue;
             var statuses = new Dictionary<int, string>();
             var completions = new Dictionary<int,MisioFlixWatchHistoryService.MalProgress>();
             var viewingDates = new Dictionary<int,DateTimeOffset>();
@@ -356,7 +362,7 @@ public sealed class MisioFlixMalArchiveService
             var currentLinked = _mal.LinkedMalAccountId(user);
             if (currentLinked != linkedId) return null;
             return new ArchivedWatchStatuses(accountId, state.MalUsername,
-                state.LastSuccessUtc.ToString("O", CultureInfo.InvariantCulture), statuses, completions) { ViewingDates=viewingDates, PremiereDates=premiereDates, PlanDates=planDates };
+                state.LastSuccessUtc.ToString("O", CultureInfo.InvariantCulture), statuses, completions) { ViewingDates=viewingDates, PremiereDates=premiereDates, PlanDates=planDates,ReadStartedAtUtc=readStarted };
         }
         catch (JsonException) { return null; }
         catch (IOException) { return null; }

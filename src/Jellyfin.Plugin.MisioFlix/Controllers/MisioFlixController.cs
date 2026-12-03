@@ -619,7 +619,9 @@ public sealed class MisioFlixController : ControllerBase
             if (!connection.Connected) return Ok(new { connected = false, malId, entry = (MalEntry?)null });
             // Only this MAL title needs an exact status read, not the full anime list.
             // The server caches the complete status for one hour per Jellyfin user.
+            var account=_mal.LinkedMalAccountId(user);
             var entry = await _mal.ReadItemAsync(user, malId, refresh, cancel).ConfigureAwait(false);
+            if(refresh)RememberWatchlistStatus(user,account,malId,entry?.status??"not_in_list");
             return Ok(new { connected = true, malId, entry });
         }
         catch (UnauthorizedAccessException) { return Forbid(); }
@@ -721,6 +723,13 @@ public sealed class MisioFlixController : ControllerBase
         catch(UnauthorizedAccessException){return Unauthorized();}
     }
 
+    private void RememberWatchlistStatus(string user,int account,int malId,string status)
+    {
+        try { _catalog.ObserveMalWatchlistStatus(user,account,malId,status); }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
+        // Do not turn a successful MAL read/write into an error because of local storage.
+    }
+
     public sealed record MalEditRequest(Guid CatalogId,Guid? SeasonId,string? Status,int? Score,
         int? EpisodesWatched,int? TimesRewatched);
     [HttpPost("api/mal/update")]
@@ -731,9 +740,11 @@ public sealed class MisioFlixController : ControllerBase
         {
             var malId=await _catalog.AuthorizedMalIdAsync(Request,input.CatalogId,input.SeasonId,cancel).ConfigureAwait(false);
             var user=await _catalog.GetAuthenticatedUserIdAsync(Request,cancel).ConfigureAwait(false);
+            var account=_mal.LinkedMalAccountId(user);
             var entry=await _mal.UpdateAsync(user,malId,
                 new MalUpdate(input.Status,input.Score,input.EpisodesWatched,input.TimesRewatched),cancel)
                 .ConfigureAwait(false);
+            RememberWatchlistStatus(user,account,malId,entry.status);
             // Only AFTER explicit successful edit: GET a complete fresh backup.
             // Never delays or turns a successful MAL edit into an error.
             _malArchive.CheckDue(user, force:true);

@@ -1,0 +1,10 @@
+'use strict';
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const js=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/home.js','utf8');
+const a=js.indexOf('  function makeWatchlistShelf'),b=js.indexOf('  function openWatchlist',a);
+function own(tag,cls='',text=''){return {tag,cls,textContent:text,hidden:false,children:[],attrs:{},events:{},isConnected:true,addEventListener(k,f){this.events[k]=f},setAttribute(k,v){this.attrs[k]=v},replaceChildren(...c){this.children=c},appendChild(c){this.children.push(c)},scrollBy(){}}}
+function append(parent,...children){parent.children.push(...children)}
+let calls=0,pages=0,resolveLoad;
+const ctx={own,append,nativeItemsContainer:cls=>own('div',cls),enableShelfDrag(){},openWatchlist(){},watchlistShelf:null,epoch:1,isCurrent:n=>n===1,SHELF_LIMIT:24,loadWatchlist:()=>{calls++;return new Promise(r=>resolveLoad=r)},historyCardPage:async()=>{pages++;return{items:['film']}},makeCard:x=>own('div','card',x)};
+vm.createContext(ctx);vm.runInContext(js.slice(a,b)+'\nthis.make=makeWatchlistShelf;this.paint=paintWatchlistShelf;',ctx);
+(async()=>{const shelf=ctx.make(),tools=shelf.children[0].children[1],toggle=tools.children[0],controls=tools.children[1],scroll=shelf.children[1];assert.equal(scroll.hidden,true);assert.equal(controls.hidden,true);assert.equal(toggle.attrs['aria-expanded'],'false');await ctx.paint(true);assert.equal(calls,0);toggle.events.click();assert.equal(scroll.hidden,false);assert.equal(calls,1);toggle.events.click();assert.equal(scroll.hidden,true);resolveLoad(['id']);await new Promise(setImmediate);assert.equal(pages,0);assert.equal(scroll.children.length,0);toggle.events.click();resolveLoad(['id']);await new Promise(setImmediate);assert.equal(pages,1);assert.equal(scroll.children[0].textContent,'film');assert.equal(toggle.textContent,'Ukryj');toggle.events.click();assert.equal(scroll.children.length,0);assert.equal(toggle.textContent,'Pokaż');console.log('PASS 193: collapsed by default, lazy loading, hide while pending, reopen and render');})().catch(e=>{console.error(e);process.exitCode=1});

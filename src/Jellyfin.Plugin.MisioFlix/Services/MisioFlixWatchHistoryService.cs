@@ -66,7 +66,11 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
     {
         public Dictionary<Guid,DateTimeOffset> Entries { get; set; } = new();
         public HashSet<Guid> Dismissed { get; set; } = new();
+        // 0 = deliberately local; positive = importing MAL account. Missing = legacy 192.
+        public Dictionary<Guid,int> Sources { get; set; } = new();
+        public Dictionary<int,Dictionary<int,WatchlistObservation>> Observations { get; set; } = new();
     }
+    public sealed record WatchlistObservation(string Status,DateTimeOffset At);
     private Dictionary<Guid,WatchlistState>? _planned;
     private readonly ILibraryManager _library;
     private readonly IUserDataManager _data;
@@ -148,28 +152,69 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
             if(add) {
                 var changed=list.Entries.TryAdd(root,DateTimeOffset.UtcNow);
                 changed=list.Dismissed.Remove(root)||changed;
+                if(!list.Sources.TryGetValue(root,out var source)||source!=0) { list.Sources[root]=0;changed=true; }
                 if(changed)SaveWatchlist();
             }else if(list.Entries.Remove(root)) {
                 // A manual removal or real playback must not be undone by an
                 // old or repeatedly downloaded MAL Plan to Watch status.
-                list.Dismissed.Add(root);SaveWatchlist();
+                list.Sources.Remove(root);list.Dismissed.Add(root);SaveWatchlist();
             }
             return add;
         }
     }
-    public void ImportWatchlist(Guid user,IReadOnlyDictionary<Guid,DateTimeOffset?> candidates)
+    // Observations are confirmed responses to the existing MAL editor/refresh,
+    // not requests to MAL. Persist them so an older archive cannot undo an edit.
+    public void ObserveWatchlistStatus(Guid user,int account,int malId,string status)
     {
-        if(user==Guid.Empty)throw new ArgumentException("Invalid watchlist identity");
-        if(candidates.Count==0)return;
+        if(user==Guid.Empty||account<=0||malId<=0||status is not ("plan_to_watch" or "watching" or "completed" or "on_hold" or "dropped" or "not_in_list"))return;
         lock(_gate) {
             if(!Planned.TryGetValue(user,out var list))Planned[user]=list=new();
+            if(!list.Observations.TryGetValue(account,out var entries))list.Observations[account]=entries=new();
+            entries[malId]=new(status,DateTimeOffset.UtcNow);SaveWatchlist();
+        }
+    }
+    public Dictionary<int,WatchlistObservation> ReadWatchlistObservations(Guid user,int account,DateTimeOffset archiveStarted)
+    {
+        lock(_gate) {
+            if(!Planned.TryGetValue(user,out var list)||!list.Observations.TryGetValue(account,out var entries))return new();
+            return entries.Where(x=>x.Value.At>=archiveStarted).ToDictionary(x=>x.Key,x=>x.Value);
+        }
+    }
+    public void ImportWatchlist(Guid user,IReadOnlyDictionary<Guid,DateTimeOffset?> candidates,
+        int account=1,IReadOnlySet<Guid>? reconciled=null,IReadOnlySet<Guid>? legacyNonPlan=null, IReadOnlyDictionary<Guid,DateTimeOffset>? legacyPlanDates=null)
+    {
+        if(user==Guid.Empty||account<=0)throw new ArgumentException("Invalid watchlist identity");
+        lock(_gate) {
+            if(!Planned.TryGetValue(user,out var list)) {
+                if(candidates.Count==0)return;
+                Planned[user]=list=new();
+            }
             var played=PlaybackRoots(user);var changed=false;
+            // No dismissal on remote removal: a future MAL plan may import again.
+            foreach(var root in list.Entries.Keys.ToArray()) {
+                if(list.Sources.TryGetValue(root,out var source)) {
+                    if(source!=account||reconciled?.Contains(root)!=true||candidates.ContainsKey(root))continue;
+                }else {
+                    // 192 did not record provenance. Match the old MAL timestamp
+                    // where available; a confirmed non-plan is the migration rule
+                    // for ambiguous legacy anime. Unknown/inaccessible items survive.
+                    if(candidates.TryGetValue(root,out var plannedAt)) {
+                        list.Sources[root]=!plannedAt.HasValue||plannedAt.Value==list.Entries[root]?account:0;changed=true;
+                        continue;
+                    }
+                    if(legacyNonPlan?.Contains(root)!=true)continue;
+                    if(legacyPlanDates?.TryGetValue(root,out var oldDate)==true&&oldDate!=list.Entries[root]) {
+                        list.Sources[root]=0;changed=true;continue;
+                    }
+                }
+                list.Entries.Remove(root);list.Sources.Remove(root);changed=true;
+            }
             foreach(var (root,remoteDate) in candidates) {
                 if(root==Guid.Empty||list.Dismissed.Contains(root)||list.Entries.ContainsKey(root))continue;
                 // Playback may have happened before the first MAL import. An
                 // undated or older remote plan cannot resurrect that title.
                 if(played.TryGetValue(root,out var last)&&(!remoteDate.HasValue||last>=remoteDate.Value))continue;
-                changed=list.Entries.TryAdd(root,remoteDate??DateTimeOffset.UtcNow)||changed;
+                if(list.Entries.TryAdd(root,remoteDate??DateTimeOffset.UtcNow)) {list.Sources[root]=account;changed=true;}
             }
             if(changed)SaveWatchlist();
         }

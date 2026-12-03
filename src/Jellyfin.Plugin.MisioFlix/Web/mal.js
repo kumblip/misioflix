@@ -667,6 +667,7 @@
         const result=answer&&typeof answer==='object'?answer:{status:status.value,score:fields[0],episodesWatched:fields[1],timesRewatched:fields[2]};
         if(isSame()){
           storeVisible(ctx.userId,ctx.malId,result);
+          window.dispatchEvent(new Event('misioflix-watchlist-mal-changed'));
           const session=detailSessions.get(ctx.sessionKey);
           if(session){session.entry=result;session.fromCache=false;session.phase='ready';session.at=Date.now();}
           renderEntry(panel,result,ctx,false,false,'Zapisano w MyAnimeList.');
@@ -681,6 +682,7 @@
         const result=await request(`/item?catalogId=${ctx.catalogId}${ctx.seasonId?'&seasonId='+ctx.seasonId:''}&refresh=true`);
         if(result.connected&&isSame()){
           storeVisible(ctx.userId,ctx.malId,result.entry);
+          window.dispatchEvent(new Event('misioflix-watchlist-mal-changed'));
           const session=detailSessions.get(ctx.sessionKey);
           if(session){session.entry=result.entry;session.fromCache=false;session.phase='ready';session.at=Date.now();}
           renderEntry(panel,result.entry,ctx,false,editor.open,'Odświeżono z MyAnimeList.');

@@ -47,7 +47,7 @@ public sealed class MisioFlixCatalogService
     // Typed HTTP clients are transient; share only import coordination, never
     // a caller's auth token or catalog. Recheck on new archives and daily.
     private static readonly ConcurrentDictionary<Guid,SemaphoreSlim> WatchlistImportGates = new();
-    private static readonly ConcurrentDictionary<Guid,(int Account,string? Archive,DateTimeOffset Checked)> WatchlistImports = new();
+    private static readonly ConcurrentDictionary<Guid,(int Account,string? Archive,DateTimeOffset Observed,DateTimeOffset Checked)> WatchlistImports = new();
 
     public MisioFlixCatalogService(HttpClient client, ILibraryManager library, IApplicationPaths applicationPaths,
         ICollectionManager collections, IUserManager users, IMediaSourceManager mediaSources, MisioFlixWatchHistoryService history, MisioFlixMalService mal, MisioFlixMalArchiveService malArchive)
@@ -2446,6 +2446,12 @@ public sealed class MisioFlixCatalogService
         // Own stored IDs only. Card hydration rechecks the caller's current library access.
         return _history.ReadWatchlist(uid);
     }
+    // Called only with a confirmed response for the authenticated MAL account.
+    public void ObserveMalWatchlistStatus(string userId,int account,int malId,string status)
+    {
+        if(account<=0||_mal.LinkedMalAccountId(userId)!=account)return;
+        _history.ObserveWatchlistStatus(Guid.Parse(userId),account,malId,status);
+    }
     private async Task ImportMalWatchlistAsync(HttpRequest caller,string userId,Guid uid,CancellationToken cancel)
     {
         var gate=WatchlistImportGates.GetOrAdd(uid,_=>new SemaphoreSlim(1,1));
@@ -2453,28 +2459,52 @@ public sealed class MisioFlixCatalogService
         try {
             var linked=_mal.LinkedMalAccountId(userId);
             var archive=_malArchive.ReadWatchStatuses(userId);
-            if(archive is null)return;
-            if(WatchlistImports.TryGetValue(uid,out var previous)&&previous.Account==archive.MalUserId&&
-                previous.Archive==archive.ExportedAtUtc&&DateTimeOffset.UtcNow-previous.Checked<TimeSpan.FromHours(24))return;
-            var plans=archive.Entries.Where(x=>x.Value=="plan_to_watch").Select(x=>x.Key).ToHashSet();
-            if(plans.Count>0) {
-                // The existing lightweight, authorized Movie/Series/Season catalog
-                // already reads NFO. No episode scan, title guessing or MAL HTTP calls.
-                var catalog=await ReadForAuthenticatedUserAsync(caller,cancel,light:true).ConfigureAwait(false);
-                var roots=catalog.items.Where(x=>x.anime&&(x.type is "Movie" or "Series"))
-                    .Select(x=>Guid.TryParse(x.id,out var id)?id:Guid.Empty).Where(x=>x!=Guid.Empty).ToHashSet();
-                var candidates=new Dictionary<Guid,DateTimeOffset?>();
-                foreach(var item in catalog.items) {
-                    if(!item.anime||item.mal_id is not int mid||!plans.Contains(mid))continue;
-                    if(item.type is not ("Movie" or "Series" or "Season"))continue;
-                    if(!Guid.TryParse(item.type=="Season"?item.parent_series_id:item.id,out var root)||!roots.Contains(root))continue;
-                    DateTimeOffset? date=archive.PlanDates.TryGetValue(mid,out var timestamp)?timestamp:null;
+            var account=archive?.MalUserId??linked;
+            if(account<=0)return;
+            var observations=_history.ReadWatchlistObservations(uid,account,archive?.ReadStartedAtUtc??DateTimeOffset.MinValue);
+            var observed=observations.Values.Select(x=>x.At).DefaultIfEmpty(DateTimeOffset.MinValue).Max();
+            if(archive is null&&observations.Count==0)return;
+            if(WatchlistImports.TryGetValue(uid,out var previous)&&previous.Account==account&&
+                previous.Archive==archive?.ExportedAtUtc&&previous.Observed==observed&&DateTimeOffset.UtcNow-previous.Checked<TimeSpan.FromHours(24))return;
+            var statuses=archive is null?new Dictionary<int,string>():new Dictionary<int,string>(archive.Entries);
+            var dates=archive is null?new Dictionary<int,DateTimeOffset>():new Dictionary<int,DateTimeOffset>(archive.PlanDates);
+            foreach(var (id,observation) in observations) {
+                statuses[id]=observation.Status;
+                // Keep the original plan date if the archive already planned it.
+                if(observation.Status=="plan_to_watch"&&!dates.ContainsKey(id))dates[id]=observation.At;
+            }
+            var plans=statuses.Where(x=>x.Value=="plan_to_watch").Select(x=>x.Key).ToHashSet();
+            // Reconcile even when the last plan disappears. The lightweight authorized
+            // catalog reads NFO only, not episodes or external MAL endpoints.
+            var catalog=await ReadForAuthenticatedUserAsync(caller,cancel,light:true).ConfigureAwait(false);
+            var roots=catalog.items.Where(x=>x.anime&&(x.type is "Movie" or "Series"))
+                .Select(x=>Guid.TryParse(x.id,out var id)?id:Guid.Empty).Where(x=>x!=Guid.Empty).ToHashSet();
+            var mapped=new Dictionary<Guid,HashSet<int>>();
+            foreach(var item in catalog.items) {
+                if(!item.anime||item.mal_id is not int mid)continue;
+                if(item.type is not ("Movie" or "Series" or "Season"))continue;
+                if(!Guid.TryParse(item.type=="Season"?item.parent_series_id:item.id,out var root)||!roots.Contains(root))continue;
+                if(!mapped.TryGetValue(root,out var ids))mapped[root]=ids=new();
+                ids.Add(mid);
+            }
+            var candidates=new Dictionary<Guid,DateTimeOffset?>();
+            var reconciled=new HashSet<Guid>();var legacyNonPlan=new HashSet<Guid>();var legacyPlanDates=new Dictionary<Guid,DateTimeOffset>();
+            foreach(var (root,ids) in mapped) {
+                if(archive is not null||ids.All(statuses.ContainsKey))reconciled.Add(root);
+                if(archive is not null) {
+                    var oldDates=ids.Where(archive.PlanDates.ContainsKey).Select(mid=>archive.PlanDates[mid]).ToArray();
+                    if(oldDates.Length>0)legacyPlanDates[root]=oldDates.Max();
+                }
+                foreach(var mid in ids.Where(plans.Contains)) {
+                    DateTimeOffset? date=dates.TryGetValue(mid,out var timestamp)?timestamp:null;
                     if(!candidates.TryGetValue(root,out var old)||date.HasValue&&(!old.HasValue||date.Value>old.Value))candidates[root]=date;
                 }
-                if(_mal.LinkedMalAccountId(userId)!=linked)return;
-                _history.ImportWatchlist(uid,candidates);
+                if(reconciled.Contains(root)&&!candidates.ContainsKey(root)&&ids.Any(mid=>statuses.TryGetValue(mid,out var status)&&
+                    status is "watching" or "completed" or "on_hold" or "dropped" or "not_in_list"))legacyNonPlan.Add(root);
             }
-            WatchlistImports[uid]=(archive.MalUserId,archive.ExportedAtUtc,DateTimeOffset.UtcNow);
+            if(_mal.LinkedMalAccountId(userId)!=linked)return;
+            _history.ImportWatchlist(uid,candidates,account,reconciled,legacyNonPlan,legacyPlanDates);
+            WatchlistImports[uid]=(account,archive?.ExportedAtUtc,observed,DateTimeOffset.UtcNow);
         }finally{gate.Release();}
     }
     public async Task<(bool planned, string mal)> SetWatchlistAsync(HttpRequest caller,Guid id,bool add,CancellationToken cancel)

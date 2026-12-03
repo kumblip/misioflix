@@ -805,18 +805,26 @@
     const section=own('section','mf-home-shelf mf-home-watchlist-shelf');
     const head=own('div','mf-home-shelf-heading'),title=own('h2','','Do obejrzenia');
     const tools=own('div','mf-home-actions');
+    const toggle=own('button','mf-home-button mf-home-watchlist-toggle','Pokaż');toggle.type='button';toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls','mf-home-watchlist-content');
+    const controls=own('div','mf-home-actions mf-home-watchlist-controls');controls.hidden=true;
     const all=own('button','mf-home-button','Wszystkie');all.type='button';all.addEventListener('click',openWatchlist);
     const refresh=own('button','mf-home-button','Odśwież');refresh.type='button';refresh.addEventListener('click',()=>void paintWatchlistShelf(true));
     const prev=own('button','mf-home-nav','‹'),next=own('button','mf-home-nav','›');prev.type=next.type='button';
-    append(tools,all,refresh,prev,next);append(head,title,tools);
-    const scroll=nativeItemsContainer('mf-home-shelf-scroll');append(section,head,scroll);
+    append(controls,all,refresh,prev,next);append(tools,toggle,controls);append(head,title,tools);
+    const scroll=nativeItemsContainer('mf-home-shelf-scroll');scroll.id='mf-home-watchlist-content';scroll.hidden=true;append(section,head,scroll);
     enableShelfDrag(scroll,{prev,next,busy:true,hasMore:false,mode:'watchlist'});
     prev.addEventListener('click',()=>scroll.scrollBy({left:-scroll.clientWidth,behavior:'smooth'}));
     next.addEventListener('click',()=>scroll.scrollBy({left:scroll.clientWidth,behavior:'smooth'}));
-    watchlistShelf={section,scroll,refresh,job:0};return section;
+    const row={section,scroll,refresh,job:0,expanded:false};watchlistShelf=row;
+    toggle.addEventListener('click',()=>{
+      row.expanded=!row.expanded;toggle.textContent=row.expanded?'Ukryj':'Pokaż';
+      toggle.setAttribute('aria-expanded',String(row.expanded));controls.hidden=scroll.hidden=!row.expanded;
+      if(row.expanded)void paintWatchlistShelf(true);
+      else{row.job++;row.refresh.disabled=false;scroll.replaceChildren();}
+    });return section;
   }
   async function paintWatchlistShelf(force=false){
-    const row=watchlistShelf;if(!row?.section.isConnected)return;
+    const row=watchlistShelf;if(!row?.section.isConnected||!row.expanded)return;
     const serial=epoch,job=++row.job;row.refresh.disabled=true;
     try{
       const ids=await loadWatchlist(force);
@@ -3489,7 +3497,9 @@
   document.addEventListener('visibilitychange',()=>{
     if(!document.hidden){
       clearRecommendationCardCache();
+      watchlistCache=null;
       if(homeRoot?.isConnected&&isCurrent(epoch))void paintWatchlistShelf(true);
+      if(activeSearch?.kind==='watchlist')activeSearch.reload?.(true);
       if(homeRoot?.isConnected&&isCurrent(epoch)&&recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();
     }
   });
@@ -3498,6 +3508,11 @@
   window.addEventListener('misioflix-mal-cache-changed',()=>{
     clearRecommendationCardCache();
     if(homeRoot?.isConnected&&isCurrent(epoch)&&recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();
+  });
+  window.addEventListener('misioflix-watchlist-mal-changed',()=>{
+    watchlistCache=null;
+    if(homeRoot?.isConnected&&isCurrent(epoch))void paintWatchlistShelf(true);
+    if(activeSearch?.kind==='watchlist')activeSearch.reload?.(true);
   });
   // mal-cards-updated only signals DOM decoration (including new posters).
   // It does not change the authenticated Jellyfin tile DTO. Invalidating here

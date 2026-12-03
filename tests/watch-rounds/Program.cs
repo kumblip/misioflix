@@ -210,6 +210,27 @@ try {
  Eq(service.ReadWatchlist(user.Id).ContainsKey(futurePlan.Id),false,"undated plan cannot restore a played title");
  service.ImportWatchlist(user.Id,new Dictionary<Guid,DateTimeOffset?>{{futurePlan.Id,DateTimeOffset.UtcNow.AddMinutes(1)}});
  Eq(service.ReadWatchlist(user.Id).ContainsKey(futurePlan.Id),true,"newer remote plan can plan a rewatch if not dismissed");
+ // 193: remote removals reconcile only imported entries, and can be re-planned.
+ var remote193=Guid.NewGuid();var local193=Guid.NewGuid();var remote193Other=Guid.NewGuid();
+ service.ImportWatchlist(user.Id,new Dictionary<Guid,DateTimeOffset?>{{remote193,planAt}},77);
+ service.ImportWatchlist(other.Id,new Dictionary<Guid,DateTimeOffset?>{{remote193Other,planAt}},77);
+ service.SetWatchlist(user.Id,local193,true);
+ service.ObserveWatchlistStatus(user.Id,77,123,"on_hold");
+ await service.StopAsync(default);service=New();await service.StartAsync(default);
+ Eq(service.ReadWatchlistObservations(user.Id,77,DateTimeOffset.MinValue)[123].Status,"on_hold","observation survives restart");
+ Eq(service.ReadWatchlistObservations(user.Id,78,DateTimeOffset.MinValue).Count,0,"observation account isolation");
+ var empty193=new Dictionary<Guid,DateTimeOffset?>();var roots193=new HashSet<Guid>{remote193,local193};
+ service.ImportWatchlist(user.Id,empty193,78,roots193,roots193);
+ Eq(service.ReadWatchlist(user.Id).ContainsKey(remote193),true,"other account cannot remove plan");
+ service.ImportWatchlist(user.Id,empty193,77,new HashSet<Guid>());
+ Eq(service.ReadWatchlist(user.Id).ContainsKey(remote193),true,"unknown remote status retained");
+ service.ImportWatchlist(user.Id,empty193,77,roots193,roots193);
+ Eq(service.ReadWatchlist(user.Id).ContainsKey(remote193),false,"remote on hold removes imported plan");
+ Eq(service.ReadWatchlist(user.Id).ContainsKey(local193),true,"local plan preserved");
+ Eq(service.ReadWatchlist(other.Id).ContainsKey(remote193Other),true,"other user retained");
+ service.ImportWatchlist(user.Id,new Dictionary<Guid,DateTimeOffset?>{{remote193,planAt}},77,roots193);
+ Eq(service.ReadWatchlist(user.Id).ContainsKey(remote193),true,"remote re-plan allowed");
+
 
  await service.StopAsync(default);
  await BackupFixtures.Run();
