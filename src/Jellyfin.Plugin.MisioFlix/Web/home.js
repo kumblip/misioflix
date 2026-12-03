@@ -2850,6 +2850,54 @@
     }
     void initialize();
   }
+  let legendDialog=null;
+  function closeLegend(){
+    if(!legendDialog)return;const dialog=legendDialog;legendDialog=null;
+    if(dialog.open)dialog.close();dialog.remove();
+  }
+  function openLegend(){
+    if(!homeRoot?.isConnected)return;
+    closeLegend();closeSearch();
+    const dialog=own('dialog','mf-rating-offer-dialog mf-home-legend-dialog');
+    if(typeof dialog.showModal!=='function')return;
+    dialog.setAttribute('aria-label','Legenda oznaczeń MisioFlix');
+    const head=own('div','mf-home-legend-head');
+    const close=own('button','mf-home-button','Zamknij');close.type='button';close.addEventListener('click',closeLegend);
+    append(head,own('h2','','Legenda oznaczeń'),close);
+    const grid=own('div','mf-home-legend-grid');
+    const group=(title)=>{const box=own('section','mf-home-legend-group');box.appendChild(own('h3','',title));grid.appendChild(box);return box;};
+    const line=(parent,mark,title,desc)=>{const row=own('div','mf-home-legend-row'),copy=own('div','mf-home-legend-copy');append(copy,own('strong','',title),own('span','',desc));append(row,mark,copy);parent.appendChild(row);};
+    const frames=group('Ramki oglądania');
+    for(const [state,title,desc] of [
+      ['unwatched','Różowa','Nieobejrzane w pierwszej rundzie.'],
+      ['started','Złota','Rozpoczęte oglądanie.'],
+      ['watched','Zielona','Obejrzane w bieżącej rundzie.'],
+      ['rewatch-waiting','Zielono-różowa','Obejrzane wcześniej, jeszcze nieobejrzane w nowej rundzie.'],
+      ['rewatching','Zielono-złota','Ponowne oglądanie w toku.'],
+      ['on_hold','Szaro-złota','Wstrzymane (status MAL).'],
+      ['dropped','Czerwono-złota','Porzucone (status MAL).'],
+    ]){const mark=own('span','mf-home-legend-frame');mark.dataset.mfRoundState=state;line(frames,mark,title,desc);}
+    const pending=own('span','mf-home-legend-frame');pending.dataset.mfRoundState='watched';pending.dataset.mfRoundPending='1';
+    line(frames,pending,'Fioletowy obrys','Lokalny postęp wymaga uzgodnienia z MAL. Niezależny od koloru ramki.');
+    frames.appendChild(own('p','mf-home-legend-note','Przy odcinkach pierwszy kolor jest po lewej, a drugi na dole.'));
+    const counters=group('Łapki i liczniki');
+    for(const [value,color,title,desc] of [
+      ['3','#f7b449','Złota łapka','Liczba sezonów.'],['24','#6bd1f6','Niebieska łapka','Liczba odcinków.'],
+      ['02','#ff606b','Czerwona łapka','Numer sezonu anime.'],['8','#ee9fc9','Różowa łapka','Twoja ocena MAL (anime) albo Jellyfin (film i serial).']
+    ]){const mark=own('span','mf-home-legend-paw');append(mark,own('strong','',value),paw(color));line(counters,mark,title,desc);}
+    line(counters,own('span','mf-home-legend-number','2×'),'Licznik obejrzeń','Liczba pełnych obejrzeń; pojawia się od 2.');
+    line(counters,own('span','mf-home-legend-number','6 📦'),'Kolekcja','Liczba pozycji w kolekcji, do której należy produkcja.');
+    line(counters,own('span','mf-home-legend-number','6 🎬'),'Karta kolekcji','Liczba produkcji w kolekcji.');
+    const flags=group('Flagi językowe');
+    for(const [mode,shape,title,desc] of [['audio','○','Koło','Dostępny dźwięk.'],['subtitles','◇','Romb','Dostępne napisy.'],['both','⬟','Pięciokąt','Dostępny dźwięk i napisy.']]){
+      const mark=own('span','mf-home-legend-flags');for(const lang of ['pl','en']){const svg=window.MisioFlixLegendLanguageFlag?.(lang,mode);if(svg)mark.appendChild(svg);else mark.appendChild(own('span','',shape+' '+lang.toUpperCase()));}line(flags,mark,title,desc);
+    }
+    flags.appendChild(own('p','mf-home-legend-note','🇵🇱 Polski · 🇬🇧 Angielski. W serialach oznaczenia mogą dotyczyć tylko części odcinków.'));
+    append(dialog,head,grid);legendDialog=dialog;document.body.appendChild(dialog);
+    dialog.addEventListener('cancel',event=>{event.preventDefault();closeLegend();});
+    dialog.addEventListener('close',()=>{if(legendDialog===dialog)closeLegend();});
+    try{dialog.showModal();}catch{closeLegend();}
+  }
   function paintFolderButtons(){
     const box=discoveryRefs?.folderButtons;
     if(!box)return;
@@ -2882,6 +2930,7 @@
     const history=own('button','mf-home-folder-button mf-home-history-launch','Historia');
     history.type='button';history.setAttribute('aria-haspopup','dialog');history.addEventListener('click',openHistory);box.appendChild(history);
     const planned=own('button','mf-home-folder-button mf-home-watchlist-launch','Do obejrzenia');planned.type='button';planned.setAttribute('aria-haspopup','dialog');planned.addEventListener('click',openWatchlist);box.appendChild(planned);
+    const legend=own('button','mf-home-folder-button mf-home-legend-launch','Legenda');legend.type='button';legend.setAttribute('aria-haspopup','dialog');legend.addEventListener('click',openLegend);box.appendChild(legend);
   }
   function createCollectionsPage(){
     const section=own('section','mf-collections-page');
@@ -4017,6 +4066,7 @@
     }finally{mounting=false;}
   }
   function unmountHome(){
+    closeLegend();
     closeGenrePicker();
     closeCardInfo();
     if(homeRoot){
@@ -4049,6 +4099,7 @@
       return;
     }
     if(owner!==token){
+      closeLegend();
       owner=token;epoch++;historyIndexCache=null;watchlistCache=null;watchlistShelf=null;
       closeSearch();recommendationObserver?.disconnect();recommendationObserver=null;recommendationRows.clear();recommendationInitialized=false;
       recommendationCandidates=[];recommendationPresets=[];recommendationSeasonGenres.clear();resetRecommendationWatchStatuses();

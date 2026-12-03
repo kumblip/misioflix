@@ -49,6 +49,7 @@ async function malTest(){
  token='different';assert.equal(renders[0][2].popupCurrent(),false);
  token='token';fail=true;const failed=el('div');await ctx.window.MisioFlixMountPopupMal(failed,{id,type:'Movie'},()=>alive);const retry=failed.children[0].children[1].children[0];assert.equal(retry.textContent,'Spróbuj ponownie');fail=false;retry.handlers.click();await settle();assert.equal(renders.length,2);
  const stale=el('div');const promise=ctx.window.MisioFlixMountPopupMal(stale,{id,type:'Season'},()=>alive);token='other';await promise;assert.equal(renders.length,2,'stale response cannot render');
+ token='token';const completion=el('div');const onSaved=()=>{};await ctx.window.MisioFlixMountPopupMal(completion,{id,type:'Season'},()=>true,{completionOffer:true,onSaved});assert.equal(renders.length,3);assert.equal(renders[2][4],true,'completion opens existing editor');assert.equal(renders[2][2].completionOffer,true);assert.equal(renders[2][2].popupOnSaved,onSaved);
 }
 async function ratingTest(){
  let token='token',eligible=true,reads=0,created=0;const window={};

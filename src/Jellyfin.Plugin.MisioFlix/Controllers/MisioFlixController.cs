@@ -241,6 +241,29 @@ public sealed class MisioFlixController : ControllerBase
         catch(HttpRequestException){return StatusCode(502);}
     }
 
+    [HttpGet("api/rating-offers")]
+    [Authorize]
+    public async Task<IActionResult> RatingOffers(CancellationToken cancel)
+    {
+        if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
+        Response.Headers.CacheControl="private, no-store";
+        try{return Ok(await _catalog.ReadRatingOffersAsync(Request,cancel).ConfigureAwait(false));}
+        catch(UnauthorizedAccessException){return Forbid();}
+        catch(IOException){return StatusCode(503);}
+        catch(HttpRequestException){return StatusCode(502);}
+    }
+    [HttpPost("api/rating-offers/{root:guid}/{offerId:guid}/dismiss")]
+    [Authorize]
+    public async Task<IActionResult> DismissRatingOffer(Guid root,Guid offerId,CancellationToken cancel)
+    {
+        if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
+        if(root==Guid.Empty||offerId==Guid.Empty)return BadRequest();
+        try{await _catalog.DismissRatingOfferAsync(Request,root,offerId,cancel).ConfigureAwait(false);return Ok(new{success=true});}
+        catch(UnauthorizedAccessException){return Forbid();}
+        catch(IOException){return StatusCode(503);}
+        catch(HttpRequestException){return StatusCode(502);}
+    }
+
     [HttpGet("api/home/history-index")]
     [Authorize]
     public async Task<IActionResult> HomeHistoryIndex(CancellationToken cancel)

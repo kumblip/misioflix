@@ -232,6 +232,44 @@ try {
  Eq(service.ReadWatchlist(user.Id).ContainsKey(remote193),true,"remote re-plan allowed");
 
 
+ // 206: completion offers are user-scoped, deduplicated and atomic with history.
+ var promptMovie=new Movie();var manuallyMarked=new Movie();var importedMovie=new Movie();
+ lib.Items.AddRange(new BaseItem[]{promptMovie,manuallyMarked,importedMovie});
+ data.Toggle(user,manuallyMarked,true);
+ service.ImportMal(user.Id,importedMovie,new(1,null,false,"completed"));
+ Eq(service.ReadRatingOffers(user.Id).Any(x=>x.RootId==manuallyMarked.Id||x.RootId==importedMovie.Id),false,"no manual or MAL offers");
+ sessions.Start(user,promptMovie,"offer-partial");sessions.Stop(user,promptMovie,"offer-partial",false,TimeSpan.TicksPerMinute*2);
+ Eq(service.ReadRatingOffers(user.Id).Any(x=>x.RootId==promptMovie.Id),false,"no partial-play offer");
+ sessions.Start(user,promptMovie,"offer-finish");sessions.Stop(user,promptMovie,"offer-finish",true);
+ var offer=service.ReadRatingOffers(user.Id).Single(x=>x.RootId==promptMovie.Id);
+ Eq(offer.TargetId,promptMovie.Id,"movie offer exact item");Eq(offer.Round,1,"movie first round");
+ sessions.Stop(user,promptMovie,"offer-finish",true);
+ Eq(service.ReadRatingOffers(user.Id).Single(x=>x.RootId==promptMovie.Id).Id,offer.Id,"duplicate stop does not requeue");
+ Eq(service.ReadRatingOffers(other.Id).Any(x=>x.RootId==promptMovie.Id),false,"no cross-user offer");
+ service.DismissRatingOffer(other.Id,promptMovie.Id,offer.Id);
+ Eq(service.ReadRatingOffers(user.Id).Any(x=>x.Id==offer.Id),true,"other user cannot dismiss");
+ await service.StopAsync(default);service=New();await service.StartAsync(default);
+ Eq(service.ReadRatingOffers(user.Id).Single(x=>x.RootId==promptMovie.Id).Id,offer.Id,"offer survives restart");
+ service.DismissRatingOffer(user.Id,promptMovie.Id,offer.Id);
+ await service.StopAsync(default);service=New();await service.StartAsync(default);
+ Eq(service.ReadRatingOffers(user.Id).Any(x=>x.RootId==promptMovie.Id),false,"dismissal survives restart");
+ Eq(service.Read(user.Id,promptMovie)!.Count,1,"dismissal never changes viewing count");
+ sessions.Start(user,promptMovie,"offer-rewatch");sessions.Stop(user,promptMovie,"offer-rewatch",true);
+ var rewatchOffer=service.ReadRatingOffers(user.Id).Single(x=>x.RootId==promptMovie.Id);
+ Eq(rewatchOffer.Round,2,"new round may offer rating again");Eq(rewatchOffer.Id==offer.Id,false,"new offer identity");
+ service.DismissRatingOffer(user.Id,promptMovie.Id,offer.Id);
+ Eq(service.ReadRatingOffers(user.Id).Any(x=>x.Id==rewatchOffer.Id),true,"old dismissal cannot erase next round");
+ var show206=new Series();var season206=new Season{SeriesId=show206.Id};var season206b=new Season{SeriesId=show206.Id};
+ var ep206=new Episode{SeriesId=show206.Id,SeasonId=season206.Id,ParentIndexNumber=1,IndexNumber=1,RunTimeTicks=100};
+ var finale206=new Episode{SeriesId=show206.Id,SeasonId=season206b.Id,ParentIndexNumber=2,IndexNumber=1,RunTimeTicks=100};
+ lib.Items.AddRange(new BaseItem[]{show206,season206,season206b,ep206,finale206});
+ sessions.Start(user,finale206,"offer-finale");sessions.Progress(user,finale206,"offer-finale",79);
+ Eq(service.ReadRatingOffers(user.Id).Any(x=>x.RootId==show206.Id),false,"no offer before 80 percent");
+ sessions.Progress(user,finale206,"offer-finale",80);
+ var offeredScopes=service.ReadRatingOffers(user.Id).Where(x=>x.RootId==show206.Id).Select(x=>x.TargetId).ToHashSet();
+ Eq(offeredScopes.SetEquals(new[]{show206.Id,season206b.Id}),true,"only actual finale season and root, not inferred seasons");
+ sessions.Stop(user,finale206,"offer-finale",true,80);
+ Eq(service.ReadRatingOffers(user.Id).Count(x=>x.RootId==show206.Id),2,"progress and stop do not duplicate offers");
  await service.StopAsync(default);
  await BackupFixtures.Run();
  Console.WriteLine("PASS 175/176/177 backend transitions, 80% finales, inferred credit, 175 migration, user/device isolation, duplicate stops, restart, MAL, manual reset, movies and backups");

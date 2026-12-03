@@ -838,6 +838,63 @@ public sealed class MisioFlixCatalogService
         };
     }
 
+    public sealed record RatingOfferRow(Guid offerId,Guid rootId,Guid id,string type,string title,bool anime,int round,int? episodeCount);
+    public async Task<RatingOfferRow[]> ReadRatingOffersAsync(HttpRequest caller,CancellationToken cancel)
+    {
+        var (origin,auth,userId)=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);
+        var config=Plugin.Instance?.Configuration;
+        if(config?.WebSkinEnabled!=true || !config.WebDetailsEnabled)return Array.Empty<RatingOfferRow>();
+        var pending=_history.ReadRatingOffers(Guid.Parse(userId));
+        var candidates=new List<(MisioFlixWatchHistoryService.RatingOffer Offer,Guid Target,bool Anime)>();
+        foreach(var offer in pending) {
+            cancel.ThrowIfCancellationRequested();
+            if(_library.GetItemById(offer.RootId) is not BaseItem root)continue;
+            var anime=AnimeSourceForItem(_library,root).Length!=0;
+            var season=offer.TargetId!=offer.RootId;
+            // Never send an anime to Jellyfin's local score, even without MAL ID.
+            if(anime && !config.WebMalEnabled || !anime && season)continue;
+            if(anime && !season && root is MediaBrowser.Controller.Entities.TV.Series)continue;
+            var target=offer.TargetId;
+            if(season) {
+                if(_library.GetItemById(target) is not MediaBrowser.Controller.Entities.TV.Season local || local.SeriesId!=offer.RootId)continue;
+                if(ReadNfo(local.Path,"Season",requireMalId:true)?.MalId is not >0) {
+                    // A single-season anime may have its MAL ID in the series NFO.
+                    // Never substitute season 1 for an unrelated later season.
+                    if(!offer.SingleSeason || ReadNfo(root.Path,"Series",requireMalId:true)?.MalId is not >0)continue;
+                    target=offer.RootId;
+                }
+            }
+            candidates.Add((offer,target,anime));
+            if(candidates.Count>=24)break;
+        }
+        if(candidates.Count==0)return Array.Empty<RatingOfferRow>();
+        // Authorize every actual editor target with the caller's own Jellyfin token.
+        var ids=candidates.SelectMany(x=>new[]{x.Target,x.Offer.RootId,x.Offer.TargetId}).Distinct().ToArray();
+        using var doc=await GetJsonAsync(origin,$"Items?UserId={Uri.EscapeDataString(userId)}&Ids={Uri.EscapeDataString(string.Join(',',ids.Select(x=>x.ToString("N"))))}"+
+            $"&Recursive=true&IncludeItemTypes=Movie,Series,Season&CollapseBoxSetItems=false&EnableImages=false&EnableUserData=false&Fields=ChildCount,RecursiveItemCount&Limit={ids.Length}",auth,cancel).ConfigureAwait(false);
+        var rows=Get(doc.RootElement,"Items");
+        if(rows.ValueKind!=JsonValueKind.Array)throw new HttpRequestException("Invalid rating offers response");
+        var allowed=new Dictionary<Guid,(string Type,string Name,int? EpisodeCount)>();
+        foreach(var row in rows.EnumerateArray())if(Guid.TryParse(Text(Get(row,"Id")),out var id)&&ids.Contains(id))
+            allowed[id]=(Text(Get(row,"Type")),Text(Get(row,"Name")),PositiveInt(Get(row,"ChildCount")) ?? PositiveInt(Get(row,"RecursiveItemCount")));
+        var result=new List<RatingOfferRow>();
+        foreach(var (offer,target,anime) in candidates) {
+            if(!allowed.TryGetValue(target,out var item)||!allowed.TryGetValue(offer.RootId,out var root) ||
+               root.Type is not ("Movie" or "Series") || (target==offer.RootId ? item.Type!=root.Type : item.Type!="Season"))continue;
+            var title=target==offer.RootId?root.Name:root.Name+" — "+item.Name;
+            // The actual completed season is also the source when MAL uses the series NFO.
+            int? episodeCount=anime && allowed.TryGetValue(offer.TargetId,out var completedSeason) && completedSeason.Type=="Season"
+                ? completedSeason.EpisodeCount : null;
+            result.Add(new(offer.Id,offer.RootId,target,item.Type,title,anime,offer.Round,episodeCount));
+        }
+        return result.Take(8).ToArray();
+    }
+    public async Task DismissRatingOfferAsync(HttpRequest caller,Guid root,Guid offerId,CancellationToken cancel)
+    {
+        var user=Guid.Parse(await GetAuthenticatedUserIdAsync(caller,cancel).ConfigureAwait(false));
+        _history.DismissRatingOffer(user,root,offerId);
+    }
+
     // 182: History and recent carousels share the positive playback index.
     // Authorize only those roots; no full catalog, episode or native date scan.
     public async Task<List<HistoryIndexRow>> ReadHistoryIndexAsync(HttpRequest caller, CancellationToken cancel)

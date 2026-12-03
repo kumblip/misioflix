@@ -88,6 +88,7 @@
     svg.appendChild(outline);
     return svg;
   }
+  window.MisioFlixLegendLanguageFlag=(language,mode)=>['pl','en'].includes(language)&&['audio','subtitles','both'].includes(mode)?flagSvg(language,mode):null;
   const modeLabel = {audio:'dźwięk',subtitles:'napisy',both:'dźwięk i napisy'};
   function paint(element, info, itemId) {
     if (!element.isConnected || element.getAttribute('data-mf-flag-id') !== itemId) return;

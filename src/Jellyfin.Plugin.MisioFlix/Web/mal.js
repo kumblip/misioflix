@@ -607,6 +607,8 @@
     // MAL's num_times_rewatched is already the count of REWATCHES.
     // Display it verbatim. Do not add the initial viewing to this field.
     const rewatchCount=data?.timesRewatched ?? null;
+    const seasonEpisodeHint=ctx.completionOffer&&Number.isSafeInteger(ctx.episodeCount)&&ctx.episodeCount>0
+      ? `W sezonie: ${ctx.episodeCount}` : '';
     const cells=[
       ['Moja ocena',data?.score>0?`${data.score}/10`:'Bez oceny'],
       ['Status',data?statusLabel(data.status):'Nie dodano do MAL'],
@@ -614,7 +616,9 @@
       ['Obejrzane odcinki',data?.episodesWatched===null||!data?'Brak danych':String(data.episodesWatched)]
     ];
     for(const [name,value] of cells){
-      const cell=el('div','mf-mal-readonly-cell');cell.append(el('span','mf-mal-readonly-label',name),el('strong','mf-mal-readonly-value',value));view.append(cell);
+      const cell=el('div','mf-mal-readonly-cell');cell.append(el('span','mf-mal-readonly-label',name),el('strong','mf-mal-readonly-value',value));
+      if(name==='Obejrzane odcinki'&&seasonEpisodeHint)cell.append(el('span','mf-mal-readonly-label',seasonEpisodeHint));
+      view.append(cell);
     }
     main.append(view);
     // The user's own MAL data are already identified by the panel title.
@@ -632,7 +636,7 @@
     // v0.4.40: diagnostic UI removed after confirming the API field mapping.
     const editor=el('details','mf-mal-editor');editor.open=Boolean(editorOpen);
     const toggle=el('summary','mf-mal-editor-toggle','Edytuj MAL');editor.append(toggle);
-    const status=makeSelect(statuses,data?.status||'plan_to_watch');
+    const status=makeSelect(statuses,ctx.completionOffer?'completed':data?.status||'plan_to_watch');
     const scores=[['0','Bez oceny'],...Array.from({length:10},(_,i)=>[String(i+1),`${i+1}/10`])];
     const score=makeSelect(scores,data?.score||0);
     const episodes=el('input');episodes.type='number';episodes.min='0';episodes.max='9999';episodes.step='1';episodes.value=data?.episodesWatched===null||!data?'':String(data.episodesWatched);
@@ -645,7 +649,7 @@
     rewatches.addEventListener('input',()=>{rewatchesEdited=true;});
     const form=el('form','mf-mal-form');form.append(
       inputRow('Status',status),inputRow('Ocena',score),
-      inputRow('Obejrzane odcinki',episodes,'Puste pole = nie zmieniaj licznika MAL. Wpisz 0 tylko, gdy świadomie chcesz go wyzerować.'),
+      inputRow(seasonEpisodeHint?`Obejrzane odcinki (${seasonEpisodeHint.toLowerCase()})`:'Obejrzane odcinki',episodes,'Puste pole = nie zmieniaj licznika MAL. Wpisz 0 tylko, gdy świadomie chcesz go wyzerować.'),
       inputRow('Ponowne pełne obejrzenia',rewatches,'MAL liczy tylko powtórki, nie pierwsze obejrzenie. Puste pole = bez zmiany.')
     );
     const saveArea=el('div','mf-mal-detail-actions');
@@ -670,8 +674,10 @@
           window.dispatchEvent(new Event('misioflix-watchlist-mal-changed'));
           const session=detailSessions.get(ctx.sessionKey);
           if(session){session.entry=result;session.fromCache=false;session.phase='ready';session.at=Date.now();}
+          ctx.completionOffer=false;
           renderEntry(panel,result,ctx,false,false,'Zapisano w MyAnimeList.');
           showMalSaveToast('✓ Zapisano zmiany w MyAnimeList');
+          ctx.popupOnSaved?.();
         }
       }catch(e){message.textContent=e.message||'Błąd zapisu w MAL';}
       finally{save.disabled=false;refresh.disabled=false;}
@@ -694,7 +700,7 @@
   }
   // Read only the selected anime when its preview opens. The existing item
   // endpoint shares its server-side cache with Details; no per-card MAL reads.
-  window.MisioFlixMountPopupMal=async(host,item,alive)=>{
+  window.MisioFlixMountPopupMal=async(host,item,alive,options={})=>{
     const uid=compact(userId()),capturedToken=token(),id=compact(item.id);
     const current=()=>host.isConnected&&alive()&&compact(userId())===uid&&token()===capturedToken;
     if(!valid(uid)||!valid(id)||!capturedToken||!current())return;
@@ -721,8 +727,10 @@
         if(!data.connected){content.textContent='MAL nie jest połączony z tym użytkownikiem.';return;}
         if(!Number.isSafeInteger(malId)||malId<=0)throw Error('Brak MAL ID w NFO.');
         rememberBinding(uid,seasonId||catalogId,malId);storeVisible(uid,malId,data.entry);
-        const ctx={catalogId,seasonId,malId,userId:uid,sessionKey:`${uid}:${id}`,popupCurrent:current};
-        renderEntry(panel,data.entry,ctx,false,false);
+        const ctx={catalogId,seasonId,malId,userId:uid,sessionKey:`${uid}:${id}`,popupCurrent:current,
+          completionOffer:options.completionOffer===true,episodeCount:item.episodeCount,popupOnSaved:options.onSaved};
+        if(options.completionOffer===true)renderEntry(panel,data.entry,ctx,false,true);
+        else renderEntry(panel,data.entry,ctx,false,false);
       }catch(error){if(current()){
         content.textContent=error.message||'Nie można odczytać MAL.';
         const retry=el('button','mf-mal-action-secondary','Spróbuj ponownie');retry.type='button';

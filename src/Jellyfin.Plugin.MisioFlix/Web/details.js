@@ -992,8 +992,119 @@
     if(timer) return;
     timer=window.setTimeout(()=>{timer=0;update();},160);
   }
+  // Rating offers are produced by actual server playback completion, never
+  // inferred from a details route or Jellyfin's Played flag on the client.
+  let offerDialog=null,offerTimer=0,offerSerial=0,offerBusy=false,offerCheckAt=0,offerLastOwner='',offerRetryBudget=0;
+  const offerRoute=()=>String(window.location.hash||'');
+  const offerPlayerRoute=()=>/^#\/(?:video|playback|player)(?:[?/]|$)/i.test(offerRoute());
+  function offerPlayerVisible(){
+    if(offerPlayerRoute())return true;
+    return [...document.querySelectorAll('video')].some(v=>!v.ended&&v.getClientRects().length>0&&!v.closest('.hide,[hidden]'));
+  }
+  function offerSafePage(){
+    return /^#\/(?:home|details|list|mixed|movies|tv|search|favorites|itemdetails|library)(?:[?/]|$)/i.test(offerRoute())&&
+      !document.hidden&&!offerPlayerVisible()&&valid(userId())&&Boolean(token());
+  }
+  function offerOtherDialog(){
+    return [...document.querySelectorAll('dialog[open],.mf-home-search-overlay,.mf-home-card-info-overlay,.dialog,[role="dialog"]')]
+      .some(d=>d!==offerDialog&&d.getClientRects().length>0&&!d.closest('.hide,[hidden]'));
+  }
+  function closeRatingOffer(){
+    if(!offerDialog)return;
+    const dialog=offerDialog;offerDialog=null;
+    dialog.cleanup?.();if(dialog.open)dialog.close();dialog.remove();
+  }
+  function showRatingOffer(row,who){
+    if(!offerSafePage()||offerOtherDialog()||ratingOwner()!==who||offerDialog)return false;
+    const dialog=create('dialog','mf-rating-offer-dialog');
+    if(typeof dialog.showModal!=='function')return false;
+    dialog.setAttribute('aria-label','Oceń ukończoną produkcję');
+    const heading=create('h2','','Ukończono oglądanie');
+    const title=create('p','mf-rating-offer-title',row.title||'Produkcja');
+    const description=create('p','mf-rating-offer-description',row.anime?'Możesz zaktualizować swój wpis w MyAnimeList. Zmiany wymagają zapisania.':'Jak oceniasz tę produkcję? Możesz też pozostawić poprzednią ocenę.');
+    const content=create('div','mf-rating-offer-content mf-home-card-info-rating-host');
+    const notice=create('p','mf-rating-offer-notice');notice.setAttribute('role','status');
+    const actions=create('div','mf-rating-offer-actions');
+    const skip=create('button','mf-home-button','Pomiń / Zamknij');skip.type='button';
+    actions.append(skip);dialog.append(heading,title,description,content,notice,actions);
+    const current=()=>offerDialog===dialog&&dialog.isConnected&&ratingOwner()===who&&offerSafePage();
+    let dismissing=false;
+    async function dismiss(){
+      if(!current()||dismissing)return;dismissing=true;skip.disabled=true;notice.textContent='';
+      const abort=new AbortController(),timeout=window.setTimeout(()=>abort.abort(),8000);
+      try{
+        const response=await fetch(API+'/rating-offers/'+compact(row.rootId)+'/'+compact(row.offerId)+'/dismiss',{
+          method:'POST',headers:headers(),cache:'no-store',signal:abort.signal});
+        if(!response.ok||(await response.json()).success!==true)throw Error('Nie potwierdzono zamknięcia');
+        if(current()){closeRatingOffer();offerCheckAt=0;queueRatingCheck(400);}
+      }catch{if(current())notice.textContent='Nie potwierdzono zamknięcia. Spróbuj ponownie.';}
+      finally{window.clearTimeout(timeout);dismissing=false;if(current())skip.disabled=false;}
+    }
+    const onRating=event=>{if(!row.anime&&compact(event.detail?.id)===compact(row.id)&&current())void dismiss();};
+    dialog.cleanup=()=>window.removeEventListener('misioflix-personal-rating-changed',onRating);
+    skip.addEventListener('click',()=>void dismiss());
+    dialog.addEventListener('cancel',event=>{event.preventDefault();void dismiss();});
+    dialog.addEventListener('close',()=>{if(offerDialog===dialog)closeRatingOffer();});
+    document.body.append(dialog);offerDialog=dialog;
+    try{dialog.showModal();}catch{closeRatingOffer();return false;}
+    window.addEventListener('misioflix-personal-rating-changed',onRating);
+    if(row.anime){
+      if(typeof window.MisioFlixMountPopupMal==='function')void window.MisioFlixMountPopupMal(content,row,current,{completionOffer:true,onSaved:()=>void dismiss()}).catch(()=>{if(current())content.textContent='Edytor MAL jest niedostępny.';});
+      else content.textContent='Edytor MAL jest niedostępny.';
+    }else{
+      void window.MisioFlixMountPopupRating(content,compact(row.id),current).then(()=>{
+        if(current()&&!content.children.length)content.textContent='Ocena jest niedostępna.';
+      }).catch(()=>{if(current())content.textContent='Ocena jest niedostępna.';});
+    }
+    return true;
+  }
+  async function checkRatingOffers(serial){
+    if(serial!==offerSerial||!offerSafePage()||offerDialog||offerBusy||offerOtherDialog())return false;
+    const who=ratingOwner(),route=offerRoute();offerBusy=true;offerCheckAt=Date.now();offerLastOwner=who;
+    const abort=new AbortController(),timeout=window.setTimeout(()=>abort.abort(),8000);
+    try{
+      const response=await fetch(API+'/rating-offers',{headers:headers(),cache:'no-store',signal:abort.signal});
+      if(!response.ok)return false;
+      const rows=await response.json();
+      if(serial!==offerSerial||ratingOwner()!==who||offerRoute()!==route||!offerSafePage()||!Array.isArray(rows))return false;
+      const row=rows.find(x=>valid(x?.offerId)&&valid(x.rootId)&&valid(x.id)&&['Movie','Series','Season'].includes(x.type)&&typeof x.anime==='boolean');
+      return row?showRatingOffer(row,who):false;
+    }catch{return false;}
+    finally{window.clearTimeout(timeout);offerBusy=false;}
+  }
+  function queueRatingCheck(delay=850){
+    window.clearTimeout(offerTimer);const serial=offerSerial;
+    offerTimer=window.setTimeout(async()=>{
+      if(serial!==offerSerial)return;
+      if(await checkRatingOffers(serial)){offerRetryBudget=0;return;}
+      // A late PlaybackStopped or a modal closing can race the first read.
+      // Bounded retry only after playback/initial route; never poll indefinitely.
+      if(serial===offerSerial&&offerRetryBudget>0&&!offerDialog){offerRetryBudget--;queueRatingCheck(offerRetryBudget>1?1600:3000);}
+    },delay);
+  }
+  function initRatingOffers(){
+    let previousRoute=offerRoute(),wasPlayer=offerPlayerVisible();
+    function changePage(force=false){
+      const route=offerRoute(),player=offerPlayerVisible(),who=ratingOwner();
+      const changed=route!==previousRoute,exited=wasPlayer&&!player;
+      if(changed||player||(offerLastOwner&&who!==offerLastOwner)){offerSerial++;closeRatingOffer();window.clearTimeout(offerTimer);}
+      previousRoute=route;wasPlayer=player;
+      if(!valid(userId())||!token()||offerPlayerRoute())return;
+      // A video can remain in the DOM briefly after the router leaves the player.
+      if(player){if(changed||force){offerRetryBudget=3;queueRatingCheck(1000);}return;}
+      if(force||exited||who!==offerLastOwner||Date.now()-offerCheckAt>20000){offerRetryBudget=exited?3:force?1:0;queueRatingCheck();}
+    }
+    for(const name of ['hashchange','popstate','pageshow'])window.addEventListener(name,()=>changePage());
+    document.addEventListener('viewshow',()=>changePage());
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)changePage();});
+    document.addEventListener('play',event=>{if(event.target?.tagName==='VIDEO'){wasPlayer=true;offerSerial++;closeRatingOffer();window.clearTimeout(offerTimer);}},true);
+    for(const name of ['ended','emptied'])document.addEventListener(name,event=>{if(event.target?.tagName==='VIDEO'){offerRetryBudget=3;queueRatingCheck(1000);}},true);
+    window.addEventListener('misioflix-search-toggle',()=>{if(offerSafePage()&&!offerOtherDialog()&&!offerDialog){offerRetryBudget=0;queueRatingCheck();}});
+    changePage(true);
+  }
   function init() {
     schedule();
+    initRatingOffers();
     observer=new MutationObserver(changes=>{
       // Ignore image/style/class changes to avoid observer-triggered re-layout.
       if(changes.some(change=>change.type==='childList'))schedule();

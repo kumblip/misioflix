@@ -51,9 +51,13 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
         public Dictionary<Guid,MalProgress> MalStates { get; set; } = new();
         public Dictionary<Guid,string> MalResumedStatuses { get; set; } = new();
         public Dictionary<Guid,SearchSummary>? SearchSummaries { get; set; }
+        // Pending prompts are part of the existing atomic, backed-up user history.
+        // Older files simply have no offers; importing a history never queues one.
+        public Dictionary<Guid,RatingOffer> RatingOffers { get; set; } = new();
     }
     public sealed record SearchSummary(string State,int Count,int Round,bool HasLocalActivity,bool MalPending=false,string? MalStatus=null);
     public sealed record Change(DateTimeOffset At, Guid Item, string Action, int Round);
+    public sealed record RatingOffer(Guid Id, Guid RootId, Guid TargetId, DateTimeOffset At, int Round, bool SingleSeason);
     public sealed record Snapshot(string State, int Count, int Round, long Position, bool MalPending = false, string? MalStatus = null, Guid? NextItem = null, long NextPosition = 0, bool HasLocalActivity = false);
     public sealed record MalProgress(int Count,int? Episodes,bool Rewatching,string Status);
     private static readonly AsyncLocal<int> NativeToggleDepth = new();
@@ -331,6 +335,40 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
         }
         t.FinaleRulesVersion=176;Save(t,Root(item));
     }
+    // Queue only a NEW credit observed during actual playback. Never call this
+    // from Recalculate itself: that is also used by manual marks and MAL imports.
+    private static void QueueRatingOffers(Title title, Round round, BaseItem item,
+        bool rootWasCompleted, bool seasonWasCredited, DateTimeOffset now)
+    {
+        var root=Root(item);var season=SeasonOf(item);
+        var rootFinished=!rootWasCompleted && round.Completed.HasValue;
+        var seasonFinished=season!=Guid.Empty && !seasonWasCredited && round.CreditedSeasons.Contains(season);
+        if(!rootFinished && !seasonFinished)return;
+        foreach(var stale in title.RatingOffers.Where(x=>x.Value.At<now.AddDays(-2)).Select(x=>x.Key).ToArray())title.RatingOffers.Remove(stale);
+        var singleSeason=round.Items.Values.Where(x=>x.Season!=Guid.Empty).Select(x=>x.Season).Distinct().Take(2).Count()==1;
+        // One latest offer per scope. The controller chooses the relevant kind:
+        // movies/ordinary series -> root; anime series -> actual credited season.
+        if(rootFinished)title.RatingOffers[root]=new(Guid.NewGuid(),root,root,now,round.Number,singleSeason);
+        if(seasonFinished)title.RatingOffers[season]=new(Guid.NewGuid(),root,season,now,round.Number,singleSeason);
+    }
+    public RatingOffer[] ReadRatingOffers(Guid userId)
+    {
+        lock(_gate) {
+            if(!Db.TryGetValue(userId,out var titles))return Array.Empty<RatingOffer>();
+            var cutoff=DateTimeOffset.UtcNow.AddDays(-2);
+            return titles.Values.SelectMany(t=>t.RatingOffers.Values).Where(x=>x.At>=cutoff)
+                .OrderByDescending(x=>x.At).ToArray();
+        }
+    }
+    public void DismissRatingOffer(Guid userId,Guid root,Guid offerId)
+    {
+        lock(_gate) {
+            if(!Db.TryGetValue(userId,out var titles)||!titles.TryGetValue(root,out var title))return;
+            var match=title.RatingOffers.FirstOrDefault(x=>x.Value.Id==offerId);
+            if(match.Key==Guid.Empty)return; // idempotent retry, never dismiss a newer round
+            title.RatingOffers.Remove(match.Key);Save(title,root,false);
+        }
+    }
     private static string Session(PlaybackProgressEventArgs e) => !string.IsNullOrEmpty(e.PlaySessionId)?e.PlaySessionId:e.Session?.Id??e.DeviceId??"";
     private void Playback(PlaybackProgressEventArgs e,bool start,bool stop,bool completed)
     {
@@ -391,6 +429,8 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
             if(completed && !at80 && item.State!="watched" && e.Item is Episode known && known.RunTimeTicks is >0) {
                 var scope=FinaleScope(user,known);earlyFinale=scope.LastSeason||scope.LastSeries;
             }
+            var rootWasCompleted=r.Completed.HasValue;
+            var seasonWasCredited=r.CreditedSeasons.Contains(SeasonOf(e.Item));
             var finaleCompleted=false;
             if(at80 && !round.FinaleChecked && e.Item is Episode finale) {
                 // The episode's place in the catalogue is evaluated once per
@@ -401,8 +441,15 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
             if(stop || finaleCompleted || (completed && !earlyFinale && item.State!="watched") ||
                 (item.State!="watched" && e.PlaybackPositionTicks is long savedPos && Math.Abs(savedPos-item.Position)>=TimeSpan.TicksPerSecond*15))
                 RecordPlayback(user.Id,Root(e.Item),r,now);
-            if(finaleCompleted) Save(title,Root(e.Item));
-            else if(completed && !earlyFinale && item.State!="watched") { Credit(item); Recalculate(title,r); title.Changes.Add(new(now,e.Item.Id,"complete",r.Number)); Save(title,Root(e.Item)); }
+            if(finaleCompleted) {
+                QueueRatingOffers(title,r,e.Item,rootWasCompleted,seasonWasCredited,now);
+                Save(title,Root(e.Item));
+            }
+            else if(completed && !earlyFinale && item.State!="watched") {
+                Credit(item); Recalculate(title,r); title.Changes.Add(new(now,e.Item.Id,"complete",r.Number));
+                QueueRatingOffers(title,r,e.Item,rootWasCompleted,seasonWasCredited,now);
+                Save(title,Root(e.Item));
+            }
             else if(item.State!="watched" && e.PlaybackPositionTicks is long pos && (stop || Math.Abs(pos-item.Position)>=TimeSpan.TicksPerSecond*15)) { item.Position=Math.Max(0,pos); Save(title,Root(e.Item),false); }
             else if(stop) Save(title,Root(e.Item),false); // accepted playback stop, even if already credited
             if(stop){_active.Remove(key);_closed[key]=now;}
