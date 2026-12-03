@@ -1238,8 +1238,11 @@
     // library independent. Both can be shown, hidden and ordered by their ID.
     const isGlobalCollections=lib.id==='collections';
     const shelfTitle=libraryShelfTitle(lib);
-    const head=append(own('h2',''),set(own('a','',shelfTitle),'href',
-      isGlobalCollections?COLLECTIONS_URL:safeLibraryHref(lib.href,lib.id)));
+    const filtered=typeof libraryFilters!=='undefined'&&lib.category!=='collections'&&!isGlobalCollections&&libraryFiltersActive();
+    const headingLink=filtered?own('button','mf-home-genre-heading-link mf-home-library-heading-link',shelfTitle):set(own('a','',shelfTitle),'href',
+      isGlobalCollections?COLLECTIONS_URL:safeLibraryHref(lib.href,lib.id));
+    const head=append(own('h2',''),headingLink);
+    if(filtered){headingLink.type='button';headingLink.setAttribute('aria-label','Zobacz przefiltrowaną bibliotekę: '+shelfTitle);}
     const tools=own('div','mf-home-actions');
     const shuffle=own('button','mf-home-button mf-home-shuffle','Losuj ↻');
     shuffle.type='button';
@@ -1258,7 +1261,7 @@
     scroll.appendChild(message);
     append(section,top,scroll);
     const row={lib,section,scroll,shuffle,reset,recent,prev,next,mode:'latest',offset:0,hasMore:false,busy:false};
-    if(typeof libraryFilters!=='undefined'&&lib.category!=='collections'&&!isGlobalCollections&&libraryFiltersActive())row.filtered={...libraryFilters};
+    if(filtered){row.filtered={...libraryFilters};headingLink.addEventListener('click',()=>openFilteredLibraryListing(row));}
     enableShelfDrag(scroll,row);
     shuffle.addEventListener('click',()=>loadShelf(row,'random',true));
     reset.addEventListener('click',()=>loadShelf(row,'latest',true));
@@ -1995,7 +1998,7 @@
       window.removeEventListener('misioflix-mal-cache-changed',activeSearch.watchCacheHandler);
       window.removeEventListener('misioflix-local-watch-changed',activeSearch.watchCacheHandler);
     }
-    if(activeSearch?.kind==='proposal'||activeSearch?.kind==='history')activeSearch.cleanup?.();
+    if(activeSearch?.kind==='proposal'||activeSearch?.kind==='history'||activeSearch?.kind==='library')activeSearch.cleanup?.();
     searchModal.remove();searchModal=null;activeSearch=null;
     document.body.classList.remove('mf-home-search-open');
     window.dispatchEvent(new Event('misioflix-search-toggle'));
@@ -3037,17 +3040,30 @@
     })();
     libraryFilterIndex={key,promise:pending};pending.catch(()=>{if(libraryFilterIndex?.promise===pending)libraryFilterIndex=null;});return pending;
   }
-  async function filteredLibraryPage(row,mode,start,reset){
+  async function libraryOrderedPool(row,mode){
     const pool=(await getLibraryFilterIndex(row.filtered)).get(compactId(row.lib.id))||[];
-    if(!row.section.isConnected)return {items:[],hasMore:false};
-    if(reset||!row.filteredOrder){
-      if(mode==='recent'){
-        const ids=new Set(pool.map(item=>compactId(item.id)));row.filteredOrder=(await loadHistoryIndex()).filter(item=>ids.has(compactId(item.id)));
-      }else if(mode==='random')row.filteredOrder=randomizeRecommendations(pool).slice(0,RANDOM_LIMIT);
-      else row.filteredOrder=[...pool].sort((a,b)=>String(b.date_added||'').localeCompare(String(a.date_added||'')));
+    if(mode==='recent'){
+      const ids=new Set(pool.map(item=>compactId(item.id)));
+      return (await loadHistoryIndex()).filter(item=>ids.has(compactId(item.id)));
+    }
+    if(mode==='random')return randomizeRecommendations(pool);
+    return [...pool].sort((a,b)=>String(b.date_added||'').localeCompare(String(a.date_added||'')));
+  }
+  async function filteredLibraryPage(row,mode,start,reset){
+    if(reset||!row.filteredOrder||row.filteredOrderMode!==mode){
+      row.filteredOrder=await libraryOrderedPool(row,mode);row.filteredOrderMode=mode;
     }
     if(!row.section.isConnected)return {items:[],hasMore:false};
-    return historyCardPage(row.filteredOrder,start,mode==='random'?RANDOM_LIMIT:reset?SHELF_LIMIT:SHELF_MORE_LIMIT,()=>row.section.isConnected);
+    // The random carousel still has its original cap; the full grid does not.
+    const ordered=mode==='random'?row.filteredOrder.slice(0,RANDOM_LIMIT):row.filteredOrder;
+    return historyCardPage(ordered,start,mode==='random'?RANDOM_LIMIT:reset?SHELF_LIMIT:SHELF_MORE_LIMIT,()=>row.section.isConnected);
+  }
+  function openFilteredLibraryListing(row){
+    if(!row.filtered||!row.section.isConnected||!homeRoot?.isConnected)return;
+    const mode=row.mode;
+    const snapshot=row.filteredOrderMode===mode&&row.filteredOrder?row.filteredOrder.slice():null;
+    openRecommendationListing({genre:libraryShelfTitle(row.lib),mode,ordered:snapshot||[],isLibrary:true,
+      loadOrdered:snapshot?null:()=>libraryOrderedPool(row,mode)});
   }
   function libraryFilterToggle(kind){
     const control=own('div','mf-home-libraries-control mf-home-library-filter-control');control.hidden=true;
@@ -3390,13 +3406,13 @@
   // a paginated modal (all matched titles, same current random/latest order).
   // No new server endpoint, no MAL writes and no global route changes.
   function openRecommendationListing(row){
-    if(!homeRoot?.isConnected||!row?.ordered?.length||(row.mode==='recent'&&row.needsLoad))return;
+    if(!homeRoot?.isConnected||!row||(!row.isLibrary&&(!row.ordered?.length||(row.mode==='recent'&&row.needsLoad))))return;
     closeSearch();
     const opener=document.activeElement;
     const overlay=own('div','mf-home-search-overlay');overlay.setAttribute('role','presentation');
     const dialog=own('section','mf-home-search-dialog mf-home-recommendation-dialog');
     dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');
-    dialog.setAttribute('aria-label','Wszystkie propozycje: '+row.genre);
+    dialog.setAttribute('aria-label',(row.isLibrary?'Przefiltrowana biblioteka: ':'Wszystkie propozycje: ')+row.genre);
     const header=own('div','mf-home-search-modal-header');
     const heading=own('h2','',row.genre);
     const close=own('button','mf-home-button mf-home-search-close','✕ Zamknij');
@@ -3406,20 +3422,24 @@
     const summary=own('p','mf-home-search-summary',
       'Wszystkie pasujące tytuły · '+(row.mode==='recent'?'Ostatnio oglądane':row.mode==='random'?'Losowo':'Ostatnio dodane'));
     const grid=nativeItemsContainer('mf-home-search-grid mf-home-recommendation-grid');
-    const status=own('p','mf-home-search-status','Ładowanie propozycji…');
+    const status=own('p','mf-home-search-status','Ładowanie pozycji…');
     const more=own('button','mf-home-button','Wczytaj kolejne');more.type='button';
     append(scroller,summary,grid,status,more);append(dialog,header,scroller);overlay.appendChild(dialog);
     const ordered=[...row.ordered]; // Snapshot of the rail order when clicked.
     const recentMode=row.mode==='recent';
     const serial=epoch;
-    const state={kind:'proposal',opener,overlay,cleanup:null};
-    let offset=0,loading=false,observer=null;
+    const state={kind:row.isLibrary?'library':'proposal',opener,overlay,cleanup:null};
+    let offset=0,loading=false,observer=null,orderReady=!row.loadOrdered,finished=false;
     const alive=()=>activeSearch===state&&searchModal===overlay&&isCurrent(serial)&&overlay.isConnected;
     async function next(){
-      if(!alive()||loading||offset>=ordered.length)return;
+      if(!alive()||loading||finished)return;
       loading=true;more.disabled=true;
       status.textContent='Wczytywanie kolejnych pozycji…';
       try{
+        if(!orderReady){
+          const loaded=await row.loadOrdered();if(!alive())return;
+          for(const item of loaded)ordered.push(item);orderReady=true;
+        }
         let added=0,attempts=0;
         // One page of at most 24 IDs: match the authorization gate and server
         // recommendation-cards limit; skip removed/inaccessible entries safely.
@@ -3428,7 +3448,7 @@
           if(!ids.length)break;
           const start=offset;offset+=ids.length;attempts++;
           let list;
-          try{list=await recommendationCards(ids);}
+          try{list=await recommendationCards(ids,alive);}
           catch(e){offset=start;throw e;}
           if(!alive())return;
           for(const item of (Array.isArray(list)?list:[])){
@@ -3443,11 +3463,12 @@
         status.textContent=displayed?
           'Wyświetlono '+displayed+' pozycji'+(offset<ordered.length?' · przewiń niżej po kolejne':' · koniec listy'):
           (offset<ordered.length?'Nie znaleziono dostępnych kafelków w tej partii.':'Brak dostępnych pozycji.');
-        more.hidden=offset>=ordered.length;
+        finished=offset>=ordered.length;more.hidden=finished;
+        if(finished)observer?.disconnect();
         more.textContent='Wczytaj kolejne';
       }catch(e){
         if(!alive())return;
-        status.textContent='Nie udało się pobrać kolejnych propozycji.';
+        status.textContent='Nie udało się pobrać kolejnych pozycji.';
         more.hidden=false;more.textContent='Spróbuj ponownie';
       }finally{
         loading=false;more.disabled=false;

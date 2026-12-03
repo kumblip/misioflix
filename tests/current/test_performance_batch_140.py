@@ -27,7 +27,7 @@ class Performance140(unittest.TestCase):
         self.assertIn('recommendationCardCache.clear()',H)
         self.assertIn('const allowed=new Set(missing)',H)
         self.assertIn('recommendationCards(batch,alive)',H)
-        self.assertIn('recommendationCards(ids)',H)
+        self.assertIn('recommendationCards(ids,alive)',H)
         self.assertIn('recommendationGenresById=new Map(',H)
     def test_one_play_method(self):
         self.assertIn('window.MisioFlixPlayItem = playEpisode;',D)
