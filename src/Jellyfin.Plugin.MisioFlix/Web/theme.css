@@ -3556,3 +3556,18 @@ html.misioflix-skin .mf-menu-editing .mf-menu-second-level::before{
   html.misioflix-skin .mf-home-recommendation-dialog:is([aria-label^="Przefiltrowana biblioteka:"],[aria-label^="Wszystkie propozycje:"]) .mf-home-recommendation-grid > .mf-home-card,
   html.misioflix-skin .mf-collections-page-grid > .mf-home-card{zoom:.85;}
 }
+
+/* 0.4.214: desktop library rails only. Compensate for the existing .85 card
+   zoom so the visible description matches the 14px native library text. */
+@media (min-width:681px){
+  html.misioflix-skin .mf-home-0412 .mf-home-rows:not(.mf-home-recommendations) > .mf-home-shelf[data-mf-library] > .mf-home-shelf-scroll > .mf-home-card .mf-home-card-desc{
+    font-size:calc(14px / .85)!important;
+    line-height:1.45!important;
+    display:-webkit-box;
+    -webkit-box-orient:vertical;
+    -webkit-line-clamp:4!important;
+    overflow:hidden;
+    min-height:5.8em;
+    max-height:5.8em;
+  }
+}
