@@ -1,0 +1,11 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs');
+const w='src/Jellyfin.Plugin.MisioFlix/Web/';
+const css=fs.readFileSync(w+'theme.css','utf8'), flags=fs.readFileSync(w+'language-flags.css','utf8');
+assert.match(css,/\.mf-home-resume-card \.mf-home-native-play\{display:none!important;pointer-events:none!important\}/);
+assert.match(css,/\.mf-home-resume-card > \.mf-home-resume-info\{[^}]*grid-column:2;grid-row:1;z-index:20;[^}]*pointer-events:auto/);
+assert.match(css,/\.mf-home-resume-card > \.mf-home-resume-card-actions\{[^}]*grid-column:4;grid-row:1/);
+assert.match(flags,/\.mf-home-resume-card > \.mf-language-flags\s*\{[^}]*grid-column:3;grid-row:1/);
+assert.match(flags,/\.mf-home-resume-card svg\.mf-language-flag \{width:18px;height:18px\}/);
+assert.match(flags,/:is\(\.mf-home-watchlist-shelf,\.mf-home-watchlist-dialog\) \.mf-home-poster > \.mf-language-flags \{flex-direction:column/);
+console.log('PASS 208: scoped hidden playback icon, independent info, poster/header grid, larger flags and vertical watchlist flags');

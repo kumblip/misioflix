@@ -33,12 +33,12 @@ function harness(upgraded=true){
 const series={id:A,serverId:S,type:'Series',title:'Test'},episode={item:series,resumeId:B,resumeType:'Episode',positionTicks:9278574560,progress:47};
 {
  const h=harness(),c=h.ctx,rail=c.nativeItemsContainer('mf-home-resume-items'),card=c.resumeTile(episode);rail.appendChild(card);
- const [poster,play]=card.children[0].children;assert.equal(card.tag,'div');assert.equal(rail.attrs.is,'emby-itemscontainer');assert(rail instanceof Native);assert.equal(card.attrs['data-id'],B);assert.equal(card.attrs['data-serverid'],S);assert.equal(card.attrs['data-type'],'Episode');assert.equal(card.attrs['data-isfolder'],'false');assert.equal(card.attrs['data-positionticks'],'9278574560');assert.equal(play.attrs['data-action'],'resume');assert.equal(play.attrs['data-id'],undefined);assert.equal(poster.attrs.href,undefined);assert.equal(card.children[2].attrs.href,'#/details?id='+A);
+ const [poster,play]=card.children[0].children;assert.equal(card.tag,'div');assert.equal(rail.attrs.is,'emby-itemscontainer');assert(rail instanceof Native);assert.equal(card.attrs['data-id'],B);assert.equal(card.attrs['data-serverid'],S);assert.equal(card.attrs['data-type'],'Episode');assert.equal(card.attrs['data-isfolder'],'false');assert.equal(card.attrs['data-positionticks'],'9278574560');assert.equal(play.attrs['data-action'],'resume');assert.equal(play.attrs.tabindex,'-1');assert.equal(play.attrs['aria-hidden'],'true');assert.equal(play.attrs['data-id'],undefined);assert.equal(poster.attrs.href,undefined);assert.equal(card.children[2].attrs.href,'#/details?id='+A);
  h.click(poster);assert.deepEqual(h.actions,[{id:B,type:'Episode',ticks:'9278574560'}]);assert.equal(h.fallback.length,0);
  h.click(card.children[1]);assert.equal(h.actions.length,1); // same duplicate guard as explicit Play
  h.advance();h.click(card.children[1].children[0]);assert.equal(h.actions.length,2);
  h.advance();h.click(card);assert.equal(h.actions.length,3);
- h.advance();h.click(card.children[2]);assert.equal(h.actions.length,3); // info remains a link
+ h.advance();const infoClick=h.click(card.children[2]);assert.equal(infoClick.stopped,true);assert.equal(infoClick.prevented,false);assert.equal(h.actions.length,3); // info remains a link
  h.click(card.children[3]);assert.equal(h.actions.length,3); // action area must never play
  h.click(play);assert.equal(h.actions.length,4);assert.equal(c.window.location.hash,'#/home');
  h.click(play);assert.equal(h.actions.length,4);h.advance();c.resumeData.items=[{...episode,positionTicks:456}];h.click(play);assert.equal(h.actions[4].ticks,'456');

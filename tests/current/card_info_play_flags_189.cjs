@@ -50,7 +50,7 @@ function harness(responses=[],{ready=true,consume=true,saved=[],fallback=true}={
  h=harness();m=h.open('BoxSet');assert.equal(m.watch,undefined);assert.equal(h.calls.length,0);
  const resume=src.slice(src.indexOf('  function resumeTile('),src.indexOf('  function paintResume('));
  assert.match(resume,/data-mf-language-id',compactId\(entry\.resumeId\)/);
- const rule=css.match(/\.mf-home-resume-card > \.mf-language-flags\s*\{([^}]+)\}/)[1];assert.match(rule,/flex-direction:row/);assert.match(rule,/left:36px/);assert.match(rule,/top:6px/);
+ const rule=css.match(/\.mf-home-resume-card > \.mf-language-flags\s*\{([^}]+)\}/)[1];assert.match(rule,/flex-direction:row/);assert.match(rule,/grid-column:3/);assert.match(rule,/grid-row:1/);
  assert.ok(!src.includes('-1.7-2.1-3-4.8-4Z'),'invalid cubic SVG path removed');
  console.log('PASS 190: genuine native popup click, exact episode/ticks, NextUp, fallback, no duplicate or premature close, account guard and flags');
 })().catch(err=>{console.error(err);process.exitCode=1;});

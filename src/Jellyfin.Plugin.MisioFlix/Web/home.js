@@ -1426,6 +1426,7 @@
     const info=set(own('a','mf-home-resume-info','i'),'href',details);
     info.setAttribute('aria-label','Informacje o: '+(item.title||''));
     info.setAttribute('title','Otwórz stronę główną filmu lub serialu');
+    info.addEventListener('click',event=>event.stopImmediatePropagation());
     const actions=own('div','mf-home-resume-card-actions');
     const toggle=own('button','mf-home-resume-remove',hidden?'Przywróć':'×');
     toggle.type='button';
@@ -1464,6 +1465,7 @@
     // clicks, never a details route or a second independent playback request.
     const poster=posterWithNativePlay(card,link,identity,item.title||'',details);
     const play=identity?poster.querySelector('.mf-home-native-play'):null;
+    if(play){play.setAttribute('tabindex','-1');play.setAttribute('aria-hidden','true');}
     append(card,poster,body,info,actions);
     const activate=()=>{if(play)play.click();else showNativePlaybackWarning();};
     card.addEventListener('click',event=>{
