@@ -672,8 +672,7 @@
         if(isSame()){
           storeVisible(ctx.userId,ctx.malId,result);
           window.dispatchEvent(new Event('misioflix-watchlist-mal-changed'));
-          const session=detailSessions.get(ctx.sessionKey);
-          if(session){session.entry=result;session.fromCache=false;session.phase='ready';session.at=Date.now();}
+          applySavedDetailEntry(ctx,result);
           ctx.completionOffer=false;
           renderEntry(panel,result,ctx,false,false,'Zapisano w MyAnimeList.');
           showMalSaveToast('✓ Zapisano zmiany w MyAnimeList');
@@ -690,8 +689,7 @@
         if(result.connected&&isSame()){
           storeVisible(ctx.userId,ctx.malId,result.entry);
           window.dispatchEvent(new Event('misioflix-watchlist-mal-changed'));
-          const session=detailSessions.get(ctx.sessionKey);
-          if(session){session.entry=result.entry;session.fromCache=false;session.phase='ready';session.at=Date.now();}
+          applySavedDetailEntry(ctx,result.entry);
           renderEntry(panel,result.entry,ctx,false,editor.open,'Odświeżono z MyAnimeList.');
         }else liveMessage.textContent='MAL nie jest połączony.';
       }catch(e){liveMessage.textContent=e.message;}
@@ -742,6 +740,14 @@
   // Stable lookup state, keyed by the authenticated Jellyfin user AND media item.
   // A panel disappearing during React reconciliation must not launch the same
   // catalogue/MAL queries again. Only a deliberate Retry/Refresh can retry errors.
+  function applySavedDetailEntry(ctx,entry){
+    for(const session of detailSessions.values()){
+      if(session.userId!==ctx.userId||session.animeVerified!==true||session.malId!==ctx.malId)continue;
+      session.savedRevision=(session.savedRevision||0)+1;
+      session.entry=entry;session.fromCache=false;session.phase='ready';session.at=Date.now();
+      if(ctx.popupCurrent)paintSession(session);
+    }
+  }
   function newDetailSession(uid,id){
     const key=`${uid}:${id}`;
     let session=detailSessions.get(key);
@@ -856,13 +862,16 @@
           // The browser cache may outlive a NAS restart. Populate the server's
           // own user-scoped MAL cache via the normal cached item endpoint once.
           try{
+            const revision=session.savedRevision||0;
             const fresh=await request(`/item?catalogId=${catalogId}${seasonId?'&seasonId='+seasonId:''}&refresh=false`);
-            if(fresh.connected&&compact(userId())===uid){storeVisible(uid,malId,fresh.entry);updateSession(session,'ready','',{entry:fresh.entry,fromCache:false});}
+            if(fresh.connected&&compact(userId())===uid&&(session.savedRevision||0)===revision){storeVisible(uid,malId,fresh.entry);updateSession(session,'ready','',{entry:fresh.entry,fromCache:false});}
           }catch{/* Keep the visible cached entry when MAL is unavailable. */}
           return;
         }
         updateSession(session,'loading','Wczytywanie danych tego anime z MyAnimeList…');
+        const revision=session.savedRevision||0;
         const data=await request(`/item?catalogId=${catalogId}${seasonId?'&seasonId='+seasonId:''}&refresh=false`);
+        if((session.savedRevision||0)!==revision)return;
         if(!data.connected){
           updateSession(session,'disconnected','MAL został odłączony. Połącz konto ponownie.');return;
         }
@@ -870,6 +879,7 @@
         updateSession(session,'ready','',{entry:data.entry,fromCache:false});
         ensureIndexFromSelectedAnime(uid);
       }catch(error){
+        if(session.phase==='ready'&&session.savedRevision)return;
         updateSession(session,'error','Nie udało się sprawdzić tego anime: '+
           (error?.message||'nieznany błąd')+'. Ponowienie następuje tylko po naciśnięciu przycisku.');
       }

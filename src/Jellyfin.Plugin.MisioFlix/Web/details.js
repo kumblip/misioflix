@@ -417,6 +417,7 @@
     };
     const canSave=()=>Number.isInteger(Number(select.value))&&Number(select.value)>=1&&Number(select.value)<=10&&Number(select.value)!==saved;
     const sync=()=>{select.disabled=pending;save.disabled=pending||!canSave();};
+    ctx.applyConfirmedRating=rating=>{saved=rating;select.value=String(rating);feedback('Zapisano','saved');sync();};
     select.addEventListener('change',()=>{feedback('');sync();});
     save.addEventListener('click',async()=>{
       if(pending||!canSave()||!ratingIsCurrent(ctx))return;
@@ -431,7 +432,10 @@
         const result=await response.json();
         if(result.rating!==rating)throw new Error('Rating not confirmed');
         if(!ratingIsCurrent(ctx))return;
-        saved=rating;select.value=String(saved);feedback('Zapisano','saved');
+        ctx.applyConfirmedRating(rating);
+        if(ratingContext&&ratingContext!==ctx&&ratingContext.id===ctx.id&&ratingContext.owner===ctx.owner&&ratingIsCurrent(ratingContext)){
+          ratingContext.applyConfirmedRating?.(rating);
+        }
         globalThis.window?.dispatchEvent?.(new CustomEvent('misioflix-personal-rating-changed',{detail:{id:ctx.id,rating}}));
       }catch(error){
         if(ratingIsCurrent(ctx))feedback('Nie zapisano. Spróbuj ponownie.','error');

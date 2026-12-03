@@ -34,7 +34,11 @@ const api=new Function('create','serverId','compact','userId','token','itemRoute
  assert.deepEqual(ratingEvents.map(e=>({type:e.type,detail:e.detail})),[{type:'misioflix-personal-rating-changed',detail:{id,rating:9}}]);
  assert.equal(calls.at(-1).url,`/MisioFlix/api/item/${id}/rating`);assert.deepEqual(JSON.parse(calls.at(-1).options.body),{rating:9});
  select.value='10';select.handlers.change();owner='other';await save.handlers.click();assert.equal(calls.length,3,'old account must not submit');
- owner=uid;api.clearPersonalRating(page);assert.equal(row.children.length,1);
+ owner=uid;
+ const popup=api.createPersonalRating({id,owner:'server:'+uid+':token',isCurrent:()=>true},9);
+ const [popupSelect,popupSave]=popup.children;popupSelect.value='7';popupSelect.handlers.change();await popupSave.handlers.click();
+ assert.equal(select.value,'7','confirmed popup save must immediately update existing details');assert.equal(save.disabled,true);
+ api.clearPersonalRating(page);assert.equal(row.children.length,1);
  initial=0;await api.preparePersonalRating(page,{Type:'Movie'},id,1);assert.equal(row.children[0].children[0].value,'');
  api.clearPersonalRating(page);initial=7.5;await api.preparePersonalRating(page,{Type:'Movie'},id,1);assert.equal(row.children[0].children[0].value,'7.5');
  console.log('PASS 185: library-role eligibility, strict native row, local season/episode, confirmed save, errors, owner guard, no duplicate control');
