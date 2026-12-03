@@ -40,13 +40,15 @@ async function manualTest(){
  who={uid,token:'token',server:'server'};type='Series';confirm=false;const folder=el('div');await ctx.window.MisioFlixMountPopupWatch(folder,{id,type},()=>true,()=>{});const n=calls.length;await folder.children[0].handlers.click();assert.equal(calls.length,n,'whole series confirmation');
 }
 async function malTest(){
- let token='token',calls=[],renders=[],stored=[],alive=true;
- const host=el('div');const window={};const ctx={window,userId:()=>uid,token:()=>token,compact,valid,el,readJson:async url=>{calls.push(url);return url.includes('/Users/')?{Id:id,Type:'Season',SeriesId:series}:{anime:true,malId:123};},request:async url=>{calls.push(url);return{connected:true,entry:{status:'on_hold',score:8}}},rememberBinding(){},storeVisible:(...x)=>stored.push(x),renderEntry:(...x)=>renders.push(x)};
+ let token='token',calls=[],renders=[],stored=[],alive=true,fail=false;
+ const host=el('div');const window={};const ctx={window,userId:()=>uid,token:()=>token,compact,valid,el,readJson:async url=>{calls.push(url);return {Id:id,Type:'Season',SeriesId:series};},request:async url=>{calls.push(url);if(fail)throw Error('offline');return{connected:true,malId:123,entry:{status:'on_hold',score:8}}},rememberBinding(){},storeVisible:(...x)=>stored.push(x),renderEntry:(...x)=>renders.push(x)};
  vm.createContext(ctx);vm.runInContext(part(read('mal'),'  window.MisioFlixMountPopupMal=','  // Stable lookup state'),ctx);
- ctx.window.MisioFlixMountPopupMal(host,{id,type:'Season'},()=>alive);
- const [button,panel]=host.children;assert.equal(panel.hidden,true);assert.equal(calls.length,0,'no MAL read before deliberate click');await button.handlers.click();
- assert.equal(panel.hidden,false);assert.equal(renders.length,1);assert.equal(renders[0][2].catalogId,series);assert.equal(renders[0][2].seasonId,id);assert.equal(renders[0][4],true);assert.equal(stored.length,1);assert.match(calls[2],/refresh=false$/);
- await button.handlers.click();assert.equal(panel.hidden,true);await button.handlers.click();assert.equal(calls.length,3,'same popup reuses form');token='different';assert.equal(renders[0][2].popupCurrent(),false);await button.handlers.click();assert.equal(calls.length,3);
+ await ctx.window.MisioFlixMountPopupMal(host,{id,type:'Season'},()=>alive);
+ const [panel]=host.children;assert.equal(panel.hidden,false);assert.equal(panel.children[0].textContent,'Moje MyAnimeList');
+ assert.equal(renders.length,1);assert.equal(renders[0][2].catalogId,series);assert.equal(renders[0][2].seasonId,id);assert.equal(renders[0][4],false,'editor remains closed');assert.equal(stored.length,1);assert.match(calls[1],/refresh=false$/);assert.equal(calls.length,2,'selected item only, no duplicate resolve');
+ token='different';assert.equal(renders[0][2].popupCurrent(),false);
+ token='token';fail=true;const failed=el('div');await ctx.window.MisioFlixMountPopupMal(failed,{id,type:'Movie'},()=>alive);const retry=failed.children[0].children[1].children[0];assert.equal(retry.textContent,'Spróbuj ponownie');fail=false;retry.handlers.click();await settle();assert.equal(renders.length,2);
+ const stale=el('div');const promise=ctx.window.MisioFlixMountPopupMal(stale,{id,type:'Season'},()=>alive);token='other';await promise;assert.equal(renders.length,2,'stale response cannot render');
 }
 async function ratingTest(){
  let token='token',eligible=true,reads=0,created=0;const window={};
@@ -61,5 +63,5 @@ async function ratingTest(){
  x=await roleTest(true,true);assert.deepEqual(x.mounted,['watch'],'stale account cannot mount MAL');
  x=await roleTest(true,false,'BoxSet');assert.deepEqual(x.mounted,[]);assert.equal(x.calls.length,0);
  await manualTest();await malTest();await ratingTest();
- console.log('PASS 195: exact role routing, explicit MAL editor, shared local rating, native manual played/unplayed, confirmation, stale account and selected summary refresh');
+ console.log('PASS 195: exact role routing, default MAL read-only panel, shared local rating, native manual played/unplayed, confirmation, stale account and selected summary refresh');
 })().catch(err=>{console.error(err);process.exitCode=1;});

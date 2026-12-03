@@ -692,22 +692,19 @@
       finally{refresh.disabled=false;save.disabled=false;}
     });
   }
-  // Explicit click opens the existing MAL form within the card popup. No
-  // MAL lookup is made merely by rendering the Home cards or opening preview.
-  window.MisioFlixMountPopupMal=(host,item,alive)=>{
+  // Read only the selected anime when its preview opens. The existing item
+  // endpoint shares its server-side cache with Details; no per-card MAL reads.
+  window.MisioFlixMountPopupMal=async(host,item,alive)=>{
     const uid=compact(userId()),capturedToken=token(),id=compact(item.id);
     const current=()=>host.isConnected&&alive()&&compact(userId())===uid&&token()===capturedToken;
     if(!valid(uid)||!valid(id)||!capturedToken||!current())return;
-    const button=el('button','mf-home-button','Edytuj MAL');button.type='button';
-    const panel=el('section','mf-mal-detail-panel mf-mal-popup-panel');panel.hidden=true;
-    const content=el('div','mf-mal-content');panel.append(content);host.append(button,panel);
-    button.setAttribute('aria-expanded','false');let ready=false,pending=false;
-    button.addEventListener('click',async()=>{
+    const panel=el('section','mf-mal-detail-panel mf-mal-popup-panel');
+    const title=el('h3','mf-mal-popup-title','Moje MyAnimeList');
+    const content=el('div','mf-mal-content');panel.append(title,content);host.append(panel);
+    let pending=false;
+    async function load(){
       if(!current()||pending)return;
-      if(!panel.hidden){panel.hidden=true;button.setAttribute('aria-expanded','false');button.textContent='Edytuj MAL';return;}
-      panel.hidden=false;button.setAttribute('aria-expanded','true');button.textContent='Ukryj edycję MAL';
-      if(ready)return;
-      pending=true;button.disabled=true;content.textContent='Wczytywanie danych MAL…';
+      pending=true;content.textContent='Wczytywanie danych MAL…';
       try{
         let catalogId=id,seasonId='';
         if(item.type==='Season'){
@@ -717,19 +714,22 @@
           catalogId=compact(metadata.SeriesId);seasonId=id;
         }
         const query=`catalogId=${catalogId}${seasonId?'&seasonId='+seasonId:''}`;
-        const target=await readJson(`/MisioFlix/api/mal/resolve?${query}`);
-        if(!current())return;
-        const malId=Number(target?.malId);
-        if(target?.anime!==true||!Number.isSafeInteger(malId)||malId<=0)throw Error('Brak MAL ID w NFO.');
+        // /item itself verifies the user's library and MAL ID from NFO.
         const data=await request(`/item?${query}&refresh=false`);
         if(!current())return;
-        if(!data.connected)throw Error('MAL nie jest połączony z tym użytkownikiem.');
+        const malId=Number(data?.malId);
+        if(!data.connected){content.textContent='MAL nie jest połączony z tym użytkownikiem.';return;}
+        if(!Number.isSafeInteger(malId)||malId<=0)throw Error('Brak MAL ID w NFO.');
         rememberBinding(uid,seasonId||catalogId,malId);storeVisible(uid,malId,data.entry);
         const ctx={catalogId,seasonId,malId,userId:uid,sessionKey:`${uid}:${id}`,popupCurrent:current};
-        renderEntry(panel,data.entry,ctx,false,true);ready=true;
-      }catch(error){if(current())content.textContent=error.message||'Nie można otworzyć MAL.';}
-      finally{pending=false;if(current())button.disabled=false;}
-    });
+        renderEntry(panel,data.entry,ctx,false,false);
+      }catch(error){if(current()){
+        content.textContent=error.message||'Nie można odczytać MAL.';
+        const retry=el('button','mf-mal-action-secondary','Spróbuj ponownie');retry.type='button';
+        retry.addEventListener('click',()=>void load());content.append(retry);
+      }}finally{pending=false;}
+    }
+    await load();
   };
   // Stable lookup state, keyed by the authenticated Jellyfin user AND media item.
   // A panel disappearing during React reconciliation must not launch the same

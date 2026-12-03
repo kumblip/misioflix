@@ -2393,6 +2393,20 @@
     }
     return answer;
   }
+  // Local calendar days, not rolling 24-hour windows (also DST-safe).
+  function historyDateGroup(value,now=new Date()){
+    const date=new Date(value);
+    const day=d=>Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/86400000;
+    const age=day(now)-day(date);
+    if(age<=0)return {key:'today',label:'Dzisiaj'};
+    if(age===1)return {key:'yesterday',label:'Wczoraj'};
+    if(age<7)return {key:'week',label:'Ostatnie 7 dni'};
+    const month=date.toLocaleDateString('pl-PL',{month:'long',year:'numeric'});
+    return {key:`${date.getFullYear()}-${date.getMonth()+1}`,label:month.charAt(0).toUpperCase()+month.slice(1)};
+  }
+  function historyMatches(row,filter){
+    return filter==='all'||(filter==='anime'?row.anime===true:row.anime===false&&row.type===(filter==='movie'?'Movie':'Series'));
+  }
   function openHistory(){
     if(!homeRoot?.isConnected)return;
     closeSearch();
@@ -2406,46 +2420,67 @@
     const scroller=own('div','mf-home-search-modal-main');
     const summary=own('p','mf-home-search-summary','Ostatnio oglądane · faktyczne odtwarzanie');
     const refresh=own('button','mf-home-button','Odśwież historię');refresh.type='button';
-    const grid=nativeItemsContainer('mf-home-search-grid mf-home-recommendation-grid');
+    const tools=own('div','mf-home-history-tools'),filters=own('div','mf-home-history-filters');filters.setAttribute('role','group');filters.setAttribute('aria-label','Rodzaj produkcji');
+    const groupsHost=own('div','mf-home-history-groups');
     const status=own('p','mf-home-search-status','Odczyt historii oglądania…');status.setAttribute('role','status');
     const more=own('button','mf-home-button','Wczytaj kolejne');more.type='button';more.hidden=true;
-    append(scroller,summary,refresh,grid,status,more);append(dialog,header,scroller);overlay.appendChild(dialog);
+    append(tools,filters,refresh);append(scroller,summary,tools,groupsHost,status,more);append(dialog,header,scroller);overlay.appendChild(dialog);
     const state={kind:'history',opener,overlay,cleanup:null};
-    let ordered=[],offset=0,loading=false,observer=null,ready=false;
+    let allRows=[],ordered=[],offset=0,loading=false,indexLoading=false,observer=null,ready=false,job=0,filter='all',rendered=0,groupNow=new Date();
+    const groups=new Map(),buttons=new Map();
     const alive=()=>activeSearch===state&&searchModal===overlay&&isCurrent(serial)&&overlay.isConnected;
+    for(const [key,label] of [['all','Wszystkie'],['anime','Anime'],['movie','Filmy'],['series','Seriale']]){
+      const button=own('button','mf-home-button',label);button.type='button';button.setAttribute('aria-pressed',String(key===filter));
+      button.classList.toggle('mf-home-view-active',key===filter);buttons.set(key,button);filters.appendChild(button);
+      button.addEventListener('click',()=>{if(!alive()||filter===key)return;filter=key;for(const [k,b] of buttons){b.setAttribute('aria-pressed',String(k===filter));b.classList.toggle('mf-home-view-active',k===filter);}if(ready)applyFilter();});
+    }
+    function appendHistoryItem(item,entry){
+      if(!entry)return;
+      const date=historyDateGroup(entry.lastPlayed,groupNow);
+      let grid=groups.get(date.key);
+      if(!grid){
+        const section=own('section','mf-home-history-group');grid=nativeItemsContainer('mf-home-search-grid mf-home-recommendation-grid');
+        append(section,own('h3','mf-home-history-group-title',date.label),grid);groupsHost.appendChild(section);groups.set(date.key,grid);
+      }
+      const card=historyCard(item,true);card.classList.add('mf-home-genre-card');card.querySelector('.mf-home-card-desc')?.remove();grid.appendChild(card);rendered++;
+    }
     async function next(){
       if(!alive()||loading||!ready||offset>=ordered.length)return;
-      loading=true;more.disabled=true;refresh.disabled=true;status.textContent='Wczytywanie kolejnych pozycji…';
+      const work=job;loading=true;more.disabled=true;status.textContent='Wczytywanie kolejnych pozycji…';
       try{
         const page=await historyCardPage(ordered,offset,24);
-        if(!alive())return;
+        if(!alive()||work!==job)return;
+        const entries=new Map(ordered.slice(offset,page.nextStartIndex).map(row=>[compactId(row.id),row]));
         offset=page.nextStartIndex;
-        for(const item of page.items){
-          const card=historyCard(item,true);card.classList.add('mf-home-genre-card');
-          card.querySelector('.mf-home-card-desc')?.remove();grid.appendChild(card);
-        }
+        for(const item of page.items)appendHistoryItem(item,entries.get(compactId(item.id)));
         globalThis.window?.MisioFlixPaintSearchHistory?.();
         more.hidden=!page.hasMore;more.textContent='Wczytaj kolejne';
-        status.textContent='Wyświetlono '+grid.querySelectorAll('.mf-home-card').length+' z '+ordered.length+' pozycji'+(page.hasMore?'':' · koniec listy');
-      }catch{if(alive()){status.textContent='Nie udało się pobrać kart.';more.hidden=false;more.textContent='Spróbuj ponownie';}}
-      finally{loading=false;more.disabled=false;refresh.disabled=false;}
+        status.textContent='Wyświetlono '+rendered+' z '+ordered.length+' pozycji'+(page.hasMore?'':' · koniec listy');
+      }catch{if(alive()&&work===job){status.textContent='Nie udało się pobrać kart.';more.hidden=false;more.textContent='Spróbuj ponownie';}}
+      finally{if(work===job){loading=false;more.disabled=false;}}
+    }
+    function resetGroups(){job++;loading=false;offset=0;rendered=0;groups.clear();groupsHost.replaceChildren();more.hidden=true;more.disabled=false;}
+    function applyFilter(){
+      resetGroups();ordered=allRows.filter(row=>historyMatches(row,filter));groupNow=new Date();
+      summary.textContent='Ostatnio oglądane · '+ordered.length+' produkcji';
+      scroller.scrollTop=0;
+      if(!ordered.length){status.textContent=filter==='all'?'Brak historii oglądania.':'Brak produkcji w tej kategorii.';return;}
+      void next();
     }
     async function initialize(force=false){
-      if(loading||!alive())return;
-      loading=true;refresh.disabled=true;more.hidden=true;ready=false;
-      status.textContent='Odczyt historii oglądania…';grid.replaceChildren();offset=0;
+      if(indexLoading||!alive())return;
+      resetGroups();const work=job;indexLoading=true;refresh.disabled=true;ready=false;
+      status.textContent='Odczyt historii oglądania…';
       try{
-        ordered=await loadHistoryIndex(force);if(!alive())return;
-        ready=true;summary.textContent='Ostatnio oglądane · '+ordered.length+' produkcji';
-        if(!ordered.length)status.textContent='Brak historii oglądania.';
-      }catch{if(alive())status.textContent='Nie udało się odczytać historii. Użyj przycisku Odśwież historię.';}
-      finally{loading=false;refresh.disabled=false;}
-      if(alive()&&ready)void next();
+        allRows=await loadHistoryIndex(force);if(!alive()||work!==job)return;
+        ready=true;applyFilter();
+      }catch{if(alive()&&work===job)status.textContent='Nie udało się odczytać historii. Użyj przycisku Odśwież historię.';}
+      finally{indexLoading=false;refresh.disabled=false;}
     }
     refresh.addEventListener('click',()=>void initialize(true));more.addEventListener('click',()=>void next());
     scroller.addEventListener('scroll',()=>{if(scroller.scrollTop+scroller.clientHeight>=scroller.scrollHeight-500)void next();},{passive:true});
     overlay.addEventListener('click',e=>{if(e.target===overlay)closeSearch();});
-    grid.addEventListener('click',e=>{if(e.target.closest?.('a[href^="#/details?"]'))closeSearch();});
+    groupsHost.addEventListener('click',e=>{if(e.target.closest?.('a[href^="#/details?"]'))closeSearch();});
     state.cleanup=()=>observer?.disconnect();activeSearch=state;searchModal=overlay;
     document.body.appendChild(overlay);document.body.classList.add('mf-home-search-open');
     window.dispatchEvent(new Event('misioflix-search-toggle'));close.focus();

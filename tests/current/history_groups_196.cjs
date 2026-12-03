@@ -1,0 +1,13 @@
+'use strict';
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/home.js','utf8');
+const start=source.indexOf('  function historyDateGroup('),end=source.indexOf('  function paintFolderButtons()',start);
+const ctx={Date};vm.createContext(ctx);vm.runInContext(source.slice(start,end),ctx);
+const now=new Date(2026,11,3,1,30);const date=(y,m,d,h=23)=>new Date(y,m,d,h).toISOString();
+const group=(...args)=>ctx.historyDateGroup(date(...args),now);
+assert.equal(group(2026,11,3).key,'today');assert.equal(group(2026,11,2).key,'yesterday');assert.equal(group(2026,10,27).key,'week');assert.equal(group(2026,10,26).key,'2026-11');assert.equal(group(2025,11,3).key,'2025-12');assert.equal(group(2026,10,26).label,'Listopad 2026');
+const rows=[{anime:true,type:'Movie'},{anime:true,type:'Series'},{anime:false,type:'Movie'},{anime:false,type:'Series'},{type:'Series'}];
+assert.deepEqual(rows.map(x=>ctx.historyMatches(x,'anime')),[true,true,false,false,false]);
+assert.deepEqual(rows.map(x=>ctx.historyMatches(x,'movie')),[false,false,true,false,false]);
+assert.deepEqual(rows.map(x=>ctx.historyMatches(x,'series')),[false,false,false,true,false]);assert(rows.every(x=>ctx.historyMatches(x,'all')));
+console.log('PASS 196: local calendar boundaries, month grouping and mutually exclusive anime/movie/series categories');

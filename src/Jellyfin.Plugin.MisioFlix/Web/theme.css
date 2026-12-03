@@ -3186,3 +3186,18 @@ html.misioflix-skin .mf-home-card-info-quick .mf-mal-field :is(input,select){max
 html.misioflix-skin .mf-home-card-info-quick{margin-bottom:14px}
 html.misioflix-skin .mf-home-card-info-overlay[data-mf-manual-watch-busy="true"] .mf-home-card-info-watch{opacity:.55;pointer-events:none;cursor:progress}
 @media(max-width:560px){html.misioflix-skin .mf-home-card-info-quick .mf-mal-readonly{grid-template-columns:minmax(0,1fr)}}
+
+/* 196: read-only MAL preview; same editor and status fields as Details. */
+html.misioflix-skin .mf-home-card-info-quick .mf-mal-popup-panel{box-sizing:border-box;padding:10px 12px;border:1px solid rgba(244,158,206,.3);border-radius:12px;background:rgba(43,16,42,.35)}
+html.misioflix-skin .mf-mal-popup-title{font-size:17px;font-weight:600;margin:0 0 6px;color:#ffdeee}
+html.misioflix-skin .mf-home-card-info-quick .mf-mal-readonly-cell{padding:7px 9px;min-width:0;gap:3px;overflow-wrap:anywhere}
+html.misioflix-skin .mf-home-card-info-quick .mf-mal-readonly-value{font-size:15px}
+html.misioflix-skin .mf-home-card-info-quick .mf-mal-view-actions{margin:8px 0;gap:6px}
+html.misioflix-skin .mf-home-card-info-quick .mf-mal-editor{padding-top:8px}
+/* History: one grid per chronological group, sharing the existing card layout. */
+html.misioflix-skin .mf-home-history-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+html.misioflix-skin .mf-home-history-filters{display:flex;flex-wrap:wrap;gap:6px}
+html.misioflix-skin .mf-home-history-groups{display:grid;gap:22px;min-width:0}
+html.misioflix-skin .mf-home-history-group{min-width:0}
+html.misioflix-skin .mf-home-history-group-title{margin:0 0 10px;font-size:18px;color:#ffdeee}
+html.misioflix-skin .mf-home-history-dialog .mf-home-history-filters [aria-pressed="true"]{border-color:#e88bae;background:rgba(244,165,206,.2)}

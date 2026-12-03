@@ -750,12 +750,14 @@ public sealed class MisioFlixCatalogService
                     !roots.TryGetValue(id,out var history)||history.LastPlayed is not DateTimeOffset date)continue;
                 var type=Text(Get(row,"Type"));if(type is not ("Movie" or "Series"))continue;
                 if(_library.GetItemById(id) is not BaseItem local)continue;
-                var libs=CollectionLibraryIds(_library,local).Where(visible.Contains).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                var memberships=CollectionLibraryIds(_library,local).ToArray();
+                var libs=memberships.Where(visible.Contains).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                var anime=AnimeSourceForLibraryMembership(memberships,local.Path).Length != 0;
                 var summary=history.Summary;
                 // A manual reset does not erase real playback history. Status
                 // and MAL counts remain sourced from the normal saved summary.
                 output.Add(new(id.ToString("N"),type,summary.State,summary.Count,summary.Round,
-                    summary.MalPending,summary.MalStatus,date,libs,Text(Get(row,"Name"))));
+                    summary.MalPending,summary.MalStatus,date,libs,Text(Get(row,"Name")),anime));
             }
         }
         return output.OrderByDescending(x=>x.lastPlayed)
@@ -2711,7 +2713,7 @@ public sealed class OverlayInfo
 
 // Personal home rows; every instance is derived from an allowed user-scoped Jellyfin item.
 public sealed record HistoryIndexRow(string id,string type,string watchStatus,int count,int round,bool malPending,string? malStatus,
-    DateTimeOffset? lastPlayed,string[] libraryIds,string name);
+    DateTimeOffset? lastPlayed,string[] libraryIds,string name,bool anime);
 public sealed record HomeLibrary(string id, string name, string category, string href, string catalogRevision = "", string animeRole = "");
 public sealed record HomeShelfResponse(string libraryId, string libraryName, string mode,
     int startIndex, bool hasMore, List<HomeTile> items, int? nextStartIndex = null);

@@ -11,7 +11,8 @@ JS=(ROOT/'Web/language-flags.js').read_text()
 class LanguageFlags127(unittest.TestCase):
  def test_flags_are_smaller_and_always_left_below_year(self):
   self.assertIn('left:6px!important;right:auto!important;top:61px!important',CSS)
-  self.assertIn('flex-direction:column',CSS)
+  self.assertIn('flex-direction:row;flex-wrap:nowrap',CSS)
+  self.assertNotIn('max-width:28px',CSS)
   self.assertIn('width:16px;height:16px',CSS)
   self.assertIn('width:14px;height:14px',CSS)
   self.assertIn('bottom:auto!important',CSS)
