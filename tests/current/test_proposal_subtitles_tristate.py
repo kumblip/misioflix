@@ -8,14 +8,14 @@ class ProposalSubtitlesTristate(unittest.TestCase):
         cls.server=(ROOT/'src/Jellyfin.Plugin.MisioFlix/Services/MisioFlixCatalogService.cs').read_text(encoding='utf-8')
         cls.css=(ROOT/'src/Jellyfin.Plugin.MisioFlix/Web/theme.css').read_text(encoding='utf-8')
     def test_modes_labels_and_defaults(self):
-        self.assertIn("recommendationSubtitlesMode = 'all'",self.web)
-        self.assertIn("recommendationSubtitlesMode='all'",self.web)
-        self.assertIn("const titles={all:'Wszystkie',pl:'Napisy PL',en:'Napisy EN'}",self.web)
-        self.assertIn("recommendationSubtitlesMode==='all'?'pl'",self.web)
-        self.assertIn("recommendationSubtitlesMode==='pl'?'en':'all'",self.web)
+        self.assertIn("recommendationSubtitlesMode = 'default'",self.web)
+        self.assertIn("recommendationSubtitlesMode='default'",self.web)
+        self.assertIn("const titles={default:'Napisy',pl:'PL',other:'niePL',all:'Wszystkie'}",self.web)
+        self.assertIn("const modes=['default','pl','other','all']",self.web)
+        self.assertIn("modes[(modes.indexOf(recommendationSubtitlesMode)+1)%modes.length]",self.web)
         self.assertIn('switches.appendChild(recommendationSubtitlesToggle());',self.web)
-        self.assertIn("pl:'Audio PL'",self.web)
-        self.assertIn("original:'Audio nie-PL'",self.web)
+        self.assertIn("pl:'🔊 PL'",self.web)
+        self.assertIn("original:'🔊 niePL'",self.web)
     def test_index_is_identical_to_audio_and_flags(self):
         for item in ('pl_subtitles = KnownSubtitles(itemId, "pl")','en_subtitles = KnownSubtitles(itemId, "en")'):
             self.assertEqual(self.server.count(item),3)
@@ -32,11 +32,11 @@ class ProposalSubtitlesTristate(unittest.TestCase):
         self.assertNotIn('await request(',src)
         self.assertNotIn('fetch(',src)
         self.assertNotIn('RefreshLanguageFlagsIndexAsync',src)
-        self.assertIn("if(recommendationSubtitlesMode==='all')return true;",src)
+        self.assertIn("if(recommendationSubtitlesMode==='default'||recommendationSubtitlesMode==='all')return true;",src)
         self.assertIn("item?.pl_subtitles===true",src)
-        self.assertIn("item?.en_subtitles===true",src)
+        self.assertIn("item?.other_subtitles===true",src)
         self.assertIn('if(!recommendationHasRequestedSubtitles(item))return false;',self.web)
-    def test_css_three_states_present(self):
-        for state in ('all','pl','en'):
+    def test_css_four_states_present(self):
+        for state in ('default','all','pl','other'):
             self.assertIn('mf-home-subtitles-toggle[data-mf-subtitles-mode="'+state+'"]',self.css)
 if __name__=='__main__':unittest.main()

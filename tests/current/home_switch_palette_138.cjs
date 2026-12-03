@@ -9,16 +9,18 @@ const css=postcss.parse(fs.readFileSync(path.join(root,'src/Jellyfin.Plugin.Misi
 const home=fs.readFileSync(path.join(root,'src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
 
 const stateColors=[
+  [".mf-home-audio-toggle[data-mf-audio-mode=\"default\"]",'green'],
+  [".mf-home-subtitles-toggle[data-mf-subtitles-mode=\"default\"]",'green'],
   [".mf-home-content-mode-toggle[data-mf-home-mode=\"recommendations\"]",'green'],
   [".mf-home-anime-toggle[aria-checked=\"true\"]",'green'],
   [".mf-home-audio-toggle[data-mf-audio-mode=\"pl\"]",'green'],
-  [".mf-home-subtitles-toggle[data-mf-subtitles-mode=\"all\"]",'green'],
+  [".mf-home-subtitles-toggle[data-mf-subtitles-mode=\"all\"]",'orange'],
   [".mf-home-content-mode-toggle[data-mf-home-mode=\"libraries\"]",'blue'],
   [".mf-home-anime-toggle[aria-checked=\"false\"]",'blue'],
   [".mf-home-audio-toggle[data-mf-audio-mode=\"original\"]",'blue'],
-  [".mf-home-subtitles-toggle[data-mf-subtitles-mode=\"pl\"]",'blue'],
+  [".mf-home-subtitles-toggle[data-mf-subtitles-mode=\"pl\"]",'green'],
   [".mf-home-audio-toggle[data-mf-audio-mode=\"all\"]",'orange'],
-  [".mf-home-subtitles-toggle[data-mf-subtitles-mode=\"en\"]",'orange'],
+  [".mf-home-subtitles-toggle[data-mf-subtitles-mode=\"other\"]",'blue'],
 ];
 const palettes={
   green:{'--mf-home-switch-border':'#45b879','--mf-home-switch-track':'#45b879'},
@@ -63,13 +65,15 @@ assert.ok(alignmentValues.length>0);
 assert.ok(alignmentValues.every(v=>v==='flex-start'),`unexpected alignment: ${alignmentValues}`);
 
 const knob=(state,media='')=>lastRule('html.misioflix-skin .mf-home-switches .mf-home-subtitles-toggle[data-mf-subtitles-mode="'+state+'"] .mf-home-libraries-track::after',media);
-assert.equal(knob('all').transform,'translateX(28px)');
-assert.equal(knob('en').transform,'translateX(0)');
-assert.equal(knob('all','(max-width:560px)').transform,'translateX(26px)');
+assert.equal(knob('all').transform,'translateX(0)');
+assert.equal(knob('default').transform,'translateX(42px)');
+assert.equal(knob('other').transform,'translateX(14px)');
+assert.equal(knob('all','(max-width:560px)').transform,'translateX(0)');
+assert.equal(knob('default','(max-width:560px)').transform,'translateX(34px)');
 assert.match(home,/let recommendationIncludeAnime = true/);
-assert.match(home,/let recommendationAudioMode = 'pl'/);
-assert.match(home,/let recommendationSubtitlesMode = 'all'/);
+assert.match(home,/let recommendationAudioMode = 'default'/);
+assert.match(home,/let recommendationSubtitlesMode = 'default'/);
 assert.match(home,/recommendationIncludeAnime=true; \/\/ ON by default/);
-assert.match(home,/recommendationAudioMode='pl'; \/\/ First mode/);
-assert.match(home,/recommendationSubtitlesMode='all'; \/\/ Subtitles/);
+assert.match(home,/recommendationAudioMode='default'; \/\/ Inherit/);
+assert.match(home,/recommendationSubtitlesMode='default'; \/\/ Inherit/);
 console.log('PASS v0.4.139: default green thumbs RIGHT, full button row LEFT, palette unchanged');

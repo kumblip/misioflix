@@ -35,23 +35,23 @@ class ProposalAudioTristate(unittest.TestCase):
         self.assertIn('LanguageFlagsCache.Clear()',self.server)
         self.assertIn('await SaveLanguageIndexUnderGateAsync(cancel',self.server)
         self.assertIn('pl_audio = KnownPolishAudio(itemId)',self.server)
-        self.assertIn('if(typeof item?.pl_audio!==\'boolean\')return false;',self.web)
+        self.assertIn('item?.other_audio===true',self.web)
         self.assertNotIn('fetch(\'/MisioFlix/api/language-flags',self.web)
 
     def test_labels_are_the_requested_polish_phrases(self):
-        self.assertIn("pl:'Audio PL'",self.web)
-        self.assertIn("original:'Audio nie-PL'",self.web)
+        self.assertIn("pl:'🔊 PL'",self.web)
+        self.assertIn("original:'🔊 niePL'",self.web)
         self.assertIn("all:'Wszystkie'",self.web)
         self.assertNotIn("pl:'Tylko polskie'",self.web)
         self.assertNotIn("original:'Tylko oryginał'",self.web)
 
-    def test_proposal_only_and_three_states(self):
-        self.assertIn("recommendationAudioMode='pl'",self.web)
-        self.assertIn("recommendationAudioMode==='pl'?'original'",self.web)
-        self.assertIn("recommendationAudioMode==='original'?'all':'pl'",self.web)
+    def test_proposal_only_and_four_states(self):
+        self.assertIn("recommendationAudioMode='default'",self.web)
+        self.assertIn("const modes=['default','pl','original','all']",self.web)
+        self.assertIn("modes[(modes.indexOf(recommendationAudioMode)+1)%modes.length]",self.web)
         self.assertIn('if(!recommendationHasRequestedAudio(item))return false;',self.web)
-        self.assertIn("if(recommendationAudioMode==='all')return true;",self.web)
-        self.assertIn("typeof item?.pl_audio!=='boolean'",self.web)
+        self.assertIn("if(recommendationAudioMode==='default'||recommendationAudioMode==='all')return true;",self.web)
+        self.assertIn("item?.pl_audio===true : item?.other_audio===true",self.web)
         self.assertIn('switches.appendChild(recommendationAudioToggle())',self.web)
 
 if __name__=='__main__': unittest.main()

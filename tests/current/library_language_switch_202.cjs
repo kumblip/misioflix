@@ -1,0 +1,21 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const source=fs.readFileSync(path.resolve(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+const code=source.slice(source.indexOf('  function libraryFiltersActive(){'),source.indexOf('  function refreshLibraryWatchFilter(){'));
+class Element{constructor(tag,cls){this.tag=tag;this.className=cls;this.children=[];this.dataset={};this.events={};} appendChild(e){this.children.push(e);return e;}setAttribute(k,v){this[k]=v;} addEventListener(k,v){this.events[k]=v;}}
+let renders=0;
+const ctx={libraryFilters:{audio:'default',subtitles:'default',watch:'all'},libraryFilterIndex:{},libraryChoicesReady:true,renderLibraryRows:()=>renders++,own:(t,c)=>new Element(t,c),append:(p,...v)=>v.forEach(x=>p.appendChild(x)),compactId:x=>x};
+vm.createContext(ctx);vm.runInContext(code,ctx);
+const a=ctx.libraryFilterToggle('audio').children[0],s=ctx.libraryFilterToggle('subtitles').children[0];
+const candidates=[{pl_audio:true,other_audio:false,pl_subtitles:false,other_subtitles:true},{pl_audio:false,other_audio:true,pl_subtitles:true,other_subtitles:false},{pl_audio:true,other_audio:true,pl_subtitles:true,other_subtitles:true},{}];
+const matched=()=>candidates.map((item,i)=>ctx.libraryCandidateMatches(item,ctx.libraryFilters,null)?i:-1).filter(i=>i>=0);
+const labels=(x,y)=>{assert.equal(a.children[1].textContent,x);assert.equal(s.children[1].textContent,y);};
+labels('🔊 Audio','Napisy');assert.equal(ctx.libraryFiltersActive(),false);assert.deepEqual(matched(),[0,1,2,3]);
+a.events.click();labels('🔊 PL','Napisy');assert.deepEqual(matched(),[0,2]);
+a.events.click();labels('🔊 niePL','Napisy');assert.deepEqual(matched(),[1,2]);
+s.events.click();labels('🔊 niePL','PL');assert.deepEqual(matched(),[1,2]);
+s.events.click();labels('🔊 niePL','niePL');assert.deepEqual(matched(),[2]);
+a.events.click();labels('🔊 Wszystkie','niePL');assert.deepEqual(matched(),[0,2]);
+s.events.click();labels('🔊 Wszystkie','Wszystkie');assert.deepEqual(matched(),[0,1,2,3]);assert.equal(ctx.libraryFiltersActive(),false);
+a.events.click();s.events.click();labels('🔊 Audio','Napisy');assert.equal(ctx.libraryFiltersActive(),false);assert.equal(renders,8);
+console.log('PASS library language switches: four independent states, bilingual media, unknown tracks, no extra filtering in defaults');

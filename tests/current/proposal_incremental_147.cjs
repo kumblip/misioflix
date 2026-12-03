@@ -29,7 +29,7 @@ function harness(withObserver=false){
     recommendationRows:new Map(),recommendationObserver:null,
     recommendationCardCache:cache,recommendationCardInFlight:new Map(),recommendationCardGeneration:0,
     RECOMMENDATION_CARD_TTL_MS:45000,RECOMMENDATION_CARD_CACHE_LIMIT:500,SHELF_LIMIT:10,SHELF_MORE_LIMIT:25,
-    recommendationHasRequestedAudio:i=>ctx.recommendationAudioMode==='all'||i.pl_audio===(ctx.recommendationAudioMode==='pl'),recommendationHasRequestedSubtitles:()=>true,
+    recommendationHasRequestedAudio:i=>['all','default'].includes(ctx.recommendationAudioMode)||i.pl_audio===(ctx.recommendationAudioMode==='pl'),recommendationHasRequestedSubtitles:()=>true,
     nativeItemsContainer:cls=>new El('div',cls),own:(...x)=>new El(...x),append:(p,...nodes)=>nodes.forEach(n=>p.appendChild(n)),
     enableShelfDrag:()=>{},compactId:x=>x,validId:x=>typeof x==='string'&&x.length===32,
     Date:{now:()=>now},Math:{floor:Math.floor,random:()=>random},IntersectionObserver:withObserver?Observer:undefined,
@@ -91,13 +91,16 @@ const ids=r=>Array.from(r.scroll.children).filter(n=>n.item).map(n=>n.item.id);
   assert(ids(lazy.row()).every(x=>Number.parseInt(x,16)%2===0));
   // Per-rail selection intersects shared filters, matches any selected known track,
   // preserves unknown titles with all selected and never constructs an empty rail.
-  const lang=harness(true);lang.mode('all');
+  const lang=harness(true);lang.ctx.recommendationSubtitlesMode='default';lang.mode('default');
   for(const item of items){item.pl_subtitles=false;item.other_audio=false;item.other_subtitles=null;}
   items[0].other_audio=true;items[1].other_subtitles=true;items[2].other_audio=true;items[2].pl_subtitles=true;
   lang.ctx.recommendationPresets[0].languageSelection=['other_audio','other_subtitles'];
   lang.ctx.recommendationPresets[1].languageSelection=['other_subtitles'];
   lang.ctx.paintRecommendationSets();assert.deepEqual(Array.from(lang.row().matching,x=>x.id),[1,2,3].map(id));assert.equal(lang.row(2),undefined);
-  lang.mode('pl');assert.deepEqual(Array.from(lang.row().matching,x=>x.id),[1,3].map(id));
+  lang.mode('pl');assert.equal(lang.row(),undefined,'explicit PL overrides audio but retains default subtitle condition');
+  lang.ctx.recommendationSubtitlesMode='all';lang.ctx.paintRecommendationSets();assert.equal(lang.row().matching.length,20);
+  lang.mode('default');assert.deepEqual(Array.from(lang.row().matching,x=>x.id),[1,3].map(id));
+  lang.ctx.recommendationSubtitlesMode='default';lang.ctx.paintRecommendationSets();assert.deepEqual(Array.from(lang.row().matching,x=>x.id),[1,2,3].map(id));
   lang.ctx.recommendationPresets[0].languageSelection=['pl_audio','pl_subtitles','other_audio','other_subtitles'];
   lang.ctx.recommendationPresets[1].languageSelection=null;
   lang.mode('all');assert.equal(lang.row().matching.length,40);assert.equal(lang.row(2).matching.length,3);

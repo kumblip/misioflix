@@ -2531,7 +2531,7 @@ html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="all"]{
 }
 /* Light CC captions pictogram, only for the default ALL subtitles state.
    Decorative only; language flags, labels, accessibility and filter logic stay unchanged. */
-html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="all"] .mf-home-libraries-label::before{
+html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode] .mf-home-libraries-label::before{
   content:"CC";
   display:inline-flex;
   align-items:center;
@@ -2566,19 +2566,19 @@ html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="pl"] .mf-h
 html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="pl"] .mf-home-libraries-track::after{
   transform:translateX(14px)
 }
-html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="en"]{
+html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="other"]{
   background:rgba(65,162,214,.19);border-color:#62c8ed;color:#e4faff
 }
-html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="en"] .mf-home-libraries-track{
+html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="other"] .mf-home-libraries-track{
   background:#309fd6;border-color:#62c8ed
 }
-html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="en"] .mf-home-libraries-track::after{
+html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="other"] .mf-home-libraries-track::after{
   transform:translateX(28px)
 }
 @media(max-width:560px){
   html.misioflix-skin .mf-home-switches .mf-home-subtitles-toggle .mf-home-libraries-track{width:44px}
   html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="pl"] .mf-home-libraries-track::after{transform:translateX(13px)}
-  html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="en"] .mf-home-libraries-track::after{transform:translateX(26px)}
+  html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="other"] .mf-home-libraries-track::after{transform:translateX(26px)}
 }
 
 
@@ -2651,7 +2651,7 @@ html.misioflix-skin .mf-home-watch-toggle[data-mf-watch-mode="unwatched"]{
 
 /* ORANGE: Audio Wszystkie, Napisy EN. */
 html.misioflix-skin .mf-home-audio-toggle[data-mf-audio-mode="all"],
-html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="en"],
+html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="other"],
 html.misioflix-skin .mf-home-watch-toggle[data-mf-watch-mode="started"]{
   --mf-home-switch-bg:rgba(171,102,28,.36);
   --mf-home-switch-hover:rgba(196,118,31,.48);
@@ -2695,7 +2695,7 @@ html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="all"] .mf-
 html.misioflix-skin .mf-home-switches .mf-home-subtitles-toggle[data-mf-subtitles-mode="all"] .mf-home-libraries-track::after{
   transform:translateX(28px);
 }
-html.misioflix-skin .mf-home-switches .mf-home-subtitles-toggle[data-mf-subtitles-mode="en"] .mf-home-libraries-track::after{
+html.misioflix-skin .mf-home-switches .mf-home-subtitles-toggle[data-mf-subtitles-mode="other"] .mf-home-libraries-track::after{
   transform:translateX(0);
 }
 @media(max-width:560px){
@@ -3332,4 +3332,50 @@ html.misioflix-skin .mf-home-genre-language-help{font-size:12px;color:#c5aabb;ma
  html.misioflix-skin .mf-home-genre-picker-selected .mf-home-layout-label{flex-basis:80px}
  html.misioflix-skin .mf-home-genre-languages{flex:0 1 36%;min-width:106px;max-width:100%}
  html.misioflix-skin .mf-home-genre-languages[open]{flex-basis:100%}
+}
+
+/* v0.4.202: four-position language controls; neutral means use carousel settings. */
+html.misioflix-skin .mf-home-switches :is(.mf-home-audio-toggle,.mf-home-subtitles-toggle) .mf-home-libraries-track{width:64px}
+html.misioflix-skin .mf-home-audio-toggle[data-mf-audio-mode="default"],
+html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="default"]{
+  --mf-home-switch-bg:rgba(34,108,70,.38);--mf-home-switch-hover:rgba(38,135,84,.50);--mf-home-switch-border:#45b879;--mf-home-switch-ink:#e7fff0;--mf-home-switch-track:#45b879;
+}
+html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="pl"]{
+  --mf-home-switch-bg:rgba(34,108,70,.38);--mf-home-switch-hover:rgba(38,135,84,.50);--mf-home-switch-border:#45b879;--mf-home-switch-ink:#e7fff0;--mf-home-switch-track:#45b879;
+}
+html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="other"]{
+  --mf-home-switch-bg:rgba(30,100,163,.40);--mf-home-switch-hover:rgba(33,116,186,.54);--mf-home-switch-border:#56b6ef;--mf-home-switch-ink:#e7f6ff;--mf-home-switch-track:#329bdb;
+}
+html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode="all"]{
+  --mf-home-switch-bg:rgba(171,102,28,.36);--mf-home-switch-hover:rgba(196,118,31,.48);--mf-home-switch-border:#f0a14a;--mf-home-switch-ink:#fff5e8;--mf-home-switch-track:#dc9335;
+}
+html.misioflix-skin .mf-home-subtitles-toggle[data-mf-subtitles-mode] .mf-home-libraries-label::before{background:rgba(255,255,255,.10);border-color:currentColor;color:inherit}
+html.misioflix-skin .mf-home-switches .mf-home-audio-toggle[data-mf-audio-mode="default"] .mf-home-libraries-track::after,
+html.misioflix-skin .mf-home-switches .mf-home-subtitles-toggle[data-mf-subtitles-mode="default"] .mf-home-libraries-track::after{transform:translateX(42px)}
+html.misioflix-skin .mf-home-switches .mf-home-audio-toggle[data-mf-audio-mode="pl"] .mf-home-libraries-track::after,
+html.misioflix-skin .mf-home-switches .mf-home-subtitles-toggle[data-mf-subtitles-mode="pl"] .mf-home-libraries-track::after{transform:translateX(28px)}
+html.misioflix-skin .mf-home-switches .mf-home-audio-toggle[data-mf-audio-mode="original"] .mf-home-libraries-track::after,
+html.misioflix-skin .mf-home-switches .mf-home-subtitles-toggle[data-mf-subtitles-mode="other"] .mf-home-libraries-track::after{transform:translateX(14px)}
+html.misioflix-skin .mf-home-switches .mf-home-audio-toggle[data-mf-audio-mode="all"] .mf-home-libraries-track::after,
+html.misioflix-skin .mf-home-switches .mf-home-subtitles-toggle[data-mf-subtitles-mode="all"] .mf-home-libraries-track::after{transform:translateX(0)}
+@media(max-width:560px){
+ html.misioflix-skin .mf-home-switches :is(.mf-home-audio-toggle,.mf-home-subtitles-toggle) .mf-home-libraries-track{width:56px}
+ html.misioflix-skin .mf-home-switches .mf-home-audio-toggle[data-mf-audio-mode="default"] .mf-home-libraries-track::after,
+ html.misioflix-skin .mf-home-switches .mf-home-subtitles-toggle[data-mf-subtitles-mode="default"] .mf-home-libraries-track::after{transform:translateX(34px)}
+ html.misioflix-skin .mf-home-switches .mf-home-audio-toggle[data-mf-audio-mode="pl"] .mf-home-libraries-track::after,
+ html.misioflix-skin .mf-home-switches .mf-home-subtitles-toggle[data-mf-subtitles-mode="pl"] .mf-home-libraries-track::after{transform:translateX(22px)}
+ html.misioflix-skin .mf-home-switches .mf-home-audio-toggle[data-mf-audio-mode="original"] .mf-home-libraries-track::after,
+ html.misioflix-skin .mf-home-switches .mf-home-subtitles-toggle[data-mf-subtitles-mode="other"] .mf-home-libraries-track::after{transform:translateX(11px)}
+ html.misioflix-skin .mf-home-switches .mf-home-audio-toggle[data-mf-audio-mode="all"] .mf-home-libraries-track::after,
+ html.misioflix-skin .mf-home-switches .mf-home-subtitles-toggle[data-mf-subtitles-mode="all"] .mf-home-libraries-track::after{transform:translateX(0)}
+}
+/* Desktop-only action placement. Mobile DOM/order remains as in 201. */
+@media(min-width:1000px){
+ html.misioflix-skin .mf-home-genre-picker-available{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:start}
+ html.misioflix-skin .mf-home-genre-picker-available .mf-home-genre-picker-search{width:100%;margin:0}
+ html.misioflix-skin .mf-home-genre-picker-available .mf-home-genre-group-controls{margin:0;align-items:flex-start;max-width:100%}
+ html.misioflix-skin .mf-home-genre-picker-available .mf-home-genre-group-controls:has(.mf-home-genre-group-editor:not([hidden])){grid-column:1/-1}
+ html.misioflix-skin .mf-home-genre-picker-available > :is(.mf-home-actions,.mf-home-genre-picker-list,.mf-home-genre-picker-status){grid-column:1/-1;min-width:0}
+ html.misioflix-skin .mf-home-genre-picker-available .mf-home-actions{margin:0;padding:4px 0}
+ html.misioflix-skin .mf-home-genre-picker-available .mf-home-genre-picker-status{margin:4px 0 0}
 }

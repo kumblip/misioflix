@@ -26,7 +26,7 @@ const ctx={
     {id:id(1),anime:false,library_ids:[animeId],type:'Series',genres:['Isekai'],pl_audio:true},
     {id:id(2),anime:true,library_ids:[animeId],type:'Series',genres:['Isekai'],pl_audio:true},
     {id:id(3),anime:false,library_ids:[mediaId],type:'Series',genres:['Isekai'],pl_audio:true},
-    {id:id(4),anime:false,library_ids:[animeId],type:'Series',genres:['Isekai'],pl_audio:false}
+    {id:id(4),anime:false,library_ids:[animeId],type:'Series',genres:['Isekai'],pl_audio:false,other_audio:true}
   ],
   recommendationPresets:[{genres:['Isekai'],normalizedGenres:['isekai'],matchAll:false,allLibraries:true,excludedLibraryIds:[]}],
   recommendationSeasonGenres:new Map(),recommendationRows:new Map(),recommendationObserver:null,

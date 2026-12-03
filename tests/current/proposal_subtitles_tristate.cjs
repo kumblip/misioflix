@@ -1,5 +1,5 @@
 'use strict';
-// A second independent filter: ALL -> PL subtitles -> EN subtitles, both from
+// Four subtitle states: default -> PL -> non-PL -> ALL, using
 // the same authorized catalogue used by the PL/non-PL audio filter.
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'../..');
@@ -7,10 +7,10 @@ const src=fs.readFileSync(path.join(root,'src/Jellyfin.Plugin.MisioFlix/Web/home
 const css=fs.readFileSync(path.join(root,'src/Jellyfin.Plugin.MisioFlix/Web/theme.css'),'utf8');
 const id=n=>n.toString(16).padStart(32,'0');
 const candidates=[
-  {id:id(1),anime:true,type:'Series',genres:['Akcja'],pl_audio:true,pl_subtitles:true,en_subtitles:false},
-  {id:id(2),anime:true,type:'Series',genres:['Akcja'],pl_audio:false,pl_subtitles:false,en_subtitles:true},
-  {id:id(3),anime:true,type:'Series',genres:['Akcja'],pl_audio:true,pl_subtitles:false,en_subtitles:true},
-  {id:id(4),anime:true,type:'Series',genres:['Akcja'],pl_audio:false,pl_subtitles:true,en_subtitles:true},
+  {id:id(1),anime:true,type:'Series',genres:['Akcja'],pl_audio:true,pl_subtitles:true,en_subtitles:false,other_subtitles:false},
+  {id:id(2),anime:true,type:'Series',genres:['Akcja'],pl_audio:false,other_audio:true,pl_subtitles:false,en_subtitles:true,other_subtitles:true},
+  {id:id(3),anime:true,type:'Series',genres:['Akcja'],pl_audio:true,pl_subtitles:false,en_subtitles:true,other_subtitles:true},
+  {id:id(4),anime:true,type:'Series',genres:['Akcja'],pl_audio:false,other_audio:true,pl_subtitles:true,en_subtitles:true,other_subtitles:true},
   {id:id(5),anime:true,type:'Series',genres:['Akcja'],pl_audio:null,pl_subtitles:null,en_subtitles:null},
   {id:id(6),anime:true,type:'Series',genres:['Akcja'],pl_audio:true} // unknown subtitles
 ];
@@ -25,7 +25,7 @@ class El {
 const {treeMethods,mockRow}=require('./dom_fixture_147.js');treeMethods(El);
 const area=new El(),matches=[];
 const ctx={
-  recommendationAudioMode:'pl',recommendationSubtitlesMode:'all',recommendationWatchMode:'all',recommendationHasRequestedWatchStatus:()=>true,recommendationIncludeAnime:true,
+  recommendationAudioMode:'pl',recommendationSubtitlesMode:'default',recommendationWatchMode:'all',recommendationHasRequestedWatchStatus:()=>true,recommendationIncludeAnime:true,
   recommendationInitialized:true,recommendationCandidates:candidates,recommendationPresets:[{genres:['Akcja'],normalizedGenres:['akcja'],matchAll:false,allLibraries:true,excludedLibraryIds:[]}],
   recommendationSeasonGenres:new Map(),recommendationRows:new Map(),recommendationObserver:null,
   homeRoot:{querySelector:q=>q==='#mf-home-recommendations'?area:null},
@@ -58,21 +58,21 @@ function expect(mode, ids, subtitleLabel){
   assert.deepEqual(Array.from(ctx.recommendationRows.values())[0].matching.map(i=>i.id),ids.map(id),'both independent filters applied');
 }
 assert.equal(ctx.recommendationAudioMode,'pl');
-assert.equal(audioButton.children[1].textContent,'Audio PL');
-expect('all',[1,3,6],'Wszystkie');
+assert.equal(audioButton.children[1].textContent,'🔊 PL');
+expect('default',[1,3,6],'Napisy');
 subtitleButton.listeners.click();
 assert.equal(ctx.recommendationSubtitlesMode,'pl');
 assert.deepEqual(Array.from(ctx.recommendationRows.values())[0].matching.map(i=>i.id),[id(1)]);
-expect('pl',[1],'Napisy PL');
+expect('pl',[1],'PL');
 subtitleButton.listeners.click();
-assert.equal(ctx.recommendationSubtitlesMode,'en');
+assert.equal(ctx.recommendationSubtitlesMode,'other');
 assert.deepEqual(Array.from(ctx.recommendationRows.values())[0].matching.map(i=>i.id),[id(3)]);
-expect('en',[3],'Napisy EN');
+expect('other',[3],'niePL');
 // Non-PL audio AND EN subtitles, independent filter state.
 audioButton.listeners.click();
 assert.equal(ctx.recommendationAudioMode,'original');
 assert.deepEqual(Array.from(ctx.recommendationRows.values())[0].matching.map(i=>i.id),[id(2),id(4)]);
-expect('en',[2,4],'Napisy EN');
+expect('other',[2,4],'niePL');
 // ALL subtitles must include unknown subs, but audio filter still applies.
 subtitleButton.listeners.click();
 assert.equal(ctx.recommendationSubtitlesMode,'all');
@@ -81,13 +81,20 @@ assert.deepEqual(Array.from(ctx.recommendationRows.values())[0].matching.map(i=>
 audioButton.listeners.click();
 assert.equal(ctx.recommendationAudioMode,'all');
 assert.deepEqual(Array.from(ctx.recommendationRows.values())[0].matching.map(i=>i.id),candidates.map(item=>item.id));
+// Saved PL subtitles are inherited only in the default state.
+ctx.recommendationPresets[0].languageSelection=['pl_subtitles'];
+subtitleButton.listeners.click();expect('default',[1,4],'Napisy');
+subtitleButton.listeners.click();expect('pl',[1,4],'PL');
+subtitleButton.listeners.click();expect('other',[2,3,4],'niePL');
+subtitleButton.listeners.click();expect('all',[1,2,3,4,5,6],'Wszystkie');
+subtitleButton.listeners.click();expect('default',[1,4],'Napisy');
 assert(css.includes('mf-home-subtitles-toggle[data-mf-subtitles-mode="all"]'));
-assert(css.includes('mf-home-subtitles-toggle[data-mf-subtitles-mode="all"] .mf-home-libraries-label::before'));
+assert(css.includes('mf-home-subtitles-toggle[data-mf-subtitles-mode] .mf-home-libraries-label::before'));
 assert(css.includes('content:"CC"'));
 assert(css.includes('border:1px solid #caefff'));
 assert(!css.includes('content:"📓"'));
 assert(!css.includes('mf-home-audio-toggle[data-mf-audio-mode="all"] .mf-home-libraries-label::before'));
 assert(css.includes('mf-home-subtitles-toggle[data-mf-subtitles-mode="pl"]'));
-assert(css.includes('mf-home-subtitles-toggle[data-mf-subtitles-mode="en"]'));
+assert(css.includes('mf-home-subtitles-toggle[data-mf-subtitles-mode="other"]'));
 assert(src.includes('switches.appendChild(recommendationAudioToggle());\n      switches.appendChild(recommendationSubtitlesToggle());'));
 console.log('PASS proposal subtitles states and independent audio filter from one durable flags index');

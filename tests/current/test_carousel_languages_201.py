@@ -24,5 +24,5 @@ class CarouselLanguages201(unittest.TestCase):
   self.assertIn('append(columns,left,right)',H)
   self.assertIn('grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)',CSS)
   self.assertIn('@media(min-width:1000px)',CSS)
-  self.assertIn('preset.languageSelection.some(key=>item?.[key]===true)',H)
+  self.assertIn('inherited.some(key=>item?.[key]===true)',H)
   self.assertIn('if(!matching.length)continue;',H)
