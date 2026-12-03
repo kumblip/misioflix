@@ -3201,3 +3201,72 @@ html.misioflix-skin .mf-home-history-groups{display:grid;gap:22px;min-width:0}
 html.misioflix-skin .mf-home-history-group{min-width:0}
 html.misioflix-skin .mf-home-history-group-title{margin:0 0 10px;font-size:18px;color:#ffdeee}
 html.misioflix-skin .mf-home-history-dialog .mf-home-history-filters [aria-pressed="true"]{border-color:#e88bae;background:rgba(244,165,206,.2)}
+
+
+/* 197: poster/ratings rail in the info popup, equal action sizes, compact genres below watchlist art. */
+html.misioflix-skin .mf-home-card-info-dialog{width:min(760px,100%)}
+html.misioflix-skin .mf-home-card-info-poster-rail{
+  display:flex;flex-direction:column;align-items:stretch;gap:10px;
+  flex:0 0 clamp(180px,34%,240px);min-width:0;max-width:240px;
+}
+html.misioflix-skin .mf-home-card-info-poster-rail > .mf-home-card-info-poster-wrap{
+  flex:none;width:100%;max-width:190px;align-self:center;box-sizing:border-box;
+}
+html.misioflix-skin .mf-home-card-info-rating-panel{
+  margin:0;padding:0;border:0;min-width:0;width:100%;box-sizing:border-box;
+}
+html.misioflix-skin .mf-home-card-info-rating-panel .mf-home-card-info-quick-rating{
+  display:flex;flex-direction:column;align-items:stretch;gap:6px;min-width:0;
+}
+html.misioflix-skin .mf-home-card-info-rating-panel .mf-mal-popup-panel{padding:9px;overflow-wrap:anywhere}
+html.misioflix-skin .mf-home-card-info-rating-panel .mf-mal-popup-title{font-size:15px;line-height:1.3}
+html.misioflix-skin .mf-home-card-info-rating-panel .mf-mal-readonly{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+html.misioflix-skin .mf-home-card-info-rating-panel .mf-mal-readonly-cell{padding:6px;gap:3px}
+html.misioflix-skin .mf-home-card-info-rating-panel .mf-mal-readonly-label{font-size:11px;line-height:1.25}
+html.misioflix-skin .mf-home-card-info-rating-panel .mf-mal-readonly-value{font-size:13px;line-height:1.3}
+html.misioflix-skin .mf-home-card-info-rating-panel .mf-mal-form{grid-template-columns:minmax(0,1fr);gap:8px}
+html.misioflix-skin .mf-home-card-info-rating-panel .mf-mal-field :is(input,select){width:100%;min-width:0}
+html.misioflix-skin .mf-home-card-info-rating-panel .mf-mal-view-actions{display:grid;grid-template-columns:minmax(0,1fr)}
+html.misioflix-skin .mf-home-card-info-rating-panel .mf-mal-detail-actions{display:grid;grid-template-columns:minmax(0,1fr)}
+html.misioflix-skin .mf-home-card-info-dialog :is(.mf-home-button,.mf-mal-action,.mf-mal-action-secondary,.mf-mal-editor-toggle,.mf-detail-personal-rating-save){
+  box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;text-align:center;
+  min-height:40px;height:40px;padding:7px 10px;border-radius:9px;
+  font-size:12px;font-weight:650;line-height:1.2;white-space:normal;
+}
+html.misioflix-skin .mf-home-card-info-actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;align-items:stretch}
+html.misioflix-skin .mf-home-card-info-actions:not(:has(.mf-home-watchlist-action)){grid-template-columns:repeat(3,minmax(0,1fr))}
+html.misioflix-skin .mf-home-card-info-actions:not(:has(.mf-home-card-info-play-container)){grid-template-columns:repeat(2,minmax(0,1fr))}
+html.misioflix-skin .mf-home-card-info-dialog [hidden]{display:none!important}
+html.misioflix-skin .mf-home-card-info-actions .mf-home-button{width:100%;min-width:0;margin:0!important}
+html.misioflix-skin .mf-home-card-info-actions .mf-home-card-info-play-container.itemsContainer{width:100%!important;margin:0!important}
+html.misioflix-skin .mf-home-card-info-actions .mf-home-card-info-play-card.card{width:100%!important;max-width:none!important}
+html.misioflix-skin .mf-home-card-info-actions .mf-home-card-info-play-card .mf-home-card-info-watch{width:100%!important;white-space:normal}
+html.misioflix-skin .mf-home-card-info-actions .mf-home-watchlist-note{grid-column:1/-1;order:5}
+html.misioflix-skin .mf-home-card-info-actions .mf-home-watchlist-note:empty{display:none}
+html.misioflix-skin .mf-home-card-info-dialog .mf-home-watchlist-action{background:#493549}
+html.misioflix-skin .mf-home-card-info-dialog .mf-home-watchlist-action[aria-pressed="true"]{background:#49382e}
+html.misioflix-skin .mf-home-card-info-dialog .mf-home-card-info-watch{background:#52324e}
+html.misioflix-skin .mf-home-card-info-dialog .mf-home-card-info-open{background:#75405b!important;color:#fff4fa!important;border-color:#ad698d!important}
+html.misioflix-skin .mf-home-card-info-dialog .mf-home-card-info-close{background:#352c3b}
+html.misioflix-skin .mf-home-card-info-dialog .mf-home-card-info-quick-watch .mf-home-button{background:#39463d}
+html.misioflix-skin .mf-home-card-info-dialog .mf-mal-action-secondary{background:#382b40}
+html.misioflix-skin .mf-home-card-info-dialog .mf-mal-editor-toggle{background:#54314e}
+html.misioflix-skin .mf-home-card-info-dialog .mf-mal-action,html.misioflix-skin .mf-home-card-info-dialog .mf-detail-personal-rating-save{background:#624052}
+html.misioflix-skin .mf-home-card-info-rating-panel :is(.mf-mal-action,.mf-mal-action-secondary,.mf-mal-editor-toggle){width:100%;min-width:0}
+html.misioflix-skin .mf-home-card-info-rating-panel .mf-detail-personal-rating{display:grid;grid-template-columns:minmax(0,1fr) 40px;gap:6px}
+html.misioflix-skin .mf-home-card-info-rating-panel .mf-detail-personal-rating-select{min-width:0;height:40px;box-sizing:border-box}
+html.misioflix-skin .mf-home-card-info-rating-panel .mf-detail-personal-rating .mf-detail-personal-rating-save{height:40px;width:40px;border-radius:9px;padding:7px;background:#624052}
+html.misioflix-skin .mf-home-card-info-rating-panel .mf-detail-personal-rating-message{grid-column:1/-1;overflow-wrap:anywhere}
+html.misioflix-skin .mf-home-card-info-dialog :is(.mf-home-button,.mf-mal-action,.mf-mal-action-secondary,.mf-mal-editor-toggle,.mf-detail-personal-rating-save):not(:disabled):hover{filter:brightness(1.18)}
+@media(max-width:560px){
+  html.misioflix-skin .mf-home-card-info-layout{flex-direction:column;align-items:stretch;gap:14px}
+  html.misioflix-skin .mf-home-card-info-poster-rail{flex:none;width:100%;max-width:none}
+  html.misioflix-skin .mf-home-card-info-poster-rail > .mf-home-card-info-poster-wrap{width:min(44vw,160px);max-width:160px;align-self:center}
+  html.misioflix-skin .mf-home-card-info-rating-panel{width:100%}
+  html.misioflix-skin .mf-home-card-info-layout > .mf-home-card-info-content{flex:none;width:100%}
+  html.misioflix-skin .mf-home-card-info-actions,html.misioflix-skin .mf-home-card-info-actions:not(:has(.mf-home-watchlist-action)){grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+}
+html.misioflix-skin .mf-home-watchlist-shelf .mf-home-watchlist-genres{
+  display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:11px;font-weight:400;line-height:1.3;color:#d4bdcf;text-transform:lowercase;margin:0 0 3px;
+}

@@ -649,6 +649,15 @@
   function makeWatchlistCard(item){
     const card=makeCard(item);
     card.querySelector('.mf-home-card-desc')?.remove();
+    // Keep language badges clear of genre text in the short landscape image.
+    card.querySelector('.mf-home-genres')?.remove();
+    const names=[...new Set((Array.isArray(item.genres)?item.genres:[])
+      .filter(v=>typeof v==='string'&&v.trim()).map(v=>v.trim().toLocaleLowerCase('pl-PL')))];
+    if(names.length){
+      const line=own('div','mf-home-watchlist-genres',names.join(' · '));
+      line.title=names.join(' · ');
+      card.querySelector('.mf-home-card-body')?.prepend(line);
+    }
     return card;
   }
   // Pointer-driven mouse / stylus drag, with native touch swiping preserved.
@@ -1333,7 +1342,7 @@
   }
   // One selected title only. Role/eligibility is verified by the server, not
   // by a missing MAL id or the card's display metadata.
-  function addCardInfoQuickActions(item,overlay,details,refreshPlayback,before){
+  function addCardInfoQuickActions(item,overlay,details,refreshPlayback,before,posterRail){
     if(!globalThis.window?.MisioFlixMountPopupRating&&!globalThis.window?.MisioFlixMountPopupMal&&!globalThis.window?.MisioFlixMountPopupWatch)return;
     const id=compactId(item.id),uid=currentUserId(),token=currentToken(),route=window.location?.hash;
     if(!['Movie','Series','Season','Episode'].includes(item.type)||!validId(id)||!validId(uid)||!token)return;
@@ -1341,8 +1350,11 @@
     const host=own('div','mf-home-card-info-quick');host.hidden=true;
     details.insertBefore(host,before);
     const watchHost=own('div','mf-home-card-info-quick-watch'),ratingHost=own('div','mf-home-card-info-quick-rating');
-    append(host,watchHost,ratingHost);
+    host.appendChild(watchHost);
+    const ratingPanel=own('div','mf-home-card-info-quick mf-home-card-info-rating-panel');
+    ratingPanel.hidden=true;ratingPanel.appendChild(ratingHost);posterRail.appendChild(ratingPanel);
     const show=()=>{if(alive())host.hidden=false;};
+    const showRating=()=>{if(alive()&&ratingHost.children.length)ratingPanel.hidden=false;};
     if(typeof window.MisioFlixMountPopupWatch==='function'){
       show();void window.MisioFlixMountPopupWatch(watchHost,item,alive,refreshPlayback).catch(()=>{});
     }
@@ -1353,9 +1365,10 @@
         const rows=await response.json();if(!alive()||!Array.isArray(rows))return;
         const row=rows.find(x=>compactId(x.id)===id);if(!row)return;
         if(row.anime===true&&typeof window.MisioFlixMountPopupMal==='function'&&item.type!=='Episode'){
-          show();window.MisioFlixMountPopupMal(ratingHost,item,alive);
+          const work=window.MisioFlixMountPopupMal(ratingHost,item,alive);showRating();
+          await work;showRating();
         }else if(row.anime===false&&typeof window.MisioFlixMountPopupRating==='function'){
-          await window.MisioFlixMountPopupRating(ratingHost,id,alive);if(ratingHost.children.length)show();
+          await window.MisioFlixMountPopupRating(ratingHost,id,alive);showRating();
         }
       }catch{/* No fallback to a different rating system on error. */}
     })();
@@ -1398,7 +1411,8 @@
       posterWrap.appendChild(poster);posterFallback.hidden=true;
     }
     posterWrap.appendChild(posterFallback);
-    append(layout,posterWrap,details);
+    const posterRail=own('div','mf-home-card-info-poster-rail');
+    posterRail.appendChild(posterWrap);append(layout,posterRail,details);
     const actions=own('footer','mf-home-card-info-actions');
     const open=set(own('a','mf-home-button mf-home-card-info-open','Otwórz'),'href',nativeDetails(item.id,item.serverId));
     open.addEventListener('click',()=>{closeCardInfo();closeSearch();});
@@ -1425,7 +1439,7 @@
       return playbackWork;
     };
     if(preparePlayback)playbackWork=preparePlayback().catch(error=>{console.warn('[MisioFlix] Przygotowanie odtwarzania z podglądu nie powiodło się.',error);});
-    addCardInfoQuickActions(item,overlay,details,refreshPlayback,descriptionLabel);
+    addCardInfoQuickActions(item,overlay,details,refreshPlayback,descriptionLabel,posterRail);
   }
   // Reuse the existing read-only preview on native Jellyfin library cards.
   if(typeof window!=='undefined') window.MisioFlixOpenCardInfo = (item,opener) => openCardInfo(item,opener);

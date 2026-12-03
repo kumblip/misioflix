@@ -13,11 +13,11 @@ class El{
 }
 const el=(...args)=>new El(...args),settle=()=>new Promise(setImmediate);
 async function roleTest(anime,changeAccount=false,type='Movie'){
- let token='token',calls=[],mounted=[];const overlay=el('div'),details=el('div'),before=el('h3');details.append(before);
- const window={location:{hash:'#/home'},MisioFlixMountPopupWatch:async()=>{mounted.push('watch')},MisioFlixMountPopupMal:()=>{mounted.push('mal')},MisioFlixMountPopupRating:async h=>{mounted.push('rating');h.append(el('span'));}};
+ let token='token',calls=[],mounted=[];const overlay=el('div'),details=el('div'),before=el('h3'),posterRail=el('div');details.append(before);
+ const window={location:{hash:'#/home'},MisioFlixMountPopupWatch:async()=>{mounted.push('watch')},MisioFlixMountPopupMal:h=>{mounted.push('mal');h.append(el('section'))},MisioFlixMountPopupRating:async h=>{mounted.push('rating');h.append(el('span'));}};
  const ctx={window,currentToken:()=>token,currentUserId:()=>uid,compactId:compact,validId:valid,own:el,append:(p,...c)=>p.append(...c),API:'/MisioFlix/api',cardInfoModal:overlay,fetch:async(url,opt)=>{calls.push(url);assert.match(opt.headers.Authorization,/Token="token"/);return{ok:true,json:async()=>[{id,anime}]};}};
  vm.createContext(ctx);vm.runInContext(part(read('home'),'  function addCardInfoQuickActions','  function openCardInfo'),ctx);
- ctx.addCardInfoQuickActions({id,type},overlay,details,()=>{},before);if(changeAccount)token='other';await settle();return{mounted,calls,details};
+ ctx.addCardInfoQuickActions({id,type},overlay,details,()=>{},before,posterRail);if(changeAccount)token='other';await settle();return{mounted,calls,details,posterRail};
 }
 async function manualTest(){
  let who={uid,token:'token',server:'server'},played=false,type='Movie',calls=[],events=[],changed=0,confirm=true,fail=false;
@@ -57,9 +57,9 @@ async function ratingTest(){
  const host=el('div');await window.MisioFlixMountPopupRating(host,id,()=>true);assert.equal(host.children[1].className,'shared-rating');eligible=false;await window.MisioFlixMountPopupRating(el('div'),id,()=>true);assert.equal(created,1);assert.equal(reads,2);
 }
 (async()=>{
- let x=await roleTest(true);assert.deepEqual(x.mounted,['watch','mal']);assert.equal(x.calls.length,1);
- x=await roleTest(false);assert.deepEqual(x.mounted,['watch','rating']);
- x=await roleTest(undefined);assert.deepEqual(x.mounted,['watch'],'unknown classification cannot rate');
+ let x=await roleTest(true);assert.deepEqual(x.mounted,['watch','mal']);assert.equal(x.calls.length,1);assert.equal(x.posterRail.children[0].hidden,false);assert.equal(x.posterRail.children[0].children[0].children[0].tag,'section');assert.equal(x.details.children[0].children.length,1);
+ x=await roleTest(false);assert.deepEqual(x.mounted,['watch','rating']);assert.equal(x.posterRail.children[0].hidden,false);
+ x=await roleTest(undefined);assert.deepEqual(x.mounted,['watch'],'unknown classification cannot rate');assert.equal(x.posterRail.children[0].hidden,true);
  x=await roleTest(true,true);assert.deepEqual(x.mounted,['watch'],'stale account cannot mount MAL');
  x=await roleTest(true,false,'BoxSet');assert.deepEqual(x.mounted,[]);assert.equal(x.calls.length,0);
  await manualTest();await malTest();await ratingTest();
