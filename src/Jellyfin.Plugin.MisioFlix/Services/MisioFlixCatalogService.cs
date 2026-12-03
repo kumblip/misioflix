@@ -110,6 +110,10 @@ public sealed class MisioFlixCatalogService
                 scopedAnimeSource = AnimeSourceForLibraryMembership(new[] { selected.id }, null);
         }
         var result = new List<CatalogItem>();
+        // Only consult the existing offline MAL archive for missing NFO air dates.
+        // Never start a MAL request or use personal viewing dates for release filters.
+        MisioFlixMalArchiveService.ArchivedWatchStatuses? airArchive = null;
+        bool airArchiveRead = false;
         const int pageSize = 400;
         // Page through the authenticated result, not an arbitrary item ceiling.
         // Keep only GUIDs as a progress guard; each JSON page is disposed before the next.
@@ -191,6 +195,18 @@ public sealed class MisioFlixCatalogService
                 if (isAnime)
                 {
                     var local = ReadNfo(mediaPath, itemType);
+                    var airYear = local?.AirYear;
+                    var airSeason = local?.AirSeason ?? string.Empty;
+                    if (airSeason.Length == 0 && local?.MalId is int airMalId)
+                    {
+                        if (!airArchiveRead) { airArchive = _malArchive.ReadWatchStatuses(userId); airArchiveRead = true; }
+                        if (airArchive?.PremiereDates.TryGetValue(airMalId, out var malPremiere) == true)
+                        {
+                            var (malYear, malSeason) = ParseAirDate(malPremiere);
+                            // NFO year takes priority; do not combine conflicting years and seasons.
+                            if (airYear is null || malYear == airYear) { airYear ??= malYear; airSeason = malSeason; }
+                        }
+                    }
                     // Even missing NFO must NEVER fall back to Jellyfin metadata.
                     result.Add(new CatalogItem
                     {
@@ -217,6 +233,8 @@ public sealed class MisioFlixCatalogService
                                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
                         title = local?.OriginalTitle ?? "Brak tytułu w NFO",
                         year = local?.Year ?? string.Empty,
+                        air_year = airYear,
+                        air_season = airSeason,
                         plot = local?.Plot ?? string.Empty,
                         kind = local?.Kind ?? string.Empty,
                         // Use exactly <seasonnumber> in this season.nfo, not a
@@ -2321,6 +2339,7 @@ public sealed class MisioFlixCatalogService
                 string V(string name) => nfo.Element(name)?.Value.Trim() ?? string.Empty;
                 var tags = nfo.Elements("tag").Select(e => e.Value.Trim()).ToArray();
                 var kind = tags.FirstOrDefault(t => t.StartsWith("Typ:", StringComparison.OrdinalIgnoreCase));
+                var (airYear, airSeason) = ReadNfoAirSeason(nfo);
                 var parsed = new LocalNfo(
                     V("originaltitle"),
                     V("title"),
@@ -2338,7 +2357,8 @@ public sealed class MisioFlixCatalogService
                         && seasonOrdinal > 0 ? seasonOrdinal : null,
                     tags.Any(t=>string.Equals(t,"Anime",StringComparison.OrdinalIgnoreCase)) ||
                     (nfo.Element("anime") is { } animeFlag &&
-                        !new[]{"false","0","no","nie"}.Contains(animeFlag.Value.Trim(),StringComparer.OrdinalIgnoreCase)));
+                        !new[]{"false","0","no","nie"}.Contains(animeFlag.Value.Trim(),StringComparer.OrdinalIgnoreCase)),
+                    airYear, airSeason);
                 // Do not cache data if the file was rewritten while parsing.
                 try
                 {
@@ -2359,6 +2379,55 @@ public sealed class MisioFlixCatalogService
             catch (UnauthorizedAccessException) { /* No access to NFO */ }
         }
         return null;
+    }
+
+    // Broadcast season is a calendar season, not Jellyfin's season ordinal.
+    // NFO dates can be partial (YYYY-MM); a year alone never implies winter.
+    private static (int? Year, string Season) ReadNfoAirSeason(XElement nfo)
+    {
+        static int? Year(string? raw) => int.TryParse(raw?.Trim(), NumberStyles.None,
+            CultureInfo.InvariantCulture, out var y) && y is >= 1 and <= 9999 ? y : null;
+        static string Season(string? raw) => raw?.Trim().ToLowerInvariant() switch
+        {
+            "winter" or "zima" => "winter", "spring" or "wiosna" => "spring",
+            "summer" or "lato" => "summer", "fall" or "autumn" or "jesień" or "jesien" => "autumn", _ => ""
+        };
+        var explicitNode = nfo.Element("start_season") ?? nfo.Element("startseason");
+        var explicitYear = Year(explicitNode?.Element("year")?.Value);
+        var explicitSeason = Season(explicitNode?.Element("season")?.Value ??
+            (explicitNode?.HasElements == false ? explicitNode.Value : null));
+        if (explicitSeason.Length == 0) explicitSeason = Season(nfo.Element("season")?.Value);
+        // KumaSearch NFO uses tags such as <tag>Lato 2017</tag>.
+        foreach (var tag in nfo.Elements("tag"))
+        {
+            var parts = tag.Value.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length != 2) continue;
+            var named = Season(parts[0]);
+            var taggedYear = Year(parts[1]);
+            if (named.Length == 0 || !taggedYear.HasValue) continue;
+            if (explicitSeason.Length == 0) explicitSeason = named;
+            explicitYear ??= taggedYear;
+            break;
+        }
+        var nfoYear = Year(nfo.Element("year")?.Value);
+        int? dateYear = null;
+        string dateSeason = "";
+        foreach (var tag in new[] { "premiered", "aired", "releasedate", "startdate", "start_date" })
+        {
+            (dateYear, dateSeason) = ParseAirDate(nfo.Element(tag)?.Value);
+            if (dateSeason.Length > 0) break;
+        }
+        return (explicitYear ?? dateYear ?? nfoYear, explicitSeason.Length > 0 ? explicitSeason : dateSeason);
+    }
+
+    private static (int? Year, string Season) ParseAirDate(string? value)
+    {
+        var raw = value?.Trim();
+        if (string.IsNullOrEmpty(raw)) return (null, "");
+        if (raw.Length == 7) raw += "-01";
+        if (!DateTime.TryParseExact(raw, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var date)) return (null, "");
+        return (date.Year, date.Month switch { <= 3 => "winter", <= 6 => "spring", <= 9 => "summer", _ => "autumn" });
     }
 
     private static double? ParseNfoRating(XElement nfo)
@@ -2465,7 +2534,7 @@ public sealed class MisioFlixCatalogService
     }
 
     private sealed record NfoCacheEntry(DateTime ModifiedUtc, long Length, LocalNfo Parsed);
-    private sealed record LocalNfo(string OriginalTitle, string DisplayTitle, string Year, string Plot, string Kind, List<string> Genres, double? Rating, int? MalId, int? SeasonNumber, bool AnimeTag);
+    private sealed record LocalNfo(string OriginalTitle, string DisplayTitle, string Year, string Plot, string Kind, List<string> Genres, double? Rating, int? MalId, int? SeasonNumber, bool AnimeTag, int? AirYear, string AirSeason);
 }
 
 public sealed record GenreSets(string[] anime, string[] media);
@@ -2492,6 +2561,8 @@ public sealed class CatalogItem
     // NFO title and originaltitle; helps find a series by any linked season/Special.
     public List<string> search_titles { get; set; } = new();
     public string year { get; set; } = string.Empty;
+    public int? air_year { get; set; }
+    public string air_season { get; set; } = string.Empty;
     public string plot { get; set; } = string.Empty;
     public string kind { get; set; } = string.Empty;
     public List<string> genres { get; set; } = new();

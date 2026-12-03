@@ -36,7 +36,7 @@ class MalLibraryRole153(unittest.TestCase):
             section=S.split(method+'(',1)[1].split(end+'(',1)[0]
             self.assertIn('AnimeSourceForLibraryMembership(libraryIds, media.Path)' if item=='media' else f'AnimeSourceForItem(_library, {item})',section)
         self.assertIn('var anime = AnimeSourceForItem(_library, libItem).Length > 0;',S)
-        self.assertIn('v10-confirmed-library-roles',W)
+        self.assertIn('v11-air-season',W)
 
     def test_local_watch_excludes_anime_and_checks_permissions(self):
         block=S.split('ReadLocalWatchStatusesAsync(',1)[1].split('ReadRecommendationWatchStatusesAsync(',1)[0]

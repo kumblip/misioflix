@@ -59,7 +59,7 @@
   const SEARCH_CATALOG_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
   const SEARCH_CATALOG_DB = 'misioflix-search-catalog-v1';
   let catalogDatabasePromise = null;
-  const catalogSchemaVersion = 'v10-confirmed-library-roles'; // Bust stale classifications and audio flags.
+  const catalogSchemaVersion = 'v11-air-season'; // Bust stale classifications and audio flags.
   let libraryPathsRevision = ''; // Reported by the authenticated server on /home/libraries.
   function catalogScope(){
     const client = window.ApiClient || window.ConnectionManager?.getApiClient?.();
@@ -1661,6 +1661,20 @@
     if(state.watchError)return ' · niepełne dane historii – użyj „Odśwież dane”';
     return ' · wg historii MisioFlixa (Jellyfin / MAL)';
   }
+  function searchYear(value){
+    const text=String(value??'').trim();
+    return /^\d{1,4}$/.test(text)&&Number(text)>0?Number(text):null;
+  }
+  function matchesSearchDates(item,state){
+    const from=searchYear(state.yearFrom?.value),to=searchYear(state.yearTo?.value);
+    const year=searchYear(item.year)??(state.kind==='anime'?searchYear(item.air_year):null);
+    if((from!==null||to!==null)&&(year===null||(from!==null&&year<from)||(to!==null&&year>to)))return false;
+    if(state.kind!=='anime')return true;
+    const airYear=searchYear(state.airYear?.value),season=state.airSeason?.value||'';
+    // A series uses its own premiere; individual seasons use their own NFO.
+    const actualAirYear=searchYear(item.air_year)??year;
+    return (airYear===null||actualAirYear===airYear)&&(!season||item.air_season===season);
+  }
   function fitsSearch(item,state,withText=true,withWatch=true){
     if(state.unmatchedGenre)return false;
     // Library role is set once by administrator. PL+ENG is visible in both
@@ -1672,6 +1686,7 @@
     }
     if(state.libraryStates && !allowGroup(compactId(item.library_id),state.libraryStates))return false;
     if(!searchByType(item,state))return false;
+    if(!matchesSearchDates(item,state))return false;
     if(withWatch&&!watchModeMatches(item,state))return false;
     const terms=termsForFilter(item,state);
     for(const [term,mode] of state.genreStates){
@@ -1693,6 +1708,7 @@
     });
   }
   function paintSearchResults(state,preserveShown=false){
+    if(state.advanced)syncAdvancedSearch(state);
     if(state.watchSnapshot)void loadWatchStatusSnapshot(state);
     state.matches=state.pool.filter(item=>fitsSearch(item,state));
     state.shown=Math.min(preserveShown?Math.max(30,state.shown):30,state.matches.length);
@@ -1811,6 +1827,8 @@
     state.toggle.textContent=(state.genresExpanded?'Ukryj':'Pokaż')+` gatunki (${state.genreNames.size})`;
     state.toggle.setAttribute('aria-expanded',String(state.genresExpanded));
     state.genres.hidden=!state.genresExpanded;
+    if(state.genresHead)state.genresHead.hidden=!state.genresExpanded;
+    state.summary.hidden=!state.genresExpanded&&!chosen.length;
     state.help.hidden=!state.genresExpanded;
   }
   function drawGenreButtons(state){
@@ -1863,6 +1881,54 @@
     }
     drawGenreButtons(state);
   }
+  function createDateFilters(kind){
+    const wrap=own('div','mf-home-search-date-filters');
+    const field=(label,group)=>{
+      const container=own('label','mf-home-search-date-field');
+      const select=own('select','mf-home-search-select');
+      select.setAttribute('aria-label',label);
+      select.appendChild(optionNode('','Dowolny'));
+      append(container,own('span','',label),select);group.appendChild(container);
+      return select;
+    };
+    const years=own('div','mf-home-search-date-group');
+    const yearFrom=field('Od',years),yearTo=field('Do',years);
+    yearFrom.setAttribute('aria-label','Rok od');yearTo.setAttribute('aria-label','Rok do');
+    append(wrap,own('div','mf-home-search-date-title',kind==='anime'?'Rok emisji':'Rok produkcji'),years);
+    let airYear=null,airSeason=null;
+    if(kind==='anime'){
+      const group=own('div','mf-home-search-date-group');
+      airYear=field('Rok',group);airSeason=field('Sezon',group);
+      airYear.setAttribute('aria-label','Rok sezonu emisji');airSeason.setAttribute('aria-label','Pora roku emisji');
+      for(const [value,name] of [['winter','Zima'],['spring','Wiosna'],['summer','Lato'],['autumn','Jesień']])airSeason.appendChild(optionNode(value,name));
+      append(wrap,own('div','mf-home-search-date-title','Sezon emisji'),group);
+    }
+    return {wrap,yearFrom,yearTo,airYear,airSeason};
+  }
+  function refreshDateChoices(state){
+    const years=new Set(),airYears=new Set();
+    for(const item of state.pool){
+      const year=searchYear(item.year)??(state.kind==='anime'?searchYear(item.air_year):null);
+      if(year!==null)years.add(year);
+      const air=searchYear(item.air_year)??year;
+      if(air!==null)airYears.add(air);
+    }
+    for(const [select,values] of [[state.yearFrom,years],[state.yearTo,years],[state.airYear,airYears]]){
+      if(!select)continue;
+      const previous=searchYear(select.value);
+      const options=new Set(values);if(previous!==null)options.add(previous);
+      select.replaceChildren(optionNode('','Dowolny'),...[...options].sort((a,b)=>b-a).map(y=>optionNode(String(y),String(y))));
+      select.value=previous===null?'':String(previous);
+    }
+  }
+  function syncAdvancedSearch(state){
+    state.advanced.hidden=!state.advancedExpanded;
+    const count=[state.yearFrom,state.yearTo,state.airYear,state.airSeason].filter(s=>s?.value).length+
+      [...state.libraryStates.values(),...state.typeStates.values()].filter(Boolean).length+
+      Number(Boolean(state.watchMode))+Number(Boolean(state.includeSeasons.checked))+Number(state.kind==='anime'&&state.lektor.value!=='lektor');
+    state.advancedToggle.textContent=(state.advancedExpanded?'Ukryj':'Pokaż')+' zaawansowane'+(count?' ('+count+')':'');
+    state.advancedToggle.setAttribute('aria-expanded',String(state.advancedExpanded));
+  }
   function createSearchModal(kind){
     const overlay=own('div','mf-home-search-overlay');
     overlay.setAttribute('role','presentation');
@@ -1914,15 +1980,23 @@
     lektor.value='lektor';lektorLabel.appendChild(lektor);
     lektorLabel.title='Anime PL i Anime PL+ENG: polskie · Anime ENG i Anime PL+ENG: bez lektora';
     if(kind!=='anime')lektorLabel.hidden=true;
-    tool.append(searchWrap,seasonLabel,lektorLabel,reset,refresh);
+    const advanced=own('div','mf-home-search-advanced');advanced.hidden=true;
+    const advancedToolbar=own('div','mf-home-search-advanced-toolbar');
+    append(advancedToolbar,seasonLabel,lektorLabel);
+    const advancedToggle=own('button','mf-home-button','Pokaż zaawansowane');advancedToggle.type='button';advancedToggle.setAttribute('aria-expanded','false');
+    const dates=createDateFilters(kind);
+    const toggles=own('div','mf-home-search-toggles');
+    tool.append(searchWrap);
     const choicesWrap=own('div','mf-home-choice-groups');
     append(choicesWrap,libraryChoices.wrap,typeChoices.wrap);
     if(watchChoice)choicesWrap.appendChild(watchChoice.wrap);
     const genresHead=own('div','mf-home-genres-head');
     const genresTitle=own('h3','',kind==='anime'?'Gatunki anime':'Gatunki filmów i seriali');
-    const toggle=own('button','mf-home-button','Pokaż gatunki');toggle.type='button';
-    toggle.setAttribute('aria-expanded','false');
-    append(genresHead,genresTitle,toggle);
+    const toggle=own('button','mf-home-button','Ukryj gatunki');toggle.type='button';
+    toggle.setAttribute('aria-expanded','true');
+    append(genresHead,genresTitle);
+    append(toggles,advancedToggle,toggle,reset,refresh);
+    append(advanced,advancedToolbar,choicesWrap,dates.wrap);
     const summary=own('p','mf-home-search-summary','Brak aktywnych filtrów gatunkowych');
     const help=own('p','mf-home-search-help','1× zielony = wymagaj · 2× czerwony = wyklucz · 3× neutralny = wyłącz. Gatunki łączą się przez AND.');
     const genres=own('div','mf-home-genre-filters');
@@ -1931,9 +2005,10 @@
     const grid=nativeItemsContainer('mf-home-search-grid'+(kind==='media'?' mf-local-media-grid':''));
     const feed=own('div','mf-home-search-feed','Przewiń niżej, aby wczytać kolejne wyniki…');
     feed.hidden=true;feed.setAttribute('role','status');
-    main.append(tool,choicesWrap,genresHead,summary,help,genres,status,grid,feed);
+    main.append(tool,toggles,advanced,genresHead,summary,help,genres,status,grid,feed);
     dialog.append(header,main);overlay.appendChild(dialog);
     const state={kind, overlay, input, suggestions, includeSeasons, lektor, reset, refresh,
+      advanced,advancedToggle,advancedExpanded:false,genresHead,yearFrom:dates.yearFrom,yearTo:dates.yearTo,airYear:dates.airYear,airSeason:dates.airSeason,
       scopedLibraries, libraryOptions, typeOptions, libraryChoices, typeChoices,
       libraryStates:new Map(), typeStates:new Map(),watchChoices:watchChoice?.choices||null,
       watchMode:0,watchMin:2,watchSnapshot:new Map(),watchLoaded:new Set(),watchLoading:false,watchRequestId:0,watchError:false,watchSnapshotScope:'',watchSnapshotToken:'',watchProgress:'',
@@ -1947,6 +2022,9 @@
       syncSearchPlaceholder();paintSearchResults(state);
     });
     overlay.addEventListener('click',e=>{if(e.target===overlay)closeSearch();});
+    advancedToggle.addEventListener('click',()=>{state.advancedExpanded=!state.advancedExpanded;syncAdvancedSearch(state);});
+    for(const select of [state.yearFrom,state.yearTo,state.airYear,state.airSeason])if(select)select.addEventListener('change',()=>paintSearchResults(state));
+    syncAdvancedSearch(state);updateGenreSummary(state);
     toggle.addEventListener('click',()=>{state.genresExpanded=!state.genresExpanded;updateGenreSummary(state);});
     if(kind==='anime')lektor.addEventListener('change',()=>paintSearchResults(state));
     includeSeasons.addEventListener('change',()=>{
@@ -1973,6 +2051,7 @@
       input.value='';includeSeasons.checked=false;lektor.value='lektor';
       syncSearchPlaceholder();
       state.libraryStates.clear();state.typeStates.clear();state.genreStates.clear();
+      for(const select of [state.yearFrom,state.yearTo,state.airYear,state.airSeason])if(select)select.value='';
       state.watchMode=0;state.watchMin=2;drawWatchFilter(state);
       state.unmatchedGenre='';state.initialGenre='';
       renderChoiceGroup(libraryChoices.choices,libraryOptions,state.libraryStates,()=>paintSearchResults(state));
@@ -2016,6 +2095,7 @@
       ? x.anime && ['Series','Movie','Season'].includes(x.type)
       : !x.anime && ['Series','Movie'].includes(x.type)));
     indexAnimeSeasons(state);
+    refreshDateChoices(state);
     state.unmatchedGenre='';
     initializeGenres(state,data);
     if(previous){

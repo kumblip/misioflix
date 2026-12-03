@@ -24,7 +24,7 @@ const catalogs=new Map(libs.map((lib,i)=>[lib.id,{items:['Series','Movie','Seaso
 let calls=0;
 const ctx={compactId:x=>String(x||'').replace(/-/g,'').toLowerCase(),getCatalogForSearch:async lib=>{calls++;return catalogs.get(lib)},catalogFetchedAt:new Map(),catalogFullKey:x=>x,SEARCH_CATALOG_FRESH_MS:60000,watchModeMatches:()=>true,termsForFilter:()=>new Set(),normalized:x=>String(x||'').toLowerCase(),titleMatches:()=>true};
 vm.createContext(ctx);
-for(const [a,b] of [['  function filterChoice(map, key){','  function makeFilterGroup('],['  async function loadScopedCatalog(state){','  function closeSearch(){'],['  function searchByType(item,state){','  // 179: search uses the same authenticated per-user history'],['  function fitsSearch(item,state,withText=true,withWatch=true){','  function closeWhenNavigate(state){']])vm.runInContext(slice(a,b),ctx);
+for(const [a,b] of [['  function filterChoice(map, key){','  function makeFilterGroup('],['  async function loadScopedCatalog(state){','  function closeSearch(){'],['  function searchByType(item,state){','  // 179: search uses the same authenticated per-user history'],['  function searchYear(value){','  function closeWhenNavigate(state){']])vm.runInContext(slice(a,b),ctx);
 (async()=>{
  const state={kind:'anime',scopedLibraries:libs,includeSeasons:{checked:false},lektor:{value:'lektor'},libraryStates:new Map(),typeStates:new Map(),genreStates:new Map(),input:{value:''}};
  const {items}=await ctx.loadScopedCatalog(state);

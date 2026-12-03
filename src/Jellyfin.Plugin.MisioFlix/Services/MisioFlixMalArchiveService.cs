@@ -269,6 +269,8 @@ public sealed class MisioFlixMalArchiveService
         string? ExportedAtUtc, Dictionary<int, string> Entries, Dictionary<int,MisioFlixWatchHistoryService.MalProgress> Progress)
     {
         public Dictionary<int,DateTimeOffset> ViewingDates { get; init; } = new();
+        // Release date (node), not the user's viewing start_date (list_status).
+        public Dictionary<int,string> PremiereDates { get; init; } = new();
     }
 
     public ArchivedWatchStatuses? ReadWatchStatuses(string userId)
@@ -318,6 +320,7 @@ public sealed class MisioFlixMalArchiveService
             var statuses = new Dictionary<int, string>();
             var completions = new Dictionary<int,MisioFlixWatchHistoryService.MalProgress>();
             var viewingDates = new Dictionary<int,DateTimeOffset>();
+            var premiereDates = new Dictionary<int,string>();
             foreach (var node in entries.EnumerateObject())
             {
                 if (!int.TryParse(node.Name, NumberStyles.None,
@@ -328,6 +331,10 @@ public sealed class MisioFlixMalArchiveService
                     !info.TryGetProperty("status", out var value) ||
                     value.ValueKind != JsonValueKind.String) continue;
                 statuses[id] = value.GetString() ?? "";
+                if (node.Value.TryGetProperty("node", out var animeNode) && animeNode.ValueKind == JsonValueKind.Object &&
+                    animeNode.TryGetProperty("start_date", out var premiere) && premiere.ValueKind == JsonValueKind.String &&
+                    premiere.GetString() is { } premiereText)
+                    premiereDates[id] = premiereText;
                 var rewatching=info.TryGetProperty("is_rewatching",out var rw) && rw.ValueKind==JsonValueKind.True;
                 int? episodes=info.TryGetProperty("num_episodes_watched",out var eps)&&eps.TryGetInt32(out var ep)&&ep>=0?ep:null;
                 int? count=info.TryGetProperty("num_times_rewatched",out var rewatches)&&rewatches.TryGetInt32(out var n)&&n>=0
@@ -344,7 +351,7 @@ public sealed class MisioFlixMalArchiveService
             var currentLinked = _mal.LinkedMalAccountId(user);
             if (currentLinked != linkedId) return null;
             return new ArchivedWatchStatuses(accountId, state.MalUsername,
-                state.LastSuccessUtc.ToString("O", CultureInfo.InvariantCulture), statuses, completions) { ViewingDates=viewingDates };
+                state.LastSuccessUtc.ToString("O", CultureInfo.InvariantCulture), statuses, completions) { ViewingDates=viewingDates, PremiereDates=premiereDates };
         }
         catch (JsonException) { return null; }
         catch (IOException) { return null; }

@@ -5,7 +5,7 @@ const vm=require('node:vm');
 const assert=require('node:assert/strict');
 const source=fs.readFileSync(path.join(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
 function cut(a,b){const i=source.indexOf(a),j=source.indexOf(b,i+a.length);assert(i>=0&&j>i);return source.slice(i,j)}
-const code=cut('  function displaySearchCatalog(state,data,preserveFilters=false){','  function openSearch(kind,initialGenre=');
+const code=cut('  function searchYear(value){','  function matchesSearchDates(item,state)')+cut('  function refreshDateChoices(state){','  function syncAdvancedSearch(state){')+cut('  function displaySearchCatalog(state,data,preserveFilters=false){','  function openSearch(kind,initialGenre=');
 const fake={items:[{anime:true,type:'Series',title:'A'},{anime:true,type:'Series',title:'B'}],needsRefresh:false};
 const ctx={sortCatalog:items=>items,indexAnimeSeasons:()=>{},
  initializeGenres(state){state.genreNames=new Map([['akcja','Akcja']]);state.genreCounts=new Map([['akcja',2]]);state.genreStates=new Map()},

@@ -3108,3 +3108,19 @@ html.misioflix-skin .mf-home-card-info-watch[aria-busy="true"] {opacity:.65;curs
   html.misioflix-skin .mf-home-card-info-play-card.card {width:100%!important;}
   html.misioflix-skin .mf-home-card-info-play-card .mf-home-card-info-watch {width:100%!important;}
 }
+
+/* 191: independent search dialogs, compact collapsible filters. */
+html.misioflix-skin .mf-home-search-toggles,
+html.misioflix-skin .mf-home-search-advanced-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
+html.misioflix-skin .mf-home-search-toggles .mf-home-button{font-size:12px;padding:5px 9px;min-height:30px}
+html.misioflix-skin .mf-home-search-advanced{display:grid;gap:9px;padding:9px;border:1px solid #705065;border-radius:8px;min-width:0}
+html.misioflix-skin .mf-home-search-date-filters{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:12px}
+html.misioflix-skin .mf-home-search-date-group{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
+html.misioflix-skin .mf-home-search-date-field{display:flex;align-items:center;gap:5px;min-width:0}
+html.misioflix-skin .mf-home-search-date-field .mf-home-search-select{min-height:30px;padding:4px 7px;font-size:12px;max-width:100%}
+html.misioflix-skin .mf-home-search-date-title{font-weight:600;color:#f6eaf1}
+html.misioflix-skin .mf-home-search-dialog .mf-home-search-advanced[hidden]{display:none!important}
+@media(max-width:580px){
+  html.misioflix-skin .mf-home-search-date-title{flex-basis:100%}
+  html.misioflix-skin .mf-home-search-date-group{max-width:100%}
+}
