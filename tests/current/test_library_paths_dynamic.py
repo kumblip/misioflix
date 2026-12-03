@@ -36,7 +36,7 @@ class DynamicLibraryPaths(unittest.TestCase):
         self.assertIn('let libraryPathsRevision',HOME)
         self.assertIn('libs[0].catalogRevision',HOME)
         self.assertIn('catalogCache.clear();catalogFetchedAt.clear()',HOME)
-        self.assertIn("catalogSchemaVersion = 'v11-air-season'",HOME)
+        self.assertIn("catalogSchemaVersion = 'v12-carousel-languages'",HOME)
 
     def test_no_media_write_or_library_changes(self):
         self.assertIn('never writes media files',CONFIG)

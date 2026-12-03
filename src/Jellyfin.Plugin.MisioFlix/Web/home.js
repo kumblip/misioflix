@@ -67,7 +67,7 @@
   const SEARCH_CATALOG_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
   const SEARCH_CATALOG_DB = 'misioflix-search-catalog-v1';
   let catalogDatabasePromise = null;
-  const catalogSchemaVersion = 'v11-air-season'; // Bust stale classifications and audio flags.
+  const catalogSchemaVersion = 'v12-carousel-languages'; // Bust stale classifications and audio flags.
   let libraryPathsRevision = ''; // Reported by the authenticated server on /home/libraries.
   function catalogScope(){
     const client = window.ApiClient || window.ConnectionManager?.getApiClient?.();
@@ -787,7 +787,10 @@
       if(!Array.isArray(value)||!value.every(x=>typeof x==='string'))throw Error('Brak lub nieprawidłowe pole preferencji: '+camel);
       return value.slice();
     };
-    return {pins:field('pins','Pins',false),genres:field('genres','Genres'),libraries:field('libraries','Libraries'),genreOrder:field('genreOrder','GenreOrder')};
+    const order=field('genreOrder','GenreOrder');
+    const raw=data.genreLanguages??data.GenreLanguages??{};
+    if(typeof raw!=='object'||Array.isArray(raw))throw Error('Nieprawidłowe języki karuzel');
+    return {pins:field('pins','Pins',false),genres:field('genres','Genres'),libraries:field('libraries','Libraries'),genreOrder:order,genreLanguages:genreLanguageMap(raw,order||[])};
   }
   async function loadHomePreferences(serial){
     try{
@@ -818,10 +821,18 @@
     return selection.map(key=>byKey.get(key)).filter(Boolean);
   }
   function applyLibraryLayout(){renderLibraryRows(true);}
+  function genreLanguageOptions(){return [['pl_audio','Dźwięk PL'],['pl_subtitles','Napisy PL'],['other_audio','Dźwięk inny'],['other_subtitles','Napisy inne']];}
+  function genreLanguageMap(raw,order){
+    const result={};const keys=genreLanguageOptions().map(x=>x[0]);
+    for(const key of order){const value=raw?.[key];if(!Array.isArray(value))continue;const selected=keys.filter(x=>value.includes(x));if(selected.length&&selected.length<keys.length)result[key]=selected;}
+    return result;
+  }
+  // Match any of the selected, positively known track types. Full selection
+  // does not exclude titles whose language index is incomplete.
   function preferencesMatchEdit(state,edit){
     const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
     if(edit.action==='library-layout')return same(state.libraries,edit.order);
-    if(edit.action==='genre-layout')return same(state.genres,edit.genres)&&same(state.genreOrder,edit.order);
+    if(edit.action==='genre-layout')return same(state.genres,edit.genres)&&same(state.genreOrder,edit.order)&&same(genreLanguageMap(state.genreLanguages,edit.order||[]),genreLanguageMap(edit.genreLanguages,edit.order||[]));
     return false;
   }
   async function editHomePreferences(edit){
@@ -866,7 +877,7 @@
     const selected=new Set(genres.map(normalized));
     return defaultRecommendationPresets.filter(p=>selected.has(p.normalizedGenres[0]));
   }
-  function applyPersonalGenres(){recommendationPresets=personalGenrePresets(homePreferences.genres);}
+  function applyPersonalGenres(){recommendationPresets=personalGenrePresets(homePreferences.genres).map(p=>({...p,languageSelection:homePreferences.genreLanguages?.[genrePinKey(p)]||null}));}
   function closeGenrePicker(){
     genrePicker?.remove();genrePicker=null;
     homeRoot?.querySelector('.mf-home-genre-picker-toggle')?.setAttribute('aria-expanded','false');
@@ -926,7 +937,28 @@
     const entries=defaultRecommendationPresets.map(p=>({key:genrePinKey(p),name:p.genres[0],genre:p.normalizedGenres[0],preset:p})).sort((a,b)=>a.name.localeCompare(b.name,'pl'));
     const available=new Map(entries.map(x=>[x.key,x]));
     let order=personalGenrePresets(homePreferences.genres).map(p=>{const key=genrePinKey(p);if(!available.has(key))available.set(key,{key,name:p.genres.join(p.matchAll?' + ':' / '),preset:p});return key;});
-    const initialOrder=JSON.stringify(order);
+    let languages=genreLanguageMap(homePreferences.genreLanguages,order);
+    const initialOrder=JSON.stringify(order),initialLanguages=JSON.stringify(languages);
+    function languageControl(key){
+      const details=own('details','mf-home-genre-languages');
+      const summary=own('summary','mf-home-genre-language-summary');
+      const choices=own('div','mf-home-genre-language-options');
+      const options=genreLanguageOptions(),keys=options.map(x=>x[0]);
+      let selected=new Set(languages[key]||keys);
+      const master=own('input','');master.type='checkbox';master.setAttribute('aria-label','Wszystkie języki: '+available.get(key).name);
+      const allLabel=own('label','');append(allLabel,master,own('span','','Wszystkie'));choices.appendChild(allLabel);
+      const checks=new Map();
+      function update(){
+        const full=selected.size===keys.length;
+        master.checked=full;master.disabled=full;
+        for(const [id,check] of checks){check.checked=selected.has(id);check.disabled=selected.size===1&&check.checked;}
+        if(full)delete languages[key];else languages[key]=keys.filter(id=>selected.has(id));
+        summary.textContent='Języki: '+(full?'Wszystkie':options.filter(([id])=>selected.has(id)).map(x=>x[1]).join(', '));
+      }
+      master.addEventListener('change',()=>{selected=new Set(keys);update();});
+      for(const [id,name] of options){const label=own('label','');const check=own('input','');check.type='checkbox';check.setAttribute('aria-label',name+': '+available.get(key).name);checks.set(id,check);append(label,check,own('span','',name));choices.appendChild(label);check.addEventListener('change',()=>{if(check.checked)selected.add(id);else if(selected.size>1)selected.delete(id);update();});}
+      append(details,summary,choices);update();return details;
+    }
     const search=own('input','mf-home-genre-picker-search');search.type='search';search.placeholder='Szukaj gatunku…';search.setAttribute('aria-label','Szukaj gatunku');
     const choices=own('div','mf-home-genre-picker-list');const chips=new Map();
     const groupControls=own('div','mf-home-genre-group-controls');
@@ -950,13 +982,13 @@
     });
     for(const entry of entries){
       const chip=own('button','mf-home-button mf-home-personal-genre',entry.name);chip.type='button';chips.set(entry.key,chip);choices.appendChild(chip);
-      chip.addEventListener('click',()=>{if(combining){if(draft.has(entry.key))draft.delete(entry.key);else draft.add(entry.key);updateStatus();return;}order=order.includes(entry.key)?order.filter(key=>key!==entry.key):[...order,entry.key];draw();});
+      chip.addEventListener('click',()=>{if(combining){if(draft.has(entry.key))draft.delete(entry.key);else draft.add(entry.key);updateStatus();return;}if(order.includes(entry.key)){order=order.filter(key=>key!==entry.key);delete languages[entry.key];}else order=[...order,entry.key];draw();});
     }
     function updateStatus(){status.textContent='Wybrano '+order.length+' karuzel. Dostępne gatunki: '+entries.length+'.';const selected=combining?draft:new Set(order);for(const [key,chip] of chips)chip.setAttribute('aria-pressed',String(selected.has(key)));groupHint.textContent='Zaznacz powyżej od 2 do 64 gatunków. Wybrano: '+draft.size;addGroup.disabled=draft.size<2||draft.size>64;}
     search.addEventListener('input',()=>{const query=normalized(search.value);for(const [key,chip] of chips)chip.hidden=!!query&&!available.get(key).genre.includes(query);});
     function draw(){
       if(order.length){const list=layoutOrderList(order.map(key=>available.get(key)),value=>{order=value;updateStatus();});listHost.replaceChildren(list);
-        for(const row of list.children){const remove=own('button','mf-home-button mf-home-layout-remove','×');remove.type='button';remove.setAttribute('aria-label','Usuń karuzelę: '+available.get(row.dataset.mfLayoutKey).name);remove.addEventListener('click',()=>{order=order.filter(key=>key!==row.dataset.mfLayoutKey);draw();});row.appendChild(remove);}}
+        for(const row of list.children){const remove=own('button','mf-home-button mf-home-layout-remove','×');remove.type='button';remove.setAttribute('aria-label','Usuń karuzelę: '+available.get(row.dataset.mfLayoutKey).name);remove.addEventListener('click',()=>{order=order.filter(key=>key!==row.dataset.mfLayoutKey);delete languages[row.dataset.mfLayoutKey];draw();});row.appendChild(remove);row.appendChild(languageControl(row.dataset.mfLayoutKey));}}
       else listHost.replaceChildren(own('p','mf-home-empty','Nie wybrano karuzel. Kliknij gatunek powyżej lub połącz kilka gatunków.'));
       updateStatus();
     }
@@ -965,17 +997,20 @@
       if(await editHomePreferences(edit)){if(genrePicker===panel)closeGenrePicker();}
       else if(panel.isConnected){for(const b of panel.querySelectorAll('button,input,select'))b.disabled=false;updateStatus();}
     }
-    save.addEventListener('click',()=>void commit({action:'genre-layout',genres:[...new Set(order.flatMap(key=>available.get(key).preset.genres))],order}));
-    defaults.addEventListener('click',()=>{setCombining(false);order=[];draw();});
-    clear.addEventListener('click',()=>{setCombining(false);order=[];draw();});all.addEventListener('click',()=>{setCombining(false);const selected=new Set(order);order=[...order,...entries.filter(x=>!selected.has(x.key)).map(x=>x.key)];draw();});cancel.addEventListener('click',closeGenrePicker);
+    save.addEventListener('click',()=>void commit({action:'genre-layout',genres:[...new Set(order.flatMap(key=>available.get(key).preset.genres))],order,genreLanguages:genreLanguageMap(languages,order)}));
+    defaults.addEventListener('click',()=>{setCombining(false);order=[];languages={};draw();});
+    clear.addEventListener('click',()=>{setCombining(false);order=[];languages={};draw();});all.addEventListener('click',()=>{setCombining(false);const selected=new Set(order);order=[...order,...entries.filter(x=>!selected.has(x.key)).map(x=>x.key)];draw();});cancel.addEventListener('click',closeGenrePicker);
     refresh.addEventListener('click',async()=>{
       if(homePreferencesBusy||refresh.disabled)return;
-      if((combining||JSON.stringify(order)!==initialOrder)&&!window.confirm('Odświeżenie katalogu odrzuci niezapisane zmiany. Kontynuować?'))return;const serial=epoch;
+      if((combining||JSON.stringify(order)!==initialOrder||JSON.stringify(genreLanguageMap(languages,order))!==initialLanguages)&&!window.confirm('Odświeżenie katalogu odrzuci niezapisane zmiany. Kontynuować?'))return;const serial=epoch;
       for(const b of panel.querySelectorAll('button,input,select'))b.disabled=true;refresh.textContent='Odświeżanie…';
       try{await getCatalogForSearch('proposals',true);if(!isCurrent(serial)||genrePicker!==panel)return;closeGenrePicker();recommendationObserver?.disconnect();recommendationObserver=null;for(const row of recommendationRows.values()){row.generation++;row.hasMore=false;row.section.remove();}recommendationRows.clear();clearRecommendationCardCache();recommendationInitialized=false;recommendationCatalogReady=false;syncPinButtons();await initializeRecommendations(serial);if(isCurrent(serial)&&recommendationCatalogReady&&!genrePicker&&!homeRoot?.querySelector('#mf-home-recommendations')?.hidden)openGenrePicker();}
       catch{if(isCurrent(serial)&&genrePicker===panel){refresh.textContent='Odśwież katalog';for(const b of panel.querySelectorAll('button,input,select'))b.disabled=false;updateStatus();window.alert('Nie udało się odświeżyć katalogu. Spróbuj ponownie.');}}
     });
-    append(buttons,save,defaults,all,clear,refresh,cancel);append(panel,heading,search,choices,groupControls,status,own('h4','','Kolejność wybranych karuzel'),own('p','mf-home-empty','Przeciągaj uchwyty w górę lub w dół albo użyj strzałek. Usuń karuzelę przyciskiem ×.'),listHost,buttons);
+    const columns=own('div','mf-home-genre-picker-columns'),left=own('div','mf-home-genre-picker-available'),right=own('div','mf-home-genre-picker-selected');
+    append(left,search,choices,groupControls,status);
+    append(right,own('h4','','Kolejność wybranych karuzel'),own('p','mf-home-empty','Przeciągaj uchwyty w górę lub w dół albo użyj strzałek. Usuń karuzelę przyciskiem ×.'),own('p','mf-home-genre-language-help','Języki: wystarczy jedna z zaznaczonych opcji. Filtry audio i napisów nad karuzelami nadal obowiązują; ustaw je na Wszystkie, aby używać tylko filtrów karuzel.'),listHost);
+    append(columns,left,right);append(buttons,save,defaults,all,clear,refresh,cancel);append(panel,heading,columns,buttons);
     homeRoot?.querySelector('#mf-home-recommendations')?.before(panel);draw();
   }
   function openLibraryPicker(){
@@ -3600,7 +3635,7 @@
           return preset.matchAll?selected.every(g=>genres.has(g)):selected.some(g=>genres.has(g));
         });
       }
-      const matching=preset.candidatePool.filter(item=>eligible.has(item));
+      const matching=preset.candidatePool.filter(item=>eligible.has(item)&&(!preset.languageSelection?.length||preset.languageSelection.length===4||preset.languageSelection.some(key=>item?.[key]===true)));
       if(!matching.length)continue;
       const heading=preset.genres.join(preset.matchAll?' + ':' / ');
       const id=preset.personalRowId||'proposal-'+index;

@@ -26,7 +26,7 @@ const ctx={homeRoot:root,epoch:1,isCurrent:n=>n===serial,homePreferences:default
   request:async(path,method,payload)=>{const who=user;calls.push({path,method,payload,who});if(fail)throw Error('offline');const current=remote.get(who)||defaultState();
     if(method==='POST'){
       if(payload.action==='pin'){current.pins=current.pins.filter(x=>x!==payload.key);if(payload.pinned)current.pins.push(payload.key);}
-      if(payload.action==='genre-layout'){current.genres=payload.genres;current.genreOrder=payload.order;}if(payload.action==='library-layout'){current.libraries=payload.order;current.pins=current.pins.filter(x=>!x.startsWith('library:'));}remote.set(who,current);
+      if(payload.action==='genre-layout'){current.genres=payload.genres;current.genreOrder=payload.order;if(payload.genreLanguages!==undefined)current.genreLanguages=payload.genreLanguages;}if(payload.action==='library-layout'){current.libraries=payload.order;current.pins=current.pins.filter(x=>!x.startsWith('library:'));}remote.set(who,current);
     }
     if(delay)await delay;return JSON.parse(JSON.stringify(current));}
 };
@@ -61,8 +61,18 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(next.querySelectorAll('.mf-home-layout-row').length,1);assert.equal(next.querySelectorAll('.mf-home-layout-label')[0].children[0].textContent,'Akcja + Fantasy');
   find('Dodaj karuzelę z kilku gatunków').listeners.click();next.querySelectorAll('select')[0].value='or';choice('Akcja').listeners.click();choice('Fantasy').listeners.click();find('Dodaj połączoną karuzelę').listeners.click();
   assert.equal(next.querySelectorAll('.mf-home-layout-row').length,2);choice('Horror').listeners.click();assert.equal(next.querySelectorAll('.mf-home-layout-row').length,3);
-  find('Zapisz').listeners.click();await flush();assert.equal(ctx.recommendationPresets.length,3);assert.equal(ctx.recommendationPresets[0].matchAll,true);assert.equal(ctx.recommendationPresets[1].matchAll,false);
+  const langRows=next.querySelectorAll('.mf-home-layout-row');
+  const checksFor=row=>row.querySelectorAll('.mf-home-genre-languages')[0].querySelectorAll('input');
+  const checks=checksFor(langRows[0]);assert.equal(checks.length,5);assert(checks.every(c=>c.checked));
+  for(const i of [1,2,4]){checks[i].checked=false;checks[i].listeners.change();}
+  assert(checks[3].checked&&checks[3].disabled);assert(!checks[0].checked);
+  const second=checksFor(langRows[1]);second[3].checked=false;second[3].listeners.change();assert(!second[0].checked);
+  second[0].checked=true;second[0].listeners.change();assert(second.every(c=>c.checked));
+  const third=checksFor(langRows[2]);third[1].checked=false;third[1].listeners.change();third[2].checked=false;third[2].listeners.change();
+  find('Zapisz').listeners.click();await flush();assert.equal(ctx.recommendationPresets.length,3);
+  assert.deepEqual(Array.from(ctx.recommendationPresets[0].languageSelection),['other_audio']);assert.equal(ctx.recommendationPresets[1].languageSelection,null);assert.deepEqual(Array.from(ctx.recommendationPresets[2].languageSelection),['other_audio','other_subtitles']);assert.equal(ctx.recommendationPresets[0].matchAll,true);assert.equal(ctx.recommendationPresets[1].matchAll,false);
   await ctx.loadHomePreferences(1);ctx.openGenrePicker();next=ctx.genrePicker;assert.equal(next.querySelectorAll('.mf-home-layout-row').length,3);
+  assert.deepEqual(checksFor(next.querySelectorAll('.mf-home-layout-row')[0]).map(c=>c.checked),[false,false,false,true,false]);
   find('Przywróć domyślne').listeners.click();assert.equal(next.querySelectorAll('.mf-home-layout-row').length,0);find('Zapisz').listeners.click();await flush();assert.equal(ctx.recommendationPresets.length,0);
   ctx.openGenrePicker();assert.equal(ctx.genrePicker.querySelectorAll('.mf-home-layout-row').length,0);
   console.log('PASS 200: searchable choices, vertical selected order, AND/OR groups, confirmed save and empty defaults');

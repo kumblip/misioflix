@@ -67,13 +67,14 @@ public sealed class MisioFlixCatalogService
         _languageFlagsPath = Path.Combine(applicationPaths.DataPath, "misioflix", "language-flags-index.json");
     }
 
-    public sealed record HomePreferences(string[] Pins, string[]? Genres, string[]? Libraries = null, string[]? GenreOrder = null);
+    public sealed record HomePreferences(string[] Pins, string[]? Genres, string[]? Libraries = null, string[]? GenreOrder = null, Dictionary<string, string[]>? GenreLanguages = null);
     public sealed record HomePreferenceEdit(
         [property: System.Text.Json.Serialization.JsonPropertyName("action")] string Action,
         [property: System.Text.Json.Serialization.JsonPropertyName("key")] string? Key = null,
         [property: System.Text.Json.Serialization.JsonPropertyName("pinned")] bool? Pinned = null,
         [property: System.Text.Json.Serialization.JsonPropertyName("genres")] string[]? Genres = null,
-        [property: System.Text.Json.Serialization.JsonPropertyName("order")] string[]? Order = null);
+        [property: System.Text.Json.Serialization.JsonPropertyName("order")] string[]? Order = null,
+        [property: System.Text.Json.Serialization.JsonPropertyName("genreLanguages")] Dictionary<string, string[]>? GenreLanguages = null);
 
     private async Task<Dictionary<Guid, HomePreferences>> ReadHomePreferencesFileAsync(CancellationToken cancel)
     {
@@ -120,8 +121,19 @@ public sealed class MisioFlixCatalogService
                         throw new ArgumentException("Nieprawidłowa lista gatunków (limit bezpieczeństwa 4096)");
                     if (edit.Order is null || edit.Order.Length > 4096 || edit.Order.Any(x => string.IsNullOrEmpty(x) || x.Length > 20000 || !x.StartsWith("genre:", StringComparison.Ordinal)))
                         throw new ArgumentException("Nieprawidłowa kolejność gatunków");
+                    var genreKeys = edit.Order.ToHashSet(StringComparer.Ordinal);
+                    var languageKeys = new[] { "pl_audio", "pl_subtitles", "other_audio", "other_subtitles" };
+                    if (edit.GenreLanguages is not null && (edit.GenreLanguages.Count > 4096 || edit.GenreLanguages.Any(pair =>
+                        !genreKeys.Contains(pair.Key) || pair.Value is null || pair.Value.Length is < 1 or > 4 ||
+                        pair.Value.Any(value => !languageKeys.Contains(value, StringComparer.Ordinal)))))
+                        throw new ArgumentException("Nieprawidłowe języki karuzel");
+                    var languages = (edit.GenreLanguages ?? state.GenreLanguages ?? new Dictionary<string, string[]>())
+                        .Where(pair => genreKeys.Contains(pair.Key) && pair.Value is not null)
+                        .Select(pair => new { pair.Key, Values = languageKeys.Where(key => pair.Value.Contains(key, StringComparer.Ordinal)).ToArray() })
+                        .Where(pair => pair.Values.Length is > 0 and < 4)
+                        .ToDictionary(pair => pair.Key, pair => pair.Values, StringComparer.Ordinal);
                     state = state with { Genres = edit.Genres?.Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-                        GenreOrder = edit.Order.Distinct(StringComparer.Ordinal).ToArray() };
+                        GenreOrder = edit.Order.Distinct(StringComparer.Ordinal).ToArray(), GenreLanguages = languages };
                     break;
                 case "genres":
                     if (edit.Genres is null || edit.Genres.Length > 4096 || edit.Genres.Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 100))
@@ -276,7 +288,8 @@ public sealed class MisioFlixCatalogService
                         mal_id = local?.MalId,
                         date_added = Text(Get(json, "DateCreated")),
                         pl_audio = KnownPolishAudio(itemId), pl_subtitles = KnownSubtitles(itemId, "pl"),
-                        en_subtitles = KnownSubtitles(itemId, "en")
+                        en_subtitles = KnownSubtitles(itemId, "en"),
+                        other_audio = KnownOtherLanguage(itemId, false), other_subtitles = KnownOtherLanguage(itemId, true)
                     });
                     continue;
                 }
@@ -304,6 +317,7 @@ public sealed class MisioFlixCatalogService
                         pl_audio = KnownPolishAudio(itemId),
                         pl_subtitles = KnownSubtitles(itemId, "pl"),
                         en_subtitles = KnownSubtitles(itemId, "en"),
+                        other_audio = KnownOtherLanguage(itemId, false), other_subtitles = KnownOtherLanguage(itemId, true),
                         anime_source = animeSource,
                         type = itemType,
                         // Season -> its Jellyfin Series GUID, never a title-based guess.
@@ -356,6 +370,7 @@ public sealed class MisioFlixCatalogService
                         pl_audio = KnownPolishAudio(itemId),
                         pl_subtitles = KnownSubtitles(itemId, "pl"),
                         en_subtitles = KnownSubtitles(itemId, "en"),
+                        other_audio = KnownOtherLanguage(itemId, false), other_subtitles = KnownOtherLanguage(itemId, true),
                         type = type,
                         title = Text(Get(json, "Name")),
                         year = Text(Get(json, "ProductionYear")),
@@ -409,6 +424,22 @@ public sealed class MisioFlixCatalogService
         var availability = language == "pl" ? flags.pl : flags.en;
         if (availability is "subtitles" or "both") return true;
         return flags.partial ? null : false;
+    }
+
+    // A positive legacy EN flag is evidence of a non-PL track. A known non-PL
+    // audio-only title is also safe to match before the next index refresh.
+    private static bool? KnownOtherLanguage(string itemId, bool subtitles)
+    {
+        if (!Guid.TryParse(itemId, out var id) ||
+            !LanguageFlagsCache.TryGetValue(id.ToString("N"), out var flags)) return null;
+        if (subtitles)
+        {
+            if (flags.en is "subtitles" or "both") return true;
+            return flags.other_subtitles;
+        }
+        if (flags.en is "audio" or "both") return true;
+        if (flags.other_audio is not null) return flags.other_audio;
+        return !flags.partial && flags.pl is not ("audio" or "both") ? true : null;
     }
 
     // Home shelves are small, server-side filtered queries, NEVER a second catalogue scan.
@@ -1430,7 +1461,7 @@ public sealed class MisioFlixCatalogService
                 if (offset+pageSize >= maxEpisodes) partial=true;
             }
         }
-        return new LanguageFlagInfo(id.ToString("N"), availability.Mode("pl"), availability.Mode("en"), partial);
+        return new LanguageFlagInfo(id.ToString("N"), availability.Mode("pl"), availability.Mode("en"), partial, availability.OtherAudio, availability.OtherSubtitles);
     }
 
     // The name comes from the real Jellyfin CollectionFolder(s) containing
@@ -1525,7 +1556,7 @@ public sealed class MisioFlixCatalogService
                     }) }) });
                 flags.AddItem(dto, LibraryAudioHint(item.Id));
                 var key = item.Id.ToString("N");
-                fresh[key] = new LanguageFlagInfo(key, flags.Mode("pl"), flags.Mode("en"), !flags.AudioClassificationComplete);
+                fresh[key] = new LanguageFlagInfo(key, flags.Mode("pl"), flags.Mode("en"), !flags.AudioClassificationComplete, flags.OtherAudio, flags.OtherSubtitles);
                 if (item is MediaBrowser.Controller.Entities.TV.Episode ep)
                 {
                     var seriesId = ep.SeriesId;
@@ -1544,7 +1575,7 @@ public sealed class MisioFlixCatalogService
                 var key = item.Id.ToString("N");
                 var union = Parent(item.Id);
                 fresh[key] = new LanguageFlagInfo(key, union.Mode("pl"), union.Mode("en"),
-                    incomplete.Contains(key) || !union.AudioClassificationComplete);
+                    incomplete.Contains(key) || !union.AudioClassificationComplete, union.OtherAudio, union.OtherSubtitles);
             }
             var refreshedUtc = DateTimeOffset.UtcNow;
             await SaveLanguageIndexUnderGateAsync(cancel,fresh,refreshedUtc).ConfigureAwait(false);
@@ -1558,7 +1589,9 @@ public sealed class MisioFlixCatalogService
 
     private sealed class TrackAvailability
     {
-        private bool _plAudio,_plSubs,_enAudio,_enSubs;
+        private bool _plAudio,_plSubs,_enAudio,_enSubs,_otherAudio,_otherSubs;
+        public bool? OtherAudio => _otherAudio || _enAudio ? true : null;
+        public bool? OtherSubtitles => _otherSubs || _enSubs ? true : null;
         private bool _sawAudioTrack, _unclassifiedAudio;
         public bool SawStreamInfo { get; private set; }
         // An empty stream list or undecipherable audio language is NOT
@@ -1574,6 +1607,7 @@ public sealed class MisioFlixCatalogService
         {
             _plAudio |= other._plAudio; _enAudio |= other._enAudio;
             _plSubs |= other._plSubs; _enSubs |= other._enSubs;
+            _otherAudio |= other._otherAudio; _otherSubs |= other._otherSubs;
             SawStreamInfo |= other.SawStreamInfo;
             _sawAudioTrack |= other._sawAudioTrack;
             _unclassifiedAudio |= other._unclassifiedAudio;
@@ -1614,6 +1648,8 @@ public sealed class MisioFlixCatalogService
                 { if (type=="Audio") _plAudio=true; else _plSubs=true; }
                 else if (lang=="en")
                 { if (type=="Audio") _enAudio=true; else _enSubs=true; }
+                else if (lang=="other")
+                { if (type=="Audio") _otherAudio=true; else _otherSubs=true; }
             }
         }
         private static string LanguageOf(JsonElement stream)
@@ -2723,6 +2759,8 @@ public sealed class CatalogItem
     // From the identical durable PL/EN language-flags index; unknown != false.
     public bool? pl_subtitles { get; set; }
     public bool? en_subtitles { get; set; }
+    public bool? other_audio { get; set; }
+    public bool? other_subtitles { get; set; }
     // "lektor" = animelektor (PL); "original" = anime (original audio / EN subs).
     public string anime_source { get; set; } = string.Empty;
     public string type { get; set; } = string.Empty;
@@ -2768,7 +2806,7 @@ public sealed record SeasonInfo(string id, string name, int? number, double? rat
 public sealed record EpisodeInfo(string id, string title, int? season, int? number, bool watched);
 
 /// <summary>Exactly the fields needed by decorative badges on existing Jellyfin cards.</summary>
-public sealed record LanguageFlagInfo(string id, string? pl, string? en, bool partial);
+public sealed record LanguageFlagInfo(string id, string? pl, string? en, bool partial, bool? other_audio = null, bool? other_subtitles = null);
 public sealed record LanguageFlagIndexStatus(int indexed, DateTimeOffset? updatedUtc);
 
 public sealed class OverlayInfo

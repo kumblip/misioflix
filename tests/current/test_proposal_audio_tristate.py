@@ -21,7 +21,7 @@ class ProposalAudioTristate(unittest.TestCase):
         self.assertIn('public bool? pl_audio { get; set; }',self.server)
 
     def test_manual_refresh_invalidates_catalog_snapshot(self):
-        self.assertIn('v11-air-season',self.web)
+        self.assertIn('v12-carousel-languages',self.web)
         self.assertIn('librariesReadyPromise=loadLibraries(serial)',self.web)
         self.assertIn('if(librariesReadyPromise)await librariesReadyPromise;',self.web)
         self.assertIn('_languageFlagsUpdatedUtc?.UtcDateTime.Ticks',self.server)

@@ -3313,3 +3313,23 @@ html.misioflix-skin .mf-home-genre-group-editor[hidden]{display:none!important}
 html.misioflix-skin .mf-home-genre-group-editor p{margin:0;flex-basis:100%}
 html.misioflix-skin .mf-home-genre-group-mode{max-width:100%;background:#30222f;color:#f5e6f0;border:1px solid #705065;padding:7px;border-radius:8px;font:inherit}
 html.misioflix-skin .mf-home-layout-remove.mf-home-button{width:32px;min-width:32px;height:34px;padding:0;flex-shrink:0;color:#f6bacd}
+
+/* v0.4.201: genre choices and selected order side by side on desktop. */
+html.misioflix-skin .mf-home-genre-picker-columns{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-bottom:12px}
+html.misioflix-skin .mf-home-genre-picker-available,html.misioflix-skin .mf-home-genre-picker-selected{min-width:0}
+html.misioflix-skin .mf-home-genre-picker-selected .mf-home-layout-row{flex-wrap:wrap;gap:6px}
+html.misioflix-skin .mf-home-genre-languages{flex:0 0 100%;min-width:0;box-sizing:border-box;font-size:12px}
+html.misioflix-skin .mf-home-genre-language-summary{cursor:pointer;overflow-wrap:anywhere;border:1px solid #705065;border-radius:6px;padding:6px 8px;background:#392737}
+html.misioflix-skin .mf-home-genre-language-options{display:flex;flex-wrap:wrap;gap:6px 12px;padding:8px 4px 2px}
+html.misioflix-skin .mf-home-genre-language-options label{display:flex;align-items:center;gap:4px;cursor:pointer}
+html.misioflix-skin .mf-home-genre-language-options input{accent-color:#e88bae;flex-shrink:0;margin:0;width:16px;height:16px}
+html.misioflix-skin .mf-home-genre-language-help{font-size:12px;color:#c5aabb;margin:6px 0;overflow-wrap:anywhere}
+@media(min-width:1000px){
+ html.misioflix-skin .mf-home-genre-picker-columns{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:20px;align-items:start}
+ html.misioflix-skin .mf-home-genre-picker-columns .mf-home-genre-picker-list{max-height:46vh}
+ html.misioflix-skin .mf-home-genre-picker-selected{padding-left:12px;border-left:1px solid #705065}
+ html.misioflix-skin .mf-home-genre-picker-selected .mf-home-layout-row{gap:4px}
+ html.misioflix-skin .mf-home-genre-picker-selected .mf-home-layout-label{flex-basis:80px}
+ html.misioflix-skin .mf-home-genre-languages{flex:0 1 36%;min-width:106px;max-width:100%}
+ html.misioflix-skin .mf-home-genre-languages[open]{flex-basis:100%}
+}

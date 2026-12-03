@@ -192,7 +192,7 @@ public sealed class MisioFlixController : ControllerBase
         {
             var state = await _catalog.HomePreferencesAsync(Request, edit, cancel).ConfigureAwait(false);
             // Stable wire contract, independent of Jellyfin's global serializer settings.
-            return Content(System.Text.Json.JsonSerializer.Serialize(new { pins = state.Pins, genres = state.Genres, libraries = state.Libraries, genreOrder = state.GenreOrder }),
+            return Content(System.Text.Json.JsonSerializer.Serialize(new { pins = state.Pins, genres = state.Genres, libraries = state.Libraries, genreOrder = state.GenreOrder, genreLanguages = state.GenreLanguages }),
                 "application/json");
         }
         catch (UnauthorizedAccessException) { return Forbid(); }
