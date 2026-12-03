@@ -44,7 +44,7 @@ function harness(withObserver=false){
   Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,homePreferencesReady:true,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
     syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),setShelfKey:()=>{},closeGenrePicker:()=>{},
     applyPersonalGenres:()=>{ctx.recommendationPresets=ctx.defaultRecommendationPresets;}});
-  vm.createContext(ctx);vm.runInContext(code,ctx);
+  vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  function hasPolishAudio('),source.indexOf('  function genreLanguageMap(')),ctx);vm.runInContext(code,ctx);
   return {ctx,area,calls,cache,pending,observers,created:()=>created,setNow:x=>now=x,setRandom:x=>random=x,setHold:x=>hold=x,
     row:(n=1)=>ctx.recommendationRows.get('proposal-'+n),mode:m=>{ctx.recommendationAudioMode=m;ctx.paintRecommendationSets();}};
 }
@@ -92,8 +92,8 @@ const ids=r=>Array.from(r.scroll.children).filter(n=>n.item).map(n=>n.item.id);
   // Per-rail selection intersects shared filters, matches any selected known track,
   // preserves unknown titles with all selected and never constructs an empty rail.
   const lang=harness(true);lang.ctx.recommendationSubtitlesMode='default';lang.mode('default');
-  for(const item of items){item.pl_subtitles=false;item.other_audio=false;item.other_subtitles=null;}
-  items[0].other_audio=true;items[1].other_subtitles=true;items[2].other_audio=true;items[2].pl_subtitles=true;
+  for(const item of items){item.pl_subtitles=false;item.other_audio=false;item.en_subtitles=null;}
+  items[0].other_audio=true;items[1].en_subtitles=true;items[2].other_audio=true;items[2].pl_subtitles=true;
   lang.ctx.recommendationPresets[0].languageSelection=['other_audio','other_subtitles'];
   lang.ctx.recommendationPresets[1].languageSelection=['other_subtitles'];
   lang.ctx.paintRecommendationSets();assert.deepEqual(Array.from(lang.row().matching,x=>x.id),[1,2,3].map(id));assert.equal(lang.row(2),undefined);

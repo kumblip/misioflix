@@ -26,7 +26,7 @@ class AnimeLibraryAudioRepair(unittest.TestCase):
         self.assertIn('return flags.partial ? null : false',s)
         self.assertIn("item?.other_audio===true",h)
     def test_cached_old_classifications_are_invalidated(self):
-        self.assertIn('v12-carousel-languages',h)
+        self.assertIn('v13-carousel-language-projection',h)
         self.assertIn('if(!recommendationIncludeAnime&&isAnime(item))return false',h)
         self.assertIn("lib.category==='anime'",h)
     def test_release_version_remains_user_controlled(self):

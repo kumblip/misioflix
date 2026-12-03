@@ -21,7 +21,7 @@ class ProposalAudioTristate(unittest.TestCase):
         self.assertIn('public bool? pl_audio { get; set; }',self.server)
 
     def test_manual_refresh_invalidates_catalog_snapshot(self):
-        self.assertIn('v12-carousel-languages',self.web)
+        self.assertIn('v13-carousel-language-projection',self.web)
         self.assertIn('librariesReadyPromise=loadLibraries(serial)',self.web)
         self.assertIn('if(librariesReadyPromise)await librariesReadyPromise;',self.web)
         self.assertIn('_languageFlagsUpdatedUtc?.UtcDateTime.Ticks',self.server)
@@ -51,7 +51,7 @@ class ProposalAudioTristate(unittest.TestCase):
         self.assertIn("modes[(modes.indexOf(recommendationAudioMode)+1)%modes.length]",self.web)
         self.assertIn('if(!recommendationHasRequestedAudio(item))return false;',self.web)
         self.assertIn("if(recommendationAudioMode==='default'||recommendationAudioMode==='all')return true;",self.web)
-        self.assertIn("item?.pl_audio===true : item?.other_audio===true",self.web)
+        self.assertIn("hasPolishAudio(item) : hasNonPolishAudio(item)",self.web)
         self.assertIn('switches.appendChild(recommendationAudioToggle())',self.web)
 
 if __name__=='__main__': unittest.main()

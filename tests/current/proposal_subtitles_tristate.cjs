@@ -44,10 +44,12 @@ Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise
 const start=src.indexOf('  function recommendationAudioToggle(){');
 const end=src.indexOf('  function randomizeRecommendations(pool){',start);
 assert(start>0&&end>start);
+vm.runInContext(src.slice(src.indexOf('  function hasPolishAudio('),src.indexOf('  function genreLanguageMap(')),ctx);
 vm.runInContext(src.slice(start,end),ctx);
 const p=src.indexOf('  function paintRecommendationSets(){');
 const q=src.indexOf('  async function initializeRecommendations(serial){',p);
 assert(p>0&&q>p);
+vm.runInContext(src.slice(src.indexOf('  function hasPolishAudio('),src.indexOf('  function genreLanguageMap(')),ctx);
 vm.runInContext(src.slice(p,q),ctx);
 const subtitleButton=ctx.recommendationSubtitlesToggle().children[0];
 const audioButton=ctx.recommendationAudioToggle().children[0];

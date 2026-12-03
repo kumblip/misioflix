@@ -45,9 +45,11 @@ Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise
   vm.createContext(ctx);
 const a=src.indexOf('  function recommendationAnimeToggle(){');
 const b=src.indexOf('  function randomizeRecommendations(',a);
+vm.runInContext(src.slice(src.indexOf('  function hasPolishAudio('),src.indexOf('  function genreLanguageMap(')),ctx);
 vm.runInContext(src.slice(a,b),ctx);
 const p=src.indexOf('  function paintRecommendationSets(){');
 const q=src.indexOf('  async function initializeRecommendations(serial){',p);
+vm.runInContext(src.slice(src.indexOf('  function hasPolishAudio('),src.indexOf('  function genreLanguageMap(')),ctx);
 vm.runInContext(src.slice(p,q),ctx);
 const animeToggle=ctx.recommendationAnimeToggle().children[0];
 ctx.paintRecommendationSets();

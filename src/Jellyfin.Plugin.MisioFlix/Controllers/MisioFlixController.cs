@@ -401,7 +401,7 @@ public sealed class MisioFlixController : ControllerBase
             if (!light) return Ok(catalog);
             return Ok(new { items = catalog.items.Select(item => new {
                 item.id, item.library_ids, item.anime, item.type, item.parent_series_id,
-                item.genres, item.date_added, item.pl_audio, item.pl_subtitles, item.en_subtitles
+                item.genres, item.date_added, item.pl_audio, item.pl_subtitles, item.en_subtitles, item.other_audio
             }), catalog.genres });
         }
         catch (UnauthorizedAccessException)

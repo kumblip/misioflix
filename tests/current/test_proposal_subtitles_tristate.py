@@ -33,8 +33,8 @@ class ProposalSubtitlesTristate(unittest.TestCase):
         self.assertNotIn('fetch(',src)
         self.assertNotIn('RefreshLanguageFlagsIndexAsync',src)
         self.assertIn("if(recommendationSubtitlesMode==='default'||recommendationSubtitlesMode==='all')return true;",src)
-        self.assertIn("item?.pl_subtitles===true",src)
-        self.assertIn("item?.other_subtitles===true",src)
+        self.assertIn("hasPolishSubtitles(item)",src)
+        self.assertIn("hasEnglishSubtitles(item)",src)
         self.assertIn('if(!recommendationHasRequestedSubtitles(item))return false;',self.web)
     def test_css_four_states_present(self):
         for state in ('default','all','pl','other'):

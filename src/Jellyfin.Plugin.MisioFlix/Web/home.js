@@ -67,7 +67,7 @@
   const SEARCH_CATALOG_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
   const SEARCH_CATALOG_DB = 'misioflix-search-catalog-v1';
   let catalogDatabasePromise = null;
-  const catalogSchemaVersion = 'v12-carousel-languages'; // Bust stale classifications and audio flags.
+  const catalogSchemaVersion = 'v13-carousel-language-projection'; // Bust stale classifications and audio flags.
   let libraryPathsRevision = ''; // Reported by the authenticated server on /home/libraries.
   function catalogScope(){
     const client = window.ApiClient || window.ConnectionManager?.getApiClient?.();
@@ -821,10 +821,40 @@
     return selection.map(key=>byKey.get(key)).filter(Boolean);
   }
   function applyLibraryLayout(){renderLibraryRows(true);}
-  function genreLanguageOptions(){return [['pl_audio','Dźwięk PL'],['pl_subtitles','Napisy PL'],['other_audio','Dźwięk inny'],['other_subtitles','Napisy inne']];}
+  function genreLanguageOptions(){return [['pl_audio','Dźwięk PL'],['pl_subtitles','Napisy PL'],['other_audio','Dźwięk inny'],['other_subtitles','Napisy EN']];}
+  function hasPolishAudio(item){return item?.pl_audio===true;}
+  function hasNonPolishAudio(item){return item?.other_audio===true||(item?.other_audio==null&&item?.pl_audio===false);}
+  function hasPolishSubtitles(item){return item?.pl_subtitles===true;}
+  function hasEnglishSubtitles(item){return item?.en_subtitles===true;}
+  function proposalTrackMatches(item,key){
+    switch(key){
+      case 'pl_audio': return hasPolishAudio(item);
+      case 'other_audio': return hasNonPolishAudio(item);
+      case 'pl_subtitles': return hasPolishSubtitles(item);
+      case 'other_subtitles':
+      case 'en_subtitles': return hasEnglishSubtitles(item);
+      default: return false;
+    }
+  }
+  function proposalTrackKnown(item,key){
+    switch(key){
+      case 'pl_audio': return typeof item?.pl_audio==='boolean';
+      case 'other_audio': return typeof item?.other_audio==='boolean'||typeof item?.pl_audio==='boolean';
+      case 'pl_subtitles': return typeof item?.pl_subtitles==='boolean';
+      case 'other_subtitles':
+      case 'en_subtitles': return typeof item?.en_subtitles==='boolean';
+      default: return false;
+    }
+  }
   function genreLanguageMap(raw,order){
     const result={};const keys=genreLanguageOptions().map(x=>x[0]);
-    for(const key of order){const value=raw?.[key];if(!Array.isArray(value))continue;const selected=keys.filter(x=>value.includes(x));if(selected.length&&selected.length<keys.length)result[key]=selected;}
+    const aliases={pl_audio:'pl_audio',pl_subtitles:'pl_subtitles',other_audio:'other_audio',other_subtitles:'other_subtitles',en_subtitles:'other_subtitles'};
+    for(const key of order){
+      const value=raw?.[key];
+      if(!Array.isArray(value))continue;
+      const selected=[...new Set(value.map(entry=>aliases[entry]).filter(Boolean))];
+      if(selected.length&&selected.length<keys.length)result[key]=keys.filter(x=>selected.includes(x));
+    }
     return result;
   }
   // Match any of the selected, positively known track types. Full selection
@@ -1009,7 +1039,7 @@
     });
     const columns=own('div','mf-home-genre-picker-columns'),left=own('div','mf-home-genre-picker-available'),right=own('div','mf-home-genre-picker-selected');
     append(left,search,choices,groupControls,status);
-    append(right,own('h4','','Kolejność wybranych karuzel'),own('p','mf-home-empty','Przeciągaj uchwyty w górę lub w dół albo użyj strzałek. Usuń karuzelę przyciskiem ×.'),own('p','mf-home-genre-language-help','Języki: wystarczy jedna z zaznaczonych opcji. Domyślne przełączniki Audio i Napisy stosują ustawienia karuzeli. PL, niePL lub Wszystkie zastępują ustawienie odpowiedniego rodzaju ścieżki.'),listHost);
+    append(right,own('h4','','Kolejność wybranych karuzel'),own('p','mf-home-empty','Przeciągaj uchwyty w górę lub w dół albo użyj strzałek. Usuń karuzelę przyciskiem ×.'),own('p','mf-home-genre-language-help','Języki: wystarczy jedna z zaznaczonych opcji. Domyślne przełączniki Audio i Napisy stosują ustawienia karuzeli. PL, niePL / EN lub Wszystkie zastępują ustawienie odpowiedniego rodzaju ścieżki.'),listHost);
     append(columns,left,right);append(buttons,save,defaults,all,clear,refresh,cancel);append(panel,heading,columns,buttons);
     // One set of actual controls; move only on desktop, preserving mobile order
     // and unsaved form state when the viewport crosses the breakpoint.
@@ -2966,10 +2996,10 @@
   // No permanent preference or library/recommendation configuration is modified.
   function libraryFiltersActive(){return Object.values(libraryFilters).some(x=>x!=='all'&&x!=='default');}
   function libraryCandidateMatches(item,filters,snapshot){
-    if(filters.audio==='pl'&&item.pl_audio!==true)return false;
-    if(filters.audio==='original'&&item.other_audio!==true)return false;
-    if(filters.subtitles==='pl'&&item.pl_subtitles!==true)return false;
-    if(filters.subtitles==='other'&&item.other_subtitles!==true)return false;
+    if(filters.audio==='pl'&&!hasPolishAudio(item))return false;
+    if(filters.audio==='original'&&!hasNonPolishAudio(item))return false;
+    if(filters.subtitles==='pl'&&!hasPolishSubtitles(item))return false;
+    if(filters.subtitles==='other'&&!hasEnglishSubtitles(item))return false;
     if(filters.watch==='all')return true;
     const status=snapshot?.get(compactId(item.id));
     return status===filters.watch||(status==='mixed'&&['started','completed'].includes(filters.watch));
@@ -3123,8 +3153,8 @@
   }
   function recommendationHasRequestedAudio(item){
     if(recommendationAudioMode==='default'||recommendationAudioMode==='all')return true;
-    // Require a positively indexed track; a bilingual title can match either.
-    return recommendationAudioMode==='pl' ? item?.pl_audio===true : item?.other_audio===true;
+    // Accept both the durable dual-flag index and the legacy pl_audio boolean.
+    return recommendationAudioMode==='pl' ? hasPolishAudio(item) : hasNonPolishAudio(item);
   }
   // Independent four-state subtitle filter for genre recommendations only.
   // It uses flags from the same manually refreshed server-side language index as
@@ -3142,7 +3172,7 @@
       button.dataset.mfSubtitlesMode=mode;
       button.setAttribute('aria-label','Język napisów w propozycjach: '+titles[mode]+'. Kliknij, aby zmienić filtr.');
       button.setAttribute('aria-pressed',String(mode!=='default'));
-      button.title='Filtr napisów propozycji: '+titles[mode]+'. Napisy = ustawienie karuzeli; PL → niePL → Wszystkie → Napisy.';
+      button.title='Filtr napisów propozycji: '+titles[mode]+'. Napisy = ustawienie karuzeli; PL → niePL (angielskie) → Wszystkie → Napisy.';
       label.textContent=titles[mode];
     }
     showState();
@@ -3160,7 +3190,7 @@
   function recommendationHasRequestedSubtitles(item){
     if(recommendationSubtitlesMode==='default'||recommendationSubtitlesMode==='all')return true;
     // Missing/partial index results must not be treated as verified subtitles.
-    return recommendationSubtitlesMode==='pl' ? item?.pl_subtitles===true : item?.other_subtitles===true;
+    return recommendationSubtitlesMode==='pl' ? hasPolishSubtitles(item) : hasEnglishSubtitles(item);
   }
   // The watch filter is separate from search and from MAL writes.
   function normalizeRecommendationWatchStatus(status){
@@ -3650,7 +3680,7 @@
       // for that track kind. The remaining inherited options retain OR semantics.
       const inherited=preset.languageSelection?.length===4?[]:(preset.languageSelection||[]).filter(key=>
         key.endsWith('_audio')?recommendationAudioMode==='default':recommendationSubtitlesMode==='default');
-      const matching=preset.candidatePool.filter(item=>eligible.has(item)&&(!inherited.length||inherited.some(key=>item?.[key]===true)));
+      const matching=preset.candidatePool.filter(item=>eligible.has(item)&&(!inherited.length||inherited.some(key=>proposalTrackMatches(item,key))));
       if(!matching.length)continue;
       const heading=preset.genres.join(preset.matchAll?' + ':' / ');
       const id=preset.personalRowId||'proposal-'+index;
@@ -3675,11 +3705,11 @@
     if(!recommendationRows.size){
       if(homePreferences.genres!==null&&!homePreferences.genres.length)area.appendChild(own('p','mf-home-empty','Nie wybrano gatunków. Użyj przycisku Wybierz gatunki.'));
       else if(recommendationWatchMode!=='all')area.appendChild(own('p','mf-home-empty','Brak propozycji dla wybranego stanu oglądania i aktywnych filtrów.'));
-      else if((recommendationAudioMode==='pl'&&recommendationCandidates.some(item=>item.pl_audio==null)) ||
-         (recommendationAudioMode==='original'&&recommendationCandidates.some(item=>item.other_audio==null)) ||
-         (recommendationSubtitlesMode==='pl'&&recommendationCandidates.some(item=>item.pl_subtitles==null)) ||
-         (recommendationSubtitlesMode==='other'&&recommendationCandidates.some(item=>item.other_subtitles==null)) ||
-         recommendationPresets.some(p=>p.languageSelection?.length&&recommendationCandidates.some(item=>p.languageSelection.some(key=>item[key]==null))))
+      else if((recommendationAudioMode==='pl'&&recommendationCandidates.some(item=>!proposalTrackKnown(item,'pl_audio'))) ||
+         (recommendationAudioMode==='original'&&recommendationCandidates.some(item=>!proposalTrackKnown(item,'other_audio'))) ||
+         (recommendationSubtitlesMode==='pl'&&recommendationCandidates.some(item=>!proposalTrackKnown(item,'pl_subtitles'))) ||
+         (recommendationSubtitlesMode==='other'&&recommendationCandidates.some(item=>!proposalTrackKnown(item,'other_subtitles'))) ||
+         recommendationPresets.some(p=>p.languageSelection?.length&&recommendationCandidates.some(item=>p.languageSelection.some(key=>!proposalTrackKnown(item,key)))))
         area.appendChild(own('p','mf-home-empty',
           'Brak propozycji z potwierdzonymi ścieżkami audio lub napisami. Odśwież bazę języków w ustawieniach MisioFlixa albo wybierz „Wszystkie”.'));
       return;

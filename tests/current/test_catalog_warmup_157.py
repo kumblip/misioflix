@@ -20,7 +20,7 @@ class CatalogWarmup157(unittest.TestCase):
   self.assertIn('[Authorize]',b);self.assertIn('private, no-store',b);self.assertIn('if (!light) return Ok(catalog)',b)
   projection=b.split('items = catalog.items.Select(item => new {',1)[1].split('}), catalog.genres',1)[0]
   import re
-  self.assertEqual(set(re.findall(r'item\.(\w+)',projection)),{'id','library_ids','anime','type','parent_series_id','genres','date_added','pl_audio','pl_subtitles','en_subtitles'})
+  self.assertEqual(set(re.findall(r'item\.(\w+)',projection)),{'id','library_ids','anime','type','parent_series_id','genres','date_added','pl_audio','pl_subtitles','en_subtitles','other_audio'})
  def test_home_loads_light_before_deferred_full_catalog_warmup(self):
   b=H.split('async function initializeRecommendations(serial){',1)[1].split('async function loadLibraries',1)[0]
   self.assertLess(b.index('await getRecommendationCatalog()'),b.index('paintRecommendationSets()'))

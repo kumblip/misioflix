@@ -43,6 +43,7 @@ Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise
 const a=src.indexOf('  function paintRecommendationSets(){');
 const b=src.indexOf('  async function initializeRecommendations(serial){',a);
 assert(a>=0&&b>a);
+vm.runInContext(src.slice(src.indexOf('  function hasPolishAudio('),src.indexOf('  function genreLanguageMap(')),ctx);
 vm.runInContext(src.slice(a,b),ctx);
 ctx.paintRecommendationSets();
 assert.equal(ctx.recommendationRows.size,0);
