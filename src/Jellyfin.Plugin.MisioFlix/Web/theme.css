@@ -2974,7 +2974,7 @@ html.misioflix-skin [data-mf-round-state="started"]{--mf-round-color:#e6a23c}
 html.misioflix-skin [data-mf-round-state="watched"]{--mf-round-color:#45b879}
 html.misioflix-skin [data-mf-round-state="rewatch-waiting"]{--mf-round-color:linear-gradient(90deg,#45b879 0 50%,#f4a5ce 50% 100%)}
 html.misioflix-skin [data-mf-round-state="rewatching"]{--mf-round-color:linear-gradient(90deg,#45b879 0 50%,#e6a23c 50% 100%)}
-html.misioflix-skin [data-mf-round-state][data-mf-round-pending="1"]{--mf-round-pending:inset 0 0 0 2px #a855f7}
+html.misioflix-skin [data-mf-round-state][data-mf-round-pending="1"]{--mf-round-pending:inset 0 0 0 4px #d38bff}
 html.misioflix-skin .mf-home-poster[data-mf-round-state][data-mf-round-state][data-mf-round-state],
 html.misioflix-skin .card[data-mf-round-state][data-mf-round-state][data-mf-round-state] .cardScalable,
 html.misioflix-skin #itemDetailPage[data-mf-round-state][data-mf-round-state][data-mf-round-state] .detailImageContainer{position:relative!important;outline:0!important;box-shadow:none!important}
@@ -2989,11 +2989,11 @@ html.misioflix-skin #itemDetailPage.mf-detail-compact[data-mf-round-state][data-
 html.misioflix-skin #itemDetailPage :is(.listItem,.episodeCard)[data-mf-round-state][data-mf-round-state][data-mf-round-state]{position:relative!important;isolation:isolate;border-radius:12px}
 html.misioflix-skin #itemDetailPage :is(.listItem,.episodeCard)[data-mf-round-state][data-mf-round-state][data-mf-round-state]::before{content:"";position:absolute;inset:0 auto 0 0;width:4px;z-index:6;pointer-events:none;background:var(--mf-round-color)!important;border-radius:12px 0 0 12px}
 html.misioflix-skin #itemDetailPage [data-mf-round-state][data-mf-round-state][data-mf-round-state] > .mf-mal-episode-frame{display:none!important}
-html.misioflix-skin [data-mf-round-pending="1"] .mf-round-count{outline:2px solid #a855f7}
+html.misioflix-skin [data-mf-round-pending="1"] .mf-round-count{outline:4px solid #d38bff}
 html.misioflix-skin .mf-round-count{position:absolute;left:50%;right:auto;transform:translateX(-50%);top:6px;z-index:12;background:#19231e;color:#a8efbd;border-radius:6px;padding:2px 6px;font-size:12px;font-weight:700;pointer-events:none;line-height:1.3}
 /* 178: episode list rows are not poster cards; keep their badge at the right. */
 html.misioflix-skin #itemDetailPage :is(.listItem,.episodeCard,.mf-mal-episode-row) > .mf-round-count{left:auto;right:6px;transform:none}
-html.misioflix-skin .mf-home-poster[data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"],html.misioflix-skin .card[data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"] .cardScalable,html.misioflix-skin #itemDetailPage[data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"] .detailImageContainer,html.misioflix-skin #itemDetailPage :is(.listItem,.episodeCard)[data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"]{outline:2px solid #a855f7!important;outline-offset:1px}
+html.misioflix-skin .mf-home-poster[data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"],html.misioflix-skin .card[data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"] .cardScalable,html.misioflix-skin #itemDetailPage[data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"] .detailImageContainer,html.misioflix-skin #itemDetailPage :is(.listItem,.episodeCard)[data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"]{outline:4px solid #d38bff!important;outline-offset:1px}
 
 /* 176: keep full posters unchanged; episode artwork uses LEFT and BOTTOM edges.
    Variables are set for every state to prevent inherited colors from parent cards. */
@@ -3018,7 +3018,7 @@ html.misioflix-skin #itemDetailPage .mf-round-episode-edges{
 /* MAL's later-loaded mixed-poster rules must not erase the independent pending outline. */
 html.misioflix-skin #itemDetailPage.mf-detail-compact[data-mf-round-state][data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"] :is(.detailPagePrimaryContainer,.mf-detail-poster-rail) > .detailImageContainer,
 html.misioflix-skin .card[data-mf-round-state][data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"] .cardScalable,
-html.misioflix-skin .mf-home-poster[data-mf-round-state][data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"]{outline:2px solid #a855f7!important;outline-offset:1px}
+html.misioflix-skin .mf-home-poster[data-mf-round-state][data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"]{outline:4px solid #d38bff!important;outline-offset:1px}
 
 /* 177: MAL pause/abandon is independent of historical count and pending outline. */
 html.misioflix-skin [data-mf-round-state="on_hold"]{--mf-round-color:linear-gradient(90deg,#93939d 0 50%,#e6a23c 50% 100%);--mf-episode-left:#93939d;--mf-episode-bottom:#e6a23c}
@@ -3042,7 +3042,7 @@ html.misioflix-skin .mf-home-watch-min{display:flex;align-items:center;gap:6px;f
 html.misioflix-skin .mf-home-watch-min[hidden]{display:none!important}
 html.misioflix-skin .mf-home-watch-min-input{width:7em;max-width:100%;min-width:0;box-sizing:border-box}
 /* The 1× badge is hidden, not the independent pending MAL outline. */
-html.misioflix-skin #itemDetailPage .mf-mal-episode-row[data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"]{outline:2px solid #a855f7!important;outline-offset:1px}
+html.misioflix-skin #itemDetailPage .mf-mal-episode-row[data-mf-round-state][data-mf-round-state][data-mf-round-pending="1"]{outline:4px solid #d38bff!important;outline-offset:1px}
 
 /* 181: keep the extra carousel switch usable on narrow displays. */
 @media(max-width:680px){
@@ -3444,7 +3444,7 @@ html.misioflix-skin .mf-home-legend-copy>span,html.misioflix-skin .mf-home-legen
 html.misioflix-skin .mf-home-legend-note{margin:10px 0 0}
 html.misioflix-skin .mf-home-legend-frame{position:relative;display:block;width:40px;height:53px;flex:0 0 40px;border-radius:6px;box-sizing:border-box;background:#25182a;border:0}
 html.misioflix-skin .mf-home-legend-frame::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:3px;background:var(--mf-round-color);-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude}
-html.misioflix-skin .mf-home-legend-frame[data-mf-round-pending="1"]{outline:2px solid #a855f7;outline-offset:1px}
+html.misioflix-skin .mf-home-legend-frame[data-mf-round-pending="1"]{outline:4px solid #d38bff;outline-offset:1px}
 html.misioflix-skin .mf-home-legend-paw,html.misioflix-skin .mf-home-legend-number,html.misioflix-skin .mf-home-legend-flags{display:flex;align-items:center;justify-content:center;gap:4px;flex:0 0 58px;min-width:0;font-size:.85rem}
 html.misioflix-skin .mf-home-legend-paw svg,html.misioflix-skin .mf-home-legend-flags svg{width:20px;height:20px;flex:0 0 20px}
 html.misioflix-skin .mf-home-legend-number{background:#352837;padding:4px;border-radius:5px;box-sizing:border-box}
@@ -3499,3 +3499,22 @@ html.misioflix-skin .mf-menu-legend-choice{margin-top:8px;touch-action:manipulat
 html.misioflix-skin .mf-menu-legend-choice[hidden]{display:none!important}
 html.misioflix-skin:not(.mf-has-floating-legend) #mf-scroll-to-top{right:clamp(16px,2.5vw,38px)!important}
 @media(max-width:700px){html.misioflix-skin:not(.mf-has-floating-legend) #mf-scroll-to-top{right:12px!important}}
+
+/* 0.4.209: second shortcut level, mounted only when needed. */
+html.misioflix-skin .mf-home-hero .mf-menu-second-level{
+  display:flex;flex-wrap:wrap;align-items:center;gap:inherit;
+  flex:0 0 100%;width:100%;min-width:0;box-sizing:border-box;order:100000;
+}
+html.misioflix-skin .mf-menu-second-level.mf-menu-level-divider{border-top:1px solid rgba(255,202,231,.30);padding-top:8px}
+html.misioflix-skin .mf-menu-editing .mf-home-folder-buttons{
+  border:1px dashed rgba(255,202,231,.38);border-radius:8px;padding:8px;box-sizing:border-box;
+}
+html.misioflix-skin .mf-menu-editing .mf-home-folder-buttons::before{
+  content:'Poziom 1';flex:0 0 100%;order:-1;color:#e5bfd8;font-size:12px;min-height:26px;
+}
+html.misioflix-skin .mf-menu-editing .mf-menu-second-level{
+  border:1px dashed rgba(255,202,231,.38);border-radius:7px;padding:8px;min-height:64px;
+}
+html.misioflix-skin .mf-menu-editing .mf-menu-second-level::before{
+  content:'Poziom 2';flex:0 0 100%;order:-1;color:#e5bfd8;font-size:12px;
+}

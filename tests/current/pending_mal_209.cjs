@@ -1,0 +1,12 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const js=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/home.js','utf8');
+const css=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/theme.css','utf8');
+const pick=js.slice(js.indexOf('  function pendingMalItems('),js.indexOf('  function openPendingMal('));
+const select=vm.runInNewContext(pick+'\npendingMalItems',{validId:id=>/^[a-f0-9]{32}$/.test(id),compactId:id=>id,sortCatalog:x=>x.sort((a,b)=>a.title.localeCompare(b.title))});
+const id=n=>String(n).padStart(32,'0');
+const items=[{id:id(1),anime:true,type:'Series',title:'Parent'},{id:id(2),anime:true,type:'Season',parent_series_id:id(1),title:'Season 1'},{id:id(3),anime:true,type:'Season',parent_series_id:id(1),title:'Season 2'},{id:id(4),anime:true,type:'Movie',title:'Anime film'},{id:id(5),anime:false,type:'Movie',title:'Other'},{id:id(6),anime:true,type:'Movie',title:'Unknown'}];
+const summaries=new Map(items.slice(0,5).map(x=>[x.id,{malPending:true}]));
+assert.deepEqual(Array.from(select(items,summaries),x=>x.id),[id(4),id(2),id(3)]);
+summaries.set(id(2),{malPending:false});summaries.set(id(3),{malPending:false});assert.deepEqual(Array.from(select(items,summaries),x=>x.id),[id(4),id(1)]);
+assert(css.includes('outline:4px solid #d38bff'));assert(js.includes('summaryOnly=true&ids='));
+console.log('PASS pending MAL: authorized anime only, exact seasons, parent fallback, unknown exclusion, stronger outline');

@@ -6,12 +6,13 @@ const client=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/client.js','utf8
 function extract(source,a,b){const start=source.indexOf(a),end=source.indexOf(b,start+1);assert(start>=0&&end>start);return source.slice(start,end);}
 class Node{
  constructor(tag,cls,txt,href){this.tagName=tag.toUpperCase();this.textContent=txt;this.href=href;this.attrs={};this.style={};this.children=[];this.handlers={};const set=new Set(cls.split(' '));this.classList={contains:k=>set.has(k),toggle:(k,on)=>on?set.add(k):set.delete(k)};}
- appendChild(node){this.children.push(node);return node;}
+ appendChild(node){if(node.parentNode)node.remove();this.children.push(node);node.parentNode=this;return node;}
+ remove(){if(this.parentNode){this.parentNode.children=this.parentNode.children.filter(n=>n!==this);this.parentNode=null;}}
  setAttribute(k,v){this.attrs[k]=v;}
  getAttribute(k){return k==='href'?this.href:this.attrs[k];}
  addEventListener(k,fn){this.handlers[k]=fn;}
- querySelectorAll(){return this.children.filter(n=>n.classList.contains('mf-home-folder-button'));}
- contains(node){return this.children.includes(node);}
+ querySelectorAll(){return this.children.flatMap(n=>[...(n.classList.contains('mf-home-folder-button')?[n]:[]),...n.querySelectorAll()]);}
+ contains(node){return this===node||this.children.some(n=>n.contains(node));}
  closest(){return this.classList.contains('mf-home-folder-button')?this:null;}
  setPointerCapture(){}
 }
@@ -48,3 +49,20 @@ values.set('mf-shortcuts-v1:serverA:usera',JSON.stringify({order:[],hidden:[]}))
 values.set('mf-shortcuts-v1:serverA:usera',JSON.stringify({order:[],hidden:['floating-legend']}));c.installFloatingLegend();assert.equal(floating,null);assert(!classes.has('mf-has-floating-legend'));
 toggle.handlers.click();legend.handlers.click();toggle.handlers.click();assert(!JSON.parse(values.get('mf-shortcuts-v1:serverA:userA')).hidden.includes('floating-legend'));
 console.log('PASS 209 legend: edit-only toggle, persisted visibility, no DOM creation when disabled, removal and no duplicates');
+
+// Two levels: migrate old settings; move into an empty level, persist, hide, restore.
+uid='userC';
+({a,b,m,box,edit}=mount());
+const secondLevel=()=>box.children.find(n=>n.classList.contains('mf-menu-second-level'));
+assert(!secondLevel());edit.handlers.click();assert(secondLevel());
+box.handlers.pointerdown(event(a));hit=secondLevel();box.handlers.pointermove(event(a,{clientX:40}));box.handlers.pointerup(event(a));box.handlers.click(event(a));
+assert.equal(a.parentNode,secondLevel());assert(!a.classList.contains('mf-menu-hidden-choice'));
+edit.handlers.click();assert(secondLevel());assert(secondLevel().classList.contains('mf-menu-level-divider'));
+assert.deepEqual(JSON.parse(values.get('mf-shortcuts-v1:serverA:userC')).second,['link:#a']);
+({a,b,m,box,edit}=mount());assert.equal(a.parentNode,secondLevel());
+edit.handlers.click();box.handlers.click(event(a));edit.handlers.click();assert(!secondLevel());assert(a.classList.contains('mf-menu-hidden'));
+edit.handlers.click();assert.equal(a.parentNode,secondLevel());box.handlers.click(event(a));
+box.handlers.pointerdown(event(a));hit=b;box.handlers.pointermove(event(a,{clientX:40}));box.handlers.pointerup(event(a));box.handlers.click(event(a));
+assert.equal(a.parentNode,box);edit.handlers.click();assert(!secondLevel());
+assert.deepEqual(JSON.parse(values.get('mf-shortcuts-v1:serverA:userC')).second,[]);
+console.log('PASS 209 two levels: empty drop zone, cross-level moves, persistence, hide/restore and no empty second DOM');

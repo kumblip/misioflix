@@ -8,3 +8,8 @@
 - Testy regresji menu, statusu i legendy; zachowane testy odczytu historii bez zapisu danych MAL do localStorage.
 
 - W edytorze menu dostępna jest opcja 📜 Legenda. Po zapisaniu ukrycia przycisk nie jest tworzony (istniejący jest usuwany), a strzałka wraca do prawego rogu. Domyślnie legenda jest włączona.
+
+- Wzmocniono fioletowy obrys MAL do 4 px i jaśniejszego odcienia.
+- Dodano edytowalny skrót Aktualizuj MAL-a: lista anime z lokalnym malPending, z osobnymi sezonami, bez automatycznego zapisu do MAL.
+
+- Edytor menu: dwa poziomy, przeciąganie między nimi, oddzielna linia dla drugiego poziomu. Pusty (lub całkowicie ukryty) drugi poziom nie ma kontenera poza edycją. Dotychczasowe ustawienia zachowują kolejność i widoczność; przypisanie do poziomu jest zapisywane lokalnie w tym samym kluczu.

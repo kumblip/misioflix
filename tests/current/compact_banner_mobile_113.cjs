@@ -22,12 +22,12 @@ const demo=[
 const box=own('div','mf-home-folder-buttons');
 const logo=own('img','mf-home-logo');
 const ctx={own,set,append,discoveryRefs:{folderButtons:box,logo},librariesCache:demo,
-    COLLECTIONS_URL:'#/home?mfCollections=1',safeLibraryHref:href=>href,openSearch:()=>{},openHistory:()=>{},openWatchlist:()=>{},openLegend:()=>{}};
+    COLLECTIONS_URL:'#/home?mfCollections=1',safeLibraryHref:href=>href,openSearch:()=>{},openHistory:()=>{},openWatchlist:()=>{},openLegend:()=>{},openPendingMal:()=>{}};
 function pick(start,end){const a=js.indexOf(start);const b=js.indexOf(end,a+1);assert(a>=0&&b>a);return js.slice(a,b);}
 vm.runInNewContext(pick('  function paintFolderButtons(){','  function createCollectionsPage(){')+'\npaintFolderButtons();',ctx);
 assert.deepEqual(box.children.map(x=>x.textContent),[
   '', 'Anime ENG','AnimePL','Filmy PL','Kolekcje','Seriale PL',
-  'Wyszukiwarka anime','Wyszukiwarka filmów i seriali','Historia','Do obejrzenia']);
+  'Wyszukiwarka anime','Wyszukiwarka filmów i seriali','Historia','Do obejrzenia','Aktualizuj MAL-a']);
 const nav=own('nav','mf-home-discovery');nav.appendChild(box);
 const hero=vm.runInNewContext(pick('  function hero(shortcuts){','  function resumeShelf(){')+'\nhero(discoveryRefs.section);',{
   own,discoveryRefs:{section:nav}
@@ -42,8 +42,9 @@ assert(css.includes('.mf-home-search-launch{order:1}'));
 assert(css.includes('.mf-home-mal-button{order:2}'));
 assert(css.includes('.mf-home-history-launch{order:3}'));
 assert(css.includes(':not(.mf-home-history-launch):not(.mf-home-watchlist-launch){order:0}'));
-assert.equal(box.children.at(-2).listeners.click,ctx.openHistory);
-assert.equal(box.children.at(-1).listeners.click,ctx.openWatchlist);
+assert.equal(box.children.at(-3).listeners.click,ctx.openHistory);
+assert.equal(box.children.at(-2).listeners.click,ctx.openWatchlist);
+assert.equal(box.children.at(-1).listeners.click,ctx.openPendingMal);
 assert(!box.children.some(x=>x.textContent==='Legenda'));
 assert(css.includes('#mf-floating-legend'));
 assert(!css.includes('.mf-home-simkl-button'));

@@ -1702,7 +1702,7 @@
         const rows=await response.json();if(!alive()||!Array.isArray(rows))return;
         const row=rows.find(x=>compactId(x.id)===id);if(!row)return;
         if(row.anime===true&&typeof window.MisioFlixMountPopupMal==='function'&&item.type!=='Episode'){
-          const work=window.MisioFlixMountPopupMal(ratingHost,item,alive);showRating();
+          const work=window.MisioFlixMountPopupMal(ratingHost,item,alive,{onSaved:()=>{if(activeSearch?.kind==='pending-mal')void activeSearch.reload?.();}});showRating();
           await work;showRating();
         }else if(row.anime===false&&typeof window.MisioFlixMountPopupRating==='function'){
           await window.MisioFlixMountPopupRating(ratingHost,id,alive);showRating();
@@ -2703,28 +2703,62 @@
     const api=window.ApiClient||window.ConnectionManager?.getApiClient?.();
     const server=typeof api?.serverId==='function'?api.serverId():api?.serverId;
     const uid=currentUserId(), storageKey=server&&uid?'mf-shortcuts-v1:'+server+':'+uid:null;
-    let saved={order:[],hidden:[]};
+    let saved={order:[],hidden:[],second:[]};
     try{const x=storageKey&&JSON.parse(localStorage.getItem(storageKey));if(Array.isArray(x?.order)&&Array.isArray(x?.hidden))saved=x;}catch{}
-    let editing=false,drag=null,suppress=false;
+    if(!Array.isArray(saved.second))saved.second=[];
+    let editing=false,drag=null,suppress=false,second=null;
     const edit=own('button','mf-home-menu-edit','☰');edit.type='button';edit.title='Edytuj menu';edit.setAttribute('aria-label','Edytuj menu');edit.setAttribute('aria-pressed','false');section.appendChild(edit);
     const legendKey='floating-legend';
     const legendChoice=own('button','mf-home-folder-button mf-menu-legend-choice','📜 Legenda');legendChoice.type='button';section.appendChild(legendChoice);
     legendChoice.addEventListener('click',()=>{if(!editing)return;saved.hidden=saved.hidden.includes(legendKey)?saved.hidden.filter(x=>x!==legendKey):[...saved.hidden,legendKey];apply();});
     const key=node=>node.classList.contains('mf-home-mal-button')?'mal':node.tagName==='A'? 'link:'+node.getAttribute('href'): 'button:'+node.textContent;
-    const buttons=()=>Array.from(box.querySelectorAll(':scope > .mf-home-folder-button'));
-    const defaults=node=>node.classList.contains('mf-home-search-launch')?1:node.classList.contains('mf-home-mal-button')?2:node.classList.contains('mf-home-history-launch')?3:node.classList.contains('mf-home-watchlist-launch')?4:0;
+    const buttons=()=>Array.from(box.querySelectorAll('.mf-home-folder-button'));
+    const level=node=>saved.second.includes(key(node))?2:1;
+    const defaults=node=>node.classList.contains('mf-home-search-launch')?1:node.classList.contains('mf-home-mal-button')?2:node.classList.contains('mf-home-history-launch')?3:node.classList.contains('mf-home-watchlist-launch')?4:node.classList.contains('mf-home-pending-mal-launch')?5:0;
     function ordered(){return buttons().sort((a,b)=>{const ia=saved.order.indexOf(key(a)),ib=saved.order.indexOf(key(b));return (ia<0?10000+defaults(a):ia)-(ib<0?10000+defaults(b):ib);});}
-    function apply(){const legendHidden=saved.hidden.includes(legendKey);legendChoice.hidden=!editing;legendChoice.classList.toggle('mf-menu-hidden',!editing);legendChoice.classList.toggle('mf-menu-hidden-choice',legendHidden&&editing);legendChoice.setAttribute('aria-pressed',String(!legendHidden));legendChoice.title=legendHidden?'Pokaż legendę':'Ukryj legendę';for(const [i,node] of ordered().entries()){const order=String(i+1);if(node.style.order!==order)node.style.order=order;const hidden=saved.hidden.includes(key(node));node.classList.toggle('mf-menu-hidden-choice',hidden&&editing);node.classList.toggle('mf-menu-hidden',hidden&&!editing);}}
+    function apply(){
+      const legendHidden=saved.hidden.includes(legendKey);legendChoice.hidden=!editing;legendChoice.classList.toggle('mf-menu-hidden',!editing);legendChoice.classList.toggle('mf-menu-hidden-choice',legendHidden&&editing);legendChoice.setAttribute('aria-pressed',String(!legendHidden));legendChoice.title=legendHidden?'Pokaż legendę':'Ukryj legendę';
+      const list=ordered();
+      const firstVisible=list.some(node=>level(node)===1&&!saved.hidden.includes(key(node)));
+      const needSecond=editing||list.some(node=>level(node)===2&&!saved.hidden.includes(key(node)));
+      if(second&&!box.contains(second))second=null;
+      if(needSecond&&!second){second=own('div','mf-menu-second-level');second.setAttribute('aria-label','Poziom 2 menu');box.appendChild(second);}
+      if(second)second.classList.toggle('mf-menu-level-divider',editing||firstVisible);
+      for(const [i,node] of list.entries()){
+        const parent=second&&needSecond&&level(node)===2?second:box;
+        if(node.parentNode!==parent)parent.appendChild(node);
+        const order=String(i+1);if(node.style.order!==order)node.style.order=order;
+        const hidden=saved.hidden.includes(key(node));node.classList.toggle('mf-menu-hidden-choice',hidden&&editing);node.classList.toggle('mf-menu-hidden',hidden&&!editing);
+      }
+      if(second&&!needSecond){second.remove();second=null;}
+    }
     function persist(){try{if(storageKey)localStorage.setItem(storageKey,JSON.stringify(saved));}catch{}}
     edit.addEventListener('click',()=>{editing=!editing;section.classList.toggle('mf-menu-editing',editing);edit.setAttribute('aria-pressed',String(editing));edit.title=editing?'Zakończ edycję menu':'Edytuj menu';if(!editing){persist();window.MisioFlixSyncFloatingLegend?.();if(saved.hidden.includes(legendKey))window.MisioFlixCloseLegend?.();}apply();});
     const target=e=>e.target.closest?.('.mf-home-folder-button');
     box.addEventListener('click',e=>{if(!editing)return;const node=target(e);if(!node)return;e.preventDefault();e.stopImmediatePropagation();if(suppress){suppress=false;return;}const id=key(node);saved.hidden=saved.hidden.includes(id)?saved.hidden.filter(x=>x!==id):[...saved.hidden,id];apply();},true);
     box.addEventListener('dragstart',e=>{if(editing)e.preventDefault();});
-    box.addEventListener('pointerdown',e=>{if(!editing||e.button!==0)return;const node=target(e);if(!node)return;suppress=false;drag={node,id:e.pointerId,x:e.clientX,y:e.clientY,moved:false,lastHit:null};node.setPointerCapture?.(e.pointerId);});
-    box.addEventListener('pointermove',e=>{if(!drag||drag.id!==e.pointerId)return;if(!drag.moved&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<7)return;drag.moved=true;const hit=document.elementFromPoint(e.clientX,e.clientY)?.closest('.mf-home-folder-button');if(!hit||hit===drag.node||hit===drag.lastHit||!box.contains(hit))return;const list=ordered(),from=list.indexOf(drag.node),to=list.indexOf(hit);if(from<0||to<0)return;drag.lastHit=hit;list.splice(from,1);list.splice(to,0,drag.node);const live=list.map(key);saved.order=[...live,...saved.order.filter(x=>!live.includes(x))];apply();});
+    box.addEventListener('pointerdown',e=>{if(!editing||e.button!==0)return;const node=target(e);if(!node)return;suppress=false;drag={node,id:e.pointerId,x:e.clientX,y:e.clientY,moved:false,lastHit:null};});
+    box.addEventListener('pointermove',e=>{
+      if(!drag||drag.id!==e.pointerId)return;if(!drag.moved&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<7)return;if(!drag.moved){drag.moved=true;box.setPointerCapture?.(e.pointerId);}
+      const raw=document.elementFromPoint(e.clientX,e.clientY);if(!raw||!box.contains(raw))return;
+      const hit=raw.closest('.mf-home-folder-button');
+      const destination=second&&second.contains(raw)?2:1;
+      if(hit===drag.node||((hit||raw)===drag.lastHit&&level(drag.node)===destination))return;
+      const list=ordered(),from=list.indexOf(drag.node);if(from<0)return;
+      const id=key(drag.node),oldLevel=level(drag.node);let to=hit?list.indexOf(hit):-1;
+      if(hit&&to<0)return;
+      if(!hit&&oldLevel===destination)return;
+      drag.lastHit=hit||raw;
+      saved.second=saved.second.filter(x=>x!==id);if(destination===2)saved.second.push(id);
+      list.splice(from,1);
+      if(to<0){const last=list.map(level).lastIndexOf(destination);to=last<0?list.length:last+1;}
+      else if(oldLevel!==destination&&from<to)to--;
+      list.splice(to,0,drag.node);
+      const live=list.map(key);saved.order=[...live,...saved.order.filter(x=>!live.includes(x))];apply();
+    });
     function finish(e){if(!drag||drag.id!==e.pointerId)return;suppress=drag.moved;drag=null;}
-    box.addEventListener('pointerup',finish);box.addEventListener('pointercancel',finish);box.addEventListener('lostpointercapture',finish);
-    new MutationObserver(apply).observe(box,{childList:true});apply();
+    box.addEventListener('pointerup',finish);box.addEventListener('pointercancel',finish);box.addEventListener('lostpointercapture',e=>{if(e.target===box)finish(e);});
+    new MutationObserver(apply).observe(box,{childList:true,subtree:true});apply();
   }
   function discoverySection(){
     const section=own('nav','mf-home-discovery');
@@ -2881,6 +2915,63 @@
     }
     void initialize();
   }
+  // Use the same authorized summary flag as the local purple outline.
+  function pendingMalItems(items, summaries){
+    const candidates=new Map(items.filter(item=>item.anime===true&&validId(item.id)&&['Movie','Series','Season'].includes(item.type))
+      .map(item=>[compactId(item.id),item]));
+    const pending=[...candidates.values()].filter(item=>summaries.get(compactId(item.id))?.malPending===true);
+    const parents=new Set(pending.filter(item=>item.type==='Season'&&validId(item.parent_series_id)).map(item=>compactId(item.parent_series_id)));
+    return sortCatalog(pending.filter(item=>item.type!=='Series'||!parents.has(compactId(item.id))));
+  }
+  function openPendingMal(){
+    if(!homeRoot?.isConnected)return;
+    closeSearch();
+    const serial=epoch,token=currentToken(),opener=document.activeElement,overlay=own('div','mf-home-search-overlay');
+    const dialog=own('section','mf-home-search-dialog mf-home-recommendation-dialog');
+    dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Aktualizuj MAL-a');
+    const header=own('div','mf-home-search-modal-header'),close=own('button','mf-home-button mf-home-search-close','✕ Zamknij');
+    close.type='button';close.addEventListener('click',closeSearch);append(header,own('h2','','Aktualizuj MAL-a'),close);
+    const main=own('div','mf-home-search-modal-main'),refresh=own('button','mf-home-button','Odśwież listę');refresh.type='button';
+    const status=own('p','mf-home-search-status');status.setAttribute('role','status');
+    const grid=nativeItemsContainer('mf-home-search-grid mf-home-recommendation-grid');
+    const more=own('button','mf-home-button','Wczytaj kolejne');more.type='button';more.hidden=true;
+    append(main,own('p','mf-home-search-helper','Anime, których lokalny postęp wymaga uzgodnienia z MAL. Otwórz informacje (i), aby edytować wpis.'),refresh,status,grid,more);
+    append(dialog,header,main);overlay.appendChild(dialog);
+    const state={kind:'pending-mal',opener,overlay,reload:()=>reload(false)};let items=[],matches=[],shown=0,busy=false;
+    const alive=()=>activeSearch===state&&isCurrent(serial)&&token===currentToken()&&overlay.isConnected;
+    function next(){
+      if(!alive())return;
+      for(const item of matches.slice(shown,shown+24)){
+        const tile=toHomeCardItem(item);if(item.type==='Season')tile.seasons=null;
+        const card=makeCard(tile);card.classList.add('mf-home-genre-card');card.querySelector('.mf-home-card-desc')?.remove();grid.appendChild(card);
+      }
+      shown=Math.min(shown+24,matches.length);more.hidden=shown>=matches.length;
+      status.textContent=matches.length?'Do aktualizacji: '+matches.length+' · pokazano '+shown:'Brak anime wymagających aktualizacji.';
+    }
+    async function reload(force=false){
+      if(!alive()||busy)return;busy=true;refresh.disabled=true;more.hidden=true;
+      grid.replaceChildren();shown=0;matches=[];status.textContent='Odczyt katalogu anime…';
+      try{
+        if(force||!items.length){const data=await getCatalogForSearch('',true);if(!alive())return;items=data.items;}
+        const ids=[...new Set(items.filter(item=>item.anime===true&&['Movie','Series','Season'].includes(item.type)&&validId(item.id)).map(item=>compactId(item.id)))];
+        const summaries=new Map();
+        for(let offset=0;offset<ids.length;offset+=80){
+          if(!alive())return;const batch=ids.slice(offset,offset+80),allowed=new Set(batch);
+          status.textContent='Sprawdzanie lokalnego postępu: '+Math.min(offset+batch.length,ids.length)+' / '+ids.length;
+          const rows=await request('/local-watch?includeNative=true&summaryOnly=true&ids='+encodeURIComponent(batch.join(',')),'GET',undefined,60000);
+          if(!alive())return;if(!Array.isArray(rows))throw Error('Nieprawidłowa historia');
+          for(const row of rows){const id=compactId(row?.id);if(allowed.has(id))summaries.set(id,row);}
+        }
+        matches=pendingMalItems(items,summaries);next();
+      }catch{if(alive())status.textContent='Nie udało się sprawdzić pełnej listy. Użyj „Odśwież listę”.';}
+      finally{busy=false;if(alive())refresh.disabled=false;}
+    }
+    refresh.addEventListener('click',()=>void reload(true));more.addEventListener('click',next);
+    overlay.addEventListener('click',e=>{if(e.target===overlay)closeSearch();});
+    grid.addEventListener('click',e=>{if(e.target.closest?.('a[href^="#/details?"]'))closeSearch();});
+    activeSearch=state;searchModal=overlay;document.body.appendChild(overlay);document.body.classList.add('mf-home-search-open');
+    window.dispatchEvent(new Event('misioflix-search-toggle'));close.focus();void reload(true);
+  }
   let legendDialog=null;
   function closeLegend(){
     if(!legendDialog)return;const dialog=legendDialog;legendDialog=null;
@@ -2960,6 +3051,7 @@
     const history=own('button','mf-home-folder-button mf-home-history-launch','Historia');
     history.type='button';history.setAttribute('aria-haspopup','dialog');history.addEventListener('click',openHistory);box.appendChild(history);
     const planned=own('button','mf-home-folder-button mf-home-watchlist-launch','Do obejrzenia');planned.type='button';planned.setAttribute('aria-haspopup','dialog');planned.addEventListener('click',openWatchlist);box.appendChild(planned);
+    const pendingMal=own('button','mf-home-folder-button mf-home-pending-mal-launch','Aktualizuj MAL-a');pendingMal.type='button';pendingMal.setAttribute('aria-haspopup','dialog');pendingMal.addEventListener('click',openPendingMal);box.appendChild(pendingMal);
   }
   function createCollectionsPage(){
     const section=own('section','mf-collections-page');
