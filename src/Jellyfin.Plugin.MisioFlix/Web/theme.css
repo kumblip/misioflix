@@ -3305,3 +3305,11 @@ html.misioflix-skin .mf-home-layout-horizontal .mf-home-layout-label{cursor:defa
 html.misioflix-skin .mf-home-layout-horizontal .mf-home-layout-label span{overflow-wrap:anywhere;max-width:180px}
 html.misioflix-skin .mf-home-layout-horizontal .mf-home-layout-handle{min-width:28px}
 html.misioflix-skin .mf-home-layout-horizontal .mf-home-layout-number{min-width:14px}
+
+/* Personal genre combinations: separate chip picker and vertical selected-only list. */
+html.misioflix-skin .mf-home-genre-group-controls{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:8px}
+html.misioflix-skin .mf-home-genre-group-editor{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px;border:1px solid #705065;border-radius:8px;width:100%;box-sizing:border-box}
+html.misioflix-skin .mf-home-genre-group-editor[hidden]{display:none!important}
+html.misioflix-skin .mf-home-genre-group-editor p{margin:0;flex-basis:100%}
+html.misioflix-skin .mf-home-genre-group-mode{max-width:100%;background:#30222f;color:#f5e6f0;border:1px solid #705065;padding:7px;border-radius:8px;font:inherit}
+html.misioflix-skin .mf-home-layout-remove.mf-home-button{width:32px;min-width:32px;height:34px;padding:0;flex-shrink:0;color:#f6bacd}

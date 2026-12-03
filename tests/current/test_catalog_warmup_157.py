@@ -21,9 +21,13 @@ class CatalogWarmup157(unittest.TestCase):
   projection=b.split('items = catalog.items.Select(item => new {',1)[1].split('}), catalog.genres',1)[0]
   import re
   self.assertEqual(set(re.findall(r'item\.(\w+)',projection)),{'id','library_ids','anime','type','parent_series_id','genres','date_added','pl_audio','pl_subtitles','en_subtitles'})
- def test_home_loads_light_then_schedules_warmup_without_redraw(self):
+ def test_home_loads_light_before_deferred_full_catalog_warmup(self):
   b=H.split('async function initializeRecommendations(serial){',1)[1].split('async function loadLibraries',1)[0]
   self.assertLess(b.index('await getRecommendationCatalog()'),b.index('paintRecommendationSets()'))
-  self.assertLess(b.index('paintRecommendationSets()'),b.index('scheduleCatalogWarmup(serial)'))
+  self.assertNotIn('scheduleCatalogWarmup(serial)',b)
+  mount=H.split('function mount(host){',1)[1].split('function unmountHome(){',1)[0]
+  self.assertIn('Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady])',mount)
+  self.assertLess(mount.index('Promise.allSettled'),mount.index('scheduleCatalogWarmup(serial)'))
+  self.assertIn('await initializeRecommendations(serial)',H.split('async function prepareRecommendations(serial){',1)[1].split('async function initializeRecommendations',1)[0])
   warm=H.split('function scheduleCatalogWarmup(serial){',1)[1].split('// Library/type choices',1)[0]
   self.assertNotIn('paintRecommendationSets',warm);self.assertNotIn('recommendationCandidates',warm)

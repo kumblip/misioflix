@@ -10,7 +10,7 @@ const view=(n,name,category)=>({id:id(n),name,category,catalogRevision:'unchange
  const ctx={homeRoot:{querySelector:()=>container},rows:new Map(),librariesCache:[],libraryChoices:[],libraryChoicesReady:false,libraryPathsRevision:'',
    catalogCache:{clear:()=>clears++},catalogFetchedAt:new Map(),validId:x=>/^[a-f0-9]{32}$/i.test(String(x||'')),compactId:x=>x,
    request:async p=>{calls.push(p);assert.equal(p,'/home/libraries');return views;},isCurrent:()=>true,
-   coalesceRenamedLibraryViews:x=>x,paintFolderButtons(){},maybeOpenLinkedGenre(){},own(){},homePreferencesPromise:Promise.resolve(),renderLibraryRows:()=>paints++,syncPinButtons(){}};
+   coalesceRenamedLibraryViews:x=>x,paintFolderButtons(){},maybeOpenLinkedGenre(){},own(){},homePreferencesPromise:Promise.resolve(),homePreferencesReady:true,renderLibraryRows:()=>paints++,syncPinButtons(){}};
  vm.createContext(ctx);vm.runInContext(extract('  async function loadLibraries(serial){','  function mount(host){'),ctx);
  await ctx.loadLibraries(1);assert.deepEqual(Array.from(ctx.libraryChoices,x=>x.id),[id(1),'collections',id(2)]);
  const rev=ctx.libraryPathsRevision;views.push(view(3,'Nowe seriale','series'));await ctx.loadLibraries(1);

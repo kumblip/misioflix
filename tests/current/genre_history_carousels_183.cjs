@@ -18,7 +18,7 @@ const ctx={epoch:1,owner:'user',currentToken:()=>ctx.owner,isCurrent:n=>n===ctx.
  makeCard:item=>{const el=new El('div','mf-home-card');el.item=item;el.appendChild(new El('div','mf-home-poster'));return el;},
  recommendationCards:async ids=>{batches.push([...ids]);return ids.map(id=>{if(!cache.has(id))cache.set(id,{item:{id},at:Date.now()});return cache.get(id).item;});},recommendationCardCache:cache,RECOMMENDATION_CARD_TTL_MS:45000,
  request:async url=>{assert.equal(url,'/home/history-index');calls++;return new Promise(r=>resolve=r);},window:{MisioFlixPaintSearchHistory:()=>painted++}};
-Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
+Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,homePreferencesReady:true,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
     syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),setShelfKey:()=>{},closeGenrePicker:()=>{},
     applyPersonalGenres:()=>{ctx.recommendationPresets=ctx.defaultRecommendationPresets;}});
   vm.createContext(ctx);

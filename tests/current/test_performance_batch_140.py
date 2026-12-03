@@ -26,7 +26,7 @@ class Performance140(unittest.TestCase):
         self.assertIn('RECOMMENDATION_CARD_TTL_MS = 45_000',H)
         self.assertIn('recommendationCardCache.clear()',H)
         self.assertIn('const allowed=new Set(missing)',H)
-        self.assertIn('recommendationCards(batch)',H)
+        self.assertIn('recommendationCards(batch,alive)',H)
         self.assertIn('recommendationCards(ids)',H)
         self.assertIn('recommendationGenresById=new Map(',H)
     def test_one_play_method(self):

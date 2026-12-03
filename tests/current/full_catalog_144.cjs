@@ -25,7 +25,7 @@ test('real Home initialization retains candidates beyond 16000 and inherits anim
     validId,compactId,normalized:x=>String(x).toLowerCase(),own:()=>({}),isCurrent:()=>true,
     request:async()=>{throw Error('Global presets must not be fetched');},getRecommendationCatalog:async()=>({items}),scheduleCatalogWarmup:()=>{},
     paintRecommendationSets:()=>paints++};
-  Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
+  Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,homePreferencesReady:true,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
     syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),setShelfKey:()=>{},closeGenrePicker:()=>{},
     applyPersonalGenres:()=>{ctx.recommendationPresets=ctx.defaultRecommendationPresets;}});
   vm.createContext(ctx);

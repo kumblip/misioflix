@@ -68,7 +68,12 @@ public sealed class MisioFlixCatalogService
     }
 
     public sealed record HomePreferences(string[] Pins, string[]? Genres, string[]? Libraries = null, string[]? GenreOrder = null);
-    public sealed record HomePreferenceEdit(string Action, string? Key, bool? Pinned, string[]? Genres, string[]? Order = null);
+    public sealed record HomePreferenceEdit(
+        [property: System.Text.Json.Serialization.JsonPropertyName("action")] string Action,
+        [property: System.Text.Json.Serialization.JsonPropertyName("key")] string? Key = null,
+        [property: System.Text.Json.Serialization.JsonPropertyName("pinned")] bool? Pinned = null,
+        [property: System.Text.Json.Serialization.JsonPropertyName("genres")] string[]? Genres = null,
+        [property: System.Text.Json.Serialization.JsonPropertyName("order")] string[]? Order = null);
 
     private async Task<Dictionary<Guid, HomePreferences>> ReadHomePreferencesFileAsync(CancellationToken cancel)
     {
@@ -85,7 +90,7 @@ public sealed class MisioFlixCatalogService
         try
         {
             var all = await ReadHomePreferencesFileAsync(cancel).ConfigureAwait(false);
-            var state = all.GetValueOrDefault(user) ?? new HomePreferences(Array.Empty<string>(), null);
+            var state = all.GetValueOrDefault(user) ?? new HomePreferences(Array.Empty<string>(), Array.Empty<string>(), null, Array.Empty<string>());
             if (edit is null) return state;
             switch (edit.Action)
             {

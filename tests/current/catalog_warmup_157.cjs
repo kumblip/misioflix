@@ -13,6 +13,7 @@ function setup(){
     validId:x=>/^[a-f0-9]{32}$/i.test(x),compactId:x=>x,
     librariesCache:[{id:A,category:'anime'},{id:B,category:'movies'},{id:A,category:'anime'},{id:C,category:'collections'},{id:D,category:'series'}],
     nativePlayUntil:0,activeSearch:null,recommendationCardInFlight:new Map(),recommendationWatchPending:null,
+    rows:new Map(),recommendationRows:new Map(),recommendationInitialized:false,recommendationCatalogReady:false,homePreferencesBusy:false,
     getCatalogForSearch:key=>{calls.push(key);if(key==='proposals')return Promise.resolve({items:[]});return new Promise((resolve,reject)=>jobs.push({resolve,reject}));}};
   vm.createContext(context);vm.runInContext(extract('  function getRecommendationCatalog(){','  // Library/type choices'),context);
   return {context,timers,calls,jobs,token,scope,now,run:()=>{assert.ok(timers.length);return timers.shift().fn();}};
@@ -22,7 +23,10 @@ test('light request first, then one authorized search scope at a time; visible w
   await c.getRecommendationCatalog();assert.deepEqual(h.calls,['proposals']);
   c.scheduleCatalogWarmup(1);c.scheduleCatalogWarmup(1);assert.equal(h.timers.length,1);
   c.recommendationCardInFlight.set(A,{});await h.run();assert.deepEqual(h.calls,['proposals']);
-  c.recommendationCardInFlight.clear();c.activeSearch={};await h.run();assert.equal(h.calls.length,1);
+  c.recommendationCardInFlight.clear();c.rows.set(A,{busy:true});await h.run();assert.equal(h.calls.length,1);c.rows.clear();
+  c.recommendationInitialized=true;await h.run();assert.equal(h.calls.length,1);c.recommendationCatalogReady=true;
+  c.recommendationRows.set(B,{busy:true});await h.run();assert.equal(h.calls.length,1);c.recommendationRows.clear();
+  c.activeSearch={};await h.run();assert.equal(h.calls.length,1);
   c.activeSearch=null;c.document.hidden=true;await h.run();assert.equal(h.calls.length,1);
   c.document.hidden=false;const first=h.run();assert.deepEqual(h.calls,['proposals',A]);assert.equal(h.timers.length,0);
   h.jobs[0].resolve();await first;const second=h.run();assert.deepEqual(h.calls,['proposals',A,B]);

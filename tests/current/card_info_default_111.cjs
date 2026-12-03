@@ -80,7 +80,7 @@ actions.children[2].listeners.click();
 assert.equal(overlay.isConnected,false);
 assert.equal(info.focused,true);
 assert(src.includes('genreArea.hidden=false'));
-assert(src.includes('void initializeRecommendations(serial)'));
+assert(src.includes('proposalsReady=prepareRecommendations(serial)'));
 assert(src.includes("label.textContent=showProposals?'Propozycje':'Biblioteki'"));
 assert(css.includes('.mf-home-card-info-button'));
 assert(css.includes('.mf-home-card-info-dialog'));

@@ -25,11 +25,11 @@ class PersonalHome198(unittest.TestCase):
  def test_layout_and_genres_use_existing_catalog(self):
   self.assertIn('setShelfKey(section,libraryPinKey(lib))',H)
   self.assertIn('preferenceOrder(Array.from(nextRows.values()',H)
-  part=H.split('function personalGenrePresets(genres){',1)[1].split('function closeGenrePicker()',1)[0]
+  part=H.split('function personalGenrePresets(genres,order=homePreferences.genreOrder){',1)[1].split('function closeGenrePicker()',1)[0]
   self.assertIn('defaultRecommendationPresets',part)
   self.assertIn('defaultRecommendationPresets.filter',part)
   self.assertNotIn('request(',part)
-  self.assertIn('if(genres===null)',part)
+  self.assertIn('if(!Array.isArray(genres)||!genres.length)return []',part)
   self.assertIn('if(!isCurrent(serial))return false',H.split('async function editHomePreferences(edit)',1)[1].split('function setShelfKey',1)[0])
  def test_new_layout_actions_and_mode_controls(self):
   self.assertIn('case "library-layout":',C)
@@ -50,5 +50,6 @@ class PersonalHome198(unittest.TestCase):
   self.assertIn('id="mf-library-save"',admin)
   self.assertIn('libraryChoices=defaultOrder',H)
   self.assertNotIn('defaultVisible:!hidden.has',H)
-  self.assertIn('section.hidden=selection!==null&&!selection.includes(section.dataset.mfPin)',H)
+  self.assertIn('const selected=selectedLibraryChoices(libraryChoices,homePreferences.libraries)',H)
+  self.assertNotIn('section.hidden=selection!==null',H)
   self.assertIn('homePreferences.libraries??entries.map(x=>x.key)',H)

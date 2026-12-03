@@ -16,7 +16,7 @@ class LibrariesVisibility106(unittest.TestCase):
         self.assertIn("homeRoot.appendChild(hero(discoveryRefs.section))",mount)
         self.assertIn('homeRoot.appendChild(collectionsPage.section)',mount)
         self.assertIn('librariesReadyPromise=loadLibraries(serial)',mount)
-        self.assertIn('void loadResume(serial)',mount)
+        self.assertIn('resumeReady=loadResume(serial)',mount)
 
     def test_switch_is_button_with_default_off_state(self):
         toggle=HOME.split('  function homeContentModeToggle(){',1)[1].split('  // v0.4.108: this filter',1)[0]
