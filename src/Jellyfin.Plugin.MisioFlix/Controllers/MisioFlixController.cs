@@ -119,10 +119,25 @@ public sealed class MisioFlixController : ControllerBase
             ids.Split(',', StringSplitOptions.RemoveEmptyEntries).Length > 12)
             return BadRequest(new { error = "Nieprawidłowe identyfikatory kart" });
         Response.Headers.CacheControl = "private, no-store";
-        try { return Ok(await _catalog.ReadLanguageFlagsForAuthenticatedUserAsync(Request, ids, cancel).ConfigureAwait(false)); }
+        try
+        {
+            var batch = await _catalog.ReadLanguageFlagsForAuthenticatedUserAsync(Request, ids, cancel).ConfigureAwait(false);
+            Response.Headers["X-MisioFlix-Language-Revision"] = batch.revision;
+            return Ok(batch.items);
+        }
         catch (UnauthorizedAccessException) { return Unauthorized(); }
         catch (HttpRequestException) { return StatusCode(502, new { error = "Błąd odczytu ścieżek mediów" }); }
         catch (InvalidOperationException) { return StatusCode(503, new { error = "Metadane niedostępne" }); }
+    }
+
+    // Tiny authenticated generation check; no item queries, no paths and no scanning.
+    [HttpGet("api/language-flags/revision")]
+    [Authorize]
+    public async Task<IActionResult> LanguageFlagsRevision(CancellationToken cancel)
+    {
+        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        return Ok(new { revision = await _catalog.ReadLanguageFlagsRevisionAsync(cancel).ConfigureAwait(false) });
     }
 
     [HttpGet("api/language-flags/index-status")]
@@ -402,7 +417,7 @@ public sealed class MisioFlixController : ControllerBase
             return Ok(new { items = catalog.items.Select(item => new {
                 item.id, item.library_ids, item.anime, item.type, item.parent_series_id,
                 item.genres, item.date_added, item.pl_audio, item.pl_subtitles, item.en_subtitles, item.other_audio
-            }), catalog.genres });
+            }), catalog.genres, catalog.languageRevision });
         }
         catch (UnauthorizedAccessException)
         {

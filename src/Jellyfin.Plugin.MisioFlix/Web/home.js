@@ -23,6 +23,7 @@
   let discoveryRefs = null;
   let recommendationRows = new Map();
   let recommendationInitialized = false;
+  let recommendationCatalogGeneration=0;
   let recommendationIncludeAnime = true;
   let recommendationAudioMode = 'default'; // Inherit each carousel's saved audio selection.
   let recommendationSubtitlesMode = 'default'; // Inherit each carousel's saved subtitle selection.
@@ -67,14 +68,22 @@
   const SEARCH_CATALOG_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
   const SEARCH_CATALOG_DB = 'misioflix-search-catalog-v1';
   let catalogDatabasePromise = null;
-  const catalogSchemaVersion = 'v13-carousel-language-projection'; // Bust stale classifications and audio flags.
+  const catalogSchemaVersion = 'v14-atomic-language-revision'; // Bust stale classifications and audio flags.
   let libraryPathsRevision = ''; // Reported by the authenticated server on /home/libraries.
+  let languageIndexRevision=null;
+  function setLanguageIndexRevision(revision){
+    if(typeof revision!=='string'||!/^\d+$/.test(revision)||languageIndexRevision===revision)return false;
+    languageIndexRevision=revision;catalogCache.clear();catalogFetchedAt.clear();
+    // Native cards and Home use the same index generation, even after an admin refresh.
+    if(typeof window.dispatchEvent==='function'&&typeof CustomEvent==='function')window.dispatchEvent(new CustomEvent('misioflix-language-index-revision',{detail:{revision}}));
+    return true;
+  }
   function catalogScope(){
     const client = window.ApiClient || window.ConnectionManager?.getApiClient?.();
     const userId = client?.getCurrentUserId?.();
     const serverId = typeof client?.serverId === 'function' ? client.serverId() : client?.serverId;
     return currentToken() && validId(userId) && validId(serverId)
-      ? compactId(serverId) + ':' + compactId(userId) + ':' + catalogSchemaVersion + ':' + libraryPathsRevision : '';
+      ? compactId(serverId) + ':' + compactId(userId) + ':' + catalogSchemaVersion + ':' + libraryPathsRevision + ':flags:' + (languageIndexRevision??'unknown') : '';
   }
   function catalogFullKey(libraryId){
     const scope = catalogScope();
@@ -1039,7 +1048,7 @@
     });
     const columns=own('div','mf-home-genre-picker-columns'),left=own('div','mf-home-genre-picker-available'),right=own('div','mf-home-genre-picker-selected');
     append(left,search,choices,groupControls,status);
-    append(right,own('h4','','Kolejność wybranych karuzel'),own('p','mf-home-empty','Przeciągaj uchwyty w górę lub w dół albo użyj strzałek. Usuń karuzelę przyciskiem ×.'),own('p','mf-home-genre-language-help','Języki: wystarczy jedna z zaznaczonych opcji. Domyślne przełączniki Audio i Napisy stosują ustawienia karuzeli. PL, niePL / EN lub Wszystkie zastępują ustawienie odpowiedniego rodzaju ścieżki.'),listHost);
+    append(right,own('h4','','Kolejność wybranych karuzel'),own('p','mf-home-empty','Przeciągaj uchwyty w górę lub w dół albo użyj strzałek. Usuń karuzelę przyciskiem ×.'),own('p','mf-home-genre-language-help','Języki: wystarczy jedna z zaznaczonych opcji. Ustawienia karuzeli obowiązują tylko gdy oba przełączniki mają stan domyślny (Audio i Napisy). Każdy ręczny wybór zastępuje całe ustawienie językowe karuzeli. Dwa ręczne filtry działają łącznie (AND). Napisy niePL oznaczają EN.'),listHost);
     append(columns,left,right);append(buttons,save,defaults,all,clear,refresh,cancel);append(panel,heading,columns,buttons);
     // One set of actual controls; move only on desktop, preserving mobile order
     // and unsaved form state when the viewport crosses the breakpoint.
@@ -1798,6 +1807,7 @@
   function normalizeCatalogResponse(data){
     return {
       items:Array.isArray(data?.items)?data.items:[],
+      languageRevision:typeof data?.languageRevision==='string'&&/^\d+$/.test(data.languageRevision)?data.languageRevision:null,
       genres:{anime:Array.isArray(data?.genres?.anime)?data.genres.anime:[],
               media:Array.isArray(data?.genres?.media)?data.genres.media:[]}
     };
@@ -1816,10 +1826,12 @@
       // A logout, server switch or Jellyfin user switch must never save or
       // publish a previous user's catalogue as the current user's data.
       if(capturedToken===currentToken() && fullKey===catalogFullKey(libraryId)){
-        const at=Date.now();
-        catalogFetchedAt.set(fullKey,at);
-        catalogCache.set(fullKey,Promise.resolve(normalized));
-        void writeCatalogSnapshot(fullKey,normalized,at);
+        // An index refresh may have completed while this request was starting.
+        if(normalized.languageRevision!==null)setLanguageIndexRevision(normalized.languageRevision);
+        const actualKey=catalogFullKey(libraryId),at=Date.now();
+        catalogFetchedAt.set(actualKey,at);
+        catalogCache.set(actualKey,Promise.resolve(normalized));
+        void writeCatalogSnapshot(actualKey,normalized,at);
         return normalized;
       }
       throw Error('Zmieniono użytkownika Jellyfin');
@@ -1837,7 +1849,7 @@
       const pending=(async()=>{
         const stored=await readCatalogSnapshot(fullKey);
         if(capturedToken!==currentToken()||fullKey!==catalogFullKey(libraryId))throw Error('Zmieniono użytkownika Jellyfin');
-        if(stored){
+        if(stored&&(languageIndexRevision===null||stored.data.languageRevision===languageIndexRevision)){
           catalogFetchedAt.set(fullKey,stored.savedAt);
           return stored.data;
         }
@@ -3044,7 +3056,7 @@
     const labels=kind==='audio'?{default:'🔊 Audio',pl:'🔊 PL',original:'🔊 niePL',all:'🔊 Wszystkie'}:kind==='subtitles'?{default:'Napisy',pl:'PL',other:'niePL',all:'Wszystkie'}:{all:'📹 Wszystkie',unwatched:'Stan: Nierozpoczęte',started:'Stan: Rozpoczęte',completed:'Stan: Zakończone'};
     const modes=Object.keys(labels);const dataKey=kind==='audio'?'mfAudioMode':kind==='subtitles'?'mfSubtitlesMode':'mfWatchMode';
     function show(){const mode=libraryFilters[kind];button.dataset[dataKey]=mode;button.setAttribute('aria-pressed',String(mode!=='all'&&mode!=='default'));button.setAttribute('aria-label','Filtr bibliotek: '+kind+' '+labels[mode]);button.title='Filtr bibliotek: '+labels[mode];label.textContent=labels[mode];}
-    show();button.addEventListener('click',()=>{libraryFilters[kind]=modes[(modes.indexOf(libraryFilters[kind])+1)%modes.length];show();libraryFilterIndex=null;if(libraryChoicesReady)renderLibraryRows();});control.appendChild(button);return control;
+    show();button.addEventListener('click',()=>{libraryFilters[kind]=modes[(modes.indexOf(libraryFilters[kind])+1)%modes.length];show();libraryFilterIndex=null;if(libraryChoicesReady)renderLibraryRows();if(kind!=='watch')void globalThis.window?.MisioFlixCheckHomeLanguageRevision?.();});control.appendChild(button);return control;
   }
   function refreshLibraryWatchFilter(){
     if(libraryFilters.watch==='all'||!libraryChoicesReady)return;
@@ -3136,7 +3148,7 @@
       button.dataset.mfAudioMode=mode;
       button.setAttribute('aria-label','Język audio w propozycjach: '+titles[mode]+'. Kliknij, aby zmienić filtr.');
       button.setAttribute('aria-pressed',String(mode!=='default'));
-      button.title='Filtr audio propozycji: '+titles[mode]+'. Audio = ustawienie karuzeli; PL → niePL → Wszystkie → Audio.';
+      button.title='Filtr audio propozycji: '+titles[mode]+'. Audio + Napisy = ustawienia karuzeli; każdy ręczny wybór je zastępuje. PL → niePL → Wszystkie → Audio.';
       label.textContent=titles[mode];
     }
     showState();
@@ -3146,6 +3158,7 @@
       showState();
       const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('filterChange');
       if(recommendationInitialized && recommendationCandidates.length)paintRecommendationSets();
+      void globalThis.window?.MisioFlixCheckHomeLanguageRevision?.();
       diagEnd?.();
     });
     control.appendChild(button);
@@ -3172,7 +3185,7 @@
       button.dataset.mfSubtitlesMode=mode;
       button.setAttribute('aria-label','Język napisów w propozycjach: '+titles[mode]+'. Kliknij, aby zmienić filtr.');
       button.setAttribute('aria-pressed',String(mode!=='default'));
-      button.title='Filtr napisów propozycji: '+titles[mode]+'. Napisy = ustawienie karuzeli; PL → niePL (angielskie) → Wszystkie → Napisy.';
+      button.title='Filtr napisów propozycji: '+titles[mode]+'. Audio + Napisy = ustawienia karuzeli; każdy ręczny wybór je zastępuje. PL → niePL (angielskie) → Wszystkie → Napisy.';
       label.textContent=titles[mode];
     }
     showState();
@@ -3182,6 +3195,7 @@
       showState();
       const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('filterChange');
       if(recommendationInitialized && recommendationCandidates.length)paintRecommendationSets();
+      void globalThis.window?.MisioFlixCheckHomeLanguageRevision?.();
       diagEnd?.();
     });
     control.appendChild(button);
@@ -3653,6 +3667,7 @@
       if(!recommendationHasRequestedWatchStatus(item))return false;
       return true;
     }));
+    const useCarouselLanguages=recommendationAudioMode==='default'&&recommendationSubtitlesMode==='default';
     const nextRows=new Map();
     let index=0;
     for(const preset of recommendationPresets){
@@ -3676,10 +3691,9 @@
           return preset.matchAll?selected.every(g=>genres.has(g)):selected.some(g=>genres.has(g));
         });
       }
-      // Explicit global filters replace (not intersect with) saved preferences
-      // for that track kind. The remaining inherited options retain OR semantics.
-      const inherited=preset.languageSelection?.length===4?[]:(preset.languageSelection||[]).filter(key=>
-        key.endsWith('_audio')?recommendationAudioMode==='default':recommendationSubtitlesMode==='default');
+      // Any explicit global language selection replaces the entire saved
+      // language filter. Only when BOTH controls are default is saved OR used.
+      const inherited=useCarouselLanguages&&preset.languageSelection?.length!==4?(preset.languageSelection||[]):[];
       const matching=preset.candidatePool.filter(item=>eligible.has(item)&&(!inherited.length||inherited.some(key=>proposalTrackMatches(item,key))));
       if(!matching.length)continue;
       const heading=preset.genres.join(preset.matchAll?' + ':' / ');
@@ -3709,7 +3723,7 @@
          (recommendationAudioMode==='original'&&recommendationCandidates.some(item=>!proposalTrackKnown(item,'other_audio'))) ||
          (recommendationSubtitlesMode==='pl'&&recommendationCandidates.some(item=>!proposalTrackKnown(item,'pl_subtitles'))) ||
          (recommendationSubtitlesMode==='other'&&recommendationCandidates.some(item=>!proposalTrackKnown(item,'other_subtitles'))) ||
-         recommendationPresets.some(p=>p.languageSelection?.length&&recommendationCandidates.some(item=>p.languageSelection.some(key=>!proposalTrackKnown(item,key)))))
+         (useCarouselLanguages&&recommendationPresets.some(p=>p.languageSelection?.length&&p.languageSelection.length!==4&&recommendationCandidates.some(item=>p.languageSelection.some(key=>!proposalTrackKnown(item,key))))))
         area.appendChild(own('p','mf-home-empty',
           'Brak propozycji z potwierdzonymi ścieżkami audio lub napisami. Odśwież bazę języków w ustawieniach MisioFlixa albo wybierz „Wszystkie”.'));
       return;
@@ -3771,16 +3785,18 @@
     const area=homeRoot?.querySelector('#mf-home-recommendations');
     if(!area||recommendationInitialized)return;
     const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('recommendations');
+    const generation=++recommendationCatalogGeneration;
+    const alive=()=>isCurrent(serial)&&area.isConnected&&generation===recommendationCatalogGeneration;
     recommendationInitialized=true;syncPinButtons();
     area.replaceChildren(own('p','mf-home-empty','Wczytywanie propozycji…'));
     try{
       area.replaceChildren(own('p','mf-home-empty','Wczytywanie katalogu propozycji…'));
       if(librariesReadyPromise)await librariesReadyPromise;
       if(homePreferencesPromise)await homePreferencesPromise;
-      if(!isCurrent(serial)||!area.isConnected)return;
+      if(!alive())return;
       if(!homePreferencesReady)throw Error('Nie udało się odczytać preferencji');
       const data=await getRecommendationCatalog();
-      if(!isCurrent(serial)||!area.isConnected)return;
+      if(!alive())return;
       const all=Array.isArray(data?.items)?data.items:[];
       recommendationAnimeIds=new Set(librariesCache.filter(lib=>lib.category==='anime').map(lib=>compactId(lib.id)));
       recommendationSeasonGenres=new Map();
@@ -3824,13 +3840,37 @@
       // Full catalog warmup is scheduled separately after initial Home data.
       diagEnd?.();
     }catch(e){
-      if(!isCurrent(serial))return;
+      if(!alive())return;
       recommendationInitialized=false;recommendationCandidates=[];recommendationPresets=[];
       recommendationCatalogReady=false;syncPinButtons();
       area.replaceChildren(own('p','mf-home-empty','Nie udało się pobrać propozycji. Użyj przycisku Wybierz gatunki, aby spróbować jeszcze raz.'));
     }
   }
 
+  let languageRevisionCheck=null,languageRevisionCheckedAt=0,languageRevisionCheckEpoch=-1;
+  async function checkHomeLanguageRevision(force=false){
+    if(!isCurrent(epoch))return;
+    const serial=epoch;
+    if(languageRevisionCheckEpoch!==serial){languageRevisionCheckEpoch=serial;languageRevisionCheckedAt=0;languageRevisionCheck=null;}
+    if(languageRevisionCheck||(!force&&Date.now()-languageRevisionCheckedAt<5000))return languageRevisionCheck;
+    languageRevisionCheckedAt=Date.now();
+    const work=(async()=>{
+      try{
+        const data=await request('/language-flags/revision','GET',undefined,5000);
+        if(!isCurrent(serial)||!setLanguageIndexRevision(data?.revision))return;
+        libraryFilterIndex=null;
+        if(libraryChoicesReady&&libraryFiltersActive()&&!homeRoot?.querySelector('#mf-home-rows')?.hidden)renderLibraryRows();
+        if(recommendationInitialized){
+          closeGenrePicker();recommendationObserver?.disconnect();recommendationObserver=null;
+          for(const row of recommendationRows.values()){row.generation++;row.hasMore=false;row.section.remove();}
+          recommendationRows.clear();clearRecommendationCardCache();recommendationInitialized=false;recommendationCatalogReady=false;syncPinButtons();
+          await initializeRecommendations(serial);
+        }
+      }catch{/* Keep the last complete generation; never rescan streams from a toggle. */}
+    })();
+    languageRevisionCheck=work;
+    try{await work;}finally{if(languageRevisionCheck===work)languageRevisionCheck=null;}
+  }
   function renderLibraryRows(reuse=false){
     if(!homePreferencesReady)return;
     const container=homeRoot?.querySelector('#mf-home-rows');if(!container)return;
@@ -3866,7 +3906,10 @@
       // Every successful admin map save changes the safe revision in this response.
       // A fresh cache namespace prevents 14-day-old search snapshots from hiding
       // titles after a folder rename, on ALL user devices (not just the admin's).
-      const revision=String(Array.isArray(libs)&&libs.length?libs[0].catalogRevision||'':'')+'|views:'+JSON.stringify((Array.isArray(libs)?libs:[]).filter(lib=>validId(lib?.id)).map(lib=>compactId(lib.id)+'/'+String(lib.category||'')).sort());
+      const rawRevision=String(Array.isArray(libs)&&libs.length?libs[0].catalogRevision||'':'');
+      const languageRevision=/:audio:(\d+)$/.exec(rawRevision)?.[1];
+      if(languageRevision!==undefined)setLanguageIndexRevision(languageRevision);
+      const revision=rawRevision.replace(/:audio:\d+$/,'')+'|views:'+JSON.stringify((Array.isArray(libs)?libs:[]).filter(lib=>validId(lib?.id)).map(lib=>compactId(lib.id)+'/'+String(lib.category||'')).sort());
       if(revision!==libraryPathsRevision){
         libraryPathsRevision=revision;catalogCache.clear();catalogFetchedAt.clear();
       }
@@ -4030,6 +4073,7 @@
   // personalized state after the document has been in the background.
   document.addEventListener('visibilitychange',()=>{
     if(!document.hidden){
+      void checkHomeLanguageRevision(true);
       clearRecommendationCardCache();
       watchlistCache=null;
       if(homeRoot?.isConnected&&isCurrent(epoch))void paintWatchlistShelf(true);
@@ -4083,6 +4127,8 @@
     }
   });
   function start(){
+    window.MisioFlixCheckHomeLanguageRevision=checkHomeLanguageRevision;
+    window.addEventListener('misioflix-language-index-observed',()=>void checkHomeLanguageRevision(true));
     window.MisioFlixHistoryWatchRow=id=>historyCacheCurrent()?historyIndexCache.map?.get(compactId(id))||null:null;
     window.MisioFlixSearchWatchRow=id=>{
       const state=activeSearch;

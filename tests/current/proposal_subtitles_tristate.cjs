@@ -83,9 +83,10 @@ assert.deepEqual(Array.from(ctx.recommendationRows.values())[0].matching.map(i=>
 audioButton.listeners.click();
 assert.equal(ctx.recommendationAudioMode,'all');
 assert.deepEqual(Array.from(ctx.recommendationRows.values())[0].matching.map(i=>i.id),candidates.map(item=>item.id));
-// Saved PL subtitles are inherited only in the default state.
+// Saved PL subtitles are inherited only when both controls are default.
 ctx.recommendationPresets[0].languageSelection=['pl_subtitles'];
-subtitleButton.listeners.click();expect('default',[1,4],'Napisy');
+subtitleButton.listeners.click();expect('default',[1,2,3,4,5,6],'Napisy');
+audioButton.listeners.click();assert.equal(ctx.recommendationAudioMode,'default');expect('default',[1,4],'Napisy');
 subtitleButton.listeners.click();expect('pl',[1,4],'PL');
 subtitleButton.listeners.click();expect('other',[2,3,4],'niePL');
 subtitleButton.listeners.click();expect('all',[1,2,3,4,5,6],'Wszystkie');

@@ -18,6 +18,7 @@
   let busy = false;
   let serial = 0;
   let owner = '';
+  let indexRevision=null;
   let sequence = 0;
   const normalizeId = x => String(x || '').replace(/-/g,'').toLowerCase();
   function token() {
@@ -29,6 +30,7 @@
     const current = token();
     if (current === owner) return;
     owner = current;
+    indexRevision=null;
     serial++;
     cache.clear();
     pending.clear();
@@ -43,6 +45,12 @@
   let observeEpoch = 0;
   function observedReset() { observeEpoch++; }
 
+  function adoptRevision(revision){
+    if(typeof revision!=='string'||!/^\d+$/.test(revision)||revision===indexRevision)return false;
+    indexRevision=revision;serial++;cache.clear();pending.clear();io?.disconnect();io=null;observedReset();
+    for(const node of document.querySelectorAll('.mf-language-flags'))node.remove();
+    schedule();return true;
+  }
   function node(name, attributes = {}) {
     const result = document.createElementNS(SVG, name);
     for (const [key,value] of Object.entries(attributes)) result.setAttribute(key, String(value));
@@ -141,6 +149,8 @@
       if (!response.ok) return; // Native cards and player must still work if unavailable.
       const values=await response.json();
       if (serial!==requestSerial || token()!==requestOwner) return;
+      const revision=response.headers?.get?.('X-MisioFlix-Language-Revision');
+      if(adoptRevision(revision))window.dispatchEvent(new CustomEvent('misioflix-language-index-observed',{detail:{revision}}));
       for (const result of Array.isArray(values)?values:[]) {
         const id=normalizeId(result.id);
         if (hexId.test(id)) cache.set(id,result);
@@ -198,6 +208,7 @@
   function start() {
     observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-id','data-mf-language-id','href']});
     window.addEventListener('hashchange',schedule,{passive:true});
+    window.addEventListener('misioflix-language-index-revision',event=>{tokenGuard();adoptRevision(event.detail?.revision);});
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedule();});
     // Account changes sometimes do not replace existing Jellyfin DOM.
     setInterval(()=>{if (token()!==owner) schedule();},3000);

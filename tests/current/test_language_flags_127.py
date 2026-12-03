@@ -31,7 +31,7 @@ class LanguageFlags127(unittest.TestCase):
   self.assertIn('JsonSerializer.DeserializeAsync',CS)
   self.assertIn('File.Move(temporary, _languageFlagsPath, overwrite:true)',CS)
   self.assertNotIn('AddMinutes(10)',CS)
-  self.assertIn('LanguageFlagsCache.TryGetValue',CS)
+  self.assertIn('snapshot.Items.TryGetValue',CS)
   self.assertIn('verified.RootElement',CS)
  def test_refresh_is_admin_only_manual(self):
   self.assertIn('[HttpPost("api/language-flags/refresh")]',CTRL)

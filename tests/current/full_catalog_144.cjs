@@ -18,7 +18,7 @@ test('real Home initialization retains candidates beyond 16000 and inherits anim
     {id:id(30003),type:'Season',anime:true,parent_series_id:unseenParent,genres:['Horror']},
     {id:id(30004),type:'Folder',anime:true,genres:['Horror']});
   const area={isConnected:true,replaceChildren(){}};let paints=0;
-  const ctx={homeRoot:{querySelector:()=>area},recommendationInitialized:false,
+  const ctx={homeRoot:{querySelector:()=>area},recommendationInitialized:false,recommendationCatalogGeneration:0,
     recommendationPresets:[],recommendationCandidates:[],recommendationSeasonGenres:new Map(),
     recommendationAnimeIds:new Set(),recommendationGenresById:new Map(),
     librariesCache:[{id:lib,category:'anime'}],librariesReadyPromise:Promise.resolve(),

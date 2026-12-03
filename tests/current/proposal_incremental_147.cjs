@@ -89,7 +89,7 @@ const ids=r=>Array.from(r.scroll.children).filter(n=>n.item).map(n=>n.item.id);
   prev.fn([{isIntersecting:true,target}]);await tick();assert.equal(lazy.calls.length,0);
   next.fn([{isIntersecting:true,target}]);await tick();assert.equal(lazy.calls.length,1);assert.equal(lazy.row().offset,10);
   assert(ids(lazy.row()).every(x=>Number.parseInt(x,16)%2===0));
-  // Per-rail selection intersects shared filters, matches any selected known track,
+  // Per-rail selection applies only when both shared filters are default, matches any selected known track,
   // preserves unknown titles with all selected and never constructs an empty rail.
   const lang=harness(true);lang.ctx.recommendationSubtitlesMode='default';lang.mode('default');
   for(const item of items){item.pl_subtitles=false;item.other_audio=false;item.en_subtitles=null;}
@@ -97,10 +97,14 @@ const ids=r=>Array.from(r.scroll.children).filter(n=>n.item).map(n=>n.item.id);
   lang.ctx.recommendationPresets[0].languageSelection=['other_audio','other_subtitles'];
   lang.ctx.recommendationPresets[1].languageSelection=['other_subtitles'];
   lang.ctx.paintRecommendationSets();assert.deepEqual(Array.from(lang.row().matching,x=>x.id),[1,2,3].map(id));assert.equal(lang.row(2),undefined);
-  lang.mode('pl');assert.equal(lang.row(),undefined,'explicit PL overrides audio but retains default subtitle condition');
+  lang.mode('pl');assert.equal(lang.row().matching.length,20,'explicit PL replaces all saved languages');
+  assert.equal(lang.row(2).matching.length,3,'explicit audio also overrides a rail with only saved subtitles');
   lang.ctx.recommendationSubtitlesMode='all';lang.ctx.paintRecommendationSets();assert.equal(lang.row().matching.length,20);
-  lang.mode('default');assert.deepEqual(Array.from(lang.row().matching,x=>x.id),[1,3].map(id));
-  lang.ctx.recommendationSubtitlesMode='default';lang.ctx.paintRecommendationSets();assert.deepEqual(Array.from(lang.row().matching,x=>x.id),[1,2,3].map(id));
+  lang.mode('default');assert.equal(lang.row().matching.length,40,'explicit ALL removes the saved subtitle branch restriction');
+  lang.ctx.recommendationSubtitlesMode='default';lang.ctx.paintRecommendationSets();assert.deepEqual(Array.from(lang.row().matching,x=>x.id),[1,2,3].map(id));assert.equal(lang.row(2),undefined,'both defaults restore saved languages');
+  lang.ctx.recommendationPresets[0].languageSelection=['other_audio'];
+  lang.ctx.recommendationSubtitlesMode='all';lang.ctx.paintRecommendationSets();assert.equal(lang.row().matching.length,40,'explicit subtitles ALL also overrides audio-only preference');
+  lang.ctx.recommendationSubtitlesMode='default';lang.ctx.paintRecommendationSets();assert.deepEqual(Array.from(lang.row().matching,x=>x.id),[1,3].map(id),'saved audio restored after both defaults');
   lang.ctx.recommendationPresets[0].languageSelection=['pl_audio','pl_subtitles','other_audio','other_subtitles'];
   lang.ctx.recommendationPresets[1].languageSelection=null;
   lang.mode('all');assert.equal(lang.row().matching.length,40);assert.equal(lang.row(2).matching.length,3);

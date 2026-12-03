@@ -17,9 +17,9 @@ class ProposalSubtitlesTristate(unittest.TestCase):
         self.assertIn("pl:'🔊 PL'",self.web)
         self.assertIn("original:'🔊 niePL'",self.web)
     def test_index_is_identical_to_audio_and_flags(self):
-        for item in ('pl_subtitles = KnownSubtitles(itemId, "pl")','en_subtitles = KnownSubtitles(itemId, "en")'):
+        for item in ('pl_subtitles = KnownSubtitles(itemId, "pl", languageSnapshot)','en_subtitles = KnownSubtitles(itemId, "en", languageSnapshot)'):
             self.assertEqual(self.server.count(item),3)
-        self.assertIn('LanguageFlagsCache.TryGetValue(id.ToString("N"), out var flags)',self.server)
+        self.assertIn('snapshot.Items.TryGetValue(id.ToString("N"), out var flags)',self.server)
         self.assertIn('availability is "subtitles" or "both"',self.server)
         self.assertIn('return flags.partial ? null : false;',self.server)
         self.assertIn('public bool? pl_subtitles { get; set; }',self.server)

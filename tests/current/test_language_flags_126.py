@@ -26,7 +26,7 @@ class LanguageFlags126(unittest.TestCase):
         self.assertIn('Get(source,"MediaStreams")',self.service)
         self.assertIn('return audio && subs ? "both"',self.service)
         self.assertIn('Source',self.service)
-        self.assertNotIn('AnimeRoot)',self.service.split('public async Task<List<LanguageFlagInfo>>')[1].split('private sealed class TrackAvailability')[0])
+        self.assertNotIn('AnimeRoot)',self.service.split('public async Task<LanguageFlagBatch>')[1].split('private sealed class TrackAvailability')[0])
 
     def test_access_and_pagination(self):
         self.assertRegex(self.controller,r'HttpGet\("api/language-flags"\)\]\s*\[Authorize\]')

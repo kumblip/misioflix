@@ -186,6 +186,7 @@ public sealed class MisioFlixCatalogService
         // Load the existing, administrator-refreshed language index once.
         // Absolutely no media stream probing or disk writes happen here.
         await EnsureLanguageIndexAsync(cancel).ConfigureAwait(false);
+        var languageSnapshot = _languageIndex; // One immutable generation for every catalogue row.
 
         // An optional library scope is accepted only when visible to the caller.
         // Include mixed Jellyfin Folder items ONLY for an explicitly anime-scoped
@@ -287,9 +288,9 @@ public sealed class MisioFlixCatalogService
                         genres = isAnime ? local?.Genres ?? new List<string>() : Strings(Get(json, "Genres")),
                         mal_id = local?.MalId,
                         date_added = Text(Get(json, "DateCreated")),
-                        pl_audio = KnownPolishAudio(itemId), pl_subtitles = KnownSubtitles(itemId, "pl"),
-                        en_subtitles = KnownSubtitles(itemId, "en"),
-                        other_audio = KnownOtherLanguage(itemId, false), other_subtitles = KnownOtherLanguage(itemId, true)
+                        pl_audio = KnownPolishAudio(itemId, languageSnapshot), pl_subtitles = KnownSubtitles(itemId, "pl", languageSnapshot),
+                        en_subtitles = KnownSubtitles(itemId, "en", languageSnapshot),
+                        other_audio = KnownOtherLanguage(itemId, false, languageSnapshot), other_subtitles = KnownOtherLanguage(itemId, true, languageSnapshot)
                     });
                     continue;
                 }
@@ -314,10 +315,10 @@ public sealed class MisioFlixCatalogService
                         id = itemId,
                         library_ids = libraryIds,
                         anime = true,
-                        pl_audio = KnownPolishAudio(itemId),
-                        pl_subtitles = KnownSubtitles(itemId, "pl"),
-                        en_subtitles = KnownSubtitles(itemId, "en"),
-                        other_audio = KnownOtherLanguage(itemId, false), other_subtitles = KnownOtherLanguage(itemId, true),
+                        pl_audio = KnownPolishAudio(itemId, languageSnapshot),
+                        pl_subtitles = KnownSubtitles(itemId, "pl", languageSnapshot),
+                        en_subtitles = KnownSubtitles(itemId, "en", languageSnapshot),
+                        other_audio = KnownOtherLanguage(itemId, false, languageSnapshot), other_subtitles = KnownOtherLanguage(itemId, true, languageSnapshot),
                         anime_source = animeSource,
                         type = itemType,
                         // Season -> its Jellyfin Series GUID, never a title-based guess.
@@ -367,10 +368,10 @@ public sealed class MisioFlixCatalogService
                         id = itemId,
                         library_ids = libraryIds,
                         anime = false,
-                        pl_audio = KnownPolishAudio(itemId),
-                        pl_subtitles = KnownSubtitles(itemId, "pl"),
-                        en_subtitles = KnownSubtitles(itemId, "en"),
-                        other_audio = KnownOtherLanguage(itemId, false), other_subtitles = KnownOtherLanguage(itemId, true),
+                        pl_audio = KnownPolishAudio(itemId, languageSnapshot),
+                        pl_subtitles = KnownSubtitles(itemId, "pl", languageSnapshot),
+                        en_subtitles = KnownSubtitles(itemId, "en", languageSnapshot),
+                        other_audio = KnownOtherLanguage(itemId, false, languageSnapshot), other_subtitles = KnownOtherLanguage(itemId, true, languageSnapshot),
                         type = type,
                         title = Text(Get(json, "Name")),
                         year = Text(Get(json, "ProductionYear")),
@@ -402,25 +403,25 @@ public sealed class MisioFlixCatalogService
         var mediaGenres = result.Where(x => !x.anime).SelectMany(x => x.genres)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(x => x, StringComparer.CurrentCultureIgnoreCase).ToArray();
-        return new CatalogResponse(result, new GenreSets(animeGenres, mediaGenres));
+        return new CatalogResponse(result, new GenreSets(animeGenres, mediaGenres), languageSnapshot.Revision);
     }
 
     // An unknown/incomplete index entry is not proof of original-language audio.
     // This method reads the already loaded in-memory index only (O(1) per item).
-    private static bool? KnownPolishAudio(string itemId)
+    private static bool? KnownPolishAudio(string itemId, LanguageIndexSnapshot snapshot)
     {
         if (!Guid.TryParse(itemId, out var id) ||
-            !LanguageFlagsCache.TryGetValue(id.ToString("N"), out var flags)) return null;
+            !snapshot.Items.TryGetValue(id.ToString("N"), out var flags)) return null;
         if (flags.pl is "audio" or "both") return true;
         return flags.partial ? null : false;
     }
 
     // Read subtitle presence from the SAME durable index as card flags and
     // pl_audio. A partial/unknown entry is not evidence of subtitles.
-    private static bool? KnownSubtitles(string itemId, string language)
+    private static bool? KnownSubtitles(string itemId, string language, LanguageIndexSnapshot snapshot)
     {
         if (!Guid.TryParse(itemId, out var id) ||
-            !LanguageFlagsCache.TryGetValue(id.ToString("N"), out var flags)) return null;
+            !snapshot.Items.TryGetValue(id.ToString("N"), out var flags)) return null;
         var availability = language == "pl" ? flags.pl : flags.en;
         if (availability is "subtitles" or "both") return true;
         return flags.partial ? null : false;
@@ -428,10 +429,10 @@ public sealed class MisioFlixCatalogService
 
     // A positive legacy EN flag is evidence of a non-PL track. A known non-PL
     // audio-only title is also safe to match before the next index refresh.
-    private static bool? KnownOtherLanguage(string itemId, bool subtitles)
+    private static bool? KnownOtherLanguage(string itemId, bool subtitles, LanguageIndexSnapshot snapshot)
     {
         if (!Guid.TryParse(itemId, out var id) ||
-            !LanguageFlagsCache.TryGetValue(id.ToString("N"), out var flags)) return null;
+            !snapshot.Items.TryGetValue(id.ToString("N"), out var flags)) return null;
         if (subtitles)
         {
             if (flags.en is "subtitles" or "both") return true;
@@ -498,7 +499,7 @@ public sealed class MisioFlixCatalogService
             // A manual flags-index refresh must also invalidate the browser's
             // persisted recommendation catalog on every client device.
             var revision = (Plugin.Instance?.Configuration?.LibraryPathsRevision ?? string.Empty)
-                + ":audio:" + (_languageFlagsUpdatedUtc?.UtcDateTime.Ticks.ToString(CultureInfo.InvariantCulture) ?? "0");
+                + ":audio:" + _languageIndex.Revision;
             // Expose the configured role of this authenticated view to the search UI.
             // Do not infer a role from physical membership of individual items.
             var animeRole = isAnime ? mapped?.Role ?? string.Empty : string.Empty;
@@ -1294,11 +1295,17 @@ public sealed class MisioFlixCatalogService
     // Durable server-side language index. No per-card TTL or write on view.
     // The full index is refreshed manually or by scheduled server work.
     // Store only availability flags, never file paths, tokens or watched state.
-    private static readonly ConcurrentDictionary<string, LanguageFlagInfo> LanguageFlagsCache =
-        new(StringComparer.OrdinalIgnoreCase);
+    private sealed record LanguageIndexSnapshot(IReadOnlyDictionary<string, LanguageFlagInfo> Items, DateTimeOffset? UpdatedUtc)
+    {
+        public string Revision => UpdatedUtc?.UtcDateTime.Ticks.ToString(CultureInfo.InvariantCulture) ?? "0";
+    }
+    // Publish index and revision together. Never clear a dictionary that readers still use.
+    private static volatile LanguageIndexSnapshot _languageIndex = new(
+        new Dictionary<string, LanguageFlagInfo>(StringComparer.OrdinalIgnoreCase), null);
+    private static IReadOnlyDictionary<string, LanguageFlagInfo> LanguageFlagsCache => _languageIndex.Items;
     private static readonly SemaphoreSlim LanguageFlagsGate = new(1, 1);
-    private static bool _languageFlagsLoaded;
-    private static DateTimeOffset? _languageFlagsUpdatedUtc;
+    private static volatile bool _languageFlagsLoaded;
+    private static DateTimeOffset? _languageFlagsUpdatedUtc => _languageIndex.UpdatedUtc;
     private static DateTimeOffset? _lastLanguageAutomaticAttemptUtc;
     public sealed class LanguageIndexFile
     {
@@ -1323,9 +1330,10 @@ public sealed class MisioFlixCatalogService
                         .ConfigureAwait(false);
                     if (disk?.Schema == 2 && disk.Items is not null)
                     {
+                        var loaded = new Dictionary<string, LanguageFlagInfo>(StringComparer.OrdinalIgnoreCase);
                         foreach (var (key, value) in disk.Items)
-                            if (Guid.TryParse(key, out _) && value is not null) LanguageFlagsCache[key] = value;
-                        _languageFlagsUpdatedUtc = disk.UpdatedUtc;
+                            if (Guid.TryParse(key, out var guid) && value is not null) loaded[guid.ToString("N")] = value;
+                        _languageIndex = new LanguageIndexSnapshot(loaded, disk.UpdatedUtc);
                     }
                 }
             }
@@ -1333,7 +1341,7 @@ public sealed class MisioFlixCatalogService
             {
                 // Corrupt/inaccessible index must not break the existing Jellyfin UI.
                 // Keep the in-memory results; do not automatically overwrite the file.
-                _languageFlagsUpdatedUtc = null;
+                // The last published generation remains intact.
             }
             _languageFlagsLoaded = true;
         }
@@ -1368,17 +1376,24 @@ public sealed class MisioFlixCatalogService
     public async Task<LanguageFlagIndexStatus> ReadLanguageFlagsIndexStatusAsync(CancellationToken cancel)
     {
         await EnsureLanguageIndexAsync(cancel).ConfigureAwait(false);
-        return new LanguageFlagIndexStatus(LanguageFlagsCache.Count, _languageFlagsUpdatedUtc);
+        var snapshot = _languageIndex;
+        return new LanguageFlagIndexStatus(snapshot.Items.Count, snapshot.UpdatedUtc);
     }
 
-    public async Task<List<LanguageFlagInfo>> ReadLanguageFlagsForAuthenticatedUserAsync(
+    public async Task<string> ReadLanguageFlagsRevisionAsync(CancellationToken cancel)
+    {
+        await EnsureLanguageIndexAsync(cancel).ConfigureAwait(false);
+        return _languageIndex.Revision;
+    }
+
+    public async Task<LanguageFlagBatch> ReadLanguageFlagsForAuthenticatedUserAsync(
         HttpRequest caller, string? ids, CancellationToken cancel)
     {
         var requested = (ids ?? string.Empty)
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(x => Guid.TryParse(x, out _))
             .Select(Guid.Parse).Distinct().Take(12).ToArray();
-        if (requested.Length == 0) return new List<LanguageFlagInfo>();
+        if (requested.Length == 0) return new LanguageFlagBatch(new List<LanguageFlagInfo>(), await ReadLanguageFlagsRevisionAsync(cancel).ConfigureAwait(false));
         var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
         // Always verify permissions for this exact Jellyfin user BEFORE reading a
         // shared cache entry. The lookup itself contains no heavy stream fields.
@@ -1388,8 +1403,9 @@ public sealed class MisioFlixCatalogService
             "&EnableUserData=false&Limit=12", auth, cancel).ConfigureAwait(false);
         var found = Get(verified.RootElement, "Items");
         var output = new List<LanguageFlagInfo>();
-        if (found.ValueKind != JsonValueKind.Array) return output;
         await EnsureLanguageIndexAsync(cancel).ConfigureAwait(false);
+        var snapshot = _languageIndex;
+        if (found.ValueKind != JsonValueKind.Array) return new LanguageFlagBatch(output, snapshot.Revision);
         var requestedSet = requested.ToHashSet();
         foreach (var item in found.EnumerateArray())
         {
@@ -1403,10 +1419,10 @@ public sealed class MisioFlixCatalogService
             // An unknown item returns an empty availability object, so the web
             // client can memoize it instead of polling repeatedly on navigation.
             // Authorization was validated above, even for cached objects.
-            if (LanguageFlagsCache.TryGetValue(key, out var cached)) output.Add(cached);
+            if (snapshot.Items.TryGetValue(key, out var cached)) output.Add(cached);
             else output.Add(new LanguageFlagInfo(key, null, null, true));
         }
-        return output;
+        return new LanguageFlagBatch(output, snapshot.Revision);
     }
 
     private async Task<LanguageFlagInfo> CalculateLanguageFlagsAsync(Uri origin, string auth,
@@ -1579,10 +1595,8 @@ public sealed class MisioFlixCatalogService
             }
             var refreshedUtc = DateTimeOffset.UtcNow;
             await SaveLanguageIndexUnderGateAsync(cancel,fresh,refreshedUtc).ConfigureAwait(false);
-            LanguageFlagsCache.Clear();
-            foreach (var (id,flags) in fresh) LanguageFlagsCache[id]=flags;
-            _languageFlagsUpdatedUtc=refreshedUtc;
-            return new LanguageFlagIndexStatus(LanguageFlagsCache.Count,_languageFlagsUpdatedUtc);
+            _languageIndex = new LanguageIndexSnapshot(fresh, refreshedUtc);
+            return new LanguageFlagIndexStatus(fresh.Count,refreshedUtc);
         }
         finally { LanguageFlagsGate.Release(); }
     }
@@ -2745,7 +2759,7 @@ public sealed class MisioFlixCatalogService
 }
 
 public sealed record GenreSets(string[] anime, string[] media);
-public sealed record CatalogResponse(List<CatalogItem> items, GenreSets genres);
+public sealed record CatalogResponse(List<CatalogItem> items, GenreSets genres, string languageRevision = "0");
 
 public sealed class CatalogItem
 {
@@ -2808,6 +2822,7 @@ public sealed record EpisodeInfo(string id, string title, int? season, int? numb
 /// <summary>Exactly the fields needed by decorative badges on existing Jellyfin cards.</summary>
 public sealed record LanguageFlagInfo(string id, string? pl, string? en, bool partial, bool? other_audio = null, bool? other_subtitles = null);
 public sealed record LanguageFlagIndexStatus(int indexed, DateTimeOffset? updatedUtc);
+public sealed record LanguageFlagBatch(List<LanguageFlagInfo> items, string revision);
 
 public sealed class OverlayInfo
 {

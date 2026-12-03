@@ -10,7 +10,7 @@ class CatalogWarmup157(unittest.TestCase):
   for f in ['Users/Me','GetHomeLibrariesAsync(origin, auth, userId, cancel)','Requested library is not accessible','while (true)','start = checked(start + received)','AnimeSourceForLibraryMembership(libraryIds, mediaPath)','_library.GetCollectionFolders(originalItem)']:
    self.assertIn(f,b)
   light=b.split('if (light)',1)[1].split('if (isAnime)',1)[0]
-  for f in ['ReadNfo(mediaPath, itemType)','NormalizeCatalogGuid(Get(json, "SeriesId"), Get(json, "ParentId"))','KnownPolishAudio(itemId)','KnownSubtitles(itemId, "pl")','KnownSubtitles(itemId, "en")','DateCreated']:
+  for f in ['ReadNfo(mediaPath, itemType)','NormalizeCatalogGuid(Get(json, "SeriesId"), Get(json, "ParentId"))','KnownPolishAudio(itemId, languageSnapshot)','KnownSubtitles(itemId, "pl", languageSnapshot)','KnownSubtitles(itemId, "en", languageSnapshot)','DateCreated']:
    self.assertIn(f,light)
   self.assertIn('Genres,DateCreated,ParentId&EnableUserData=false&EnableImages=false',b)
   self.assertIn('Genres,Overview,DateCreated,ChildCount,RecursiveItemCount,ParentId&EnableUserData=true',b)

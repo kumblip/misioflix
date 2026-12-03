@@ -19,4 +19,23 @@ assert(ctx.hasNonPolishAudio({pl_audio:false}));
 assert(!ctx.hasNonPolishAudio({pl_audio:false,other_audio:false}),'explicit negative takes priority');
 assert(ctx.proposalTrackMatches(both,'other_subtitles'),'legacy saved key refers to English subtitles');
 assert(!ctx.proposalTrackMatches({en_subtitles:false,other_subtitles:true},'other_subtitles'));
-console.log('PASS 203: both tracks, 16 combined filter states in both views, English-only subtitles, legacy saved key');
+// Full truth table including incomplete and single-track titles. Explicit audio
+// and subtitle selectors must be ANDed, never ORed.
+const variants=[
+ {pl_audio:true,other_audio:false,pl_subtitles:false,en_subtitles:false},
+ {pl_audio:false,other_audio:true,pl_subtitles:false,en_subtitles:true},
+ {pl_audio:true,other_audio:true,pl_subtitles:false,en_subtitles:true},
+ {pl_audio:true,other_audio:true,pl_subtitles:true,en_subtitles:true},
+ {pl_audio:true,other_audio:false,pl_subtitles:true,en_subtitles:false,other_subtitles:true},
+ {pl_audio:null,other_audio:null,pl_subtitles:null,en_subtitles:null}
+];
+for(const audio of ['default','pl','original','all'])for(const subtitles of ['default','pl','other','all']){
+  ctx.recommendationAudioMode=audio;ctx.recommendationSubtitlesMode=subtitles;
+  for(const item of variants){
+    const expected=(audio==='default'||audio==='all'||(audio==='pl'?item.pl_audio===true:item.other_audio===true))&&
+      (subtitles==='default'||subtitles==='all'||(subtitles==='pl'?item.pl_subtitles===true:item.en_subtitles===true));
+    assert.equal(ctx.recommendationHasRequestedAudio(item)&&ctx.recommendationHasRequestedSubtitles(item),expected,audio+'/'+subtitles);
+    assert.equal(ctx.libraryCandidateMatches(item,{audio,subtitles,watch:'all'},null),expected);
+  }
+}
+console.log('PASS 204: both tracks, 16 combined filter states in both views, English-only subtitles, legacy saved key');

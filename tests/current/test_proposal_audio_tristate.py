@@ -13,28 +13,28 @@ class ProposalAudioTristate(unittest.TestCase):
     def test_catalog_uses_only_manual_index_and_authorized_items(self):
         method=self.server.split('public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(',1)[1].split('// Home shelves are small',1)[0]
         self.assertIn('await EnsureLanguageIndexAsync(cancel)',method)
-        self.assertIn('pl_audio = KnownPolishAudio(itemId)',method)
-        self.assertIn('LanguageFlagsCache.TryGetValue(id.ToString("N"), out var flags)',method)
+        self.assertIn('pl_audio = KnownPolishAudio(itemId, languageSnapshot)',method)
+        self.assertIn('snapshot.Items.TryGetValue(id.ToString("N"), out var flags)',method)
         self.assertIn('flags.pl is "audio" or "both"',method)
         self.assertIn('return flags.partial ? null : false',method)
         self.assertNotIn('RefreshLanguageFlagsIndexAsync(',method)
         self.assertIn('public bool? pl_audio { get; set; }',self.server)
 
     def test_manual_refresh_invalidates_catalog_snapshot(self):
-        self.assertIn('v13-carousel-language-projection',self.web)
+        self.assertIn('v14-atomic-language-revision',self.web)
         self.assertIn('librariesReadyPromise=loadLibraries(serial)',self.web)
         self.assertIn('if(librariesReadyPromise)await librariesReadyPromise;',self.web)
-        self.assertIn('_languageFlagsUpdatedUtc?.UtcDateTime.Ticks',self.server)
+        self.assertIn('UpdatedUtc?.UtcDateTime.Ticks',self.server)
 
     def test_same_index_as_language_flags_admin_refresh(self):
         # Proposals only read the exact persistent store populated by the admin
         # "Flagi PL / ENG — dźwięk i napisy" refresh; no separate scanner.
         self.assertIn('Path.Combine(applicationPaths.DataPath, "misioflix", "language-flags-index.json")',self.server)
-        self.assertIn('LanguageFlagsCache.TryGetValue(id.ToString("N"), out var flags)',self.server)
+        self.assertIn('snapshot.Items.TryGetValue(id.ToString("N"), out var flags)',self.server)
         self.assertIn('public async Task<LanguageFlagIndexStatus> RefreshLanguageFlagsIndexAsync(',self.server)
-        self.assertIn('LanguageFlagsCache.Clear()',self.server)
+        self.assertIn('_languageIndex = new LanguageIndexSnapshot(fresh, refreshedUtc)',self.server)
         self.assertIn('await SaveLanguageIndexUnderGateAsync(cancel',self.server)
-        self.assertIn('pl_audio = KnownPolishAudio(itemId)',self.server)
+        self.assertIn('pl_audio = KnownPolishAudio(itemId, languageSnapshot)',self.server)
         self.assertIn('item?.other_audio===true',self.web)
         self.assertNotIn('fetch(\'/MisioFlix/api/language-flags',self.web)
 

@@ -23,7 +23,7 @@ class Maintenance188(unittest.TestCase):
   self.assertIn('GetStaticMediaSources(item, false)',scan)
   self.assertNotIn('GetJsonAsync(',scan)
   self.assertIn('LanguageFlagsGate.WaitAsync(0, cancel)',scan)
-  self.assertLess(scan.index('SaveLanguageIndexUnderGateAsync'),scan.index('LanguageFlagsCache.Clear()'))
+  self.assertLess(scan.index('SaveLanguageIndexUnderGateAsync'),scan.index('_languageIndex = new LanguageIndexSnapshot(fresh, refreshedUtc)'))
   self.assertIn('incomplete.Contains(key)',scan)
   self.assertIn('Limit = 50001',scan)
  def test_admin_and_compatibility(self):
