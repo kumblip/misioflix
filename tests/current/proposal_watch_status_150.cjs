@@ -23,7 +23,10 @@ const ctx={window:{MisioFlixMalProposalFrames:malContext.window.MisioFlixMalProp
   homeRoot:{querySelector:()=>area},recommendationInitialized:true,recommendationCandidates:candidates,recommendationPresets:[{genres:['A'],normalizedGenres:['A'],allLibraries:true,excludedLibraryIds:[]}],recommendationAnimeIds:new Set(),recommendationGenresById:new Map(candidates.map(x=>[x.id,new Set(['A'])])),recommendationRows:new Map(),recommendationObserver:null,recommendationIncludeAnime:true,recommendationAudioMode:'all',recommendationSubtitlesMode:'all',recommendationHasRequestedAudio:x=>ctx.recommendationAudioMode==='all'||x.pl_audio,recommendationHasRequestedSubtitles:()=>true,
   own:(...x)=>new El(...x),append:(p,...x)=>x.forEach(c=>p.appendChild(c)),recommendationShelf:(title,pool,full)=>mockRow(El,title,pool,full),loadRecommendationPage:async row=>{row.needsLoad=false;},IntersectionObserver:undefined,recommendationCardCache:new Map(),RECOMMENDATION_CARD_TTL_MS:45000,SHELF_LIMIT:10,
   request:(url)=>{assert.equal(url,'/home/recommendation-watch-status');return new Promise((resolve,reject)=>pending.push({resolve,reject}));}};
-vm.createContext(ctx);
+Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
+    syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),addShelfPin:()=>{},closeGenrePicker:()=>{},
+    applyPersonalGenres:()=>{ctx.recommendationPresets=ctx.defaultRecommendationPresets;}});
+  vm.createContext(ctx);
 vm.runInContext(source.slice(source.indexOf('  function normalizeRecommendationWatchStatus(status){'),source.indexOf('  function randomizeRecommendations(pool){')),ctx);
 vm.runInContext(source.slice(source.indexOf('  function paintRecommendationSets(){'),source.indexOf('  async function initializeRecommendations(serial){')),ctx);
 assert.equal(ctx.recommendationFrameStatus(id(1),media('started'),malFrame),'started');

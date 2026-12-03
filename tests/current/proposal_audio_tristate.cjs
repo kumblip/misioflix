@@ -36,7 +36,10 @@ const context={
 };
 context.recommendationAnimeIds=new Set();
 context.recommendationGenresById=new Map(testItems.map(item=>[item.id,new Set(['isekai'])]));
-vm.createContext(context);
+Object.assign(context, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
+    syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),addShelfPin:()=>{},closeGenrePicker:()=>{},
+    applyPersonalGenres:()=>{context.recommendationPresets=context.defaultRecommendationPresets;}});
+  vm.createContext(context);
 const start=src.indexOf('  function recommendationAudioToggle(){');
 const end=src.indexOf('  function randomizeRecommendations(pool){',start);
 assert(start>=0&&end>start);

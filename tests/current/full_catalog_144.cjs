@@ -24,6 +24,9 @@ test('real Home initialization retains candidates beyond 16000 and inherits anim
     validId,compactId,normalized:x=>String(x).toLowerCase(),own:()=>({}),isCurrent:()=>true,
     request:async()=>({proposals:[{genres:['Fantasy']}]}),getRecommendationCatalog:async()=>({items}),scheduleCatalogWarmup:()=>{},
     paintRecommendationSets:()=>paints++};
+  Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
+    syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),addShelfPin:()=>{},closeGenrePicker:()=>{},
+    applyPersonalGenres:()=>{ctx.recommendationPresets=ctx.defaultRecommendationPresets;}});
   vm.createContext(ctx);
   vm.runInContext(extract('  function recommendationIsAnime(item){','  // Filter the existing authorized catalog'),ctx);
   vm.runInContext(extract('  async function initializeRecommendations(serial){','  async function loadLibraries(serial){'),ctx);

@@ -18,7 +18,10 @@ const ctx={epoch:1,owner:'user',currentToken:()=>ctx.owner,isCurrent:n=>n===ctx.
  makeCard:item=>{const el=new El('div','mf-home-card');el.item=item;el.appendChild(new El('div','mf-home-poster'));return el;},
  recommendationCards:async ids=>{batches.push([...ids]);return ids.map(id=>{if(!cache.has(id))cache.set(id,{item:{id},at:Date.now()});return cache.get(id).item;});},recommendationCardCache:cache,RECOMMENDATION_CARD_TTL_MS:45000,
  request:async url=>{assert.equal(url,'/home/history-index');calls++;return new Promise(r=>resolve=r);},window:{MisioFlixPaintSearchHistory:()=>painted++}};
-vm.createContext(ctx);
+Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
+    syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),addShelfPin:()=>{},closeGenrePicker:()=>{},
+    applyPersonalGenres:()=>{ctx.recommendationPresets=ctx.defaultRecommendationPresets;}});
+  vm.createContext(ctx);
 vm.runInContext(between('  let historyIndexCache=null;','  function shelfShell(lib){')+between('  function recommendationShelf(','  async function initializeRecommendations('),ctx);
 const settle=async row=>{for(let i=0;i<100&&row.busy;i++)await new Promise(r=>setImmediate(r));assert.equal(row.busy,false);};
 const cards=row=>row.scroll.children.filter(x=>x.className.split(' ').includes('mf-home-card'));

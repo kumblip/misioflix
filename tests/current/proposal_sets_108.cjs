@@ -51,7 +51,10 @@ ctx.recommendationPresets.forEach(p=>{
   p.allLibraries=true;
   p.excludedLibraryIds=[];
 });
-vm.createContext(ctx);
+Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
+    syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),addShelfPin:()=>{},closeGenrePicker:()=>{},
+    applyPersonalGenres:()=>{ctx.recommendationPresets=ctx.defaultRecommendationPresets;}});
+  vm.createContext(ctx);
 const a=src.indexOf('  function paintRecommendationSets(){');
 const b=src.indexOf('  async function initializeRecommendations(serial){',a);
 assert(a>=0&&b>a);

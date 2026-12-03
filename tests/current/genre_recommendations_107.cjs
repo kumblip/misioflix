@@ -26,7 +26,10 @@ const context={
  initializeRecommendations:()=>initialized++,
  epoch:4,Math
 };
-vm.createContext(context);
+Object.assign(context, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
+    syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),addShelfPin:()=>{},closeGenrePicker:()=>{},
+    applyPersonalGenres:()=>{context.recommendationPresets=context.defaultRecommendationPresets;}});
+  vm.createContext(context);
 vm.runInContext(src.slice(begin,end),context);
 const button=context.homeContentModeToggle().children[0];
 assert.equal(button.attrs.role,'switch');

@@ -40,6 +40,8 @@ public sealed class MisioFlixCatalogService
     // No user state, access tokens, watched statuses or collection memberships live here.
     private static readonly ConcurrentDictionary<string, NfoCacheEntry> ParsedNfoCache = new(
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private readonly string _homePreferencesPath;
+    private static readonly SemaphoreSlim HomePreferencesGate = new(1, 1);
     private readonly string _hiddenResumePath;
     private readonly string _removedResumePath;
     private readonly string _languageFlagsPath;
@@ -59,9 +61,69 @@ public sealed class MisioFlixCatalogService
         _mediaSources = mediaSources;
         _history=history; _mal=mal; _malArchive=malArchive;
         // Separate JSON state, never the Jellyfin database, media or NFO files.
+        _homePreferencesPath = Path.Combine(applicationPaths.DataPath, "misioflix", "home-preferences.json");
         _hiddenResumePath = Path.Combine(applicationPaths.DataPath, "misioflix", "hidden-resume.json");
         _removedResumePath = Path.Combine(applicationPaths.DataPath, "misioflix", "removed-resume.json");
         _languageFlagsPath = Path.Combine(applicationPaths.DataPath, "misioflix", "language-flags-index.json");
+    }
+
+    public sealed record HomePreferences(string[] Pins, string[]? Genres);
+    public sealed record HomePreferenceEdit(string Action, string? Key, bool? Pinned, string[]? Genres);
+
+    private async Task<Dictionary<Guid, HomePreferences>> ReadHomePreferencesFileAsync(CancellationToken cancel)
+    {
+        if (!File.Exists(_homePreferencesPath)) return new();
+        return JsonSerializer.Deserialize<Dictionary<Guid, HomePreferences>>(
+            await File.ReadAllTextAsync(_homePreferencesPath, cancel).ConfigureAwait(false))
+            ?? throw new JsonException("Nieprawidłowe preferencje strony głównej");
+    }
+
+    public async Task<HomePreferences> HomePreferencesAsync(HttpRequest caller, HomePreferenceEdit? edit, CancellationToken cancel)
+    {
+        var user = Guid.Parse(await GetAuthenticatedUserIdAsync(caller, cancel).ConfigureAwait(false));
+        await HomePreferencesGate.WaitAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            var all = await ReadHomePreferencesFileAsync(cancel).ConfigureAwait(false);
+            var state = all.GetValueOrDefault(user) ?? new HomePreferences(Array.Empty<string>(), null);
+            if (edit is null) return state;
+            switch (edit.Action)
+            {
+                case "pin":
+                    var key = edit.Key;
+                    if (string.IsNullOrEmpty(key) || key.Length > 20000 ||
+                        !(key.StartsWith("library:", StringComparison.Ordinal) || key.StartsWith("genre:", StringComparison.Ordinal)) || edit.Pinned is null)
+                        throw new ArgumentException("Nieprawidłowa pinezka");
+                    var pins = state.Pins.Where(x => x != key).ToList();
+                    if (edit.Pinned == true)
+                    {
+                        if (pins.Count >= 100) throw new ArgumentException("Limit 100 przypiętych karuzel");
+                        pins.Add(key);
+                    }
+                    state = state with { Pins = pins.ToArray() };
+                    break;
+                case "genres":
+                    if (edit.Genres is null || edit.Genres.Length > 48 || edit.Genres.Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 100))
+                        throw new ArgumentException("Wybierz maksymalnie 48 gatunków");
+                    state = state with { Genres = edit.Genres.Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() };
+                    break;
+                case "defaults":
+                    state = state with { Genres = null };
+                    break;
+                default: throw new ArgumentException("Nieznana operacja");
+            }
+            all[user] = state;
+            Directory.CreateDirectory(Path.GetDirectoryName(_homePreferencesPath)!);
+            var temporary = _homePreferencesPath + ".tmp";
+            try
+            {
+                await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(all), cancel).ConfigureAwait(false);
+                File.Move(temporary, _homePreferencesPath, overwrite: true);
+            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+            return state;
+        }
+        finally { HomePreferencesGate.Release(); }
     }
 
     public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, Guid? libraryId = null, bool light = false)

@@ -32,6 +32,12 @@
   let recommendationWatchError = false;
   let librariesReadyPromise = null;
   let recommendationPresets = [];
+  let defaultRecommendationPresets=[];
+  let recommendationGenreOptions=new Map();
+  let recommendationCatalogReady=false;
+  let homePreferences={pins:[],genres:null};
+  let homePreferencesReady=false,homePreferencesBusy=false,homePreferencesPromise=null;
+  let genrePicker=null;
   let recommendationCandidates = [];
   let recommendationSeasonGenres = new Map();
   let recommendationObserver = null;
@@ -770,6 +776,137 @@
   }
   // One authenticated index per Home mount. Switching rails or paging cards
   // never reads the index again; account/route changes invalidate it by epoch.
+  // Preferences contain no item data and are keyed by the authenticated server user.
+  function readHomePreferences(data){
+    return {pins:Array.isArray(data?.pins)?data.pins.filter(x=>typeof x==='string'):[],
+      genres:Array.isArray(data?.genres)?data.genres.filter(x=>typeof x==='string'):null};
+  }
+  async function loadHomePreferences(serial){
+    try{
+      const data=await request('/home/preferences','GET',undefined,5000);
+      if(!isCurrent(serial))return;
+      homePreferences=readHomePreferences(data);homePreferencesReady=true;
+    }catch{if(isCurrent(serial))homePreferencesReady=false;}
+  }
+  function preferenceOrder(entries,key){
+    const ranks=new Map(homePreferences.pins.map((id,i)=>[id,i]));
+    return [...entries].sort((a,b)=>(ranks.get(key(a))??Number.MAX_SAFE_INTEGER)-(ranks.get(key(b))??Number.MAX_SAFE_INTEGER));
+  }
+  function libraryPinKey(lib){return 'library:'+(lib.id==='collections'?'collections':compactId(lib.id));}
+  function genrePinKey(preset){
+    return 'genre:'+JSON.stringify([Array.from(new Set(preset.normalizedGenres)).sort(),preset.matchAll===true,
+      preset.allLibraries!==false,Array.from(new Set(preset.libraryIds||[])).sort(),Array.from(new Set(preset.excludedLibraryIds||[])).sort()]);
+  }
+  function syncPinButtons(){
+    for(const button of homeRoot?.querySelectorAll('.mf-home-pin')||[]){
+      const pinned=homePreferences.pins.includes(button.dataset.mfPin);
+      button.setAttribute('aria-pressed',String(pinned));button.title=pinned?'Odepnij karuzelę':'Przypnij karuzelę';
+      button.setAttribute('aria-label',button.title+': '+button.dataset.mfPinName);
+      button.disabled=!homePreferencesReady||homePreferencesBusy;
+    }
+    const picker=homeRoot?.querySelector('.mf-home-genre-picker-toggle');
+    if(picker)picker.disabled=!homePreferencesReady||homePreferencesBusy||!recommendationCatalogReady;
+  }
+  function reorderPinnedShelves(){
+    for(const area of [homeRoot?.querySelector('#mf-home-rows'),homeRoot?.querySelector('#mf-home-recommendations')]){
+      if(!area)continue;
+      const source=area.id==='mf-home-rows'?rows:recommendationRows;
+      const sections=Array.from(source.values(),row=>row.section).filter(x=>x.parentNode===area);
+      preferenceOrder(sections,x=>x.dataset.mfPin).forEach((section,i)=>{
+        const current=area.children[i];if(current!==section)area.insertBefore(section,current||null);
+      });
+    }
+    syncPinButtons();
+  }
+  async function editHomePreferences(edit){
+    if(!homePreferencesReady||homePreferencesBusy||!isCurrent(epoch))return false;
+    const serial=epoch;homePreferencesBusy=true;syncPinButtons();
+    try{
+      const data=await request('/home/preferences','POST',edit);
+      if(!isCurrent(serial))return false;
+      homePreferences=readHomePreferences(data);
+      if(edit.action!=='pin'){applyPersonalGenres();paintRecommendationSets();}
+      reorderPinnedShelves();return true;
+    }catch{
+      if(isCurrent(serial))window.alert('Nie udało się zapisać preferencji. Spróbuj ponownie.');
+      return false;
+    }finally{if(isCurrent(serial)){homePreferencesBusy=false;syncPinButtons();}}
+  }
+  function addShelfPin(section,heading,key,name){
+    section.dataset.mfPin=key;
+    const button=own('button','mf-home-pin mf-home-button');button.type='button';
+    button.dataset.mfPin=key;button.dataset.mfPinName=name;
+    const icon=own('span','material-icons','push_pin');icon.setAttribute('aria-hidden','true');button.appendChild(icon);
+    heading.classList.add('mf-home-pin-heading');heading.appendChild(button);
+    button.disabled=!homePreferencesReady;button.setAttribute('aria-pressed',String(homePreferences.pins.includes(key)));
+    button.title=homePreferences.pins.includes(key)?'Odepnij karuzelę':'Przypnij karuzelę';button.setAttribute('aria-label',button.title+': '+name);
+    button.addEventListener('click',()=>void editHomePreferences({action:'pin',key,pinned:!homePreferences.pins.includes(key)}));
+  }
+  function applyPersonalGenres(){
+    if(homePreferences.genres===null){recommendationPresets=defaultRecommendationPresets;return;}
+    const selected=new Set(homePreferences.genres.map(normalized));
+    // Keep administrator-defined matching/scopes on existing presets, including combinations.
+    const chosen=defaultRecommendationPresets.filter(p=>p.normalizedGenres.length&&p.normalizedGenres.every(g=>selected.has(g)));
+    const covered=new Set(chosen.flatMap(p=>p.normalizedGenres));
+    const seen=new Set(chosen.map(genrePinKey));
+    for(const g of selected){
+      if(covered.has(g)||!recommendationGenreOptions.has(g))continue;
+      // A single genre from a scoped administrator combination keeps that
+      // combination's library scope. Other new genres use the authorized catalog.
+      const scoped=defaultRecommendationPresets.filter(p=>p.normalizedGenres.includes(g)&&(p.allLibraries===false||p.excludedLibraryIds.length));
+      const scopes=scoped.length?scoped:[{allLibraries:true,libraryIds:[],excludedLibraryIds:[]}];
+      for(const scope of scopes){
+        const preset={genres:[recommendationGenreOptions.get(g)],normalizedGenres:[g],matchAll:false,
+          allLibraries:scope.allLibraries,libraryIds:scope.libraryIds,excludedLibraryIds:scope.excludedLibraryIds};
+        const key=genrePinKey(preset);if(seen.has(key))continue;seen.add(key);
+        preset.personalRowId='custom:'+key;chosen.push(preset);
+      }
+    }
+    recommendationPresets=chosen;
+  }
+  function closeGenrePicker(){genrePicker?.remove();genrePicker=null;homeRoot?.querySelector('.mf-home-genre-picker-toggle')?.setAttribute('aria-expanded','false');}
+  function openGenrePicker(){
+    if(!recommendationCatalogReady||!homePreferencesReady||homePreferencesBusy)return;
+    if(genrePicker){closeGenrePicker();return;}
+    const panel=own('div','mf-home-genre-picker');genrePicker=panel;homeRoot?.querySelector('.mf-home-genre-picker-toggle')?.setAttribute('aria-expanded','true');
+    const selected=new Set(homePreferences.genres===null?defaultRecommendationPresets.flatMap(p=>p.normalizedGenres):homePreferences.genres.map(normalized));
+    const heading=own('h3','','Moje karuzele gatunkowe');
+    const status=own('p','mf-home-empty','Wybierz do 48 gatunków. Zapis dotyczy tylko Twojego konta.');
+    const list=own('div','mf-home-genre-picker-list');
+    const buttons=own('div','mf-home-actions');
+    const save=own('button','mf-home-button','Zapisz');save.type='button';
+    const defaults=own('button','mf-home-button','Domyślne administratora');defaults.type='button';
+    const cancel=own('button','mf-home-button','Anuluj');cancel.type='button';
+    const clear=own('button','mf-home-button','Wyczyść');clear.type='button';
+    const choices=new Map(recommendationGenreOptions);
+    for(const p of defaultRecommendationPresets)for(const name of p.genres)choices.set(normalized(name),name);
+    for(const name of homePreferences.genres||[])if(!choices.has(normalized(name)))choices.set(normalized(name),name);
+    function draw(){
+      list.replaceChildren();
+      for(const [key,name] of [...choices].sort((a,b)=>a[1].localeCompare(b[1],'pl'))){
+        const b=own('button','mf-home-button mf-home-personal-genre',name);b.type='button';
+        b.setAttribute('aria-pressed',String(selected.has(key)));b.disabled=homePreferencesBusy;
+        b.addEventListener('click',()=>{if(selected.has(key))selected.delete(key);else if(selected.size<48)selected.add(key);draw();});list.appendChild(b);
+      }
+      status.textContent='Wybrano '+selected.size+' / 48 gatunków. Zapis dotyczy tylko Twojego konta.';
+      save.disabled=selected.size>48||homePreferencesBusy;
+    }
+    async function commit(edit){
+      if(homePreferencesBusy)return;
+      for(const b of panel.querySelectorAll('button'))b.disabled=true;
+      if(await editHomePreferences(edit))closeGenrePicker();
+      else if(panel.isConnected){for(const b of buttons.querySelectorAll('button'))b.disabled=false;draw();}
+    }
+    save.addEventListener('click',()=>void commit({action:'genres',genres:[...selected].map(g=>choices.get(g)).filter(Boolean)}));
+    defaults.addEventListener('click',()=>void commit({action:'defaults'}));
+    clear.addEventListener('click',()=>{selected.clear();draw();});cancel.addEventListener('click',closeGenrePicker);
+    append(buttons,save,defaults,clear,cancel);append(panel,heading,status,list,buttons);
+    const area=homeRoot?.querySelector('#mf-home-recommendations');area?.before(panel);draw();
+  }
+  function genrePickerToggle(){
+    const button=own('button','mf-home-button mf-home-genre-picker-toggle','Wybierz gatunki');button.type='button';button.disabled=true;button.setAttribute('aria-expanded','false');
+    button.addEventListener('click',openGenrePicker);return button;
+  }
   let historyIndexCache=null;
   function historyCacheCurrent(){return historyIndexCache?.epoch===epoch && historyIndexCache?.token===owner && owner===currentToken();}
   async function loadHistoryIndex(force=false){
@@ -927,6 +1064,7 @@
     const recent=lib.category==='collections'||isGlobalCollections?null:own('button','mf-home-button mf-home-recent','Ostatnio oglądane');
     if(recent){top.classList.add('mf-home-shelf-history-heading');recent.type='button';recent.setAttribute('aria-pressed','false');append(tools,shuffle,reset,recent,prev,next);}
     else append(tools,shuffle,reset,prev,next);
+    addShelfPin(section,head,libraryPinKey(lib),shelfTitle);
     append(top,head,tools);
     const scroll=nativeItemsContainer('mf-home-shelf-scroll');
     scroll.setAttribute('aria-label',lib.name);
@@ -2620,6 +2758,7 @@
     if(!homeRoot?.isConnected || !collectionsPage)return;
     const isList=collectionsRoute();
     homeRoot.classList.toggle('mf-collections-page-active',isList);
+    if(isList&&genrePicker)closeGenrePicker();
     if(isList && !collectionsLoad.loaded && !collectionsLoad.busy)void loadCollectionsPage(true);
   }
   function hero(shortcuts){
@@ -2686,6 +2825,8 @@
       button.title=showProposals?'Pokaż biblioteki':'Pokaż propozycje';
       icon.textContent=showProposals?'💡':'📚';
       label.textContent=showProposals?'Propozycje':'Biblioteki';
+      const picker=homeRoot?.querySelector('.mf-home-genre-picker-toggle');if(picker)picker.hidden=!showProposals;
+      if(!showProposals)closeGenrePicker();
       if(showProposals&&!recommendationInitialized)void initializeRecommendations(epoch);
     }
     // Initial visual state agrees with the Home mount's visible sections.
@@ -3066,7 +3207,7 @@
     }
     void next();
   }
-  function recommendationShelf(genre,items,fullPool=items){
+  function recommendationShelf(genre,items,fullPool=items,pinKey='genre:'+genre){
     const section=own('section','mf-home-shelf mf-home-genre-shelf');
     section.dataset.mfGenre=genre;
     const top=own('div','mf-home-shelf-heading mf-home-shelf-history-heading');
@@ -3076,6 +3217,7 @@
     const headingButton=own('button','mf-home-genre-heading-link',genre);
     headingButton.type='button';headingButton.setAttribute('aria-label','Zobacz wszystkie propozycje: '+genre);
     heading.appendChild(headingButton);
+    addShelfPin(section,heading,pinKey,genre);
     const tools=own('div','mf-home-actions');
     const shuffle=own('button','mf-home-button mf-home-shuffle mf-home-view-active','Losuj ↻');shuffle.type='button';
     const reset=own('button','mf-home-button mf-home-latest','Ostatnio dodane');reset.type='button';
@@ -3279,10 +3421,10 @@
       const matching=preset.candidatePool.filter(item=>eligible.has(item));
       if(!matching.length)continue;
       const heading=preset.genres.join(preset.matchAll?' + ':' / ');
-      const id='proposal-'+index;
+      const id=preset.personalRowId||'proposal-'+index;
       let row=recommendationRows.get(id);
       if(row)updateRecommendationRow(row,matching);
-      else row=recommendationShelf(heading,matching,preset.candidatePool);
+      else row=recommendationShelf(heading,matching,preset.candidatePool,genrePinKey(preset));
       row.section.dataset.mfGenreKey=id;
       nextRows.set(id,row);
     }
@@ -3290,15 +3432,17 @@
       if(!nextRows.has(id)){row.generation++;row.hasMore=false;row.section.remove();}
     }
     recommendationRows=nextRows;
-    const sections=Array.from(nextRows.values(),row=>row.section);
+    const sections=preferenceOrder(Array.from(nextRows.values(),row=>row.section),section=>section.dataset.mfPin);
     const keep=new Set(sections);
     for(const child of Array.from(area.children))if(!keep.has(child))child.remove();
     sections.forEach((section,i)=>{
       const current=area.children[i];
       if(current!==section)area.insertBefore(section,current||null);
     });
+    syncPinButtons();
     if(!recommendationRows.size){
-      if(recommendationWatchMode!=='all')area.appendChild(own('p','mf-home-empty','Brak propozycji dla wybranego stanu oglądania i aktywnych filtrów.'));
+      if(homePreferences.genres!==null&&!homePreferences.genres.length)area.appendChild(own('p','mf-home-empty','Nie wybrano gatunków. Użyj przycisku Wybierz gatunki.'));
+      else if(recommendationWatchMode!=='all')area.appendChild(own('p','mf-home-empty','Brak propozycji dla wybranego stanu oglądania i aktywnych filtrów.'));
       else if((recommendationAudioMode!=='all' && recommendationCandidates.some(item=>item.pl_audio==null)) ||
          (recommendationSubtitlesMode!=='all' && recommendationCandidates.some(item=>item.pl_subtitles==null || item.en_subtitles==null)))
         area.appendChild(own('p','mf-home-empty',
@@ -3360,7 +3504,8 @@
       // A read-only legacy fallback is retained for 0.4.107 server configs.
       const proposed=Array.isArray(config?.proposals)?config.proposals:
         (Array.isArray(config?.genres)?config.genres.map(g=>({genres:[g],matchAll:false})):[]);
-      recommendationPresets=proposed.slice(0,48).map(p=>({
+      defaultRecommendationPresets=proposed.slice(0,48).map((p,i)=>({
+        personalRowId:'proposal-'+(i+1),
         genres:(Array.isArray(p?.genres)?p.genres:[]).filter(g=>typeof g==='string'&&g.trim()).slice(0,52),
         matchAll:p?.matchAll===true,
         allLibraries:p?.allLibraries!==false,
@@ -3368,12 +3513,10 @@
         excludedLibraryIds:(Array.isArray(p?.excludedLibraryIds)?p.excludedLibraryIds:[]).filter(validId).map(compactId),
         normalizedGenres:(Array.isArray(p?.genres)?p.genres:[]).map(normalized).filter(Boolean)
       }));
-      if(!recommendationPresets.some(p=>p.genres.length)){
-        area.replaceChildren(); // Empty configuration should not leave an empty Home section.
-        return;
-      }
+      recommendationPresets=defaultRecommendationPresets;
       area.replaceChildren(own('p','mf-home-empty','Wczytywanie katalogu propozycji…'));
       if(librariesReadyPromise)await librariesReadyPromise;
+      if(homePreferencesPromise)await homePreferencesPromise;
       if(!isCurrent(serial)||!area.isConnected)return;
       const data=await getRecommendationCatalog();
       if(!isCurrent(serial)||!area.isConnected)return;
@@ -3395,6 +3538,12 @@
         const genres=new Set([...(Array.isArray(item.genres)?item.genres:[]),...inherited].map(normalized));
         return [compactId(item.id),genres];
       }));
+      recommendationGenreOptions=new Map();
+      for(const item of recommendationCandidates){
+        const names=[...(Array.isArray(item.genres)?item.genres:[]),...(recommendationSeasonGenres.get(compactId(item.id))||[])];
+        for(const name of names)if(typeof name==='string'&&name.trim()&&name.length<=100)recommendationGenreOptions.set(normalized(name),name.trim());
+      }
+      recommendationCatalogReady=true;applyPersonalGenres();syncPinButtons();
       paintRecommendationSets();
       scheduleCatalogWarmup(serial);
       diagEnd?.();
@@ -3451,11 +3600,14 @@
         const key=String(lib.id).toLowerCase();
         if(!used.has(key)){ordered.push(lib);used.add(key);}
       }
+      if(homePreferencesPromise)await homePreferencesPromise;
+      if(!isCurrent(serial))return;
       for(const lib of ordered.filter(lib=>!hidden.has(String(lib.id).toLowerCase()))){
         const row=shelfShell(lib);
         rows.set(lib.id,row);
         container.appendChild(row.section);
       }
+      reorderPinnedShelves();
       if(!rows.size){container.appendChild(own('p','mf-home-empty','Brak bibliotek dla karuzel.'));return;}
       if(typeof IntersectionObserver==='function'){
         const observer=new IntersectionObserver(entries=>{
@@ -3485,6 +3637,8 @@
     try{
       epoch++;historyIndexCache=null;watchlistCache=null;
       const serial=epoch;
+      homePreferences={pins:[],genres:null};homePreferencesReady=false;homePreferencesBusy=false;
+      recommendationCatalogReady=false;defaultRecommendationPresets=[];recommendationGenreOptions.clear();closeGenrePicker();
       homeRoot=own('div','mf-home-0412');
       homeRoot.id='mf-home-0412';
       homeHost=host;
@@ -3504,6 +3658,7 @@
       switches.appendChild(recommendationAudioToggle());
       switches.appendChild(recommendationSubtitlesToggle());
       switches.appendChild(recommendationWatchToggle());
+      switches.insertBefore(genrePickerToggle(),switches.children[1]);
       homeRoot.appendChild(switches);
       collectionsPage=createCollectionsPage();
       collectionsLoad={busy:false,loaded:false,offset:0,hasMore:true,requestId:0};
@@ -3522,6 +3677,7 @@
       observeCollectionsFeed();
       document.documentElement.classList.add('mf-home-custom-active');
       syncCollectionsPage();
+      homePreferencesPromise=loadHomePreferences(serial);
       librariesReadyPromise=loadLibraries(serial).catch(()=>{});
       void librariesReadyPromise; // Library revision must be known before catalog snapshots.
       void loadResume(serial);
@@ -3530,6 +3686,7 @@
     }finally{mounting=false;}
   }
   function unmountHome(){
+    closeGenrePicker();
     closeCardInfo();
     if(homeRoot){
       closeSearch();collectionsPage?.observer?.disconnect();
@@ -3538,7 +3695,8 @@
       recommendationCandidates=[];recommendationPresets=[];recommendationSeasonGenres.clear();resetRecommendationWatchStatuses();
       recommendationGenresById.clear();recommendationAnimeIds.clear();clearRecommendationCardCache();
       homeRoot.remove();homeRoot=null;homeHost=null;
-      librariesReadyPromise=null;
+      librariesReadyPromise=null;homePreferencesPromise=null;homePreferencesReady=false;homePreferencesBusy=false;
+      homePreferences={pins:[],genres:null};defaultRecommendationPresets=[];recommendationCatalogReady=false;recommendationGenreOptions.clear();
       discoveryRefs=null;collectionsPage=null;collectionsLoad.requestId++;epoch++;historyIndexCache=null;watchlistCache=null;watchlistShelf=null;rows.clear();
     }
     document.documentElement.classList.remove('mf-home-custom-active');

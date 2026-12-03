@@ -175,6 +175,27 @@ public sealed class MisioFlixController : ControllerBase
         });
     }
 
+    [HttpGet("api/home/preferences")]
+    [Authorize]
+    public Task<IActionResult> ReadHomePreferences(CancellationToken cancel) => HomePreferencesResult(null, cancel);
+
+    [HttpPost("api/home/preferences")]
+    [Authorize]
+    [RequestSizeLimit(131072)]
+    public Task<IActionResult> EditHomePreferences([FromBody] MisioFlixCatalogService.HomePreferenceEdit edit, CancellationToken cancel) => HomePreferencesResult(edit, cancel);
+
+    private async Task<IActionResult> HomePreferencesResult(MisioFlixCatalogService.HomePreferenceEdit? edit, CancellationToken cancel)
+    {
+        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        try { return Ok(await _catalog.HomePreferencesAsync(Request, edit, cancel).ConfigureAwait(false)); }
+        catch (UnauthorizedAccessException) { return Forbid(); }
+        catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+        catch (IOException) { return StatusCode(503, new { error = "Nie można odczytać lub zapisać preferencji" }); }
+        catch (System.Text.Json.JsonException) { return StatusCode(503, new { error = "Uszkodzone preferencje" }); }
+        catch (HttpRequestException) { return StatusCode(502); }
+    }
+
     [HttpGet("api/home/watchlist")]
     [Authorize]
     public async Task<IActionResult> HomeWatchlist(CancellationToken cancel)

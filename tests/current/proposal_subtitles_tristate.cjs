@@ -37,7 +37,10 @@ const ctx={
 };
 ctx.recommendationAnimeIds=new Set();
 ctx.recommendationGenresById=new Map(candidates.map(item=>[item.id,new Set(['akcja'])]));
-vm.createContext(ctx);
+Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
+    syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),addShelfPin:()=>{},closeGenrePicker:()=>{},
+    applyPersonalGenres:()=>{ctx.recommendationPresets=ctx.defaultRecommendationPresets;}});
+  vm.createContext(ctx);
 const start=src.indexOf('  function recommendationAudioToggle(){');
 const end=src.indexOf('  function randomizeRecommendations(pool){',start);
 assert(start>0&&end>start);
