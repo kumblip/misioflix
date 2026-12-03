@@ -3465,7 +3465,7 @@ html.misioflix-skin .mf-home-resume-card .mf-home-native-play{display:none!impor
 html.misioflix-skin .mf-home-resume-card :is(.cardOverlayContainer,.cardOverlayButton):not(.mf-home-native-play){pointer-events:none!important}
 html.misioflix-skin .mf-home-resume-card::before,html.misioflix-skin .mf-home-resume-card::after{pointer-events:none!important}
 
-/* 0.4.209: same cycle, sequential visual positions (both shelves). */
+/* 0.4.210: same cycle, sequential visual positions (both shelves). */
 html.misioflix-skin .mf-home-watch-toggle[data-mf-watch-mode="unwatched"] .mf-home-libraries-track::after{transform:translateX(28px)}
 html.misioflix-skin .mf-home-watch-toggle[data-mf-watch-mode="started"] .mf-home-libraries-track::after{transform:translateX(14px)}
 html.misioflix-skin .mf-home-watch-toggle[data-mf-watch-mode="completed"] .mf-home-libraries-track::after{transform:translateX(0)}
@@ -3500,7 +3500,7 @@ html.misioflix-skin .mf-menu-legend-choice[hidden]{display:none!important}
 html.misioflix-skin:not(.mf-has-floating-legend) #mf-scroll-to-top{right:clamp(16px,2.5vw,38px)!important}
 @media(max-width:700px){html.misioflix-skin:not(.mf-has-floating-legend) #mf-scroll-to-top{right:12px!important}}
 
-/* 0.4.209: second shortcut level, mounted only when needed. */
+/* 0.4.210: second shortcut level, mounted only when needed. */
 html.misioflix-skin .mf-home-hero .mf-menu-second-level{
   display:flex;flex-wrap:wrap;align-items:center;gap:inherit;
   flex:0 0 100%;width:100%;min-width:0;box-sizing:border-box;order:100000;
