@@ -3134,3 +3134,31 @@ html.misioflix-skin .mf-home-watchlist-action[aria-pressed="true"]{border-color:
 /* 193: collapsed watchlist must override native flex layouts. */
 html.misioflix-skin .mf-home-watchlist-shelf [hidden]{display:none!important}
 html.misioflix-skin .mf-home-watchlist-controls{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+
+/* 194: the native flex scrollport has its own !important display rule.
+   Outrank it and remove the inherited 275px placeholder, only for this rail. */
+html.misioflix-skin .mf-home-0412 > .mf-home-watchlist-shelf[hidden],
+html.misioflix-skin .mf-home-0412 > .mf-home-watchlist-shelf > .mf-home-shelf-scroll.mf-native-play-container[hidden],
+html.misioflix-skin .mf-home-0412 > .mf-home-watchlist-shelf .mf-home-watchlist-controls[hidden]{display:none!important;min-height:0!important;padding:0!important;margin:0!important}
+html.misioflix-skin .mf-home-0412 > .mf-home-watchlist-shelf > .mf-home-shelf-scroll.mf-native-play-container{min-height:0!important;height:auto!important;align-items:flex-start!important}
+html.misioflix-skin .mf-home-0412 > .mf-home-watchlist-shelf .mf-home-shelf-heading{flex-wrap:wrap}
+html.misioflix-skin .mf-home-0412 > .mf-home-watchlist-shelf .mf-home-actions{flex-wrap:wrap;max-width:100%}
+html.misioflix-skin .mf-home-0412 > .mf-home-watchlist-shelf > .mf-home-shelf-scroll.mf-native-play-container > .mf-home-card{
+  --mf-shelf-card-width:clamp(204px,15vw,280px);
+  height:auto!important;min-height:0!important;align-self:flex-start;
+}
+html.misioflix-skin .mf-home-0412 > .mf-home-watchlist-shelf .mf-home-card .mf-home-poster{
+  aspect-ratio:16/9!important;height:auto!important;min-height:0!important;
+}
+html.misioflix-skin .mf-home-0412 > .mf-home-watchlist-shelf .mf-home-card .mf-home-cover{object-position:center 35%}
+html.misioflix-skin .mf-home-0412 > .mf-home-watchlist-shelf .mf-home-card > .mf-home-card-body{
+  min-height:0!important;height:auto!important;padding:6px 8px!important;gap:0;
+}
+html.misioflix-skin .mf-home-0412 > .mf-home-watchlist-shelf .mf-home-card .mf-home-card-desc{display:none!important}
+html.misioflix-skin .mf-home-0412 > .mf-home-watchlist-shelf .mf-home-card .mf-home-card-title-row{align-items:center}
+html.misioflix-skin .mf-home-0412 > .mf-home-watchlist-shelf .mf-home-card .mf-home-card-title{
+  min-height:0!important;max-height:2.6em;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+}
+@media(max-width:680px){
+  html.misioflix-skin .mf-home-0412 > .mf-home-watchlist-shelf > .mf-home-shelf-scroll.mf-native-play-container > .mf-home-card{--mf-shelf-card-width:clamp(168px,48vw,220px)}
+}

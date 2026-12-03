@@ -21,3 +21,9 @@ class Watchlist193(unittest.TestCase):
  def test_collapsed_lazy_shelf(self):
   for x in ('expanded:false','controls.hidden=true','scroll.hidden=true','!row.expanded','row.job++','if(row.expanded)void paintWatchlistShelf(true)','aria-expanded'):
    self.assertIn(x,J)
+ def test_no_placeholder_and_scoped_landscape(self):
+  css=(ROOT/'Web/theme.css').read_text()
+  for x in ('section.hidden=true','hideEmptyWatchlist(row)','if(!ids.length)','if(!page.items.length)','page.items.map(makeWatchlistCard)',"card.querySelector('.mf-home-card-desc')?.remove()"):
+   self.assertIn(x,J)
+  for x in ('.mf-home-watchlist-shelf[hidden]','.mf-home-watchlist-shelf > .mf-home-shelf-scroll.mf-native-play-container[hidden]','aspect-ratio:16/9!important','min-height:0!important;height:auto!important;align-items:flex-start!important'):
+   self.assertIn(x,css)

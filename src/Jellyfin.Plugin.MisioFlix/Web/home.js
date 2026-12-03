@@ -646,6 +646,11 @@
     append(card,content);
     return card;
   }
+  function makeWatchlistCard(item){
+    const card=makeCard(item);
+    card.querySelector('.mf-home-card-desc')?.remove();
+    return card;
+  }
   // Pointer-driven mouse / stylus drag, with native touch swiping preserved.
   // A real click still follows the ORIGINAL Jellyfin detail link.
   function enableShelfDrag(scroll, row) {
@@ -802,7 +807,7 @@
     return result;
   }
   function makeWatchlistShelf(){
-    const section=own('section','mf-home-shelf mf-home-watchlist-shelf');
+    const section=own('section','mf-home-shelf mf-home-watchlist-shelf');section.hidden=true;
     const head=own('div','mf-home-shelf-heading'),title=own('h2','','Do obejrzenia');
     const tools=own('div','mf-home-actions');
     const toggle=own('button','mf-home-button mf-home-watchlist-toggle','Pokaż');toggle.type='button';toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls','mf-home-watchlist-content');
@@ -815,25 +820,37 @@
     enableShelfDrag(scroll,{prev,next,busy:true,hasMore:false,mode:'watchlist'});
     prev.addEventListener('click',()=>scroll.scrollBy({left:-scroll.clientWidth,behavior:'smooth'}));
     next.addEventListener('click',()=>scroll.scrollBy({left:scroll.clientWidth,behavior:'smooth'}));
-    const row={section,scroll,refresh,job:0,expanded:false};watchlistShelf=row;
+    const row={section,scroll,refresh,toggle,controls,job:0,expanded:false};watchlistShelf=row;
     toggle.addEventListener('click',()=>{
-      row.expanded=!row.expanded;toggle.textContent=row.expanded?'Ukryj':'Pokaż';
-      toggle.setAttribute('aria-expanded',String(row.expanded));controls.hidden=scroll.hidden=!row.expanded;
+      setWatchlistExpanded(row,!row.expanded);
       if(row.expanded)void paintWatchlistShelf(true);
       else{row.job++;row.refresh.disabled=false;scroll.replaceChildren();}
     });return section;
   }
+  function setWatchlistExpanded(row,expanded){
+    row.expanded=expanded;row.toggle.textContent=expanded?'Ukryj':'Pokaż';
+    row.toggle.setAttribute('aria-expanded',String(expanded));row.controls.hidden=row.scroll.hidden=!expanded;
+  }
+  function hideEmptyWatchlist(row){
+    setWatchlistExpanded(row,false);row.scroll.replaceChildren();row.section.hidden=true;
+  }
   async function paintWatchlistShelf(force=false){
-    const row=watchlistShelf;if(!row?.section.isConnected||!row.expanded)return;
+    const row=watchlistShelf;if(!row?.section.isConnected)return;
     const serial=epoch,job=++row.job;row.refresh.disabled=true;
+    const alive=()=>isCurrent(serial)&&watchlistShelf===row&&row.section.isConnected&&job===row.job;
     try{
+      // Even when collapsed, read only the shared ID index to determine presence.
+      // Never hydrate posters until the user expands the shelf.
       const ids=await loadWatchlist(force);
-      if(!isCurrent(serial)||job!==row.job)return;
+      if(!alive())return;
+      if(!ids.length){hideEmptyWatchlist(row);return;}
+      row.section.hidden=false;
+      if(!row.expanded)return;
       const page=await historyCardPage(ids.map(id=>({id})),0,SHELF_LIMIT);
-      if(!isCurrent(serial)||job!==row.job)return;
-      row.scroll.replaceChildren(...page.items.map(makeCard));
-      if(!page.items.length)row.scroll.appendChild(own('p','mf-home-empty','Brak produkcji na liście Do obejrzenia.'));
-    }catch{if(isCurrent(serial)&&job===row.job)row.scroll.replaceChildren(own('p','mf-home-empty','Lista niedostępna – odśwież.'));}
+      if(!alive()||!row.expanded)return;
+      if(!page.items.length){hideEmptyWatchlist(row);return;}
+      row.scroll.replaceChildren(...page.items.map(makeWatchlistCard));
+    }catch{if(alive()&&row.expanded)row.scroll.replaceChildren(own('p','mf-home-empty','Lista niedostępna – odśwież.'));}
     finally{if(job===row.job)row.refresh.disabled=false;}
   }
   function openWatchlist(){
@@ -850,7 +867,7 @@
       try{const page=await historyCardPage(ids.map(id=>({id})),offset,24);if(!alive()||j!==job)return;offset=page.nextStartIndex;for(const item of page.items)grid.appendChild(makeCard(item));more.hidden=!page.hasMore;status.textContent='Na liście: '+ids.length;}
       catch{if(alive())status.textContent='Nie udało się odczytać kart.';}finally{if(j===job){busy=false;more.disabled=false;}}}
     async function reload(force=false){const j=++job;busy=true;more.hidden=true;grid.replaceChildren();status.textContent='Wczytywanie…';offset=0;
-      try{ids=await loadWatchlist(force);if(!alive()||j!==job)return;status.textContent=ids.length?'Na liście: '+ids.length:'Brak produkcji na liście.';}
+      try{ids=await loadWatchlist(force);if(!alive()||j!==job)return;status.textContent=ids.length?'Na liście: '+ids.length:'Brak produkcji na liście.';void paintWatchlistShelf();}
       catch{if(alive())status.textContent='Lista niedostępna.';return;}finally{if(j===job)busy=false;}
       if(alive()&&j===job)void next();}
     state.reload=reload;refresh.addEventListener('click',()=>void reload(true));more.addEventListener('click',()=>void next());
