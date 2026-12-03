@@ -799,7 +799,6 @@
     watchlistCache=null;
     void paintWatchlistShelf();
     if(activeSearch?.kind==='watchlist')activeSearch.reload?.();
-    if(result.mal==='planned')window.dispatchEvent(new Event('misioflix-mal-cache-changed'));
     return result;
   }
   function makeWatchlistShelf(){
@@ -849,7 +848,7 @@
     state.reload=reload;refresh.addEventListener('click',()=>void reload(true));more.addEventListener('click',()=>void next());
     main.addEventListener('scroll',()=>{if(main.scrollTop+main.clientHeight>=main.scrollHeight-400)void next();},{passive:true});
     overlay.addEventListener('click',e=>{if(e.target===overlay)closeSearch();});grid.addEventListener('click',e=>{if(e.target.closest?.('a[href^="#/details?"]'))closeSearch();});
-    activeSearch=state;searchModal=overlay;document.body.appendChild(overlay);document.body.classList.add('mf-home-search-open');window.dispatchEvent(new Event('misioflix-search-toggle'));close.focus();void reload();
+    activeSearch=state;searchModal=overlay;document.body.appendChild(overlay);document.body.classList.add('mf-home-search-open');window.dispatchEvent(new Event('misioflix-search-toggle'));close.focus();void reload(true);
   }
   function historyCard(item,showDate=false){
     const card=makeCard(item);
@@ -1302,7 +1301,7 @@
     void loadWatchlist().then(ids=>{if(!alive())return;planned=ids.includes(compactId(item.id));draw();button.disabled=false;}).catch(()=>{if(alive())note.textContent='Lista niedostępna.';});
     button.addEventListener('click',async()=>{if(!alive()||button.disabled)return;button.disabled=true;note.textContent='';
       try{const result=await changeWatchlist(item.id,!planned);if(!alive())return;planned=result.planned===true;draw();
-        note.textContent=result.mal==='planned'?'Zapisano także w MAL.':result.mal==='mal-unavailable'?'Zapisano lokalnie; MAL niedostępny.':result.mal==='existing-status'?'Zachowano status MAL.':'';
+        note.textContent='Zapisano lokalnie.';
       }catch{if(alive())note.textContent='Nie udało się zapisać listy.';}finally{if(alive())button.disabled=false;}});
   }
   function openCardInfo(item,opener){

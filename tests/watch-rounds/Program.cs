@@ -183,6 +183,34 @@ try {
  sessions.Start(user,plannedMovie,"plan192");
  Eq(service.ReadWatchlist(user.Id).ContainsKey(plannedMovie.Id),false,"actual playback removes own plan");
  Eq(service.ReadWatchlist(other.Id).ContainsKey(plannedMovie.Id),true,"other user retains plan");
+ // Read-only MAL import: never recreate consumed plans or overwrite local dates.
+ var importMovie=new Movie();var importOther=new Movie();var futurePlan=new Movie();lib.Items.AddRange(new BaseItem[]{importMovie,importOther,futurePlan});
+ var planAt=DateTimeOffset.UtcNow.AddDays(-2);
+ var remotePlans=new Dictionary<Guid,DateTimeOffset?>{{importMovie.Id,planAt},{plannedMovie.Id,planAt},{manualMovie.Id,planAt}};
+ var beforeImportHistory=File.ReadAllText(historyPath);
+ service.ImportWatchlist(user.Id,remotePlans);
+ Eq(service.ReadWatchlist(user.Id)[importMovie.Id],planAt,"remote plan imported with date");
+ Eq(service.ReadWatchlist(user.Id).ContainsKey(plannedMovie.Id),false,"consumed plan not restored");
+ Eq(service.ReadWatchlist(user.Id).ContainsKey(manualMovie.Id),false,"older plan than playback not imported");
+ Eq(service.ReadWatchlist(other.Id).ContainsKey(importMovie.Id),false,"remote plans isolated");
+ Eq(File.ReadAllText(historyPath),beforeImportHistory,"import does not change watching history");
+ var watchlistPath=Path.Combine(dir,"misioflix","watchlist.json");var beforeImportAgain=File.ReadAllText(watchlistPath);
+ service.ImportWatchlist(user.Id,remotePlans);
+ Eq(File.ReadAllText(watchlistPath),beforeImportAgain,"repeated import no write");
+ service.SetWatchlist(user.Id,importMovie.Id,false);
+ service.SetWatchlist(user.Id,importOther.Id,true);var manualPlanDate=service.ReadWatchlist(user.Id)[importOther.Id];
+ await service.StopAsync(default);service=New();await service.StartAsync(default);
+ service.ImportWatchlist(user.Id,new Dictionary<Guid,DateTimeOffset?>{{importMovie.Id,DateTimeOffset.UtcNow},{importOther.Id,planAt},{plannedMovie.Id,planAt}});
+ Eq(service.ReadWatchlist(user.Id).ContainsKey(importMovie.Id),false,"dismissal survives restart");
+ Eq(service.ReadWatchlist(user.Id)[importOther.Id],manualPlanDate,"local date preserved");
+ service.SetWatchlist(user.Id,importMovie.Id,true);
+ Eq(service.ReadWatchlist(user.Id).ContainsKey(importMovie.Id),true,"explicit local re-add allowed");
+ sessions.Start(user,futurePlan,"played-before-import192");
+ service.ImportWatchlist(user.Id,new Dictionary<Guid,DateTimeOffset?>{{futurePlan.Id,null}});
+ Eq(service.ReadWatchlist(user.Id).ContainsKey(futurePlan.Id),false,"undated plan cannot restore a played title");
+ service.ImportWatchlist(user.Id,new Dictionary<Guid,DateTimeOffset?>{{futurePlan.Id,DateTimeOffset.UtcNow.AddMinutes(1)}});
+ Eq(service.ReadWatchlist(user.Id).ContainsKey(futurePlan.Id),true,"newer remote plan can plan a rewatch if not dismissed");
+
  await service.StopAsync(default);
  await BackupFixtures.Run();
  Console.WriteLine("PASS 175/176/177 backend transitions, 80% finales, inferred credit, 175 migration, user/device isolation, duplicate stops, restart, MAL, manual reset, movies and backups");

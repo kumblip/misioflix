@@ -722,25 +722,6 @@ public sealed class MisioFlixMalService
         catch (HttpRequestException) { return updated; }
     }
 
-    // Explicit watchlist add: preserve Completed, Watching, Dropped, On Hold,
-    // counters and scores. The status check and patch share the user's MAL lock.
-    public async Task<string> PlanIfAbsentAsync(string userId,int malId,CancellationToken cancel)
-    {
-        if(malId<=0)throw new ArgumentOutOfRangeException(nameof(malId));
-        var user=UserId(userId);var gate=ListLock(user);
-        await gate.WaitAsync(cancel).ConfigureAwait(false);
-        try {
-            var access=await AccessAsync(user,cancel).ConfigureAwait(false);
-            if(access is null)return "not-connected";
-            using var doc=await SendJsonAsync(HttpMethod.Get,$"anime/{malId}?fields=my_list_status",access,null,cancel).ConfigureAwait(false);
-            if(doc.RootElement.TryGetProperty("my_list_status",out var existing) && existing.ValueKind==JsonValueKind.Object)
-                return existing.TryGetProperty("status",out var status)&&status.ValueKind==JsonValueKind.String&&status.GetString()=="plan_to_watch"?"already-planned":"existing-status";
-            using var saved=await SendJsonAsync(HttpMethod.Patch,$"anime/{malId}/my_list_status",access,new Dictionary<string,string>{{"status","plan_to_watch"}},cancel).ConfigureAwait(false);
-            ListCache.TryRemove(user,out _);ItemCache.TryRemove(ItemCacheKey(user,malId),out _);
-            return "planned";
-        }finally{gate.Release();}
-    }
-
     private static MalEntry ReadEntry(int id, JsonElement e)
     {
         static int Int(JsonElement x, string key) => x.TryGetProperty(key, out var v) && v.TryGetInt32(out var n) ? n : 0;

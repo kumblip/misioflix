@@ -44,6 +44,10 @@ public sealed class MisioFlixCatalogService
     private readonly string _removedResumePath;
     private readonly string _languageFlagsPath;
     private static readonly SemaphoreSlim HiddenGate = new(1, 1);
+    // Typed HTTP clients are transient; share only import coordination, never
+    // a caller's auth token or catalog. Recheck on new archives and daily.
+    private static readonly ConcurrentDictionary<Guid,SemaphoreSlim> WatchlistImportGates = new();
+    private static readonly ConcurrentDictionary<Guid,(int Account,string? Archive,DateTimeOffset Checked)> WatchlistImports = new();
 
     public MisioFlixCatalogService(HttpClient client, ILibraryManager library, IApplicationPaths applicationPaths,
         ICollectionManager collections, IUserManager users, IMediaSourceManager mediaSources, MisioFlixWatchHistoryService history, MisioFlixMalService mal, MisioFlixMalArchiveService malArchive)
@@ -186,6 +190,7 @@ public sealed class MisioFlixCatalogService
                         parent_series_id = isAnime && itemType == "Season"
                             ? NormalizeCatalogGuid(Get(json, "SeriesId"), Get(json, "ParentId")) : string.Empty,
                         genres = isAnime ? local?.Genres ?? new List<string>() : Strings(Get(json, "Genres")),
+                        mal_id = local?.MalId,
                         date_added = Text(Get(json, "DateCreated")),
                         pl_audio = KnownPolishAudio(itemId), pl_subtitles = KnownSubtitles(itemId, "pl"),
                         en_subtitles = KnownSubtitles(itemId, "en")
@@ -2433,25 +2438,52 @@ public sealed class MisioFlixCatalogService
     public async Task<Dictionary<Guid,DateTimeOffset>> ReadWatchlistAsync(HttpRequest caller,CancellationToken cancel)
     {
         var (_,_,userId)=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);
+        var uid=Guid.Parse(userId);
+        try { await ImportMalWatchlistAsync(caller,userId,uid,cancel).ConfigureAwait(false); }
+        catch(Exception ex) when(ex is HttpRequestException or IOException or JsonException or UnauthorizedAccessException or InvalidOperationException) {
+            // Offline MAL or temporary catalog failure must not hide local plans.
+        }
         // Own stored IDs only. Card hydration rechecks the caller's current library access.
-        return _history.ReadWatchlist(Guid.Parse(userId));
+        return _history.ReadWatchlist(uid);
+    }
+    private async Task ImportMalWatchlistAsync(HttpRequest caller,string userId,Guid uid,CancellationToken cancel)
+    {
+        var gate=WatchlistImportGates.GetOrAdd(uid,_=>new SemaphoreSlim(1,1));
+        await gate.WaitAsync(cancel).ConfigureAwait(false);
+        try {
+            var linked=_mal.LinkedMalAccountId(userId);
+            var archive=_malArchive.ReadWatchStatuses(userId);
+            if(archive is null)return;
+            if(WatchlistImports.TryGetValue(uid,out var previous)&&previous.Account==archive.MalUserId&&
+                previous.Archive==archive.ExportedAtUtc&&DateTimeOffset.UtcNow-previous.Checked<TimeSpan.FromHours(24))return;
+            var plans=archive.Entries.Where(x=>x.Value=="plan_to_watch").Select(x=>x.Key).ToHashSet();
+            if(plans.Count>0) {
+                // The existing lightweight, authorized Movie/Series/Season catalog
+                // already reads NFO. No episode scan, title guessing or MAL HTTP calls.
+                var catalog=await ReadForAuthenticatedUserAsync(caller,cancel,light:true).ConfigureAwait(false);
+                var roots=catalog.items.Where(x=>x.anime&&(x.type is "Movie" or "Series"))
+                    .Select(x=>Guid.TryParse(x.id,out var id)?id:Guid.Empty).Where(x=>x!=Guid.Empty).ToHashSet();
+                var candidates=new Dictionary<Guid,DateTimeOffset?>();
+                foreach(var item in catalog.items) {
+                    if(!item.anime||item.mal_id is not int mid||!plans.Contains(mid))continue;
+                    if(item.type is not ("Movie" or "Series" or "Season"))continue;
+                    if(!Guid.TryParse(item.type=="Season"?item.parent_series_id:item.id,out var root)||!roots.Contains(root))continue;
+                    DateTimeOffset? date=archive.PlanDates.TryGetValue(mid,out var timestamp)?timestamp:null;
+                    if(!candidates.TryGetValue(root,out var old)||date.HasValue&&(!old.HasValue||date.Value>old.Value))candidates[root]=date;
+                }
+                if(_mal.LinkedMalAccountId(userId)!=linked)return;
+                _history.ImportWatchlist(uid,candidates);
+            }
+            WatchlistImports[uid]=(archive.MalUserId,archive.ExportedAtUtc,DateTimeOffset.UtcNow);
+        }finally{gate.Release();}
     }
     public async Task<(bool planned, string mal)> SetWatchlistAsync(HttpRequest caller,Guid id,bool add,CancellationToken cancel)
     {
         var target=await PersonalRatingTargetAsync(caller,id,cancel).ConfigureAwait(false);
         if(_library.GetItemById(id) is not (MediaBrowser.Controller.Entities.Movies.Movie or MediaBrowser.Controller.Entities.TV.Series))
             throw new ArgumentException("Lista dotyczy całej produkcji");
-        var planned=_history.SetWatchlist(Guid.Parse(target.userId),id,add);
-        var status="local";
-        // An explicit add may create Plan to Watch on MAL, but never changes an existing status.
-        if(add&&!target.eligible){
-            try {
-                var malId=await AuthorizedMalIdAsync(caller,id,null,cancel).ConfigureAwait(false);
-                status=await _mal.PlanIfAbsentAsync(target.userId,malId,cancel).ConfigureAwait(false);
-                if(status=="planned")_malArchive.CheckDue(target.userId,force:true);
-            }catch(Exception ex) when(ex is ArgumentException or UnauthorizedAccessException or InvalidOperationException or HttpRequestException or IOException){status="mal-unavailable";}
-        }
-        return (planned,status);
+        // Strictly local: no MAL lookup, status update, refresh or export.
+        return (_history.SetWatchlist(Guid.Parse(target.userId),id,add),"local");
     }
 
     private static double? ParseNfoRating(XElement nfo)

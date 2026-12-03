@@ -62,7 +62,12 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
     private readonly object _gate = new();
     private readonly string _path;
     private readonly string _personalPath;
-    private Dictionary<Guid,Dictionary<Guid,DateTimeOffset>>? _planned;
+    public sealed class WatchlistState
+    {
+        public Dictionary<Guid,DateTimeOffset> Entries { get; set; } = new();
+        public HashSet<Guid> Dismissed { get; set; } = new();
+    }
+    private Dictionary<Guid,WatchlistState>? _planned;
     private readonly ILibraryManager _library;
     private readonly IUserDataManager _data;
     private readonly IUserManager _users;
@@ -99,12 +104,38 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
         } catch { _db=null; _active.Clear(); _playbackRoots.Clear(); throw; }
         finally { if(File.Exists(tmp)) File.Delete(tmp); }
     }
-    private Dictionary<Guid,Dictionary<Guid,DateTimeOffset>> Planned => _planned ??= File.Exists(_personalPath)
-        ? JsonSerializer.Deserialize<Dictionary<Guid,Dictionary<Guid,DateTimeOffset>>>(File.ReadAllText(_personalPath)) ?? throw new IOException("Invalid watchlist")
-        : new();
+    private Dictionary<Guid,WatchlistState> Planned => _planned ??= LoadWatchlist();
+    private Dictionary<Guid,WatchlistState> LoadWatchlist()
+    {
+        if(!File.Exists(_personalPath))return new();
+        // Accept the original 192 format as well, even though the replacement
+        // package is intended for installations upgrading directly from 191.
+        using var doc=JsonDocument.Parse(File.ReadAllText(_personalPath));
+        var result=new Dictionary<Guid,WatchlistState>();
+        foreach(var property in doc.RootElement.EnumerateObject()) {
+            var user=Guid.Parse(property.Name);
+            var value=property.Value;
+            result[user]=value.TryGetProperty("Entries",out _)
+                ? value.Deserialize<WatchlistState>() ?? throw new IOException("Invalid watchlist")
+                : new WatchlistState { Entries=value.Deserialize<Dictionary<Guid,DateTimeOffset>>() ?? throw new IOException("Invalid watchlist") };
+        }
+        return result;
+    }
+    private void SaveWatchlist()
+    {
+        var tmp=_personalPath+".tmp";
+        try {
+            Directory.CreateDirectory(Path.GetDirectoryName(_personalPath)!);
+            using(var stream=new FileStream(tmp,FileMode.Create,FileAccess.Write,FileShare.None)) {
+                JsonSerializer.Serialize(stream,Planned);stream.Flush(true);
+            }
+            File.Move(tmp,_personalPath,true);
+        }catch{_planned=null;throw;}
+        finally{if(File.Exists(tmp))File.Delete(tmp);}
+    }
     public Dictionary<Guid,DateTimeOffset> ReadWatchlist(Guid user)
     {
-        lock(_gate) return Planned.TryGetValue(user,out var list) ? new(list) : new();
+        lock(_gate) return Planned.TryGetValue(user,out var list) ? new(list.Entries) : new();
     }
     public bool SetWatchlist(Guid user,Guid root,bool add)
     {
@@ -114,18 +145,33 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
                 if(!add)return false;
                 Planned[user]=list=new();
             }
-            var changed=add?list.TryAdd(root,DateTimeOffset.UtcNow):list.Remove(root);
-            if(!changed)return add;
-            var tmp=_personalPath+".tmp";
-            try {
-                Directory.CreateDirectory(Path.GetDirectoryName(_personalPath)!);
-                using(var stream=new FileStream(tmp,FileMode.Create,FileAccess.Write,FileShare.None)) {
-                    JsonSerializer.Serialize(stream,Planned);stream.Flush(true);
-                }
-                File.Move(tmp,_personalPath,true);
-            }catch{_planned=null;throw;}
-            finally{if(File.Exists(tmp))File.Delete(tmp);}
+            if(add) {
+                var changed=list.Entries.TryAdd(root,DateTimeOffset.UtcNow);
+                changed=list.Dismissed.Remove(root)||changed;
+                if(changed)SaveWatchlist();
+            }else if(list.Entries.Remove(root)) {
+                // A manual removal or real playback must not be undone by an
+                // old or repeatedly downloaded MAL Plan to Watch status.
+                list.Dismissed.Add(root);SaveWatchlist();
+            }
             return add;
+        }
+    }
+    public void ImportWatchlist(Guid user,IReadOnlyDictionary<Guid,DateTimeOffset?> candidates)
+    {
+        if(user==Guid.Empty)throw new ArgumentException("Invalid watchlist identity");
+        if(candidates.Count==0)return;
+        lock(_gate) {
+            if(!Planned.TryGetValue(user,out var list))Planned[user]=list=new();
+            var played=PlaybackRoots(user);var changed=false;
+            foreach(var (root,remoteDate) in candidates) {
+                if(root==Guid.Empty||list.Dismissed.Contains(root)||list.Entries.ContainsKey(root))continue;
+                // Playback may have happened before the first MAL import. An
+                // undated or older remote plan cannot resurrect that title.
+                if(played.TryGetValue(root,out var last)&&(!remoteDate.HasValue||last>=remoteDate.Value))continue;
+                changed=list.Entries.TryAdd(root,remoteDate??DateTimeOffset.UtcNow)||changed;
+            }
+            if(changed)SaveWatchlist();
         }
     }
     private static Guid Root(BaseItem item) => item switch { Episode e => e.SeriesId, Season s => s.SeriesId, _ => item.Id };

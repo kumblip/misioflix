@@ -269,6 +269,7 @@ public sealed class MisioFlixMalArchiveService
         string? ExportedAtUtc, Dictionary<int, string> Entries, Dictionary<int,MisioFlixWatchHistoryService.MalProgress> Progress)
     {
         public Dictionary<int,DateTimeOffset> ViewingDates { get; init; } = new();
+        public Dictionary<int,DateTimeOffset> PlanDates { get; init; } = new();
         // Release date (node), not the user's viewing start_date (list_status).
         public Dictionary<int,string> PremiereDates { get; init; } = new();
     }
@@ -320,6 +321,7 @@ public sealed class MisioFlixMalArchiveService
             var statuses = new Dictionary<int, string>();
             var completions = new Dictionary<int,MisioFlixWatchHistoryService.MalProgress>();
             var viewingDates = new Dictionary<int,DateTimeOffset>();
+            var planDates = new Dictionary<int,DateTimeOffset>();
             var premiereDates = new Dictionary<int,string>();
             foreach (var node in entries.EnumerateObject())
             {
@@ -331,6 +333,9 @@ public sealed class MisioFlixMalArchiveService
                     !info.TryGetProperty("status", out var value) ||
                     value.ValueKind != JsonValueKind.String) continue;
                 statuses[id] = value.GetString() ?? "";
+                if(statuses[id]=="plan_to_watch" && info.TryGetProperty("updated_at",out var updated) &&
+                    updated.ValueKind==JsonValueKind.String && DateTimeOffset.TryParse(updated.GetString(),CultureInfo.InvariantCulture,
+                        DateTimeStyles.AssumeUniversal,out var plannedAt))planDates[id]=plannedAt;
                 if (node.Value.TryGetProperty("node", out var animeNode) && animeNode.ValueKind == JsonValueKind.Object &&
                     animeNode.TryGetProperty("start_date", out var premiere) && premiere.ValueKind == JsonValueKind.String &&
                     premiere.GetString() is { } premiereText)
@@ -351,7 +356,7 @@ public sealed class MisioFlixMalArchiveService
             var currentLinked = _mal.LinkedMalAccountId(user);
             if (currentLinked != linkedId) return null;
             return new ArchivedWatchStatuses(accountId, state.MalUsername,
-                state.LastSuccessUtc.ToString("O", CultureInfo.InvariantCulture), statuses, completions) { ViewingDates=viewingDates, PremiereDates=premiereDates };
+                state.LastSuccessUtc.ToString("O", CultureInfo.InvariantCulture), statuses, completions) { ViewingDates=viewingDates, PremiereDates=premiereDates, PlanDates=planDates };
         }
         catch (JsonException) { return null; }
         catch (IOException) { return null; }
