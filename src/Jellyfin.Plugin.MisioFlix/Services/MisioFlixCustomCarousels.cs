@@ -35,6 +35,15 @@ public sealed partial class MisioFlixCatalogService
                 foreach(var x in arrayValue.EnumerateArray())if(x.ValueKind!=JsonValueKind.String||string.IsNullOrWhiteSpace(x.GetString())||x.GetString()!.Length>1024||guid&&!Guid.TryParseExact(x.GetString(),"N",out _))Invalid();
             }
             EnumValue("kind","all","movie","series","anime");
+            if(d.TryGetProperty("kinds",out var kinds)){
+                StringArray(kinds,3);
+                var selected=new HashSet<string>(StringComparer.Ordinal);
+                foreach(var kind in kinds.EnumerateArray()){
+                    var value=kind.GetString();
+                    if(value is not ("movie" or "series" or "anime")||!selected.Add(value))Invalid();
+                }
+                if(selected.Count==0)Invalid();
+            }
             EnumValue("status","all","unwatched","started","completed","rewatch");
             EnumValue("audio","all","pl","other","both");EnumValue("subtitles","all","pl","other","both");
             EnumValue("planned","all","yes","no");EnumValue("favorite","all","yes","no");EnumValue("pending","all","yes");

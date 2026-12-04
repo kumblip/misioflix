@@ -1010,9 +1010,15 @@
     });cache.pending.catch(()=>{cache.pending=null;});}
     return cache.pending;
   }
+  const customKindOptions=[['movie','Filmy'],['series','Seriale'],['anime','Anime']];
+  function customKinds(def){
+    const allowed=customKindOptions.map(x=>x[0]);
+    if(Array.isArray(def.kinds))return allowed.filter(k=>def.kinds.includes(k));
+    return !def.kind||def.kind==='all'?allowed:allowed.filter(k=>k===def.kind);
+  }
   function customDefinitionMatches(def,item,facts,genres,isAnime){
     const id=compactId(item.id),x=facts.byId.get(id);if(!x)return false;
-    const kind=def.kind||'all';if(kind==='anime'&&!isAnime||kind==='movie'&&(isAnime||item.type!=='Movie')||kind==='series'&&(isAnime||item.type!=='Series'))return false;
+    const kind=isAnime?'anime':item.type==='Movie'?'movie':item.type==='Series'?'series':null;if(!customKinds(def).includes(kind))return false;
     if(def.libraries?.length&&!item.library_ids?.some(v=>def.libraries.includes(compactId(v))))return false;
     const rules=def.genres||{},g=genres||new Set();
     if((rules.and||[]).some(v=>!g.has(v))||(rules.not||[]).some(v=>g.has(v))||(rules.or||[]).length&&!(rules.or||[]).some(v=>g.has(v)))return false;
@@ -1041,42 +1047,70 @@
   function customFiltered(def,facts){return recommendationCandidates.filter(item=>recommendationIncludeAnime||!recommendationIsAnime(item)).filter(item=>recommendationHasRequestedAudio(item)&&recommendationHasRequestedSubtitles(item)&&recommendationHasRequestedWatchStatus(item)&&customDefinitionMatches(def,item,facts,recommendationGenresById.get(compactId(item.id)),recommendationIsAnime(item)));}
   function customKey(){return 'custom:'+Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');}
   function customEditor(host,definition,onSave){
-    const d=JSON.parse(JSON.stringify(definition||{key:customKey(),name:'',kind:'all',status:'all',libraries:[],genres:{and:[],or:[],not:[]},ranges:{},sort:'random',episodeScope:'series'}));
-    d.genres??={and:[],or:[],not:[]};d.ranges??={};d.libraries??=[];
+    const d=JSON.parse(JSON.stringify(definition||{key:customKey(),name:'',kinds:['movie','series','anime'],status:'all',libraries:[],genres:{and:[],or:[],not:[]},ranges:{},sort:'random',episodeScope:'series'}));
+    d.genres??={and:[],or:[],not:[]};d.ranges??={};d.libraries??=[];d.kinds=customKinds(d);delete d.kind;
     const serial=epoch,editor=own('dialog','mf-custom-editor');host.mfDisposeEditor?.();host.replaceChildren(editor);editor.setAttribute('aria-label','Edytor własnej karuzeli');
-    let genreResize=null;const closeEditor=()=>{genreResize?.disconnect();if(editor.open&&typeof editor.close==='function')editor.close();if(editor.parentNode===host)host.replaceChildren();host.mfDisposeEditor=null;};host.mfDisposeEditor=closeEditor;editor.addEventListener('cancel',e=>{e.preventDefault();closeEditor();});
+    const closeEditor=()=>{if(editor.open&&typeof editor.close==='function')editor.close();if(editor.parentNode===host)host.replaceChildren();host.mfDisposeEditor=null;};host.mfDisposeEditor=closeEditor;editor.addEventListener('cancel',e=>{e.preventDefault();closeEditor();});
     const heading=own('h4','',definition?'Edytuj karuzelę':'Nowa karuzela');
+    const top=own('div','mf-custom-preview-top'),topLine=own('div','mf-custom-preview-line'),preview=own('button','mf-home-button','Sprawdź wyniki'),result=own('p','mf-custom-preview'),examples=own('p','mf-custom-preview-examples');
+    preview.type='button';result.setAttribute('role','status');result.setAttribute('aria-live','polite');
+    append(topLine,heading,preview);append(top,topLine,result,examples);
     const field=(title,control)=>append(own('label','mf-custom-field'),own('span','',title),control);
     const choice=(key,values,initial='all')=>{const el=own('select','');for(const [v,t] of values){const opt=own('option','',t);opt.value=v;el.appendChild(opt);}el.value=d[key]??initial;el.addEventListener('change',()=>{d[key]=el.value;});return el;};
     const input=own('input','');input.type='text';input.maxLength=100;input.placeholder='Nazwa karuzeli';input.value=d.name;input.addEventListener('input',()=>{d.name=input.value;});
-    const types=[['all','Wszystkie'],['movie','Filmy'],['series','Seriale'],['anime','Anime']];
     const statuses=[['all','Wszystkie'],['unwatched','Nierozpoczęte'],['started','Rozpoczęte'],['completed','Ukończone'],['rewatch','Ponownie oglądane']];
-    const basics=own('div','mf-custom-basics');append(basics,field('Nazwa',input),field('Rodzaj',choice('kind',types)),field('Status',choice('status',statuses)));
-    append(editor,heading,basics);
+    const kinds=own('div','mf-custom-kinds');kinds.setAttribute('role','group');kinds.setAttribute('aria-label','Rodzaj produkcji');
+    const kindButtons=new Map();
+    function updateKinds(){for(const [key,b] of kindButtons)b.setAttribute('aria-pressed',String(d.kinds.includes(key)));}
+    for(const [key,title] of customKindOptions){const b=own('button','mf-home-button',title);b.type='button';kindButtons.set(key,b);b.addEventListener('click',()=>{d.kinds=customKindOptions.map(x=>x[0]).filter(k=>k===key?!d.kinds.includes(k):d.kinds.includes(k));updateKinds();});kinds.appendChild(b);}updateKinds();
+    const kindField=own('div','mf-custom-field mf-custom-kind-field');append(kindField,own('span','','Rodzaj'),kinds);
+    const basics=own('div','mf-custom-basics');append(basics,field('Nazwa',input),kindField,field('Status',choice('status',statuses)));
+    append(editor,top,basics);
     const sections=[];function section(title){const el=own('details','mf-custom-section'),summary=own('summary','',title),body=own('div','mf-custom-section-body');append(el,summary,body);editor.appendChild(el);sections.push(el);el.addEventListener('toggle',()=>{if(el.open)for(const other of sections)if(other!==el)other.open=false;});return body;}
     const libraries=section('Biblioteki (brak wyboru = wszystkie)'),libList=own('div','mf-custom-chips');libraries.appendChild(libList);
     for(const lib of (typeof librariesCache!=='undefined'?librariesCache:[]).filter(x=>validId(x.id))){const key=compactId(lib.id),b=own('button','mf-home-button',lib.name);b.type='button';b.setAttribute('aria-pressed',String(d.libraries.includes(key)));b.addEventListener('click',()=>{d.libraries=d.libraries.includes(key)?d.libraries.filter(x=>x!==key):[...d.libraries,key];b.setAttribute('aria-pressed',String(d.libraries.includes(key)));});libList.appendChild(b);}
-    const genreArea=own('div','mf-custom-genre-area'),genreBar=own('div','mf-custom-genre-bar'),popular=own('div','mf-custom-genre-popular'),toggle=own('button','mf-home-button','Pokaż'),count=own('span','mf-custom-genre-count');toggle.type='button';toggle.setAttribute('aria-expanded','false');
-    append(genreBar,own('strong','','Gatunki'),popular,count,toggle);const expanded=own('div','mf-custom-genre-expanded');expanded.hidden=true;append(genreArea,genreBar,expanded);editor.appendChild(genreArea);
+    const expanded=section('Gatunki'),genreSummary=expanded.parentNode.querySelector('summary');
     const mode=own('select','');mode.setAttribute('aria-label','Tryb gatunku');for(const value of ['and','or','not']){const opt=own('option','',value.toUpperCase());opt.value=value;mode.appendChild(opt);}mode.value='and';
     const search=own('input','');search.type='search';search.placeholder='Szukaj gatunku…';const controls=own('div','mf-custom-genre-controls'),all=own('div','mf-custom-genre-all mf-custom-chips'),clear=own('button','mf-home-button','Wyczyść');clear.type='button';append(controls,search,mode,clear);append(expanded,controls,all,own('small','','AND: wszystkie · OR: przynajmniej jeden · NOT: wyklucz'));
-    const entries=[...defaultRecommendationPresets].sort((a,b)=>(b.candidatePool?.length||0)-(a.candidatePool?.length||0)||a.genres[0].localeCompare(b.genres[0],'pl'));
-    const chips=[];function updateGenres(){for(const [key,b] of chips){const selected=['and','or','not'].find(m=>d.genres[m]?.includes(key));b.dataset.mfGenreMode=selected||'';b.setAttribute('aria-pressed',String(!!selected));b.title=selected?selected.toUpperCase():'';}count.textContent=String(['and','or','not'].reduce((n,k)=>n+(d.genres[k]?.length||0),0));}
+    const byName=(a,b)=>a.genres[0].localeCompare(b.genres[0],'pl',{sensitivity:'base',numeric:true});
+    const entries=[...defaultRecommendationPresets].sort(byName);
+    const chips=[];function updateGenres(){for(const [key,b] of chips){const selected=['and','or','not'].find(m=>d.genres[m]?.includes(key));b.dataset.mfGenreMode=selected||'';b.setAttribute('aria-pressed',String(!!selected));b.title=selected?selected.toUpperCase():'';}const count=['and','or','not'].reduce((n,k)=>n+(d.genres[k]?.length||0),0);genreSummary.textContent=count?`Gatunki (${count})`:'Gatunki';}
     function chip(p,parent){const key=p.normalizedGenres[0],b=own('button','mf-home-button',p.genres[0]);b.type='button';chips.push([key,b]);b.addEventListener('click',()=>{const m=mode.value||'and',had=d.genres[m]?.includes(key);for(const k of ['and','or','not'])d.genres[k]=(d.genres[k]||[]).filter(x=>x!==key);if(!had)d.genres[m].push(key);updateGenres();});parent.appendChild(b);return b;}
-    entries.slice(0,8).forEach(p=>chip(p,popular));const allChips=entries.map(p=>[p,chip(p,all)]);updateGenres();
-    function fitPopular(){const nodes=Array.from(popular.children);for(const b of nodes)b.hidden=false;for(let i=nodes.length-1;i>0&&popular.scrollWidth>popular.clientWidth+1;i--)nodes[i].hidden=true;}
-    if(typeof ResizeObserver==='function'){genreResize=new ResizeObserver(fitPopular);genreResize.observe(popular);}
-    toggle.addEventListener('click',()=>{expanded.hidden=!expanded.hidden;toggle.textContent=expanded.hidden?'Pokaż':'Ukryj';toggle.setAttribute('aria-expanded',String(!expanded.hidden));});search.addEventListener('input',()=>{const q=normalized(search.value);for(const [p,b] of allChips)b.hidden=!!q&&!p.normalizedGenres[0].includes(q);});clear.addEventListener('click',()=>{d.genres={and:[],or:[],not:[]};updateGenres();});
+    const allChips=entries.map(p=>[p,chip(p,all)]);updateGenres();
+    search.addEventListener('input',()=>{const q=normalized(search.value);for(const [p,b] of allChips)b.hidden=!!q&&!p.normalizedGenres[0].includes(q);});clear.addEventListener('click',()=>{d.genres={and:[],or:[],not:[]};updateGenres();});
     const lang=section('Audio i napisy'),audio=[['all','Dowolne'],['pl','PL'],['other','niePL'],['both','PL i niePL']],subs=[['all','Dowolne'],['pl','PL'],['other','EN'],['both','PL i EN']];append(lang,field('Audio',choice('audio',audio)),field('Napisy',choice('subtitles',subs)));
     function ranges(body,keys){for(const [key,title] of customRanges.filter(x=>keys.includes(x[0]))){const line=own('div','mf-custom-range');line.appendChild(own('span','',title));for(let i=0;i<2;i++){const el=own('input','');el.type='number';el.min='0';el.step=['rating','community_rating'].includes(key)?'0.1':'1';if(['rating','community_rating'].includes(key))el.max='10';el.placeholder=i?'Do':'Od';el.setAttribute('aria-label',title+' '+el.placeholder);el.value=d.ranges[key]?.[i]??'';el.addEventListener('input',()=>{d.ranges[key]??=[null,null];d.ranges[key][i]=el.value===''?null:Number(el.value);});line.appendChild(el);}body.appendChild(line);}}
     const lengths=section('Rok, długość i odcinki');ranges(lengths,['year','episode_count','season_count','duration_minutes']);append(lengths,field('Licz odcinki dla',choice('episodeScope',[['series','Całej produkcji'],['season','Sezonu']],'series')));
     const ratings=section('Oceny');ranges(ratings,['rating','community_rating']);const unrated=own('input','');unrated.type='checkbox';unrated.checked=d.unrated===true;unrated.addEventListener('change',()=>{d.unrated=unrated.checked;});append(ratings,field('Bez mojej oceny',unrated));
     const history=section('Historia oglądania');ranges(history,['completed_count','rewatches','days']);for(const [key,title] of [['dateFrom','Ostatnio oglądane od'],['dateTo','Ostatnio oglądane do']]){const el=own('input','');el.type='date';el.value=d[key]||'';el.addEventListener('change',()=>{d[key]=el.value;});history.appendChild(field(title,el));}const extra=section('Pozostałe warunki'),yn=[['all','Dowolne'],['yes','Tak'],['no','Nie']];append(extra,field('Do obejrzenia',choice('planned',yn)),field('Ulubione',choice('favorite',yn)),field('Wymaga aktualizacji MAL',choice('pending',yn.slice(0,2))));
-    const footer=own('div','mf-custom-footer'),preview=own('button','mf-home-button','Sprawdź wyniki'),save=own('button','mf-home-button','Zastosuj'),cancel=own('button','mf-home-button','Anuluj edycję'),result=own('p','mf-custom-preview');for(const b of [preview,save,cancel])b.type='button';append(footer,preview,cancel,save);append(editor,field('Sortowanie',choice('sort',customSortOptions,'random')),footer,own('small','','Zapis na serwerze po naciśnięciu „Zapisz” na liście karuzel.'),result);
-    function valid(){if(!d.name.trim()){result.textContent='Wpisz nazwę karuzeli.';return false;}if(d.dateFrom&&d.dateTo&&d.dateFrom>d.dateTo){result.textContent='Nieprawidłowy zakres dat.';return false;}for(const [key,range] of Object.entries(d.ranges)){const [a,b]=range.map(customNumber);if(a!==null&&a<0||b!==null&&b<0||a!==null&&b!==null&&a>b||['rating','community_rating'].includes(key)&&(a>10||b>10)){result.textContent='Nieprawidłowy zakres: '+(customRanges.find(x=>x[0]===key)?.[1]||key);return false;}}return true;}
-    preview.addEventListener('click',async()=>{if(!valid())return;preview.disabled=true;result.textContent='Sprawdzanie…';try{const facts=await carouselFacts(d.pending==='yes');if(!isCurrent(serial)||!editor.isConnected)return;if(recommendationWatchMode!=='all'&&!recommendationWatchSnapshot){await refreshRecommendationWatchStatuses(true);if(!isCurrent(serial)||!editor.isConnected)return;if(!recommendationWatchSnapshot){result.textContent='Nie udało się odczytać statusów oglądania.';return;}}if(d.pending==='yes'&&facts.pending===null){result.textContent='Brak połączonego konta MAL.';return;}const items=customOrdered(customFiltered(d,facts),d.sort,facts);result.textContent=`Pasuje: ${items.length}`+(items.length?' · '+items.slice(0,5).map(x=>facts.byId.get(compactId(x.id))?.title||x.id).join(' · '):'');}catch{result.textContent='Nie udało się odczytać danych. Spróbuj ponownie.';}finally{preview.disabled=false;}});
-    save.addEventListener('click',()=>{if(!valid())return;d.name=d.name.trim();onSave(d);closeEditor();});cancel.addEventListener('click',closeEditor);
-    if(typeof editor.showModal==='function')editor.showModal();else editor.setAttribute('open','');fitPopular();
+    const footer=own('div','mf-custom-footer'),save=own('button','mf-home-button','Zastosuj'),cancel=own('button','mf-home-button','Anuluj edycję');for(const b of [save,cancel])b.type='button';append(footer,cancel,save);append(editor,field('Sortowanie',choice('sort',customSortOptions,'random')),footer,own('small','','Zapis na serwerze po naciśnięciu „Zapisz” na liście karuzel.'));
+    let previewRun=0,checkedSignature=null;
+    const signature=()=>JSON.stringify({...d,name:undefined});
+    function invalidatePreview(){
+      if(checkedSignature===null||checkedSignature===signature())return;
+      ++previewRun;checkedSignature=null;examples.textContent='';result.textContent='Zmieniono warunki. Sprawdź ponownie.';preview.textContent='Sprawdź wyniki';
+    }
+    for(const event of ['input','change','click'])editor.addEventListener(event,invalidatePreview);
+    function valid(requireName=true){if(requireName&&!d.name.trim()){result.textContent='Wpisz nazwę karuzeli.';return false;}if(!d.kinds.length){result.textContent='Wybierz przynajmniej jeden rodzaj produkcji.';return false;}if(d.dateFrom&&d.dateTo&&d.dateFrom>d.dateTo){result.textContent='Nieprawidłowy zakres dat.';return false;}for(const [key,range] of Object.entries(d.ranges)){const [a,b]=range.map(customNumber);if(a!==null&&a<0||b!==null&&b<0||a!==null&&b!==null&&a>b||['rating','community_rating'].includes(key)&&(a>10||b>10)){result.textContent='Nieprawidłowy zakres: '+(customRanges.find(x=>x[0]===key)?.[1]||key);return false;}}return true;}
+    preview.addEventListener('click',async()=>{
+      const run=++previewRun;checkedSignature=signature();examples.textContent='';preview.textContent='Sprawdź wyniki';
+      if(!valid(false))return;
+      const checked=JSON.parse(JSON.stringify(d)),sig=checkedSignature;
+      const current=()=>run===previewRun&&isCurrent(serial)&&editor.isConnected&&sig===signature();
+      preview.textContent='Sprawdź ponownie';result.textContent='Pobieranie danych katalogu…';
+      try{
+        const [facts]=await Promise.all([carouselFacts(checked.pending==='yes'),recommendationWatchMode!=='all'&&!recommendationWatchSnapshot?refreshRecommendationWatchStatuses(true):Promise.resolve()]);
+        if(!current())return;
+        if(recommendationWatchMode!=='all'&&!recommendationWatchSnapshot){result.textContent='Nie udało się odczytać statusów oglądania. Sprawdź ponownie.';return;}
+        if(checked.pending==='yes'&&facts.pending===null){result.textContent='Brak połączonego konta MAL.';return;}
+        const items=customOrdered(customFiltered(checked,facts),checked.sort,facts);
+        result.textContent=`Pasuje: ${items.length.toLocaleString('pl-PL')} pozycji`;
+        if(items.length)examples.textContent=`Podgląd (${Math.min(5,items.length)} z ${items.length.toLocaleString('pl-PL')}): `+items.slice(0,5).map(x=>facts.byId.get(compactId(x.id))?.title||x.id).join(' · ');
+      }catch{if(current())result.textContent='Nie udało się odczytać danych. Sprawdź ponownie.';}
+      finally{if(current())preview.textContent='Sprawdź wyniki';}
+    });
+    save.addEventListener('click',()=>{if(!valid()){++previewRun;checkedSignature=signature();examples.textContent='';preview.textContent='Sprawdź wyniki';return;}d.name=d.name.trim();onSave(d);closeEditor();});cancel.addEventListener('click',closeEditor);
+    if(typeof editor.showModal==='function')editor.showModal();else editor.setAttribute('open','');
   }
   function openGenrePicker(editKey=null){
     if(!recommendationCatalogReady||!homePreferencesReady||homePreferencesBusy)return;

@@ -1,0 +1,14 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const src=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+const start=src.indexOf('    const byName=',src.indexOf('  function customEditor(')),end=src.indexOf('    const chips=[];',start);
+assert(start>=0&&end>start);
+const names=['Życie','Świat','Zagadka','Akcja','Ącki','Łowcy','Czas','Ćwiczenia','Sztuka','Ogień','Ósmy','Las','Fantasy'];
+const presets=names.map((name,i)=>({genres:[name],candidatePool:Array(i+1)}));
+const result=vm.runInNewContext(src.slice(start,end)+'\nentries.map(x=>x.genres[0])',{defaultRecommendationPresets:presets});
+assert.deepEqual(Array.from(result),['Akcja','Ącki','Czas','Ćwiczenia','Fantasy','Las','Łowcy','Ogień','Ósmy','Sztuka','Świat','Zagadka','Życie']);
+assert.deepEqual(presets.map(x=>x.genres[0]),names);
+const editor=src.slice(src.indexOf('  function customEditor('),src.indexOf('  function openGenrePicker('));
+assert(editor.includes("section('Gatunki')"));assert(!/popularEntries|fitPopular|mf-custom-genre-popular/.test(editor));
+assert(editor.includes('const allChips=entries.map'));
+console.log('PASS 221: Polish alphabetical order, shared collapsible genre section, all genres, stable input');
