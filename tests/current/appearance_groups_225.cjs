@@ -12,6 +12,20 @@ for(const view of ['phonePortrait','phoneLandscape','tablet','desktop'])for(cons
  assert(cssFor(view,cat,{...s,roundMode:'rewatch'},preview).includes('content:attr(data-mf-play-rewatch)'));assert(!cssFor(view,cat,{...s,roundMode:'off'},preview).includes('content:attr(data-mf-play-'));assert(!cssFor(view,cat,{...s,showplay:false},preview).includes('content:attr(data-mf-play-'));
 }
 const cs=require('node:fs').readFileSync(require('node:path').join(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Services/MisioFlixAppearance.cs'),'utf8');assert(cs.includes('"sizecounts", "sizenavigation"'));assert(cs.includes('"full" or "rewatch" or "off"'));
+// Collection is the fifth member of the shared scale, not a separate slider.
+const coll=settings(make({sizecollection:117,showcollection:false}),v,c);
+assert.equal(coll.sizecounts,117);assert.equal(coll.showcollection,false);assert(!('sizecollection' in coll));
+assert.equal(settings(make({sizecounts:94,sizecollection:135}),v,c).sizecounts,94);
+assert.equal(settings(make({sizeseasons:83,sizecollection:135}),v,c).sizecounts,83);
+for(const view of ['phonePortrait','phoneLandscape','tablet','desktop'])for(const cat of ['libraryRail','libraryPopup','proposalRail','proposalPopup','library'])for(const preview of [true,false]){
+ const s={...defaults(view,cat),sizecounts:137};
+ const css=cssFor(view,cat,s,preview);
+ for(const selector of ['.mf-home-member-collection','.mf-native-collection-member','.mf-home-collection-count']){
+  assert(css.includes(selector),selector);
+  assert(cssFor(view,cat,{...s,showcollection:false},preview).split('\n').some(rule=>rule.split('{')[0].includes(selector)&&rule.includes('{display:none!important}')),selector);
+ }
+ assert(css.includes('.mf-home-collection-count{zoom:1.37!important}'));
+}
 // Exercise hydration and clearing against the actual local-watch helper.
 const vm=require('node:vm');const src=require('node:fs').readFileSync(require('node:path').join(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web/local-watch.js'),'utf8');
 const context=vm.createContext({window:{},document:{readyState:'loading',addEventListener(){}},location:{hash:''}});vm.runInContext(src.replace(/\}\)\(\);\s*$/,'window.test={playCount};})();'),context);
