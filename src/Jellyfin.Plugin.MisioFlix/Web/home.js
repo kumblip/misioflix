@@ -415,11 +415,6 @@
     link.classList.add('mf-home-has-preview');
     link.classList.remove('mf-home-no-cover');
   }
-  function badge(parent, content, cls){
-    const b=own('span',cls,content);
-    parent.appendChild(b);
-    return b;
-  }
   function makePoster(item){
     const nonAnimeMedia=!item.anime&&['Movie','Series','Season'].includes(item.type);
     const link=set(own('a','mf-home-poster'+(nonAnimeMedia?' mf-local-media-poster':'')), 'href', nativeDetails(item.id,item.serverId));
@@ -443,24 +438,18 @@
       link.classList.add('mf-home-no-cover');
       if(item.type==='BoxSet' && validId(item.id))queueHomeCollectionPreview(link,item.id);
     }
-    const left=own('div','mf-home-top-left');
-    globalThis.MisioFlixMarks.headerBadges(own,left,{kind:item.type==='BoxSet'?'collection':item.anime?'anime':item.type==='Movie'?'film':'serial',year:item.year?String(item.year).slice(0,14):'',kindClass:'mf-home-kind',yearClass:'mf-home-year'+(nonAnimeMedia?' mf-local-media-year':'')});
-    link.appendChild(left);
-    const count=own('div','mf-home-stats'+(nonAnimeMedia?' mf-local-media-stats':''));
+    const stats=[];
+    let collection=null,collectionTotal=null;
     const addStat=(v,label,color,rating=false,overrideText=null)=>{
       const val=overrideText??short(v,rating);
       if(!val)return;
-      count.appendChild(globalThis.MisioFlixMarks.statRow(own,{cls:'mf-home-stat'+(nonAnimeMedia?' mf-local-media-stat':''),label,value:val,icon:paw(color)}));
+      stats.push({cls:'mf-home-stat'+(nonAnimeMedia?' mf-local-media-stat':''),label,value:val,icon:paw(color)});
     };
     if(item.type==='BoxSet'){
       // The same right-top collection counter is used in the home shelf and
       // the full Collections directory. Keep the left kind/year stack intact.
       const collectionSize=short(item.collectionCount);
-      if(collectionSize){
-        const b=badge(link,collectionSize+' 🎬','mf-home-collection-count');
-        b.setAttribute('aria-label',collectionSize+' filmów w kolekcji');
-        b.setAttribute('title',collectionSize+' filmów w kolekcji');
-      }
+      if(collectionSize)collectionTotal={cls:'mf-home-collection-count',value:collectionSize};
     }else{
       if(item.type!=='Movie'){
         // On the *separate anime Season search tile*, show the literal NFO
@@ -486,13 +475,14 @@
       // A real BoxSet membership is independent of watched state and local playback.
       const size=Number(item.memberCollectionCount);
       if((item.type==='Movie'||item.type==='Series')&&Number.isInteger(size)&&size>0){
-        const mark=globalThis.MisioFlixMarks.collectionRow(own,{tag:'span',cls:'mf-home-stat mf-home-member-collection',numberClass:'mf-home-stat-number',iconClass:'mf-home-box-icon',value:size,name:item.memberCollectionName});
-        count.appendChild(mark);
+        collection={tag:'span',cls:'mf-home-stat mf-home-member-collection',numberClass:'mf-home-stat-number',iconClass:'mf-home-box-icon',value:size,name:item.memberCollectionName};
       }
     }
-    if(count.childElementCount)link.appendChild(count);
-    const chips=globalThis.MisioFlixMarks.genreChips(own,{cls:'mf-home-genres'+(nonAnimeMedia?' mf-local-media-genres':''),chipClass:'mf-home-genre',values:item.genres,options:{limit:64}});
-    if(chips.childElementCount)link.appendChild(chips);
+    globalThis.MisioFlixMarks.posterContent(own,link,{
+      header:{cls:'mf-home-top-left',kind:item.type==='BoxSet'?'collection':item.anime?'anime':item.type==='Movie'?'film':'serial',year:item.year?String(item.year).slice(0,14):'',kindClass:'mf-home-kind',yearClass:'mf-home-year'+(nonAnimeMedia?' mf-local-media-year':'')},
+      statsClass:'mf-home-stats'+(nonAnimeMedia?' mf-local-media-stats':''),stats,collection,collectionTotal,
+      genres:{cls:'mf-home-genres'+(nonAnimeMedia?' mf-local-media-genres':''),chipClass:'mf-home-genre',values:item.genres,options:{limit:64}}
+    });
     // A collection has no single watched state: don't show a misleading frame.
     if(item.type!=='BoxSet'){
       const state=['unwatched','started','watched'].includes(item.watchStatus)?item.watchStatus:'unknown';
@@ -614,18 +604,15 @@
     const identity=['Movie','Series','Season'].includes(item.type)?nativePlayIdentity(item,item.id,item.type,item.positionTicks):null;
     const card=own(identity?'div':'article','mf-home-card'+(item.type==='BoxSet'?' mf-home-collection-card':'')+(nonAnimeMedia?' mf-local-media-card':''));
     const poster=makePoster(item);
-    append(card,posterWithNativePlay(card,poster,identity,item.title||'Brak tytułu',nativeDetails(item.id,item.serverId)));
-    const content=own('div','mf-home-card-body');
-    const titleRow=own('div','mf-home-card-title-row');
     const title=set(own('a','mf-home-card-title'+(nonAnimeMedia?' mf-local-media-title':''),globalThis.MisioFlixMarks.titleText(item.title)), 'href',nativeDetails(item.id,item.serverId));
     const info=globalThis.MisioFlixMarks.infoControl(own,{cls:'mf-home-card-info-button',label:'Informacje: '+globalThis.MisioFlixMarks.titleText(item.title),hint:'Pełna nazwa, opis i gatunki'});
     info.addEventListener('click',()=>openCardInfo(item,info));
-    append(titleRow,title,info);
-    if(item.matchedAlias)content.appendChild(own('span','mf-home-card-search-alias',`Dopasowano: ${item.matchedAlias}`));
-    const description=own('p','mf-home-card-desc'+(nonAnimeMedia?' mf-local-media-desc':''),globalThis.MisioFlixMarks.descriptionText(item.description));
-    append(content,titleRow,description);
-    append(card,content);
-    return card;
+    return globalThis.MisioFlixMarks.cardContent(own,card,{
+      poster:posterWithNativePlay(card,poster,identity,item.title||'Brak tytułu',nativeDetails(item.id,item.serverId)),
+      bodyClass:'mf-home-card-body',titleRowClass:'mf-home-card-title-row',title,info,
+      alias:item.matchedAlias?{cls:'mf-home-card-search-alias',text:`Dopasowano: ${item.matchedAlias}`}:null,
+      description:{cls:'mf-home-card-desc'+(nonAnimeMedia?' mf-local-media-desc':''),value:item.description}
+    });
   }
   function makeWatchlistCard(item){
     const card=makeCard(item);

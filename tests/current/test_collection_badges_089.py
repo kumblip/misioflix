@@ -10,7 +10,8 @@ class CollectionBadges089(unittest.TestCase):
   self.assertEqual(json.loads((R/'meta.json').read_text(encoding='utf-8'))['version'],CURRENT_RELEASE)
   self.assertTrue((R/'zrobionepozamisioflixem.txt').exists())
  def test_shared_home_card_for_both_views(self):
-  self.assertIn("badge(link,collectionSize+' 🎬','mf-home-collection-count')",H)
+  self.assertIn("collectionTotal={cls:'mf-home-collection-count',value:collectionSize}",H)
+  self.assertIn("collectionTotal.value+' 🎬'",(R/'src/Jellyfin.Plugin.MisioFlix/Web/marks.js').read_text())
   self.assertNotIn("badge(left,count+' 🎬'",H)
   self.assertIn('collectionsPage.grid.appendChild(makeCard(',H)
  def test_native_boxset_uses_existing_number(self):

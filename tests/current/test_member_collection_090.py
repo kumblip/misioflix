@@ -26,7 +26,7 @@ class MemberCollection090(unittest.TestCase):
   self.assertIn("iconClass:'mf-native-box-icon'",C)
  def test_not_based_on_unplayed_indicator_or_text_matching(self):
   self.assertNotIn('UnplayedItemCount',S[S.index('private async Task<Dictionary<Guid, (int Count, string Name)>>'):S.index('public async Task<HomeShelfResponse>')])
-  self.assertIn('if(pawStats.length||collectionSize)',C)
+  self.assertIn('if(stats.length||collection)',(R/'src/Jellyfin.Plugin.MisioFlix/Web/marks.js').read_text())
   self.assertIn("'data-mf-member-collection-count'",C)
   self.assertIn('data-mf-member-collection-name',C)
  def test_css_export_is_separate(self):

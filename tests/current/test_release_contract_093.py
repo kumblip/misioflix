@@ -33,7 +33,7 @@ class ReleaseContract093(unittest.TestCase):
         self.assertIn('grid-template-columns:minmax(1ch,max-content) 13px;column-gap:3px',css)
         self.assertIn('grid-template-columns:minmax(1ch,max-content) 13px;column-gap:4px',css)
         self.assertIn('border:0;border-radius:0;box-shadow:none;background:transparent',css)
-        self.assertIn("collectionRow(own,{tag:'span',cls:'mf-home-stat mf-home-member-collection'",home)
-        self.assertIn('stack.appendChild(mark)',client)
+        self.assertIn("collection={tag:'span',cls:'mf-home-stat mf-home-member-collection'",home)
+        self.assertIn('stack.appendChild(collectionRow(make,collection))',(src/'marks.js').read_text())
 
 if __name__=='__main__':unittest.main()

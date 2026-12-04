@@ -141,6 +141,44 @@
     button.setAttribute('aria-label',label);button.title='Odtwarzaj / wznów';
     button.appendChild(playGlyph(make));return button;
   }
-  const api=Object.freeze({colors,kindLabel,headerBadges,countText,paw,statRow,fillRow,collectionRow,flagSvg,flagRow,titleText,descriptionText,genreNames,genreChips,infoControl,playGlyph,playControl});
+  // One composite poster component. Host adapters provide already resolved
+  // metadata and existing CSS classes; Jellyfin retains its own DOM and events.
+  // The optional top wrapper preserves the native card layout, without a second renderer.
+  function posterContent(make,host,{header,topClass,statsClass,stats=[],collection,collectionTotal,genres}){
+    const top=topClass?make('div',topClass):host;
+    const left=make('div',header.cls);
+    headerBadges(make,left,header);
+    top.appendChild(left);
+    if(collectionTotal){
+      const total=make('span',collectionTotal.cls,collectionTotal.value+' 🎬');
+      const label=collectionTotal.value+' filmów w kolekcji';
+      total.setAttribute('aria-label',label);total.setAttribute('title',label);
+      top.appendChild(total);
+    }
+    if(stats.length||collection){
+      const stack=make('div',statsClass);
+      for(const row of stats)stack.appendChild(statRow(make,row));
+      if(collection)stack.appendChild(collectionRow(make,collection));
+      top.appendChild(stack);
+    }
+    if(topClass)host.appendChild(top);
+    const tags=genreChips(make,genres);
+    if(tags.children.length)host.appendChild(tags);
+    return host;
+  }
+  function cardDescription(make,{tag='p',cls,value,mode='card'}){
+    return make(tag,cls,descriptionText(value,mode));
+  }
+  // Standard card layout. Compact variants may omit or relocate these slots;
+  // the native adapter adds only the missing description to its own cardBox.
+  function cardContent(make,card,{poster,bodyClass,titleRowClass,title,info,alias,description}){
+    const body=make('div',bodyClass), titleRow=make('div',titleRowClass);
+    titleRow.appendChild(title);titleRow.appendChild(info);
+    if(alias)body.appendChild(make('span',alias.cls,alias.text));
+    body.appendChild(titleRow);body.appendChild(cardDescription(make,description));
+    card.appendChild(poster);card.appendChild(body);
+    return card;
+  }
+  const api=Object.freeze({colors,kindLabel,headerBadges,countText,paw,statRow,fillRow,collectionRow,flagSvg,flagRow,titleText,descriptionText,genreNames,genreChips,infoControl,playGlyph,playControl,posterContent,cardDescription,cardContent});
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.MisioFlixMarks=api;
 })(globalThis);

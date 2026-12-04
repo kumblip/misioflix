@@ -17,13 +17,14 @@ class SharedFrame091(unittest.TestCase):
   assert 'border:1px solid rgba(255,224,240,.5)' in CSS
   assert 'v0.4.90: a real collection' not in CSS
  def test_membership_inside_stack_and_paws_before(self):
-  self.assertIn("collectionRow(own,{tag:'span',cls:'mf-home-stat mf-home-member-collection'",HOME)
-  self.assertIn('count.appendChild(mark)',HOME)
+  self.assertIn("collection={tag:'span',cls:'mf-home-stat mf-home-member-collection'",HOME)
+  self.assertIn('MisioFlixMarks.posterContent(own,link',HOME)
   self.assertIn("mf-native-collection-member",NATIVE)
-  self.assertIn('stack.appendChild(mark)',NATIVE)
+  self.assertIn('MisioFlixMarks.posterContent(makeEl,overlay',NATIVE)
+  self.assertIn('stack.appendChild(collectionRow(make,collection))',(R/'src/Jellyfin.Plugin.MisioFlix/Web/marks.js').read_text())
   self.assertIn("iconClass:'mf-native-box-icon'",NATIVE)
  def test_boxsets_unchanged_and_jellyfin_css_outside(self):
-  self.assertIn("collectionSize+' 🎬'",HOME)
+  self.assertIn("collectionTotal.value+' 🎬'",(R/'src/Jellyfin.Plugin.MisioFlix/Web/marks.js').read_text())
   self.assertIn('content:"🎬"',CSS)
   self.assertTrue((R/'Jellyfin_Wlasny_CSS.txt').is_file())
   self.assertTrue((R/'zrobionepozamisioflixem.txt').is_file())

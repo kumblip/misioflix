@@ -201,27 +201,14 @@
     overlay=makeEl('div','mf-native-overlay');
     overlay.setAttribute('aria-hidden','true');
     overlay.setAttribute('data-mf-signature',stamp);
-    const top=makeEl('div','mf-native-top');
-    const topLeft=makeEl('div','mf-native-top-left');
-    globalThis.MisioFlixMarks.headerBadges(makeEl,topLeft,{kind,year:year?year+format:'',kindClass:'mf-native-kind',yearClass:'mf-native-year'});
-    top.appendChild(topLeft);
-    if(pawStats.length||collectionSize){
-      const stack=makeEl('div','mf-native-stats');
-      for(const s of pawStats){
-        const stat=globalThis.MisioFlixMarks.statRow(makeEl,{cls:`mf-native-stat mf-native-stat-${s.cls}`,numberClass:'mf-native-stat-number',label:s.label,value:s.value,icon:paw(s.color)});
-        stack.appendChild(stat);
-      }
-      if(collectionSize){
-        const mark=globalThis.MisioFlixMarks.collectionRow(makeEl,{cls:'mf-native-stat mf-native-stat-collection mf-native-collection-member',numberClass:'mf-native-stat-number',iconClass:'mf-native-box-icon',value:collectionSize,name:card.getAttribute('data-mf-member-collection-name')});
-        stack.appendChild(mark);
-      }
-      top.appendChild(stack);
-    }
-    overlay.appendChild(top);
-    if(chips.length){
-      const tags=globalThis.MisioFlixMarks.genreChips(makeEl,{cls:'mf-native-genres',chipClass:'mf-native-genre',values:chips});
-      overlay.appendChild(tags);
-    }
+    globalThis.MisioFlixMarks.posterContent(makeEl,overlay,{
+      topClass:'mf-native-top',
+      header:{cls:'mf-native-top-left',kind,year:year?year+format:'',kindClass:'mf-native-kind',yearClass:'mf-native-year'},
+      statsClass:'mf-native-stats',
+      stats:pawStats.map(s=>({cls:`mf-native-stat mf-native-stat-${s.cls}`,numberClass:'mf-native-stat-number',label:s.label,value:s.value,icon:paw(s.color)})),
+      collection:collectionSize?{cls:'mf-native-stat mf-native-stat-collection mf-native-collection-member',numberClass:'mf-native-stat-number',iconClass:'mf-native-box-icon',value:collectionSize,name:card.getAttribute('data-mf-member-collection-name')}:null,
+      genres:{cls:'mf-native-genres',chipClass:'mf-native-genre',values:chips}
+    });
     surface.appendChild(overlay);
   }
   // Enrich the ORIGINAL Jellyfin card, never its link or layout controller.
@@ -232,7 +219,7 @@
     let d=box.querySelector('.mf-native-description');
     const value=globalThis.MisioFlixMarks.descriptionText(raw,'native');
     if(!value){d?.remove();card.removeAttribute('data-mf-has-summary');return;}
-    if(!d){d=makeEl('div','mf-native-description');box.appendChild(d);}
+    if(!d){d=globalThis.MisioFlixMarks.cardDescription(makeEl,{tag:'div',cls:'mf-native-description',value,mode:'native'});box.appendChild(d);}
     // textContent ensures file metadata can never inject HTML.
     if(d.textContent!==value)d.textContent=value;
     card.setAttribute('data-mf-has-summary','1');

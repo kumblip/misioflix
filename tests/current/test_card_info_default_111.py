@@ -24,7 +24,7 @@ class CardInfoAndVisibleProposals111(unittest.TestCase):
 
     def test_all_home_cards_use_one_info_dialog(self):
         card=HOME.split('function makeCard(item){',1)[1].split('function enableShelfDrag(',1)[0]
-        for marker in ["mf-home-card-title-row", "mf-home-card-title", "mf-home-card-info-button", "openCardInfo(item,info)", "append(titleRow,title,info)"]:
+        for marker in ["mf-home-card-title-row", "mf-home-card-title", "mf-home-card-info-button", "openCardInfo(item,info)", "MisioFlixMarks.cardContent(own,card"]:
             self.assertIn(marker,card)
         for marker in ['row.scroll.appendChild(makeCard(item))',
                        'state.grid.appendChild(makeCard(searchTile(item,state)))',
