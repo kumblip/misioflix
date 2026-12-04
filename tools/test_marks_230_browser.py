@@ -4,7 +4,7 @@ import os
 from playwright.sync_api import sync_playwright
 W=Path(__file__).resolve().parents[1]/'src/Jellyfin.Plugin.MisioFlix/Web'
 # Do not mount Jellyfin itself: expose its real rendering functions in a fixture.
-home=(W/'home.js').read_text();home=home[:home.rindex("  if(document.readyState==='loading')")]+"  window.MisioFlixAppearanceCard=makeCard;window.testPoster=makePoster;\n})();"
+home=(W/'home.js').read_text();home=home[:home.rindex("  if(document.readyState==='loading')")]+"  window.MisioFlixAppearanceCard=renderCard;window.MisioFlixAppearanceToolbar=()=>shelfToolbar({label:\"Podgląd\",mode:\"latest\"}).tools;window.testPoster=makePoster;\n})();"
 client=(W/'client.js').read_text();client=client[:client.rindex("  if(document.readyState==='loading')")]+"  window.testOverlay=attachOverlay;\n})();"
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.environ.get('CHROMIUM','/usr/bin/chromium'),args=['--no-sandbox'])

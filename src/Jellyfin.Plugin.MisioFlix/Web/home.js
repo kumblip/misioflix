@@ -415,13 +415,13 @@
     link.classList.add('mf-home-has-preview');
     link.classList.remove('mf-home-no-cover');
   }
-  function makePoster(item){
+  function makePoster(item,preview=false){
     const nonAnimeMedia=!item.anime&&['Movie','Series','Season'].includes(item.type);
     const link=set(own('a','mf-home-poster'+(nonAnimeMedia?' mf-local-media-poster':'')), 'href', nativeDetails(item.id,item.serverId));
-    if(item.anime){link.dataset.mfItemId=compactId(item.id);if(Number(item.malId)>0)link.dataset.mfMalId=String(item.malId);}
+    if(item.anime&&!preview){link.dataset.mfItemId=compactId(item.id);if(Number(item.malId)>0)link.dataset.mfMalId=String(item.malId);}
     if(nonAnimeMedia&&validId(item.id))link.dataset.mfLocalId=compactId(item.id);
     link.setAttribute('aria-label',`Szczegóły: ${item.title || 'Pozycja'}`);
-    const imgUrl=imageFor(item);
+    const imgUrl=preview?item.previewImage:imageFor(item);
     if(imgUrl){
       const img=own('img','mf-home-cover');
       img.setAttribute('alt','');
@@ -467,10 +467,11 @@
       }
       // Personal Jellyfin rating, not a community score or MAL score.
       if(nonAnimeMedia){
-        const score=Number(globalThis.window?.MisioFlixPersonalRatingFor?.(item.id)??item.userRating);
+        const score=Number((preview?item.userRating:globalThis.window?.MisioFlixPersonalRatingFor?.(item.id)??item.userRating));
         if(Number.isFinite(score)&&score>=1&&score<=10)
           addStat(score,'Moja ocena Jellyfin',globalThis.MisioFlixMarks.colors.rating,true,String(score));
       }
+      if(preview&&item.anime&&item.malRating)stats.push({tag:'span',cls:'mf-home-stat mf-home-mal-score',label:'Moja ocena MAL',numberClass:'mf-mal-score-number',value:String(item.malRating),icon:globalThis.MisioFlixMarks.paw(document,globalThis.MisioFlixMarks.colors.rating,'mf-home-paw','mf-mal-rating-paw')});
       // Films and series use local playback state.
       // A real BoxSet membership is independent of watched state and local playback.
       const size=Number(item.memberCollectionCount);
@@ -486,8 +487,9 @@
     // A collection has no single watched state: don't show a misleading frame.
     if(item.type!=='BoxSet'){
       const state=['unwatched','started','watched'].includes(item.watchStatus)?item.watchStatus:'unknown';
-      link.setAttribute('data-mf-watch',item.anime?'unknown':(globalThis.window?.MisioFlixLocalWatchState?.(item.id,state)??state));
+      link.setAttribute('data-mf-watch',item.anime?'unknown':(preview?state:globalThis.window?.MisioFlixLocalWatchState?.(item.id,state)??state));
     }
+    if(preview){link.removeAttribute('href');link.dataset.mfRoundState=item.roundState; if(item.pending)link.dataset.mfRoundPending='1';const flags=globalThis.MisioFlixMarks.flagRow(document,item.flags);if(flags){flags.dataset.mfPreviewFlags='1';link.append(flags);}}
     return link;
   }
   // 160: support the legacy Jellyfin webcomponents registration as well as v1.
@@ -599,16 +601,18 @@
     append(wrap,poster,nativePlayButton(card,identity,label,details));
     return wrap;
   }
-  function makeCard(item){
+  function makeCard(item){return renderCard(item,false);}
+  function renderCard(item,preview=false){
     const nonAnimeMedia=!item.anime&&['Movie','Series','Season'].includes(item.type);
-    const identity=['Movie','Series','Season'].includes(item.type)?nativePlayIdentity(item,item.id,item.type,item.positionTicks):null;
+    const identity=!preview&&['Movie','Series','Season'].includes(item.type)?nativePlayIdentity(item,item.id,item.type,item.positionTicks):null;
     const card=own(identity?'div':'article','mf-home-card'+(item.type==='BoxSet'?' mf-home-collection-card':'')+(nonAnimeMedia?' mf-local-media-card':''));
-    const poster=makePoster(item);
+    const poster=makePoster(item,preview);
     const title=set(own('a','mf-home-card-title'+(nonAnimeMedia?' mf-local-media-title':''),globalThis.MisioFlixMarks.titleText(item.title)), 'href',nativeDetails(item.id,item.serverId));
     const info=globalThis.MisioFlixMarks.infoControl(own,{cls:'mf-home-card-info-button',label:'Informacje: '+globalThis.MisioFlixMarks.titleText(item.title),hint:'Pełna nazwa, opis i gatunki'});
-    info.addEventListener('click',()=>openCardInfo(item,info));
+    if(preview){title.removeAttribute('href');card.classList.add('card','mf-native-play-card');card.inert=true;card.dataset.mfPreviewCard='1';}else info.addEventListener('click',()=>openCardInfo(item,info));
+    const samplePoster=()=>{const wrap=own('div','mf-home-play-poster-wrap'),play=globalThis.MisioFlixMarks.playControl(own,own('button'),{cls:'mf-home-native-play cardOverlayButton cardOverlayFab-primary itemAction paper-icon-button-light',native:false});if(item.full)play.dataset.mfPlayFull=item.full;if(item.rewatch)play.dataset.mfPlayRewatch=item.rewatch;wrap.append(poster,play);return wrap;};
     return globalThis.MisioFlixMarks.cardContent(own,card,{
-      poster:posterWithNativePlay(card,poster,identity,item.title||'Brak tytułu',nativeDetails(item.id,item.serverId)),
+      poster:preview?samplePoster():posterWithNativePlay(card,poster,identity,item.title||'Brak tytułu',nativeDetails(item.id,item.serverId)),
       bodyClass:'mf-home-card-body',titleRowClass:'mf-home-card-title-row',title,info,
       alias:item.matchedAlias?{cls:'mf-home-card-search-alias',text:`Dopasowano: ${item.matchedAlias}`}:null,
       description:{cls:'mf-home-card-desc'+(nonAnimeMedia?' mf-local-media-desc':''),value:item.description}
@@ -643,14 +647,17 @@
     for(const [key] of shelfSortModes)if(row[key])row[key].disabled=busy;
     if(row.customSort)row.customSort.disabled=busy;
   }
-  function standardShelfControls(section,top,heading,{label,scrollLabel=label,history=true,mode,message}){
+  function shelfToolbar({label,history=true,mode}){
     const tools=own('div','mf-home-actions'),buttons={};
     for(const [key,sort,cls,text] of shelfSortModes){
       if(!history&&(key==='recent'||key==='finish')){buttons[key]=null;continue;}
       const button=own('button','mf-home-button '+cls+(sort===mode?' mf-home-view-active':''),text);button.type='button';
       button.setAttribute('aria-pressed',String(sort===mode));buttons[key]=button;tools.appendChild(button);
     }
-    const {prev,next}=shelfArrows(label);append(tools,prev,next);append(top,heading,tools);
+    const {prev,next}=shelfArrows(label);append(tools,prev,next);return {tools,buttons,prev,next};
+  }
+  function standardShelfControls(section,top,heading,{label,scrollLabel=label,history=true,mode,message}){
+    const {tools,buttons,prev,next}=shelfToolbar({label,history,mode});append(top,heading,tools);
     const scroll=nativeItemsContainer('mf-home-shelf-scroll');scroll.setAttribute('aria-label',scrollLabel);
     scroll.appendChild(own('p','mf-home-empty',message));append(section,top,scroll);
     return {section,scroll,...buttons,prev,next,mode};
@@ -4537,7 +4544,8 @@
       if(!state?.watchSnapshot || owner!==currentToken() || state.watchSnapshotToken!==currentToken() || state.watchSnapshotScope!==catalogScope())return null;
       return state.watchSnapshot.get(compactId(id))||null;
     };
-    window.MisioFlixAppearanceCard=makeCard;
+    window.MisioFlixAppearanceCard=renderCard;
+    window.MisioFlixAppearanceToolbar=()=>shelfToolbar({label:"Podgląd",mode:"latest"}).tools;
     window.MisioFlixNativeCardResume=nativeCardResume;
     window.MisioFlixOpenLegend=openLegend;
     window.MisioFlixCloseLegend=closeLegend;

@@ -3954,3 +3954,13 @@ html.misioflix-skin.misioflix-skin.misioflix-skin #itemDetailPage.mf-detail-comp
    offsets and compact variants remain in their original adapters. */
 html.misioflix-skin :is(.mf-home-stat,.mf-native-stat,.mf-home-mal-score) > span:first-child{font-variant-numeric:tabular-nums;text-align:right}
 html.misioflix-skin :is(.mf-home-stats,.mf-native-stats):empty{display:none!important}
+
+/* 236: read-only native library preview. Only the native host skeleton is
+   emulated; overlays and generated appearance rules are shared with live cards. */
+html.misioflix-skin #mf-appearance-preview .card[data-mf-preview-card]{margin:0;min-width:0;pointer-events:none}
+html.misioflix-skin #mf-appearance-preview .card[data-mf-preview-card] .cardBox{position:relative}
+html.misioflix-skin #mf-appearance-preview .card[data-mf-preview-card] .cardScalable{position:relative;width:100%;overflow:visible}
+html.misioflix-skin #mf-appearance-preview .card[data-mf-preview-card] .cardImageContainer{position:absolute;inset:0;background-size:cover;background-color:#453345}
+html.misioflix-skin #mf-appearance-preview .mf-native-info-button{display:inline-flex;align-items:center;justify-content:center;padding:0;border:1px solid #f4a5ce;border-radius:50%;background:#391d31;color:#ffe8f4;font:italic 700 15px/1 Georgia,serif}
+html.misioflix-skin #mf-appearance-preview .cardText-first{margin-inline:5px;color:#fff0f8;text-align:left}
+html.misioflix-skin #mf-appearance-preview .mf-ap-preview-tools{flex-wrap:wrap;justify-content:center}

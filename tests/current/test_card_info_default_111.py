@@ -23,7 +23,7 @@ class CardInfoAndVisibleProposals111(unittest.TestCase):
         self.assertIn('if(showProposals&&!recommendationInitialized)void prepareRecommendations(epoch)',toggle)
 
     def test_all_home_cards_use_one_info_dialog(self):
-        card=HOME.split('function makeCard(item){',1)[1].split('function enableShelfDrag(',1)[0]
+        card=HOME.split('function renderCard(item,preview=false){',1)[1].split('function enableShelfDrag(',1)[0]
         for marker in ["mf-home-card-title-row", "mf-home-card-title", "mf-home-card-info-button", "openCardInfo(item,info)", "MisioFlixMarks.cardContent(own,card"]:
             self.assertIn(marker,card)
         for marker in ['row.scroll.appendChild(makeCard(item))',

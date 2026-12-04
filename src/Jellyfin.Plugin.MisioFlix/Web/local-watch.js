@@ -29,6 +29,7 @@
     set(btn,'data-mf-play-rewatch',count>1?String(count-1)+'↻':null);
   }
   function clearRound(node){
+    if(node.closest?.('#mf-appearance-preview'))return;
     playCount(node,0);
     for(const attr of ['data-mf-round-state','data-mf-round-count','data-mf-round-pending','data-mf-round-episode'])node.removeAttribute(attr);
     directCountBadge(node)?.remove();directRewatchBadge(node)?.remove();

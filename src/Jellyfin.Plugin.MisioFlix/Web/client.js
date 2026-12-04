@@ -201,14 +201,7 @@
     overlay=makeEl('div','mf-native-overlay');
     overlay.setAttribute('aria-hidden','true');
     overlay.setAttribute('data-mf-signature',stamp);
-    globalThis.MisioFlixMarks.posterContent(makeEl,overlay,{
-      topClass:'mf-native-top',
-      header:{cls:'mf-native-top-left',kind,year:year?year+format:'',kindClass:'mf-native-kind',yearClass:'mf-native-year'},
-      statsClass:'mf-native-stats',
-      stats:pawStats.map(s=>({cls:`mf-native-stat mf-native-stat-${s.cls}`,numberClass:'mf-native-stat-number',label:s.label,value:s.value,icon:paw(s.color)})),
-      collection:collectionSize?{cls:'mf-native-stat mf-native-stat-collection mf-native-collection-member',numberClass:'mf-native-stat-number',iconClass:'mf-native-box-icon',value:collectionSize,name:card.getAttribute('data-mf-member-collection-name')}:null,
-      genres:{cls:'mf-native-genres',chipClass:'mf-native-genre',values:chips}
-    });
+    globalThis.MisioFlixMarks.nativePosterContent(makeEl,paw,overlay,{kind,year:year?year+format:'',stats:pawStats,collectionSize,collectionName:card.getAttribute('data-mf-member-collection-name'),genres:chips});
     surface.appendChild(overlay);
   }
   // Enrich the ORIGINAL Jellyfin card, never its link or layout controller.
@@ -608,7 +601,7 @@
     overlayQueue.clear();metadataCache.clear();
     if(io){io.disconnect();io=null;}
     seenCards=new WeakSet();overlayDisabled=false;
-    for(const card of document.body.querySelectorAll('[data-mf-card="1"]')){
+    for(const card of document.body.querySelectorAll('[data-mf-card="1"]:not([data-mf-preview-card])')){
       for(const key of ['data-mf-mal-id','data-mf-item-id','data-mf-year','data-mf-format','data-mf-genres',
         'data-mf-seasons','data-mf-episodes','data-mf-user-rating',
         'data-mf-anime','data-mf-local-media','data-mf-local-painted','data-mf-overlay-ready','data-mf-watch',

@@ -14,7 +14,7 @@ class MixedUi0437(unittest.TestCase):
     def test_shared_native_badges_paws_and_nfo_content(self):
         for marker in ('mf-native-overlay','mf-native-stats','mf-native-stat','mf-native-genres','mf-native-description'):
             self.assertIn(marker,CSS)
-            self.assertIn(marker,JS)
+            self.assertIn(marker,JS+(WEB/'marks.js').read_text())
         self.assertIn("card.setAttribute('data-mf-anime','1')",JS)
         self.assertIn('mf-modern-mixed-route',CSS)
         self.assertIn("classList.toggle('mf-modern-mixed-route',modernMixedRoute())",JS)

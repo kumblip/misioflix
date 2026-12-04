@@ -29,7 +29,7 @@ class ReleaseContract093(unittest.TestCase):
         home=(src/'home.js').read_text(encoding='utf8')
         client=(src/'client.js').read_text(encoding='utf8')
         self.assertIn("iconClass:'mf-home-box-icon'",home)
-        self.assertIn("iconClass:'mf-native-box-icon'",client)
+        self.assertIn("iconClass:'mf-native-box-icon'",(src/'marks.js').read_text())
         self.assertIn('grid-template-columns:minmax(1ch,max-content) 13px;column-gap:3px',css)
         self.assertIn('grid-template-columns:minmax(1ch,max-content) 13px;column-gap:4px',css)
         self.assertIn('border:0;border-radius:0;box-shadow:none;background:transparent',css)

@@ -23,7 +23,8 @@ class NativeSeasonPaw0445(unittest.TestCase):
         self.assertIn('seasons = type == "Series" ? PositiveInt(Get(item,"ChildCount")) : null',CATALOG)
         self.assertIn('set(\'data-mf-episodes\',data.episodes)',CLIENT)
         self.assertIn("if(eps)result.push({value:eps,label:'Odcinki'",CLIENT)
-        self.assertIn("icon:paw(s.color)",CLIENT)
+        self.assertIn("MisioFlixMarks.nativePosterContent",CLIENT)
+        self.assertIn("icon:pawIcon(s.color)",(ROOT/'src/Jellyfin.Plugin.MisioFlix/Web/marks.js').read_text())
         self.assertIn('html.misioflix-skin .card:has(.mf-native-stats) .countIndicator {display:none!important}',CSS)
     def test_native_cards_are_not_rebuilt_or_routed(self):
         self.assertIn("const surface=card.querySelector('.cardScalable,.MuiCardMedia-root')",CLIENT)

@@ -11,7 +11,7 @@ NATIVE='<article class="card" data-mf-card="1"><div class="cardBox"><div class="
 def css(v,c,settings,preview):
  return subprocess.check_output(['node','-e',"const a=require(process.argv[1]);const [v,c,s,p]=JSON.parse(process.argv[2]);process.stdout.write(a.cssFor(v,c,{...a.defaults(v,c),...s},p))",str(WEB/'appearance.js'),json.dumps([v,c,settings,preview])],text=True)
 def fixture(c,preview,mode):
- cards=(NATIVE if c=='library' and not preview else CARD)*12
+ cards=(NATIVE if c=='library' else CARD)*12
  if preview:return f'<div id="mf-appearance-preview"><div class="mf-ap-preview-grid" id="target">{cards}</div></div>'
  if c=='library':return f'<div class="itemsContainer" id="target" style="display:{mode}">{cards}</div>'
  if c.endswith('Rail'):
@@ -49,7 +49,7 @@ with sync_playwright() as p:
   page.close()
  b.close()
 # Exercise the real editor, with real Home renderer and an isolated mock API.
-home=(WEB/'home.js').read_text();home=home[:home.rindex("  if(document.readyState==='loading')")]+"  window.MisioFlixAppearanceCard=makeCard;\n})();"
+home=(WEB/'home.js').read_text();home=home[:home.rindex("  if(document.readyState==='loading')")]+"  window.MisioFlixAppearanceCard=renderCard;window.MisioFlixAppearanceToolbar=()=>shelfToolbar({label:\"Podgląd\",mode:\"latest\"}).tools;\n})();"
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.environ.get('CHROMIUM','/usr/bin/chromium'),args=['--no-sandbox'])
  for v,w,h in VIEWS:

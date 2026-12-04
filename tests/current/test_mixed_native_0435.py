@@ -19,7 +19,8 @@ class MixedNative0435(unittest.TestCase):
         self.assertIn('function attachOverlay(card){', JS)
         self.assertIn("overlay=makeEl('div','mf-native-overlay')", JS)
         self.assertIn("overlay.setAttribute('aria-hidden','true')",JS)
-        self.assertIn('icon:paw(s.color)',JS)
+        self.assertIn('MisioFlixMarks.nativePosterContent',JS)
+        self.assertIn("icon:pawIcon(s.color)",(ROOT/'src/Jellyfin.Plugin.MisioFlix/Web/marks.js').read_text())
         self.assertIn('card.dataset.mfItemId',JS) if 'card.dataset.mfItemId' in JS else self.assertIn("card.setAttribute('data-mf-item-id',id)", JS)
 
     def test_mal_counts_not_fabricated(self):

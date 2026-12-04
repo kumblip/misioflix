@@ -166,6 +166,14 @@
     if(tags.children.length)host.appendChild(tags);
     return host;
   }
+  function nativePosterContent(make,pawIcon,overlay,{kind,year,stats,collectionSize,collectionName,genres}){
+    return posterContent(make,overlay,{
+      topClass:'mf-native-top',header:{cls:'mf-native-top-left',kind,year,kindClass:'mf-native-kind',yearClass:'mf-native-year'},statsClass:'mf-native-stats',
+      stats:stats.map(s=>({cls:`mf-native-stat mf-native-stat-${s.cls}`,numberClass:'mf-native-stat-number',label:s.label,value:s.value,icon:pawIcon(s.color)})),
+      collection:collectionSize?{cls:'mf-native-stat mf-native-stat-collection mf-native-collection-member',numberClass:'mf-native-stat-number',iconClass:'mf-native-box-icon',value:collectionSize,name:collectionName}:null,
+      genres:{cls:'mf-native-genres',chipClass:'mf-native-genre',values:genres}
+    });
+  }
   function cardDescription(make,{tag='p',cls,value,mode='card'}){
     return make(tag,cls,descriptionText(value,mode));
   }
@@ -191,6 +199,6 @@
     },{root,rootMargin});
     observer.observe(target);return observer;
   }
-  const api=Object.freeze({colors,kindLabel,headerBadges,countText,paw,statRow,fillRow,collectionRow,flagSvg,flagRow,titleText,descriptionText,genreNames,genreChips,infoControl,playGlyph,playControl,posterContent,cardDescription,cardContent,nearFeedEnd,observeFeed});
+  const api=Object.freeze({colors,kindLabel,headerBadges,countText,paw,statRow,fillRow,collectionRow,flagSvg,flagRow,titleText,descriptionText,genreNames,genreChips,infoControl,playGlyph,playControl,posterContent,nativePosterContent,cardDescription,cardContent,nearFeedEnd,observeFeed});
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.MisioFlixMarks=api;
 })(globalThis);

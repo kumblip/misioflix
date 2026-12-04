@@ -27,7 +27,7 @@ class CompactMemberBadge094(unittest.TestCase):
         # The same single outer frame and separate number+box icon are retained.
         self.assertIn('border:1px solid rgba(255,224,240,.5)', CSS)
         self.assertIn('border:1px solid rgba(255,255,255,.4)', CSS)
-        self.assertIn("iconClass:'mf-native-box-icon'", (WEB/'client.js').read_text(encoding='utf-8'))
+        self.assertIn("iconClass:'mf-native-box-icon'", (WEB/'marks.js').read_text(encoding='utf-8'))
         self.assertIn("iconClass:'mf-home-box-icon'", (WEB/'home.js').read_text(encoding='utf-8'))
         self.assertIn('grid-template-columns:minmax(1ch,max-content) 13px;', CSS)
 

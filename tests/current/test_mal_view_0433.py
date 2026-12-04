@@ -30,7 +30,7 @@ class MalView0433(unittest.TestCase):
         self.assertIn("if(x.status==='completed')return 'watched'",MAL)
         self.assertIn("if(x.status==='watching'||x.status==='on_hold'||x.status==='dropped')return 'started'",MAL)
         self.assertIn("if(!entry)return 'unknown'",MAL)
-        self.assertIn("item.anime?'unknown':(globalThis.window?.MisioFlixLocalWatchState",HOME)
+        self.assertIn("item.anime?'unknown':(preview?state:globalThis.window?.MisioFlixLocalWatchState",HOME)
         self.assertNotIn("addStat(item.userRating",HOME)
         self.assertIn("mfLocalId",HOME)
         self.assertIn("card.setAttribute('data-mf-watch','unknown')",CLIENT)

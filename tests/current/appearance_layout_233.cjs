@@ -7,7 +7,7 @@ for(const v of views)for(const c of cats){
  const s=defaults(v,c),d=dimensions(v,c,s),rail=c.endsWith('Rail'),native=c==='library';
  assert.equal(d.ratio,'2/3');assert.equal(d.gap,v.startsWith('phone')?8:12);
  for(const preview of [true,false]){
-  const rules=layoutRules(d,rail,native&&!preview,preview),css=cssFor(v,c,s,preview);
+  const rules=layoutRules(d,rail,native,preview),css=cssFor(v,c,s,preview);
   assert(css.includes(rules.container));assert(css.includes(rules.tile));assert(rules.tile.startsWith('zoom:1!important;'));assert(!css.includes('zoom:0.85!important'));
   if(native&&!preview)assert(!rules.container.includes('display:'));
  }

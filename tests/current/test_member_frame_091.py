@@ -19,10 +19,10 @@ class SharedFrame091(unittest.TestCase):
  def test_membership_inside_stack_and_paws_before(self):
   self.assertIn("collection={tag:'span',cls:'mf-home-stat mf-home-member-collection'",HOME)
   self.assertIn('MisioFlixMarks.posterContent(own,link',HOME)
-  self.assertIn("mf-native-collection-member",NATIVE)
-  self.assertIn('MisioFlixMarks.posterContent(makeEl,overlay',NATIVE)
+  self.assertIn("mf-native-collection-member",(R/'src/Jellyfin.Plugin.MisioFlix/Web/marks.js').read_text())
+  self.assertIn('MisioFlixMarks.nativePosterContent(makeEl,paw,overlay',NATIVE)
   self.assertIn('stack.appendChild(collectionRow(make,collection))',(R/'src/Jellyfin.Plugin.MisioFlix/Web/marks.js').read_text())
-  self.assertIn("iconClass:'mf-native-box-icon'",NATIVE)
+  self.assertIn("iconClass:'mf-native-box-icon'",(R/'src/Jellyfin.Plugin.MisioFlix/Web/marks.js').read_text())
  def test_boxsets_unchanged_and_jellyfin_css_outside(self):
   self.assertIn("collectionTotal.value+' 🎬'",(R/'src/Jellyfin.Plugin.MisioFlix/Web/marks.js').read_text())
   self.assertIn('content:"🎬"',CSS)

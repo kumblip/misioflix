@@ -48,7 +48,9 @@ class MalDiagnostics0438(unittest.TestCase):
     def test_mixed_cards_share_original_0429_badges(self):
         ui=(ROOT/'src/Jellyfin.Plugin.MisioFlix/Web/client.js').read_text()
         part=ui.split('function attachOverlay(card){',1)[1].split('function attachDescription',1)[0]
-        self.assertIn('icon:paw(s.color)',part)
+        self.assertIn('MisioFlixMarks.nativePosterContent',part)
+        part=(ROOT/'src/Jellyfin.Plugin.MisioFlix/Web/marks.js').read_text()
+        self.assertIn("icon:pawIcon(s.color)",part)
         self.assertIn("'mf-native-year'",part)
         self.assertIn("'mf-native-genres'",part)
 
