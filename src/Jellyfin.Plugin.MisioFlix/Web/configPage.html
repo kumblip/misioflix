@@ -250,6 +250,7 @@
   <div style="display:flex;flex-wrap:wrap;gap:8px">
    <button type="button" class="raised" data-mf-health="state">Sprawdź stan</button>
    <button type="button" class="raised" data-mf-health="scan">Sprawdź NFO</button>
+   <button type="button" class="raised" data-mf-health="problems">Problemy NFO</button>
    <button type="button" class="raised" data-mf-health="export">Eksport raportu</button>
   </div>
   <p id="mf-health-status" role="status">Wybierz kontrolę.</p>
@@ -434,10 +435,37 @@
    const getApi=()=>typeof ApiClient!=='undefined'&&ApiClient?ApiClient:window.ApiClient||window.ConnectionManager?.getApiClient?.();
    const tokenOf=api=>typeof api?.accessToken==='function'?api.accessToken():api?.accessToken;
    function line(host,label,value,state){const p=document.createElement('div'),left=document.createElement('span'),right=document.createElement('strong');p.className='mf-health-row';if(state)p.dataset.state=state;left.textContent=label;right.textContent=String(value);p.appendChild(left);p.appendChild(right);host.appendChild(p);}
+   function showNfoProblems(data,api,token){
+    if(getApi()!==api||tokenOf(api)!==token)return;
+    const dialog=document.createElement('dialog');
+    dialog.style.cssText='background:#231323;color:#f5e4ef;border:1px solid #795069;border-radius:16px;padding:20px;width:min(760px,90vw);max-height:85vh;overflow:auto;box-sizing:border-box';
+    const heading=document.createElement('h2');heading.textContent='Problemy NFO';dialog.appendChild(heading);
+    const close=document.createElement('button');close.type='button';close.className='raised';close.textContent='Zamknij';close.addEventListener('click',()=>dialog.close());dialog.appendChild(close);
+    const group=(title,items)=>{
+     const h=document.createElement('h3');h.textContent=title;dialog.appendChild(h);
+     if(!items.length){const p=document.createElement('p');p.textContent='Brak pozycji.';dialog.appendChild(p);}
+     for(const item of items){
+      const card=document.createElement('div');card.style.cssText='border:1px solid #795069;border-radius:8px;padding:10px;margin:8px 0;overflow-wrap:anywhere';
+      const name=document.createElement('strong');name.textContent=item.name||item.id;card.appendChild(name);
+      if(item.path)line(card,'Ścieżka',item.path);
+      if(item.error)line(card,item.error,(item.message||'')+(item.line?' (linia '+item.line+', kolumna '+item.column+')':''));
+      const id=String(item.id||'').replace(/-/g,'');
+      if(/^[a-f0-9]{32}$/i.test(id)){
+       const link=document.createElement('a');link.textContent='Otwórz pozycję w Jellyfin';link.href='#/details?id='+id;link.style.cssText='display:block;margin-top:8px;color:#edb8df';link.addEventListener('click',()=>dialog.close());card.appendChild(link);
+      }
+      dialog.appendChild(card);
+     }
+    };
+    group('Brak NFO ('+data.missing+')',data.missingProblems||[]);
+    group('Błędne lub niedostępne NFO ('+data.invalid+')',data.problems||[]);
+    if(data.truncated||data.problemsTruncated){const p=document.createElement('p');p.textContent='Raport ograniczony limitem skanowania lub liczby pozycji.';dialog.appendChild(p);}
+    dialog.addEventListener('close',()=>dialog.remove());document.body.appendChild(dialog);dialog.showModal();
+   }
    for(const button of buttons)button.addEventListener('click',async()=>{
-    if(active)return;const action=button.dataset.mfHealth,api=getApi(),token=tokenOf(api);
+    if(active)return;let action=button.dataset.mfHealth;const api=getApi(),token=tokenOf(api);const openProblems=action==='problems';
     if(!token){report={};reportToken=null;results.replaceChildren();nfo.replaceChildren();status.textContent='Brak sesji administratora.';return;}
     if(reportToken!==token){report={};results.replaceChildren();nfo.replaceChildren();reportToken=token;}
+    if(openProblems){if(report.nfo){showNfoProblems(report.nfo,api,token);return;}action='scan';}
     if(action==='export'){
      if(!report.state&&!report.nfo){status.textContent='Najpierw wykonaj kontrolę.';return;}
      const url=URL.createObjectURL(new Blob([JSON.stringify({schemaVersion:1,...report,browserPerformance:window.MisioFlixDiagnosticSession?.snapshot()||null},null,2)],{type:'application/json'}));
@@ -466,7 +494,7 @@
       line(results,'NFO — ostatnia synchronizacja',data.nfo?.running?'W toku':data.nfo?.lastRunUtc?(data.nfo.error||new Date(data.nfo.lastRunUtc).toLocaleString('pl-PL')):'Brak danych');
       line(results,'Diagnostyka wydajności',data.performance.enabled?'Włączona':'Wyłączona');
      }
-     status.textContent='Kontrola zakończona.';
+     status.textContent='Kontrola zakończona.';if(openProblems)showNfoProblems(report.nfo,api,token);
     }catch(e){if(getApi()!==api||tokenOf(api)!==token){report={};reportToken=null;results.replaceChildren();nfo.replaceChildren();}else if(action==='scan'){delete report.nfo;nfo.replaceChildren();}else{delete report.state;results.replaceChildren();}status.textContent='Kontrola niedostępna: '+e.message;}
     finally{clearTimeout(timeout);active=false;buttons.forEach(b=>b.disabled=false);}
    });

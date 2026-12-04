@@ -94,6 +94,7 @@ public sealed class MisioFlixNfoCollectionsService : BackgroundService
     private object ScanNfoCore(CancellationToken cancel)
     {
         var problems = new List<object>();
+        var missingProblems = new List<object>();
         var seen = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         int scanned = 0, missing = 0, invalid = 0;
         bool truncated = false;
@@ -106,7 +107,15 @@ public sealed class MisioFlixNfoCollectionsService : BackgroundService
             {
                 cancel.ThrowIfCancellationRequested();
                 var candidate = CandidateNfoPath(item.Path, kind);
-                if (candidate.Path is not string path) { if (kind != BaseItemKind.Folder) missing++; continue; }
+                if (candidate.Path is not string path)
+                {
+                    if (kind != BaseItemKind.Folder)
+                    {
+                        missing++;
+                        if (missingProblems.Count < 500) missingProblems.Add(new { id = item.Id, name = item.Name, path = item.Path, kind = kind.ToString() });
+                    }
+                    continue;
+                }
                 if (!seen.Add(path)) continue;
                 scanned++;
                 try { ReadNfoSnapshot(path); }
@@ -117,7 +126,7 @@ public sealed class MisioFlixNfoCollectionsService : BackgroundService
                 }
             }
         }
-        return new { scanned, missing, invalid, truncated, problemsTruncated = invalid > problems.Count, problems, checkedUtc = DateTimeOffset.UtcNow };
+        return new { scanned, missing, invalid, truncated, problemsTruncated = invalid > problems.Count || missing > missingProblems.Count, problems, missingProblems, checkedUtc = DateTimeOffset.UtcNow };
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
