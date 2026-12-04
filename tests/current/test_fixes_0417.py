@@ -41,7 +41,7 @@ class Fixes0417(unittest.TestCase):
     def test_watching_states_in_foreground(self):
         for s in ['data-mf-watch="unwatched"','data-mf-watch="started"','data-mf-watch="watched"']:
             self.assertIn(s,CSS)
-        self.assertIn('.mf-home-poster[data-mf-watch]::before',CSS)
+        self.assertIn('.mf-home-poster:is([data-mf-watch],[data-mf-round-state],[data-mf-mal-pause],[data-mf-round-pending="1"])::before',CSS)
         for color in ['#f4a5ce','#e6a23c','#45b879']:
             self.assertIn(color,CSS)
 

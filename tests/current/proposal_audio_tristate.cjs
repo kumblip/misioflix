@@ -43,12 +43,12 @@ Object.assign(context, {homePreferences:{pins:[],genres:null},homePreferencesPro
 const start=src.indexOf('  function recommendationAudioToggle(){');
 const end=src.indexOf('  function randomizeRecommendations(pool){',start);
 assert(start>=0&&end>start);
-vm.runInContext(src.slice(src.indexOf('  function hasPolishAudio('),src.indexOf('  function genreLanguageMap(')),context);
+vm.runInContext(src.slice(src.indexOf('  function proposalTrackMatches('),src.indexOf('  function genreLanguageMap(')),context);
 vm.runInContext(src.slice(start,end),context);
 const p=src.indexOf('  function paintRecommendationSets(){');
 const q=src.indexOf('  async function initializeRecommendations(serial){',p);
 assert(p>0&&q>p);
-vm.runInContext(src.slice(src.indexOf('  function hasPolishAudio('),src.indexOf('  function genreLanguageMap(')),context);
+vm.runInContext(src.slice(src.indexOf('  function proposalTrackMatches('),src.indexOf('  function genreLanguageMap(')),context);
 vm.runInContext(src.slice(p,q),context);
 const button=context.recommendationAudioToggle().children[0];
 assert.equal(button.dataset.mfAudioMode,'pl');

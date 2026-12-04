@@ -58,7 +58,7 @@ Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise
 const a=src.indexOf('  function paintRecommendationSets(){');
 const b=src.indexOf('  async function initializeRecommendations(serial){',a);
 assert(a>=0&&b>a);
-vm.runInContext(src.slice(src.indexOf('  function hasPolishAudio('),src.indexOf('  function genreLanguageMap(')),ctx);
+vm.runInContext(src.slice(src.indexOf('  function proposalTrackMatches('),src.indexOf('  function genreLanguageMap(')),ctx);
 vm.runInContext(src.slice(a,b),ctx);
 ctx.paintRecommendationSets();
 assert.equal(ctx.recommendationRows.size,3);
@@ -66,7 +66,7 @@ assert.equal(ctx.recommendationRows.size,3);
 assert.deepEqual(Array.from(ctx.recommendationRows.values(),x=>x.matching.map(y=>y.id)),[[id(1),id(4)],[id(1),id(2),id(4),id(5)],[id(1)]]);
 const t1=src.indexOf('  function recommendationAnimeToggle(){');
 const t2=src.indexOf('  function randomizeRecommendations(',t1);
-vm.runInContext(src.slice(src.indexOf('  function hasPolishAudio('),src.indexOf('  function genreLanguageMap(')),ctx);
+vm.runInContext(src.slice(src.indexOf('  function proposalTrackMatches('),src.indexOf('  function genreLanguageMap(')),ctx);
 vm.runInContext(src.slice(t1,t2),ctx);
 const switcher=ctx.recommendationAnimeToggle().children[0];
 assert.equal(switcher.attrs['aria-checked'],'true');

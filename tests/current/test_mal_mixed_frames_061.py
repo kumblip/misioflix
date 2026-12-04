@@ -43,7 +43,8 @@ class MALGoldGreenFrame061(unittest.TestCase):
     def test_css_scoped_to_mal_only_and_poster_only(self):
         self.assertIn('[data-mf-mal-frame="mixed"]',CSS)
         self.assertIn('linear-gradient(90deg,#e6a23c 0 50%,#45b879 50% 100%)',CSS)
-        self.assertIn('.mf-home-poster[data-mf-mal-id]',CSS)
+        self.assertIn('[data-mf-watch="watched"][data-mf-mal-frame="mixed"]', (SRC/'Web/theme.css').read_text('utf8'))
+        self.assertNotIn('.mf-home-poster[data-mf-mal-id]',CSS)
         self.assertIn('.card[data-mf-anime="1"]',CSS)
         self.assertIn('.mf-detail-poster-rail > .detailImageContainer::after',CSS)
         self.assertIn('position:relative!important',CSS)

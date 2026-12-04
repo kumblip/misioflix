@@ -827,10 +827,6 @@
   }
   function applyLibraryLayout(){renderLibraryRows(true);}
   function genreLanguageOptions(){return [['pl_audio','Dźwięk PL'],['pl_subtitles','Napisy PL'],['other_audio','Dźwięk inny'],['other_subtitles','Napisy EN']];}
-  function hasPolishAudio(item){return globalThis.MisioFlixCatalogRules.trackMatches(item,'pl_audio');}
-  function hasNonPolishAudio(item){return globalThis.MisioFlixCatalogRules.trackMatches(item,'other_audio');}
-  function hasPolishSubtitles(item){return globalThis.MisioFlixCatalogRules.trackMatches(item,'pl_subtitles');}
-  function hasEnglishSubtitles(item){return globalThis.MisioFlixCatalogRules.trackMatches(item,'en_subtitles');}
   function proposalTrackMatches(item,key){
     return globalThis.MisioFlixCatalogRules.trackMatches(item,key);
   }

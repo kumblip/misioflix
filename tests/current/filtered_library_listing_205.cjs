@@ -23,7 +23,7 @@ const ctx={homeRoot,document:{body,activeElement:null},window:{dispatchEvent(){}
   recommendationCards:async(ids,alive)=>{assert(alive());calls.push([...ids]);return ids.map(id=>({id}));},makeCard:item=>{const e=new El('div','mf-home-card');e.dataset.id=item.id;return e;},historyCard:item=>ctx.makeCard(item),
   IntersectionObserver:undefined};
 vm.createContext(Object.assign(ctx,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));vm.runInContext(src.slice(src.indexOf('  const shelfSortModes='),src.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);
-for(const [a,b] of [['  function hasPolishAudio(','  function genreLanguageMap('],['  async function historyCardPage(','  function acceptShelfResponse('],['  function createListingShell(','  function catalogGenres('],['  function libraryFiltersActive(){','  function libraryFilterToggle('],['  function openRecommendationListing(row){','  function recommendationShelf(']])vm.runInContext(slice(a,b),ctx);
+for(const [a,b] of [['  function proposalTrackMatches(','  function genreLanguageMap('],['  async function historyCardPage(','  function acceptShelfResponse('],['  function createListingShell(','  function catalogGenres('],['  function libraryFiltersActive(){','  function libraryFilterToggle('],['  function openRecommendationListing(row){','  function recommendationShelf(']])vm.runInContext(slice(a,b),ctx);
 const flush=()=>new Promise(r=>setImmediate(r));
 const heading=row=>row.section.children[0].children[0].children[0];
 const cards=()=>body.querySelectorAll('.mf-home-card').map(x=>x.dataset.id);

@@ -5,7 +5,7 @@ const code=source.slice(source.indexOf('  function libraryFiltersActive(){'),sou
 class Element{constructor(tag,cls){this.tag=tag;this.className=cls;this.children=[];this.dataset={};this.events={};} appendChild(e){this.children.push(e);return e;}setAttribute(k,v){this[k]=v;} addEventListener(k,v){this.events[k]=v;}}
 let renders=0;
 const ctx={libraryFilters:{audio:'default',subtitles:'default',watch:'all'},libraryFilterIndex:{},libraryChoicesReady:true,renderLibraryRows:()=>renders++,own:(t,c)=>new Element(t,c),append:(p,...v)=>v.forEach(x=>p.appendChild(x)),compactId:x=>x};
-vm.createContext(Object.assign(ctx,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));vm.runInContext(source.slice(source.indexOf('  function hasPolishAudio('),source.indexOf('  function genreLanguageMap(')),ctx);vm.runInContext(code,ctx);
+vm.createContext(Object.assign(ctx,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));vm.runInContext(source.slice(source.indexOf('  function proposalTrackMatches('),source.indexOf('  function genreLanguageMap(')),ctx);vm.runInContext(code,ctx);
 const a=ctx.libraryFilterToggle('audio').children[0],s=ctx.libraryFilterToggle('subtitles').children[0];
 const candidates=[{pl_audio:true,other_audio:false,pl_subtitles:false,en_subtitles:true},{pl_audio:false,other_audio:true,pl_subtitles:true,en_subtitles:false},{pl_audio:true,other_audio:true,pl_subtitles:true,en_subtitles:true},{}];
 const matched=()=>candidates.map((item,i)=>ctx.libraryCandidateMatches(item,ctx.libraryFilters,null)?i:-1).filter(i=>i>=0);

@@ -63,7 +63,7 @@ class GenreRecommendations107(unittest.TestCase):
         self.assertIn("card.querySelector('.mf-home-card-desc')?.remove()",HOME)
         self.assertIn('.mf-home-recommendations .mf-home-card-desc{display:none!important}',CSS)
         self.assertIn('.mf-home-recommendations .mf-home-card-body{',CSS)
-        self.assertIn('mf-home-poster[data-mf-watch="watched"]',CSS)
-        self.assertIn('mf-home-poster[data-mf-watch="started"]',CSS)
+        self.assertIn(' :is(.mf-home-poster,.card,#itemDetailPage,.mf-home-legend-frame)[data-mf-watch="watched"]',CSS)
+        self.assertIn(' :is(.mf-home-poster,.card,#itemDetailPage,.mf-home-legend-frame)[data-mf-watch="started"]',CSS)
 
 if __name__ == '__main__': unittest.main()
