@@ -25,10 +25,10 @@ class Layout0418(unittest.TestCase):
         self.assertIn('homeRoot.appendChild(resumeShelf())',HOME)
         self.assertIn("own('section','mf-home-resume mf-home-resume-shelf')",HOME)
         self.assertIn("scroll.setAttribute('aria-label','Wszystkie pozycje Oglądaj dalej')",HOME)
-        self.assertIn("enableShelfDrag(scroll,{prev,next,busy:true,hasMore:false,mode:'resume'})",HOME)
+        self.assertIn("connectShelfNavigation(scroll,{prev,next,busy:true,hasMore:false,mode:'resume'})",HOME)
         self.assertIn('resumeData.items.forEach(v=>area.appendChild(resumeTile(v)))',HOME)
         self.assertIn('resumeData.hidden.forEach(v=>area.appendChild(resumeTile(v,true)))',HOME)
-        self.assertIn("'Przewiń Oglądaj dalej w prawo'",HOME)
+        self.assertIn("shelfArrows('Oglądaj dalej')",HOME)
     def test_hide_never_deletes_user_data(self):
         self.assertIn("/resume/${hidden?'restore':'hide'}",HOME)
         self.assertIn('Pokaż ukryte',HOME)
@@ -45,7 +45,7 @@ class Layout0418(unittest.TestCase):
         self.assertIn('var resultLimit = random ? randomCount : limit',SERVICE)
         self.assertIn('if (list.Count >= resultLimit) break',SERVICE)
         self.assertNotRegex(HOME,r'row\.(?:shuffle|reset)\.hidden=')
-        self.assertIn("row.shuffle.classList.toggle('mf-home-view-active',mode==='random')",HOME)
-        self.assertIn("row.reset.classList.toggle('mf-home-view-active',mode==='latest')",HOME)
+        self.assertIn("syncShelfSort(row)",HOME)
+        self.assertIn("button.classList.toggle('mf-home-view-active',row.mode===mode)",HOME)
 
 if __name__=='__main__': unittest.main()

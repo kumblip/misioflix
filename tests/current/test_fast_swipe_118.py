@@ -24,10 +24,10 @@ class FasterSwipe118(unittest.TestCase):
   self.assertNotIn('touchmove',drag)
   self.assertNotIn('touchend',drag)
   self.assertIn('event.stopImmediatePropagation()',drag)
-  self.assertIn('scroll.scrollLeft + scroll.clientWidth >= scroll.scrollWidth-360',drag)
+  self.assertIn('shelfNearEnd(scroll,360)',drag)
  def test_arrows_move_further_in_all_three_carousels(self):
-  self.assertEqual(WEB.count('scroll.clientWidth*1.12'),3)
-  self.assertEqual(WEB.count('scroll.clientWidth*1.15'),3)
+  self.assertEqual(WEB.count('scroll.clientWidth*1.12'),1)
+  self.assertEqual(WEB.count('scroll.clientWidth*1.15'),1)
   self.assertNotIn('scroll.clientWidth*.77',WEB)
   self.assertNotIn('scroll.clientWidth*.75',WEB)
  def test_no_poster_tile_or_integrations_changed_in_release(self):

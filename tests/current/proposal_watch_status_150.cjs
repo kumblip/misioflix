@@ -26,7 +26,7 @@ const ctx={window:{MisioFlixMalProposalFrames:malContext.window.MisioFlixMalProp
 Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,homePreferencesReady:true,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
     syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),setShelfKey:()=>{},closeGenrePicker:()=>{},
     applyPersonalGenres:()=>{ctx.recommendationPresets=ctx.defaultRecommendationPresets;}});
-  vm.createContext(ctx);
+  vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  const shelfSortModes='),source.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);
 vm.runInContext(source.slice(source.indexOf('  function hasPolishAudio('),source.indexOf('  function genreLanguageMap(')),ctx);
 vm.runInContext(source.slice(source.indexOf('  function normalizeRecommendationWatchStatus(status){'),source.indexOf('  function randomizeRecommendations(pool){')),ctx);
 vm.runInContext(source.slice(source.indexOf('  function hasPolishAudio('),source.indexOf('  function genreLanguageMap(')),ctx);

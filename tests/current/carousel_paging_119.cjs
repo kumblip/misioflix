@@ -29,9 +29,9 @@ const ctx={
     return {items:Array.from({length:n},(_,i)=>({id:start+i})),hasMore:!random&&start+n<90};
   }
 };
-vm.createContext(ctx);vm.runInContext(src.slice(a,b),ctx);
+vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf('  const shelfSortModes='),src.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);vm.runInContext(src.slice(a,b),ctx);
 const row=(category='anime',id='a'.repeat(32))=>({lib:{id,category},mode:'latest',offset:0,hasMore:false,busy:false,
-  scroll:new Box(),section:{isConnected:true},shuffle:{disabled:false,classList:{toggle(){}}},reset:{disabled:false,classList:{toggle(){}}}});
+  scroll:new Box(),section:{isConnected:true},shuffle:{disabled:false,classList:{toggle(){}},setAttribute(){}},reset:{disabled:false,classList:{toggle(){}},setAttribute(){}}});
 (async()=>{
   for(const category of ['anime','collections']){
     const r=row(category,category==='collections'?'collections':'a'.repeat(32));const begin=calls.length;

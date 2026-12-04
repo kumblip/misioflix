@@ -9,7 +9,7 @@ const available=cards.filter(x=>x.id!=='10'&&x.id!=='21');
 let calls=[];
 function own(tag,cls='',textContent=''){return {tag,cls,textContent,children:[],attrs:{},events:{},hidden:false,isConnected:true,classList:{toggle(){}},addEventListener(k,f){this.events[k]=f},setAttribute(k,v){this.attrs[k]=v},appendChild(n){this.children.push(n)},replaceChildren(...nodes){this.children=nodes}}}
 const ctx={own,append:(p,...c)=>p.children.push(...c),compactId:x=>x,recommendationCards:async ids=>{calls.push(ids);return available.filter(x=>ids.includes(x.id))},nativeItemsContainer:()=>own('div'),enableShelfDrag(){},epoch:1,isCurrent:n=>n===1,SHELF_LIMIT:10,loadWatchlist:async()=>ids,makeWatchlistCard:x=>own('card','',x.id),watchlistShelf:null};
-vm.createContext(ctx);vm.runInContext(src.slice(start,end)+'\nthis.matches=watchlistMatches;this.page=watchlistFilteredPage;this.filters=watchlistFilters;this.make=makeWatchlistShelf;this.paint=paintWatchlistShelf;',ctx);
+vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf('  const shelfSortModes='),src.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);vm.runInContext(src.slice(start,end)+'\nthis.matches=watchlistMatches;this.page=watchlistFilteredPage;this.filters=watchlistFilters;this.make=makeWatchlistShelf;this.paint=paintWatchlistShelf;',ctx);
 (async()=>{
  for(const c of cards){const matches=['movie','series','anime'].filter(k=>ctx.matches(c,k));assert.equal(matches.length,1);if(c.anime)assert.equal(matches[0],'anime')}
  for(const type of ['all','movie','series','anime']){

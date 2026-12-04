@@ -13,7 +13,7 @@ const ctx={epoch:1,owner:token,currentToken:()=>token,isCurrent:n=>n===ctx.epoch
  validId:x=>/^[a-f0-9]{32}$/.test(x),compactId:x=>String(x||'').replace(/-/g,''),makeCard,own:(tag,cls,label)=>({tag,cls,label,appendChild(){},addEventListener(){}}),
  request:async url=>{if(url==='/home/history-index'){indexCalls++;return new Promise(resolve=>resolveIndex=resolve);}latestCalls++;return {items:[{id:id(1)}],hasMore:false};},
  recommendationCards:async ids=>{cardCalls.push([...ids]);return ids.filter(x=>x!==id(603)).map(x=>({id:x}));}};
-vm.createContext(ctx);vm.runInContext(pick('  let historyIndexCache=null;','  function shelfShell(lib){')+pick('  function acceptShelfResponse(row,data,mode,start){','  function showNativePlaybackWarning()'),ctx);
+vm.createContext(ctx);vm.runInContext(js.slice(js.indexOf('  const shelfSortModes='),js.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);vm.runInContext(pick('  let historyIndexCache=null;','  function shelfShell(lib){')+pick('  function acceptShelfResponse(row,data,mode,start){','  function showNativePlaybackWarning()'),ctx);
 (async()=>{
  const a=row(libA),b=row(libB);
  const first=ctx.loadShelf(a,'recent',true),second=ctx.loadShelf(b,'recent',true);

@@ -17,8 +17,8 @@ class Drag(unittest.TestCase):
     self.assertIn("scroll.addEventListener('dragstart'",JS)
     self.assertIn("scroll.addEventListener('click'",JS)
   def test_incremental_scrolling_and_touch(self):
-    self.assertIn('scroll.scrollLeft + scroll.clientWidth >= scroll.scrollWidth-360',JS)
-    self.assertIn("loadShelf(row,'latest',false)",JS)
+    self.assertIn('shelfNearEnd(scroll,360)',JS)
+    self.assertIn("loadShelf(row,row.mode,false)",JS)
     self.assertIn('touch-action:pan-x pan-y',CSS)
     self.assertIn('-webkit-overflow-scrolling:touch',CSS)
     self.assertIn('scroll-snap-type:none!important',CSS)

@@ -33,7 +33,7 @@ const ctx={
     return ids.map(id=>({id}));
   }
 };
-vm.createContext(ctx);
+vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  const shelfSortModes='),source.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);
 vm.runInContext(func,ctx);
 function row(data){return {busy:false,hasMore:true,mode:'random',offset:0,ordered:data,scroll:new DummyNode(),section:new DummyNode(),
   shuffle:{disabled:false},reset:{disabled:false}};}

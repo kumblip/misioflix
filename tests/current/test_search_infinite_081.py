@@ -22,7 +22,7 @@ class Infinite081(unittest.TestCase):
         self.assertIn('const feed=own(\'div\',\'mf-home-search-feed\'',HOME)
         self.assertIn('state.shown+30',HOME)
     def test_library_pagination(self):
-        self.assertIn('scroll.scrollLeft + scroll.clientWidth >= scroll.scrollWidth-360',HOME)
+        self.assertIn('shelfNearEnd(scroll,360)',HOME)
         self.assertIn("const data=await request('/home/collections?mode=latest&startIndex='+start+'&limit=24')",HOME)
         self.assertIn('function observeCollectionsFeed()',HOME)
         self.assertIn('collectionsPage.observer.observe(collectionsPage.feed)',HOME)

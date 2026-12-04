@@ -9,7 +9,7 @@ const b=src.indexOf('  async function loadShelf(row,mode,reset){',a);
 assert(a>0&&b>a);
 const guid=n=>n.toString(16).padStart(32,'0');
 function scroll(){return {children:[],scrollLeft:12,replaceChildren(...kids){this.children=kids},appendChild(v){this.children.push(v)},get childElementCount(){return this.children.length}};}
-const mkrow=(id)=>({lib:{id},busy:false,offset:0,hasMore:false,section:{isConnected:true},scroll:scroll(),shuffle:{disabled:false,classList:{toggle(){}}},reset:{disabled:false,classList:{toggle(){}}}});
+const mkrow=(id)=>({lib:{id},busy:false,offset:0,hasMore:false,section:{isConnected:true},scroll:scroll(),shuffle:{disabled:false,classList:{toggle(){}},setAttribute(){}},reset:{disabled:false,classList:{toggle(){}},setAttribute(){}}});
 const rows=[mkrow(guid(1)),mkrow(guid(2)),mkrow('collections')];
 let requests=[],fallback=[],deny=false,fail=false;
 const ctx={epoch:3,isCurrent:serial=>serial===3,makeCard:item=>({item}),
@@ -23,7 +23,7 @@ const ctx={epoch:3,isCurrent:serial=>serial===3,makeCard:item=>({item}),
       items:Array.from({length:10},(_,index)=>({id:index})),nextStartIndex:10,hasMore:true}));
   },loadShelf:async(row)=>{fallback.push(row.lib.id)}
 };
-vm.createContext(ctx);
+vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf('  const shelfSortModes='),src.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);
 vm.runInContext(src.slice(a,b),ctx);
 (async()=>{
   await ctx.loadInitialShelfRowsBatch(rows);

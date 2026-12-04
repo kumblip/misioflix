@@ -21,7 +21,7 @@ const ctx={epoch:1,owner:'user',currentToken:()=>ctx.owner,isCurrent:n=>n===ctx.
 Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,homePreferencesReady:true,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
     syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),setShelfKey:()=>{},closeGenrePicker:()=>{},
     applyPersonalGenres:()=>{ctx.recommendationPresets=ctx.defaultRecommendationPresets;}});
-  vm.createContext(ctx);
+  vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf('  const shelfSortModes='),src.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);
 vm.runInContext(between('  let historyIndexCache=null;','  function shelfShell(lib){')+between('  function recommendationShelf(','  async function initializeRecommendations('),ctx);
 const settle=async row=>{for(let i=0;i<100&&row.busy;i++)await new Promise(r=>setImmediate(r));assert.equal(row.busy,false);};
 const cards=row=>row.scroll.children.filter(x=>x.className.split(' ').includes('mf-home-card'));

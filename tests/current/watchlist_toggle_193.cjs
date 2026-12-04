@@ -6,7 +6,7 @@ function own(tag,cls='',text=''){return {tag,cls,textContent:text,hidden:false,c
 function append(parent,...children){parent.children.push(...children)}
 let calls=0,pages=0,resolveLoad,results=['film'];
 const ctx={own,append,nativeItemsContainer:cls=>own('div',cls),enableShelfDrag(){},openWatchlist(){},watchlistShelf:null,epoch:1,isCurrent:n=>n===1,SHELF_LIMIT:24,loadWatchlist:()=>{calls++;return new Promise(r=>resolveLoad=r)},historyCardPage:async()=>{pages++;return{items:results}},makeWatchlistCard:x=>own('div','card',x)};
-vm.createContext(ctx);vm.runInContext(js.slice(a,b)+'\nthis.make=makeWatchlistShelf;this.paint=paintWatchlistShelf;',ctx);
+vm.createContext(ctx);vm.runInContext(js.slice(js.indexOf('  const shelfSortModes='),js.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);vm.runInContext(js.slice(a,b)+'\nthis.make=makeWatchlistShelf;this.paint=paintWatchlistShelf;',ctx);
 const settle=()=>new Promise(setImmediate);
 (async()=>{
  const shelf=ctx.make(),titleGroup=shelf.children[0].children[0],tools=shelf.children[0].children[1],toggle=titleGroup.children[1],controls=tools.children[0],scroll=shelf.children[1];

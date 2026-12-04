@@ -627,6 +627,49 @@
     }
     return card;
   }
+  // Shared carousel UI; adapters retain the data source and sorting semantics.
+  const shelfSortModes=[['shuffle','random','mf-home-shuffle','Losuj ↻'],['reset','latest','mf-home-latest','Ostatnio dodane'],['recent','recent','mf-home-recent','Ostatnio oglądane'],['finish','finish','mf-home-finish','Dokończ']];
+  function shelfArrows(label){
+    const prev=own('button','mf-home-nav','‹'),next=own('button','mf-home-nav','›');
+    prev.type=next.type='button';
+    prev.setAttribute('aria-label','Przewiń '+label+' w lewo');next.setAttribute('aria-label','Przewiń '+label+' w prawo');
+    return {prev,next};
+  }
+  function syncShelfSort(row){
+    if(row.customSort)row.customSort.value=row.mode;
+    for(const [key,mode] of shelfSortModes){const button=row[key];if(!button)continue;button.classList.toggle('mf-home-view-active',row.mode===mode);button.setAttribute('aria-pressed',String(row.mode===mode));}
+  }
+  function setShelfSortBusy(row,busy){
+    for(const [key] of shelfSortModes)if(row[key])row[key].disabled=busy;
+    if(row.customSort)row.customSort.disabled=busy;
+  }
+  function standardShelfControls(section,top,heading,{label,scrollLabel=label,history=true,mode,message}){
+    const tools=own('div','mf-home-actions'),buttons={};
+    for(const [key,sort,cls,text] of shelfSortModes){
+      if(!history&&(key==='recent'||key==='finish')){buttons[key]=null;continue;}
+      const button=own('button','mf-home-button '+cls+(sort===mode?' mf-home-view-active':''),text);button.type='button';
+      button.setAttribute('aria-pressed',String(sort===mode));buttons[key]=button;tools.appendChild(button);
+    }
+    const {prev,next}=shelfArrows(label);append(tools,prev,next);append(top,heading,tools);
+    const scroll=nativeItemsContainer('mf-home-shelf-scroll');scroll.setAttribute('aria-label',scrollLabel);
+    scroll.appendChild(own('p','mf-home-empty',message));append(section,top,scroll);
+    return {section,scroll,...buttons,prev,next,mode};
+  }
+  function connectShelfSort(row,changeMode){
+    for(const [key,mode] of shelfSortModes)row[key]?.addEventListener('click',()=>changeMode(mode));
+  }
+  function shelfCanPage(row){return !row.busy&&row.hasMore&&(row.isGenre||['latest','recent','finish'].includes(row.mode));}
+  function shelfNearEnd(scroll,threshold){return scroll.scrollLeft+scroll.clientWidth>=scroll.scrollWidth-threshold;}
+  function shelfNextPage(row){return row.isGenre?loadRecommendationPage(row,false):loadShelf(row,row.mode,false);}
+  function connectShelfNavigation(scroll,row,{pageWidth=false}={}){
+    enableShelfDrag(scroll,row);
+    row.prev?.addEventListener('click',()=>scroll.scrollBy({left:-(pageWidth?scroll.clientWidth:Math.max(460,scroll.clientWidth*1.12)),behavior:'smooth'}));
+    row.next?.addEventListener('click',async()=>{
+      if(shelfCanPage(row)&&shelfNearEnd(scroll,220))await shelfNextPage(row);
+      if(scroll.isConnected===false)return;
+      scroll.scrollBy({left:pageWidth?scroll.clientWidth:Math.max(480,scroll.clientWidth*1.15),behavior:'smooth'});
+    });
+  }
   // Pointer-driven mouse / stylus drag, with native touch swiping preserved.
   // A real click still follows the ORIGINAL Jellyfin detail link.
   function enableShelfDrag(scroll, row) {
@@ -726,12 +769,7 @@
       scheduled=true;
       requestAnimationFrame(()=>{
         scheduled=false;
-        if (!row.busy && row.hasMore && (row.isGenre || row.mode==='latest' || row.mode==='recent' || row.mode==='finish') &&
-            scroll.scrollLeft + scroll.clientWidth >= scroll.scrollWidth-360) {
-          if(row.isGenre)void loadRecommendationPage(row,false);
-          else if(row.mode==='recent'||row.mode==='finish')void loadShelf(row,row.mode,false);
-          else void loadShelf(row,'latest',false);
-        }
+        if(scroll.isConnected!==false&&shelfCanPage(row)&&shelfNearEnd(scroll,360))void shelfNextPage(row);
       });
     },{passive:true});
   }
@@ -1278,13 +1316,11 @@
     const controls=own('div','mf-home-actions mf-home-watchlist-controls');controls.hidden=true;
     const all=own('button','mf-home-button','Wszystkie');all.type='button';all.addEventListener('click',openWatchlist);
     const refresh=own('button','mf-home-button','Odśwież');refresh.type='button';refresh.addEventListener('click',()=>void paintWatchlistShelf(true));
-    const prev=own('button','mf-home-nav','‹'),next=own('button','mf-home-nav','›');prev.type=next.type='button';
+    const {prev,next}=shelfArrows('Do obejrzenia');
     append(controls,all,refresh,prev,next);append(tools,controls);
     const titleGroup=own('div','mf-home-watchlist-title-group');append(titleGroup,title,toggle);append(head,titleGroup,tools);
     const scroll=nativeItemsContainer('mf-home-shelf-scroll');scroll.id='mf-home-watchlist-content';scroll.hidden=true;append(section,head,scroll);
-    enableShelfDrag(scroll,{prev,next,busy:true,hasMore:false,mode:'watchlist'});
-    prev.addEventListener('click',()=>scroll.scrollBy({left:-scroll.clientWidth,behavior:'smooth'}));
-    next.addEventListener('click',()=>scroll.scrollBy({left:scroll.clientWidth,behavior:'smooth'}));
+    connectShelfNavigation(scroll,{prev,next,busy:true,hasMore:false,mode:'watchlist'},{pageWidth:true});
     const row={section,scroll,refresh,toggle,controls,job:0,expanded:false};watchlistShelf=row;
     toggle.addEventListener('click',()=>{
       setWatchlistExpanded(row,!row.expanded);
@@ -1376,36 +1412,14 @@
       isGlobalCollections?COLLECTIONS_URL:safeLibraryHref(lib.href,lib.id));
     const head=append(own('h2',''),headingLink);
     if(filtered){headingLink.type='button';headingLink.setAttribute('aria-label','Zobacz przefiltrowaną bibliotekę: '+shelfTitle);}
-    const tools=own('div','mf-home-actions');
-    const shuffle=own('button','mf-home-button mf-home-shuffle','Losuj ↻');
-    shuffle.type='button';
-    const reset=own('button','mf-home-button mf-home-latest','Ostatnio dodane');
-    reset.type='button';reset.classList.add('mf-home-view-active');
-    const prev=own('button','mf-home-nav','‹');prev.type='button';prev.setAttribute('aria-label',`Przewiń ${lib.name} w lewo`);
-    const next=own('button','mf-home-nav','›');next.type='button';next.setAttribute('aria-label',`Przewiń ${lib.name} w prawo`);
-    const recent=lib.category==='collections'||isGlobalCollections?null:own('button','mf-home-button mf-home-recent','Ostatnio oglądane');
-    const finish=recent?own('button','mf-home-button mf-home-finish','Dokończ'):null;if(finish)finish.type='button';
-    if(recent){top.classList.add('mf-home-shelf-history-heading');recent.type='button';recent.setAttribute('aria-pressed','false');append(tools,shuffle,reset,recent,finish,prev,next);}
-    else append(tools,shuffle,reset,prev,next);
+    const history=lib.category!=='collections'&&!isGlobalCollections;
+    if(history)top.classList.add('mf-home-shelf-history-heading');
     setShelfKey(section,libraryPinKey(lib));
-    append(top,head,tools);
-    const scroll=nativeItemsContainer('mf-home-shelf-scroll');
-    scroll.setAttribute('aria-label',lib.name);
-    const message=own('p','mf-home-empty','Ładowanie pozycji…');
-    scroll.appendChild(message);
-    append(section,top,scroll);
-    const row={lib,section,scroll,shuffle,reset,recent,finish,prev,next,mode:'latest',offset:0,hasMore:false,busy:false};
+    const row={...standardShelfControls(section,top,head,{label:lib.name,history,mode:'latest',message:'Ładowanie pozycji…'}),lib,offset:0,hasMore:false,busy:false};
+    const {finish,scroll}=row;
     if(filtered){row.filtered={...libraryFilters};headingLink.addEventListener('click',()=>openFilteredLibraryListing(row));}else if(finish){headingLink.addEventListener('click',e=>{if(row.mode==='finish'){e.preventDefault();openRecommendationListing({genre:libraryShelfTitle(lib),mode:'finish',ordered:row.finishOrder||[],isLibrary:true});}});}
-    enableShelfDrag(scroll,row);
-    shuffle.addEventListener('click',()=>loadShelf(row,'random',true));
-    reset.addEventListener('click',()=>loadShelf(row,'latest',true));
-    recent?.addEventListener('click',()=>loadShelf(row,'recent',true));finish?.addEventListener('click',()=>loadShelf(row,'finish',true));
-    prev.addEventListener('click',()=>scroll.scrollBy({left:-Math.max(460,scroll.clientWidth*1.12),behavior:'smooth'}));
-    next.addEventListener('click',async()=>{
-      const nearEnd=scroll.scrollLeft+scroll.clientWidth>=scroll.scrollWidth-220;
-      if(nearEnd&&row.hasMore&&!row.busy&&['latest','recent','finish'].includes(row.mode))await loadShelf(row,row.mode,false);
-      scroll.scrollBy({left:Math.max(480,scroll.clientWidth*1.15),behavior:'smooth'});
-    });
+    connectShelfNavigation(scroll,row);
+    connectShelfSort(row,mode=>loadShelf(row,mode,true));
     return row;
   }
   function acceptShelfResponse(row,data,mode,start){
@@ -1417,11 +1431,7 @@
       ?data.nextStartIndex:start+list.length;
     row.hasMore=Boolean(data.hasMore)&&list.length>0;
     row.mode=mode;
-    row.reset.classList.toggle('mf-home-view-active',mode==='latest');
-    row.shuffle.classList.toggle('mf-home-view-active',mode==='random');
-    row.recent?.classList.toggle('mf-home-view-active',mode==='recent');
-    row.recent?.setAttribute('aria-pressed',String(mode==='recent'));
-    row.finish?.classList.toggle('mf-home-view-active',mode==='finish');row.finish?.setAttribute('aria-pressed',String(mode==='finish'));
+    syncShelfSort(row);
     if(!row.scroll.childElementCount)
       row.scroll.appendChild(own('p','mf-home-empty',mode==='recent'?'Brak historii oglądania w tej karuzeli.':mode==='finish'?'Brak rozpoczętych seriali z potwierdzoną liczbą pozostałych odcinków.':'Brak pozycji w tej bibliotece.'));
   }
@@ -1440,7 +1450,7 @@
     }
     const serial=epoch;
     for(const row of batched){
-      row.busy=true;row.shuffle.disabled=true;row.reset.disabled=true;if(row.recent)row.recent.disabled=true;
+      row.busy=true;setShelfSortBusy(row,true);
       row.scroll.replaceChildren(own('p','mf-home-empty','Ładowanie…'));
     }
     const fallback=[];
@@ -1460,7 +1470,7 @@
       if(isCurrent(serial))fallback.push(...batched.filter(row=>row.section.isConnected));
     }finally{
       for(const row of batched){
-        row.busy=false;row.shuffle.disabled=false;row.reset.disabled=false;if(row.recent)row.recent.disabled=false;
+        row.busy=false;setShelfSortBusy(row,false);
       }
     }
     if(isCurrent(serial))for(const row of fallback)void loadShelf(row,'latest',true);
@@ -1478,9 +1488,7 @@
       row.scroll.replaceChildren(own('p','mf-home-empty','Ładowanie…'));
       row.scroll.scrollLeft=0;
     }
-    row.shuffle.disabled=true;
-    row.reset.disabled=true;
-    if(row.recent)row.recent.disabled=true;if(row.finish)row.finish.disabled=true;
+    setShelfSortBusy(row,true);
     try{
       // Only the synthetic "collections" ID uses the global BoxSet endpoint.
       // A real Jellyfin Collections library uses the same ID-scoped shelf
@@ -1526,7 +1534,7 @@
       if(reset)row.scroll.replaceChildren(msg);
       else row.scroll.appendChild(msg);
     }finally{
-      row.busy=false;row.shuffle.disabled=false;row.reset.disabled=false;if(row.recent)row.recent.disabled=false;if(row.finish)row.finish.disabled=false;
+      row.busy=false;setShelfSortBusy(row,false);
       if(mode==='recent')globalThis.window?.MisioFlixPaintSearchHistory?.();
     }
   }
@@ -3376,18 +3384,15 @@
     const actions=own('div','mf-home-actions');
     const toggle=own('button','mf-home-button mf-home-hidden-toggle','Pokaż ukryte (0)');
     toggle.type='button';toggle.disabled=true;toggle.setAttribute('aria-expanded','false');
-    const prev=own('button','mf-home-nav','‹');prev.type='button';prev.setAttribute('aria-label','Przewiń Oglądaj dalej w lewo');
-    const next=own('button','mf-home-nav','›');next.type='button';next.setAttribute('aria-label','Przewiń Oglądaj dalej w prawo');
+    const {prev,next}=shelfArrows('Oglądaj dalej');
     append(actions,toggle,prev,next);
     append(header,title,actions);
     const scroll=nativeItemsContainer('mf-home-resume-items');
     scroll.setAttribute('aria-label','Wszystkie pozycje Oglądaj dalej');
     scroll.appendChild(own('p','mf-home-empty','Ładowanie oglądanych…'));
     // Reuse the tested carousel drag/touch behavior without any pagination trigger.
-    enableShelfDrag(scroll,{prev,next,busy:true,hasMore:false,mode:'resume'});
+    connectShelfNavigation(scroll,{prev,next,busy:true,hasMore:false,mode:'resume'});
     toggle.addEventListener('click',()=>{showHiddenResume=!showHiddenResume;paintResume();});
-    prev.addEventListener('click',()=>scroll.scrollBy({left:-Math.max(460,scroll.clientWidth*1.12),behavior:'smooth'}));
-    next.addEventListener('click',()=>scroll.scrollBy({left:Math.max(480,scroll.clientWidth*1.15),behavior:'smooth'}));
     append(watch,header,scroll);
     return watch;
   }
@@ -3899,28 +3904,18 @@
     headingButton.type='button';headingButton.setAttribute('aria-label','Zobacz wszystkie propozycje: '+genre);
     heading.appendChild(headingButton);
     setShelfKey(section,pinKey);
-    const tools=own('div','mf-home-actions');
-    const shuffle=own('button','mf-home-button mf-home-shuffle mf-home-view-active','Losuj ↻');shuffle.type='button';
-    const reset=own('button','mf-home-button mf-home-latest','Ostatnio dodane');reset.type='button';
-    const prev=own('button','mf-home-nav','‹');prev.type='button';prev.setAttribute('aria-label','Przewiń '+genre+' w lewo');
-    const next=own('button','mf-home-nav','›');next.type='button';next.setAttribute('aria-label','Przewiń '+genre+' w prawo');
-    const recent=own('button','mf-home-button mf-home-recent','Ostatnio oglądane');
-    recent.type='button';recent.setAttribute('aria-pressed','false');
-    const finish=own('button','mf-home-button mf-home-finish','Dokończ');finish.type='button';append(tools,shuffle,reset,recent,finish,prev,next);append(top,heading,tools);
-    const scroll=nativeItemsContainer('mf-home-shelf-scroll');scroll.setAttribute('aria-label','Propozycje: '+genre);
-    scroll.appendChild(own('p','mf-home-empty','Wczytywanie pozycji…'));
-    append(section,top,scroll);
+    const controls=standardShelfControls(section,top,heading,{label:genre,scrollLabel:'Propozycje: '+genre,mode:'random',message:'Wczytywanie pozycji…'});
     const base=[...items].sort((a,b)=>String(b.date_added||'').localeCompare(String(a.date_added||'')));
     // Shuffle the complete preset, then restrict that order to the active filters.
     // The relative order of surviving titles remains stable until explicit shuffle.
     const eligible=new Set(items.map(item=>compactId(item.id)));
     const randomPool=randomizeRecommendations(fullPool);
-    const row={isGenre:true,genre,section,scroll,shuffle,reset,recent,finish,prev,next,
+    const row={...controls,isGenre:true,genre,
       matching:items,randomPool,base,ordered:randomPool.filter(item=>eligible.has(compactId(item.id))),
       mode:'random',offset:0,hasMore:base.length>0,busy:false,generation:0,needsLoad:true,renderedCards:new Map()};
-    enableShelfDrag(scroll,row);
+    connectShelfNavigation(row.scroll,row);
     headingButton.addEventListener('click',()=>openRecommendationListing(row));
-    row.mfSyncSort=()=>{if(row.customSort)row.customSort.value=row.mode;for(const [button,mode] of [[row.shuffle,'random'],[row.reset,'latest'],[row.recent,'recent'],[row.finish,'finish']]){button.classList.toggle('mf-home-view-active',row.mode===mode);button.setAttribute('aria-pressed',String(row.mode===mode));}};
+    row.mfSyncSort=()=>syncShelfSort(row);
     const swap=mode=>{
       if(row.busy){row.mfSyncSort?.();return;}
       const changedHistoryMode=(row.mode==='recent')!==(mode==='recent');
@@ -3930,21 +3925,10 @@
       const eligible=new Set(row.base.map(item=>compactId(item.id)));
       row.ordered=mode==='random'?row.randomPool.filter(item=>eligible.has(compactId(item.id))):row.customFacts?customOrdered(row.base,mode,row.customFacts):mode==='recent'||mode==='finish'?[]:row.base;
       row.offset=0;row.hasMore=row.ordered.length>0;row.needsLoad=true;
-      row.reset.classList.toggle('mf-home-view-active',mode==='latest');
-      row.shuffle.classList.toggle('mf-home-view-active',mode==='random');
-      row.recent.classList.toggle('mf-home-view-active',mode==='recent');
-      row.recent.setAttribute('aria-pressed',String(mode==='recent'));row.mfSyncSort();
+      row.mfSyncSort();
       void loadRecommendationPage(row,true);
     };
-    row.mfSwap=swap;shuffle.addEventListener('click',()=>swap('random'));
-    reset.addEventListener('click',()=>swap('latest'));
-    recent.addEventListener('click',()=>swap('recent'));finish.addEventListener('click',()=>swap('finish'));
-    prev.addEventListener('click',()=>scroll.scrollBy({left:-Math.max(460,scroll.clientWidth*1.12),behavior:'smooth'}));
-    next.addEventListener('click',async()=>{
-      if(!row.busy&&row.hasMore&&scroll.scrollLeft+scroll.clientWidth>=scroll.scrollWidth-220)
-        await loadRecommendationPage(row,false);
-      scroll.scrollBy({left:Math.max(480,scroll.clientWidth*1.15),behavior:'smooth'});
-    });
+    row.mfSwap=swap;connectShelfSort(row,swap);
     return row;
   }
   async function loadRecommendationPage(row,reset){
@@ -3954,7 +3938,7 @@
     const serial=epoch,generation=row.generation;
     const alive=()=>isCurrent(serial)&&row.section.isConnected&&row.generation===generation;
     row.renderedCards??=new Map();
-    row.shuffle.disabled=true;row.reset.disabled=true;if(row.recent)row.recent.disabled=true;if(row.finish)row.finish.disabled=true;
+    setShelfSortBusy(row,true);
     try{
       if(reset&&row.mode==='finish'){const facts=await carouselFacts();if(!alive())return;row.ordered=customOrdered(row.base,'finish',facts);row.offset=0;}
       if(reset&&row.mode==='recent'&&row.customFacts){row.ordered=customOrdered(row.base,'recent',row.customFacts);row.offset=0;}
@@ -4039,7 +4023,7 @@
       else row.scroll.appendChild(msg);
     }finally{
       if(alive()){
-        row.busy=false;row.shuffle.disabled=false;row.reset.disabled=false;if(row.recent)row.recent.disabled=false;if(row.finish)row.finish.disabled=false;
+        row.busy=false;setShelfSortBusy(row,false);
         if(row.mode==='recent')globalThis.window?.MisioFlixPaintSearchHistory?.();
       }
     }
@@ -4192,7 +4176,7 @@
       !row.section.hidden&&Array.from(row.renderedCards).every(([id,entry])=>fresh(id,entry)))return;
     row.matching=matching;
     row.generation++; // invalidate ANY in-flight page before touching its state
-    row.busy=false;row.needsLoad=true;row.shuffle.disabled=false;row.reset.disabled=false;if(row.recent)row.recent.disabled=false;if(row.finish)row.finish.disabled=false;
+    row.busy=false;row.needsLoad=true;setShelfSortBusy(row,false);
     row.base=[...matching].sort((a,b)=>String(b.date_added||'').localeCompare(String(a.date_added||'')));
     const eligible=new Set(matching.map(item=>compactId(item.id)));
     if(row.customFacts){const known=new Set(row.randomPool.map(item=>compactId(item.id)));row.randomPool.push(...randomizeRecommendations(matching.filter(item=>!known.has(compactId(item.id)))));}
