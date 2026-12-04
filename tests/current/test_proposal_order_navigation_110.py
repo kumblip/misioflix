@@ -41,7 +41,7 @@ class ProposalOrderAndNavigation110(unittest.TestCase):
         self.assertIn("const ids=ordered.slice(offset,offset+24)",HOME)
         self.assertIn("request('/home/recommendation-cards?ids='",HOME)
         self.assertIn("if(!alive())return",HOME)
-        self.assertIn('root:scroller,rootMargin:',HOME)
+        self.assertIn('observeFeed(more,',HOME)
         self.assertIn("card.querySelector('.mf-home-card-desc')?.remove()",HOME)
         self.assertIn('mf-home-recommendation-dialog',CSS)
         self.assertIn('mf-home-genre-heading-link',CSS)

@@ -25,7 +25,7 @@ class Infinite081(unittest.TestCase):
         self.assertIn('shelfNearEnd(scroll,360)',HOME)
         self.assertIn("const data=await request('/home/collections?mode=latest&startIndex='+start+'&limit=24')",HOME)
         self.assertIn('function observeCollectionsFeed()',HOME)
-        self.assertIn('collectionsPage.observer.observe(collectionsPage.feed)',HOME)
+        self.assertIn('observeFeed(collectionsPage.feed,scheduleCollectionsAutoLoad',HOME)
         self.assertIn('collectionsPage?.observer?.disconnect()',HOME)
         self.assertIn('.mf-collections-page-feed',CSS)
         self.assertIn('root:null',HOME) # observer honors any scroll ancestor

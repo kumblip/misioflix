@@ -19,6 +19,6 @@ assert(admin.includes('href="#/dashboard/plugins/97d15b37b868492b83daeb67b16a0d4
 assert(home.includes("headingButton.addEventListener('click',()=>openRecommendationListing(row))"));
 assert(home.includes('const ordered=[...row.ordered]'));
 assert(home.includes('ordered.slice(offset,offset+24)'));
-assert(home.includes('root:scroller,rootMargin:'));
+assert(home.includes('observeFeed(more,'));
 assert(home.includes("row.mode==='random'?'Losowo':'Ostatnio dodane'"));
 console.log('OK: proposals can be dragged, saved in order, and opened as all-item paginated genre results.');

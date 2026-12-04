@@ -27,6 +27,6 @@ assert(src.includes("if(state!==s || s.abort || identity()!==s.identity || route
 assert(src.includes("params.ParentId=r.parent"),'parent scoping');
 assert(src.includes('const probe=pageParams(attempt.params'),'native ordering validation');
 assert(src.includes("container.insertAdjacentElement('afterend',pane)"),'own deck outside React-owned native cards');
-assert(src.includes("new IntersectionObserver"),'automatic scroll trigger');
+assert(src.includes("MisioFlixMarks.observeFeed"),'automatic scroll trigger');
 assert(!src.includes('KefinTweaksConfig') && !src.includes('window.cardBuilder'), 'standalone without other Kefin tweaks');
 console.log('PASS library 0.4.82: route gating, Polish/English count, pagination, isolated extension and guards');

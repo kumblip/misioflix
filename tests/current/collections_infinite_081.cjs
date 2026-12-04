@@ -20,7 +20,7 @@ const ctx={own:create,set:(n,k,v)=>{n[k]=v;return n},append:(n,...xs)=>{n.append
     return {items:Array.from({length:count},(_,i)=>({type:'BoxSet',id:start+i})),hasMore:start+count<53};},
   makeCard:item=>({card:item.id}),window:{innerHeight:900},requestAnimationFrame:()=>{},
   IntersectionObserver:class{constructor(cb){this.cb=cb;observer=this}observe(element){this.element=element}disconnect(){this.disconnected=true}}};
-vm.createContext(ctx);vm.runInContext(source.slice(i,j),ctx);
+vm.createContext(ctx);vm.runInContext(fs.readFileSync(path.join(__dirname,"../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js"),"utf8"),ctx);ctx.window.MisioFlixMarks=ctx.MisioFlixMarks;vm.runInContext(source.slice(i,j),ctx);
 ctx.collectionsPage=ctx.createCollectionsPage();ctx.observeCollectionsFeed();
 assert(observer.element===ctx.collectionsPage.feed,'Observer watches directory sentinel');
 (async()=>{

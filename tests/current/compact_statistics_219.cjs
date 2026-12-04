@@ -1,9 +1,9 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const web='src/Jellyfin.Plugin.MisioFlix/Web/',home=fs.readFileSync(web+'home.js','utf8'),css=fs.readFileSync(web+'theme.css','utf8');
-const source=home.slice(home.indexOf('  function viewingTime('),home.indexOf('  let legendDialog=null;'));
+const source=home.slice(home.indexOf('  function createListingShell('),home.indexOf('  function closeSearch(){'))+home.slice(home.indexOf('  function viewingTime('),home.indexOf('  let legendDialog=null;'));
 class Node {
   constructor(tag,cls='',value=''){this.tag=tag;this.className=cls;this.textContent=String(value);this.children=[];this.attrs={};this.events={};this.isConnected=true;this.style={setProperty:(k,v)=>this.style[k]=v};this.classList={add(){}};}
-  appendChild(n){this.children.push(n);return n} setAttribute(k,v){this.attrs[k]=v} addEventListener(k,v){this.events[k]=v} replaceChildren(){this.children=[]} focus(){};
+  appendChild(n){this.children.push(n);return n} setAttribute(k,v){this.attrs[k]=v} addEventListener(k,v){this.events[k]=v} replaceChildren(...nodes){this.children=nodes} focus(){};
 }
 const root=new Node('body');let lastRequest='';const calls=[];
 const data={startedAt:'2026-12-04T12:35:51Z',seconds:3600,movies:1,episodes:2,seasons:3,series:4,anime:5,rewatches:6,rated:7,average:8,activity:Array.from({length:31},(_,i)=>({label:'day '+i,seconds:i*100})),genres:Array.from({length:12},(_,i)=>({name:'genre '+i,seconds:1200-i*100}))};

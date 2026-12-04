@@ -73,7 +73,7 @@
   }
   function nearBottom(){
     const root=scrollerContext();
-    return root.scrollHeight-root.scrollTop-root.clientHeight < Math.max(500,root.clientHeight * 0.9);
+    return window.MisioFlixMarks.nearFeedEnd(root,Math.max(500,root.clientHeight * 0.9));
   }
   function perfQuery(r){
     const candidates=[];
@@ -312,12 +312,7 @@
     pane.insertAdjacentElement('afterend',sentinel);
     s.pane=pane;s.sentinel=sentinel;
     state=s;
-    if(typeof IntersectionObserver==='function'){
-      s.io=new IntersectionObserver(entries=>{
-        if(entries.some(e=>e.isIntersecting))loadMore(s);
-      },{root:null,rootMargin:'600px 0px'});
-      s.io.observe(sentinel);
-    }
+    s.io=window.MisioFlixMarks.observeFeed(sentinel,()=>loadMore(s),{root:null,rootMargin:'600px 0px'});
     if(nearBottom())loadMore(s);
   }
   async function loadMore(s){

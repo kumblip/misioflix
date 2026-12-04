@@ -11,7 +11,7 @@ const overlay=make(), grid=make(), feed=make(), status=make(), scroller={scrollT
 const items=Array.from({length:74},(_,i)=>({id:i,title:`Anime ${i}`,type:'Series'}));
 const state={kind:'anime',pool:items,input:{value:'ani'},matches:[],grid,feed,status,overlay,scroller,
   watchMode:0,shown:0,loadQueued:false};
-const context={activeSearch:state,requestAnimationFrame:f=>jobs.push(f),fitsSearch:()=>true,
+const context={window:{MisioFlixMarks:require("../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js")},activeSearch:state,requestAnimationFrame:f=>jobs.push(f),fitsSearch:()=>true,
   makeCard:item=>({id:item.id}),searchTile:x=>x,
   own:(tag,cls,text)=>({tag,cls,text}),suggestSearch:()=>{}};
 vm.createContext(context);

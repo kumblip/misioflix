@@ -8,7 +8,7 @@ const server=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Services/MisioFlixVi
 const id=n=>String(n).padStart(32,'0');
 function element(tag,cls='',text=''){
   return {tag,cls,textContent:text,children:[],dataset:{},listeners:{},attrs:{},hidden:false,isConnected:true,
-    appendChild(x){this.children.push(x);return x},replaceChildren(){this.children=[]},
+    appendChild(x){this.children.push(x);return x},replaceChildren(...nodes){this.children=nodes},
     setAttribute(k,v){this.attrs[k]=v},addEventListener(k,f){this.listeners[k]=f},focus(){}};
 }
 function find(el,cls){if(el.cls===cls)return el;for(const child of el.children){const found=find(child,cls);if(found)return found;}}
@@ -24,7 +24,7 @@ async function main(){
     request:async(path,method)=>{requests.push([path,method]);return report},updatePendingMalBadge:r=>badges.push(r)};
   const start=js.indexOf('  function openPendingMal('),end=js.indexOf('  function viewingTime(',start);
   assert(start>=0&&end>start,'pending MAL dialog must exist');
-  vm.runInNewContext(js.slice(start,end)+'\nopenPendingMal()',context);
+  vm.runInNewContext(js.slice(js.indexOf('  function createListingShell('),js.indexOf('  function closeSearch(){'))+js.slice(start,end)+'\nopenPendingMal()',context);
   await new Promise(resolve=>setImmediate(resolve));
   const overlay=context.searchModal,list=find(overlay,'mf-pending-mal-list'),status=find(overlay,'mf-home-search-status');
   const mainEl=find(overlay,'mf-home-search-modal-main');

@@ -5,7 +5,7 @@ const slice=(a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i);assert(i>=0&&j>i,a
 class El{
   constructor(tag,cls='',text=''){this.tag=tag;this.className=cls;this.textContent=text;this.children=[];this.attrs={};this.events={};this.isConnected=true;this.classList={add:()=>{},remove:()=>{},toggle:()=>{}};this.dataset={};}
   setAttribute(k,v){this.attrs[k]=String(v);}getAttribute(k){return this.attrs[k];}
-  addEventListener(k,v){this.events[k]=v;}focus(){}scrollBy(){}
+  addEventListener(k,v){this.events[k]=v;}removeEventListener(k,v){if(this.events[k]===v)delete this.events[k];}focus(){}scrollBy(){}
   querySelectorAll(cls){return this.children.flatMap(x=>[...(x.className.split(' ').includes(cls.slice(1))?[x]:[]),...x.querySelectorAll(cls)]);}
   querySelector(cls){return this.querySelectorAll(cls)[0]||null;}
 }
@@ -14,7 +14,7 @@ const id=n=>n.toString(16).padStart(32,'0'),lib={id:id(1000),name:'Seriale Animo
 const pool=Array.from({length:42},(_,i)=>({id:id(i+1),type:'Series',library_ids:[lib.id],date_added:String(i+1).padStart(3,'0'),pl_audio:i%3!==0,en_subtitles:i<35,pl_subtitles:i>=35}));
 pool.push({id:id(100),type:'Movie',library_ids:[other],pl_audio:true,en_subtitles:true});
 const body=new El('body'),homeRoot=new El('main'),calls=[];let catalogReads=0;
-const ctx={homeRoot,document:{body,activeElement:null},window:{dispatchEvent(){}},Event:class{},epoch:1,isCurrent:x=>x===ctx.epoch,searchModal:null,activeSearch:null,
+const ctx={homeRoot,document:{body,activeElement:null},window:{dispatchEvent(){},MisioFlixMarks:require("../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js")},Event:class{},epoch:1,isCurrent:x=>x===ctx.epoch,searchModal:null,activeSearch:null,
   closeCardInfo(){},libraryFilters:{audio:'default',subtitles:'other',watch:'all'},libraryFilterIndex:null,validId:x=>/^[0-9a-f]{32}$/.test(x),compactId:x=>x,
   own:(...args)=>new El(...args),append:(p,...v)=>{v.forEach(x=>p.appendChild(x));return p;},set:(e,k,v)=>{e.setAttribute(k,v);return e;},nativeItemsContainer:c=>new El('div',c),
   setShelfKey(){},libraryPinKey:l=>l.id,enableShelfDrag(){},safeLibraryHref:(_,id)=>'#/list?parentId='+id,COLLECTIONS_URL:'#/collections',
@@ -23,7 +23,7 @@ const ctx={homeRoot,document:{body,activeElement:null},window:{dispatchEvent(){}
   recommendationCards:async(ids,alive)=>{assert(alive());calls.push([...ids]);return ids.map(id=>({id}));},makeCard:item=>{const e=new El('div','mf-home-card');e.dataset.id=item.id;return e;},historyCard:item=>ctx.makeCard(item),
   IntersectionObserver:undefined};
 vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf('  const shelfSortModes='),src.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);
-for(const [a,b] of [['  function hasPolishAudio(','  function genreLanguageMap('],['  async function historyCardPage(','  function acceptShelfResponse('],['  function closeSearch(){','  function catalogGenres('],['  function libraryFiltersActive(){','  function libraryFilterToggle('],['  function openRecommendationListing(row){','  function recommendationShelf(']])vm.runInContext(slice(a,b),ctx);
+for(const [a,b] of [['  function hasPolishAudio(','  function genreLanguageMap('],['  async function historyCardPage(','  function acceptShelfResponse('],['  function createListingShell(','  function catalogGenres('],['  function libraryFiltersActive(){','  function libraryFilterToggle('],['  function openRecommendationListing(row){','  function recommendationShelf(']])vm.runInContext(slice(a,b),ctx);
 const flush=()=>new Promise(r=>setImmediate(r));
 const heading=row=>row.section.children[0].children[0].children[0];
 const cards=()=>body.querySelectorAll('.mf-home-card').map(x=>x.dataset.id);

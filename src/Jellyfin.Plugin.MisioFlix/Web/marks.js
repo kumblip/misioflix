@@ -179,6 +179,18 @@
     card.appendChild(poster);card.appendChild(body);
     return card;
   }
-  const api=Object.freeze({colors,kindLabel,headerBadges,countText,paw,statRow,fillRow,collectionRow,flagSvg,flagRow,titleText,descriptionText,genreNames,genreChips,infoControl,playGlyph,playControl,posterContent,cardDescription,cardContent});
+  // Shared vertical feed primitives. The caller owns its request, offset,
+  // retry, route/authentication guards and React-owned DOM.
+  function nearFeedEnd(scroller,threshold){
+    return !!scroller && scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<=threshold;
+  }
+  function observeFeed(target,load,{root=null,rootMargin='360px 0px'}={}){
+    if(typeof IntersectionObserver!=='function')return null;
+    const observer=new IntersectionObserver(entries=>{
+      if(entries.some(entry=>entry.isIntersecting))load();
+    },{root,rootMargin});
+    observer.observe(target);return observer;
+  }
+  const api=Object.freeze({colors,kindLabel,headerBadges,countText,paw,statRow,fillRow,collectionRow,flagSvg,flagRow,titleText,descriptionText,genreNames,genreChips,infoControl,playGlyph,playControl,posterContent,cardDescription,cardContent,nearFeedEnd,observeFeed});
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.MisioFlixMarks=api;
 })(globalThis);
