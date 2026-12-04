@@ -3836,3 +3836,17 @@ html.misioflix-skin .mf-ap-rewatch-count{display:none;position:absolute;left:50%
  html.misioflix-skin .mf-ap-preview-tools .mf-home-nav{line-height:14px;min-width:18px}
 }
 html.misioflix-skin .mf-ap-slider input:disabled{opacity:.45}
+
+/* 0.4.223: unified narrow stat stack, independent marker scaling, visible phone preview frame. */
+html.misioflix-skin.misioflix-skin :is(.mf-home-stats,.mf-native-stats){flex-direction:column;align-items:flex-end;justify-content:flex-start;min-width:0!important;width:max-content!important;max-width:100%;padding-inline:3px 3px!important;gap:2px}
+html.misioflix-skin.misioflix-skin :is(.mf-home-stats,.mf-native-stats) > :is(.mf-home-stat,.mf-native-stat,.mf-home-mal-score){min-width:0!important;width:max-content;max-width:100%;align-self:flex-end!important;justify-content:flex-end!important;border:0!important;background:transparent!important;box-shadow:none!important;padding:0!important;margin:0!important;white-space:nowrap}
+html.misioflix-skin.misioflix-skin :is(.mf-home-poster,.cardScalable) .mf-round-count{outline:none!important;border:0!important;box-shadow:none!important;background:#263823;color:#a8efbd}
+html.misioflix-skin .mf-ap-preview-frame{flex:1 1 0;min-height:0;max-width:100%;box-sizing:border-box;overflow:hidden;display:flex;flex-direction:column;align-items:stretch;gap:4px;padding:3px;align-self:center}
+html.misioflix-skin .mf-ap-preview-frame[data-phone="true"]{border:2px solid #f4c5df!important;background:#120a14;box-shadow:0 0 0 1px #704d69;}
+html.misioflix-skin .mf-ap-preview-frame .mf-ap-preview-grid{padding:4px;box-sizing:border-box;min-height:0;flex:1 1 0;overflow:auto;align-content:start}
+html.misioflix-skin .mf-ap-preview-frame .mf-ap-preview-tools{justify-content:center;flex-wrap:wrap;flex:0 0 auto;gap:3px;align-items:center;min-width:0;max-width:100%}
+html.misioflix-skin .mf-ap-preview-frame .mf-ap-preview-tools span{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;min-height:18px;line-height:1.15;padding:2px 4px;white-space:nowrap;font-size:10px}
+html.misioflix-skin .mf-ap-footer button:disabled{opacity:.42;cursor:default}
+@media(max-width:599px){html.misioflix-skin .mf-ap-footer{flex-wrap:nowrap;gap:3px;justify-content:flex-end}html.misioflix-skin .mf-ap-footer button{font-size:10px;padding:3px 5px;min-width:0}}
+
+html.misioflix-skin .mf-ap-preview-nav{display:inline-flex;align-items:center;gap:3px;flex:0 0 auto}
