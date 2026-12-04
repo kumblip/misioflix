@@ -1173,18 +1173,16 @@
     const tools=own('div','mf-home-actions');
     const toggle=own('button','mf-home-button mf-home-watchlist-toggle','Pokaż');toggle.type='button';toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls','mf-home-watchlist-content');
     const controls=own('div','mf-home-actions mf-home-watchlist-controls');controls.hidden=true;
-    const all=own('button','mf-home-button','Pełna lista');all.type='button';all.addEventListener('click',()=>openWatchlist(row.filter));
-    const filters=own('div','mf-home-watchlist-filters');
+    const all=own('button','mf-home-button','Wszystkie');all.type='button';all.addEventListener('click',openWatchlist);
     const refresh=own('button','mf-home-button','Odśwież');refresh.type='button';refresh.addEventListener('click',()=>void paintWatchlistShelf(true));
     const prev=own('button','mf-home-nav','‹'),next=own('button','mf-home-nav','›');prev.type=next.type='button';
-    append(controls,filters,all,refresh,prev,next);append(tools,controls);
+    append(controls,all,refresh,prev,next);append(tools,controls);
     const titleGroup=own('div','mf-home-watchlist-title-group');append(titleGroup,title,toggle);append(head,titleGroup,tools);
     const scroll=nativeItemsContainer('mf-home-shelf-scroll');scroll.id='mf-home-watchlist-content';scroll.hidden=true;append(section,head,scroll);
     enableShelfDrag(scroll,{prev,next,busy:true,hasMore:false,mode:'watchlist'});
     prev.addEventListener('click',()=>scroll.scrollBy({left:-scroll.clientWidth,behavior:'smooth'}));
     next.addEventListener('click',()=>scroll.scrollBy({left:scroll.clientWidth,behavior:'smooth'}));
-    const row={section,scroll,refresh,toggle,controls,job:0,expanded:false,filter:'all'};watchlistShelf=row;
-    watchlistFilters(filters,key=>{row.filter=key;scroll.scrollLeft=0;void paintWatchlistShelf();});
+    const row={section,scroll,refresh,toggle,controls,job:0,expanded:false};watchlistShelf=row;
     toggle.addEventListener('click',()=>{
       setWatchlistExpanded(row,!row.expanded);
       if(row.expanded)void paintWatchlistShelf(true);
@@ -1210,14 +1208,14 @@
       if(!ids.length){hideEmptyWatchlist(row);return;}
       row.section.hidden=false;
       if(!row.expanded)return;
-      const page=row.filter==='all'?await historyCardPage(ids.map(id=>({id})),0,SHELF_LIMIT):await watchlistFilteredPage(ids,0,SHELF_LIMIT,row.filter,alive);
+      const page=await historyCardPage(ids.map(id=>({id})),0,SHELF_LIMIT);
       if(!alive()||!row.expanded)return;
-      if(!page.items.length){if(row.filter==='all'){hideEmptyWatchlist(row);return;}row.scroll.replaceChildren(own('p','mf-home-empty','Brak produkcji w tej kategorii.'));return;}
+      if(!page.items.length){hideEmptyWatchlist(row);return;}
       row.scroll.replaceChildren(...page.items.map(makeWatchlistCard));
     }catch{if(alive()&&row.expanded)row.scroll.replaceChildren(own('p','mf-home-empty','Lista niedostępna – odśwież.'));}
     finally{if(job===row.job)row.refresh.disabled=false;}
   }
-  function openWatchlist(initialFilter='all'){
+  function openWatchlist(){
     if(!homeRoot?.isConnected)return;closeSearch();
     const serial=epoch,opener=document.activeElement,overlay=own('div','mf-home-search-overlay');
     const dialog=own('section','mf-home-search-dialog mf-home-watchlist-dialog');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Do obejrzenia');
@@ -1225,7 +1223,7 @@
     const main=own('div','mf-home-search-modal-main'),refresh=own('button','mf-home-button','Odśwież listę');refresh.type='button';
     const grid=nativeItemsContainer('mf-home-search-grid'),status=own('p','mf-home-search-status'),more=own('button','mf-home-button','Wczytaj kolejne');more.type='button';more.hidden=true;
     const filters=own('div','mf-home-watchlist-filters');append(main,filters,refresh,grid,status,more);append(dialog,header,main);overlay.appendChild(dialog);
-    const state={kind:'watchlist',opener,overlay,reload:null};let ids=[],offset=0,busy=false,job=0,filter=typeof initialFilter==='string'?initialFilter:'all',rendered=0;
+    const state={kind:'watchlist',opener,overlay,reload:null};let ids=[],offset=0,busy=false,job=0,filter='all',rendered=0;
     const alive=()=>activeSearch===state&&isCurrent(serial)&&overlay.isConnected;
     const paintFilters=watchlistFilters(filters,key=>{filter=key;main.scrollTop=0;void reload(false,false);});paintFilters(filter);
     async function next(){if(!alive()||busy||offset>=ids.length)return;busy=true;more.disabled=true;const j=job;

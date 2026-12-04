@@ -20,8 +20,8 @@ vm.createContext(ctx);vm.runInContext(src.slice(start,end)+'\nthis.matches=watch
  let active=true;ctx.recommendationCards=async()=>{active=false;return cards};const stale=await ctx.page(ids,0,10,'all',()=>active);assert.equal(stale.items.length,0);assert.equal(stale.nextStartIndex,0);
  ctx.recommendationCards=async ids=>available.filter(x=>ids.includes(x.id));
  const host=own('div');let selected=[];ctx.filters(host,k=>selected.push(k));assert.equal(host.children.length,4);host.children[0].events.click();assert.equal(selected.length,0);host.children[3].events.click();assert.equal(selected[0],'anime');assert.equal(host.children[3].attrs['aria-pressed'],'true');assert.equal(host.children[0].attrs['aria-pressed'],'false');
- const shelf=ctx.make();const filters=shelf.children[0].children[1].children[0].children[0];ctx.watchlistShelf.expanded=true;
- filters.children[3].events.click();await new Promise(setImmediate);assert.deepEqual(Array.from(ctx.watchlistShelf.scroll.children,x=>x.textContent),available.filter(x=>x.anime).slice(0,10).map(x=>x.id));
- ctx.loadWatchlist=async()=>['1'];await ctx.paint();assert.equal(shelf.hidden,false);assert.equal(ctx.watchlistShelf.scroll.children[0].textContent,'Brak produkcji w tej kategorii.');
- console.log('PASS 215: mutually exclusive categories including anime movies, page boundaries, missing cards, stale results, accessible filters and empty category recovery');
+ const shelf=ctx.make();const controls=shelf.children[0].children[1].children[0];assert.equal(controls.children.length,4);assert.equal(controls.children[0].textContent,'Wszystkie');
+ ctx.loadWatchlist=async()=>[];await ctx.paint();assert.equal(shelf.hidden,true);
+ assert.ok(src.includes("function openWatchlist(){"));assert.ok(src.includes("filter='all',rendered=0"));assert.ok(src.includes('append(main,filters,refresh,grid,status,more)'));
+ console.log('PASS 215: mutually exclusive categories including anime movies, page boundaries, missing cards, stale results, accessible filters and popout-only filters and empty shelf');
 })().catch(e=>{console.error(e);process.exitCode=1});
