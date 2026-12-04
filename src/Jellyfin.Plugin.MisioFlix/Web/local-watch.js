@@ -20,12 +20,13 @@
   // Badge ownership matters when the page itself has no badge (e.g. 1×)
   // but nested episode cards have 2× or more.
   const directCountBadge=anchor=>Array.from(anchor?.children||[]).find(child=>child.classList?.contains('mf-round-count')||child.className==='mf-round-count');
+  const directRewatchBadge=anchor=>Array.from(anchor?.children||[]).find(child=>child.classList?.contains('mf-ap-rewatch-count')||child.className==='mf-ap-rewatch-count');
   function clearRound(node){
     for(const attr of ['data-mf-round-state','data-mf-round-count','data-mf-round-pending','data-mf-round-episode'])node.removeAttribute(attr);
-    directCountBadge(node)?.remove();
+    directCountBadge(node)?.remove();directRewatchBadge(node)?.remove();
     const anchor=node.matches?.('.card')?node.querySelector('.cardScalable'):
       (node.matches?.('#itemDetailPage')||node.dataset?.mfDetailId)?node.querySelector('.detailImageContainer'):null;
-    directCountBadge(anchor)?.remove();
+    directCountBadge(anchor)?.remove();directRewatchBadge(anchor)?.remove();
     if(node.matches?.('.listItem,.episodeCard,.mf-mal-episode-row'))node.querySelector?.('.mf-round-episode-edges')?.remove();
   }
   function clear(){
@@ -129,6 +130,11 @@
           if(!badge){badge=document.createElement('span');badge.className='mf-round-count';anchor.appendChild(badge);}
           if(badge.textContent!==item.count+'×')badge.textContent=item.count+'×';badge.title='Historyczna liczba ukończeń';
         }else badge?.remove();
+        let repeat=directRewatchBadge(anchor);
+        if(anchor&&item.count>=2&&(kind==='native'||kind==='poster')&&typeof document.createElement==='function'){
+          if(!repeat){repeat=document.createElement('span');repeat.className='mf-ap-rewatch-count';anchor.appendChild(repeat);}
+          const count=String(item.count-1)+'↻';if(repeat.textContent!==count)repeat.textContent=count;repeat.title='Ukończone ponowne obejrzenia';
+        }else repeat?.remove();
       }else clearRound(node);
       if(anime)continue; // MAL retains its own attributes; round CSS is independent.
 

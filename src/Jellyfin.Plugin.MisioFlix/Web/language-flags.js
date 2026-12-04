@@ -106,6 +106,7 @@
       mark.title = `${language === 'pl'?'Polski':'Angielski'}: ${modeLabel[mode]}`+
         (info.partial?' (sprawdzono część odcinków)':'');
       mark.appendChild(flagSvg(language, mode));
+      if(mode==='both') for(const variant of ['audio','subtitles']){const svg=flagSvg(language,variant);svg.classList.add('mf-ap-flag-alternate','mf-ap-flag-'+variant);mark.appendChild(svg);}
       row.appendChild(mark);
     }
     element.appendChild(row);

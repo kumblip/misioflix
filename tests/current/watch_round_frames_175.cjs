@@ -23,7 +23,7 @@ t.setCollect(()=>[{node:poster,id:a,kind:'poster'},{node:anime,id:b,kind:'poster
  await t.refresh();assert.equal(poster.getAttribute('data-mf-round-state'),'rewatching');assert.equal(poster.children.length,0);assert.equal(poster.getAttribute('data-mf-round-count'),'1');
  assert.equal(anime.getAttribute('data-mf-round-state'),'rewatch-waiting');assert.equal(anime.getAttribute('data-mf-round-pending'),'1');assert.equal(anime.getAttribute('data-mf-watch'),'watched');
  time+=31000;answer=[{id:a,type:'Series',watchStatus:'watched',count:2,round:2},{id:b,type:'Season',watchStatus:'started',count:6,round:3,malPending:true}];await t.refresh();
- assert.equal(poster.getAttribute('data-mf-round-state'),'watched');assert.equal(poster.children[0].textContent,'2×');assert.equal(poster.children.length,1);
+ assert.equal(poster.getAttribute('data-mf-round-state'),'watched');assert.equal(poster.children[0].textContent,'2×');assert.equal(poster.children.length,2);assert.equal(poster.children[1].className,'mf-ap-rewatch-count');assert.equal(poster.children[1].textContent,'1↻');
  assert.equal(anime.getAttribute('data-mf-round-state'),'rewatching');assert.equal(anime.children[0].textContent,'6×');assert.equal(anime.getAttribute('data-mf-round-pending'),'1');
  time+=31000;answer=[];await t.refresh();assert.equal(poster.getAttribute('data-mf-round-state'),null);assert.equal(poster.children.length,0);assert.equal(anime.getAttribute('data-mf-round-pending'),null);
  time+=31000;answer=[{id:a,type:'Series',watchStatus:'started',count:2,round:3}];await t.refresh();user='d'.repeat(32);token='other';t.checkOwner();assert.equal(poster.getAttribute('data-mf-round-count'),null);assert.equal(poster.children.length,0);

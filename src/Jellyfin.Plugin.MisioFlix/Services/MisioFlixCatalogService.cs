@@ -67,7 +67,7 @@ public sealed partial class MisioFlixCatalogService
         _languageFlagsPath = Path.Combine(applicationPaths.DataPath, "misioflix", "language-flags-index.json");
     }
 
-    public sealed record HomePreferences(string[] Pins, string[]? Genres, string[]? Libraries = null, string[]? GenreOrder = null, Dictionary<string, string[]>? GenreLanguages = null, JsonElement[]? CustomCarousels = null);
+    public sealed record HomePreferences(string[] Pins, string[]? Genres, string[]? Libraries = null, string[]? GenreOrder = null, Dictionary<string, string[]>? GenreLanguages = null, JsonElement[]? CustomCarousels = null, JsonElement? Appearance = null);
     public sealed record HomePreferenceEdit(
         [property: System.Text.Json.Serialization.JsonPropertyName("action")] string Action,
         [property: System.Text.Json.Serialization.JsonPropertyName("key")] string? Key = null,
@@ -75,7 +75,8 @@ public sealed partial class MisioFlixCatalogService
         [property: System.Text.Json.Serialization.JsonPropertyName("genres")] string[]? Genres = null,
         [property: System.Text.Json.Serialization.JsonPropertyName("order")] string[]? Order = null,
         [property: System.Text.Json.Serialization.JsonPropertyName("genreLanguages")] Dictionary<string, string[]>? GenreLanguages = null,
-        [property: System.Text.Json.Serialization.JsonPropertyName("customCarousels")] JsonElement[]? CustomCarousels = null);
+        [property: System.Text.Json.Serialization.JsonPropertyName("customCarousels")] JsonElement[]? CustomCarousels = null,
+        [property: System.Text.Json.Serialization.JsonPropertyName("appearance")] JsonElement? Appearance = null);
 
     private async Task<Dictionary<Guid, HomePreferences>> ReadHomePreferencesFileAsync(CancellationToken cancel)
     {
@@ -137,6 +138,9 @@ public sealed partial class MisioFlixCatalogService
                         .ToDictionary(pair => pair.Key, pair => pair.Values, StringComparer.Ordinal);
                     state = state with { Genres = edit.Genres?.Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
                         GenreOrder = edit.Order.Distinct(StringComparer.Ordinal).Concat(customKeys.Where(key => !edit.Order.Contains(key, StringComparer.Ordinal))).ToArray(), GenreLanguages = languages, CustomCarousels = custom.Select(x => x.Clone()).ToArray() };
+                    break;
+                case "appearance":
+                    state = state with { Appearance = ValidateAppearance(edit.Appearance) };
                     break;
                 case "genres":
                     if (edit.Genres is null || edit.Genres.Length > 4096 || edit.Genres.Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 100))

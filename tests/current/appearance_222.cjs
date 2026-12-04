@@ -1,0 +1,13 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {viewFor,defaults,normalize,settings,dimensions,cssFor}=require('../../src/Jellyfin.Plugin.MisioFlix/Web/appearance.js');
+assert.equal(viewFor(390,844),'phonePortrait');assert.equal(viewFor(844,390),'phoneLandscape');assert.equal(viewFor(768,1024),'tablet');assert.equal(viewFor(1240,800),'desktop');assert.equal(viewFor(4000,1600),'desktop');
+const empty=normalize(null);assert.equal(empty.templates.length,0);assert(Object.values(empty.active).every(x=>x==='default'));
+const id='a'.repeat(32),other='b'.repeat(32),state=normalize({templates:[{id,name:'Mój',views:{phonePortrait:{library:{tile:130,orientation:'horizontal',showplay:false,sizeinfo:125,showmalFrame:false}}}},{id:other,name:'Drugi',views:{desktop:{libraryRail:{tile:75}}}}],active:{phonePortrait:id,desktop:other,tablet:'missing'}});
+assert.equal(state.active.tablet,'default');assert.equal(settings(state,'phonePortrait','library').tile,130);assert.equal(settings(state,'desktop','libraryRail').tile,75);assert.equal(settings(state,'tablet','library').tile,100);assert.equal(settings(state,'phonePortrait','libraryRail').tile,100);assert(!('showmalFrame' in state.templates[0].views.phonePortrait.library));
+assert.equal(dimensions('phonePortrait','library',settings(state,'phonePortrait','library')).horizontal,false);assert.equal(dimensions('desktop','library',{...defaults('desktop','library'),orientation:'horizontal'}).horizontal,true);
+const d=dimensions('phonePortrait','library',defaults('phonePortrait','library'));assert(d.width.includes('/ 3'));assert(!dimensions('desktop','library',defaults('desktop','library')).width.includes('% -'));
+const css=cssFor('phonePortrait','library',settings(state,'phonePortrait','library'));assert(css.includes('repeat(auto-fill'));assert(css.includes('.mf-native-detail-play'));assert(css.includes('display:none!important'));assert(!css.includes('16/9'));
+const pending=cssFor('desktop','libraryRail',{...defaults('desktop','libraryRail'),malFrame:50,malOffset:0});assert(pending.includes('outline:2px solid #d38bff!important'));assert(!pending.includes('outline:none'));
+const separate=cssFor('desktop','proposalRail',{...defaults('desktop','proposalRail'),sizeaudio:80,sizesubtitles:130,showrewatches:true});assert(separate.includes('mf-ap-flag-audio'));assert(separate.includes('mf-ap-flag-subtitles'));assert(separate.includes('mf-ap-rewatch-count'));
+assert.equal(normalize({templates:state.templates,active:{desktop:'deleted'}}).active.desktop,'default');console.log('PASS 222: default templates, independent view/category, orientation, markers and MAL pending protection');

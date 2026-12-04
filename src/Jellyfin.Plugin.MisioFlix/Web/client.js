@@ -201,7 +201,7 @@
     // An external metadata enrichment may set data-mf-genres from NFO for anime.
     // Never copy anime genres from Jellyfin's generic catalog as a fallback.
     const raw=card.getAttribute('data-mf-genres')||'';
-    return [...new Set(raw.split(/[|,;]/).map(x=>x.trim()).filter(Boolean))].slice(0,3);
+    return [...new Set(raw.split(/[|,;]/).map(x=>x.trim()).filter(Boolean))].slice(0,64);
   }
   function attachOverlay(card){
     // v0.4.29 ornament: same markup and paw icons in home/native library views.
