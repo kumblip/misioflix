@@ -67,14 +67,15 @@ public sealed partial class MisioFlixCatalogService
         _languageFlagsPath = Path.Combine(applicationPaths.DataPath, "misioflix", "language-flags-index.json");
     }
 
-    public sealed record HomePreferences(string[] Pins, string[]? Genres, string[]? Libraries = null, string[]? GenreOrder = null, Dictionary<string, string[]>? GenreLanguages = null);
+    public sealed record HomePreferences(string[] Pins, string[]? Genres, string[]? Libraries = null, string[]? GenreOrder = null, Dictionary<string, string[]>? GenreLanguages = null, JsonElement[]? CustomCarousels = null);
     public sealed record HomePreferenceEdit(
         [property: System.Text.Json.Serialization.JsonPropertyName("action")] string Action,
         [property: System.Text.Json.Serialization.JsonPropertyName("key")] string? Key = null,
         [property: System.Text.Json.Serialization.JsonPropertyName("pinned")] bool? Pinned = null,
         [property: System.Text.Json.Serialization.JsonPropertyName("genres")] string[]? Genres = null,
         [property: System.Text.Json.Serialization.JsonPropertyName("order")] string[]? Order = null,
-        [property: System.Text.Json.Serialization.JsonPropertyName("genreLanguages")] Dictionary<string, string[]>? GenreLanguages = null);
+        [property: System.Text.Json.Serialization.JsonPropertyName("genreLanguages")] Dictionary<string, string[]>? GenreLanguages = null,
+        [property: System.Text.Json.Serialization.JsonPropertyName("customCarousels")] JsonElement[]? CustomCarousels = null);
 
     private async Task<Dictionary<Guid, HomePreferences>> ReadHomePreferencesFileAsync(CancellationToken cancel)
     {
@@ -117,9 +118,11 @@ public sealed partial class MisioFlixCatalogService
                         Pins = state.Pins.Where(x => !x.StartsWith("library:", StringComparison.Ordinal)).ToArray() };
                     break;
                 case "genre-layout":
+                    var custom = edit.CustomCarousels ?? state.CustomCarousels ?? Array.Empty<JsonElement>();
+                    var customKeys = ValidateCustomCarousels(custom);
                     if (edit.Genres is not null && (edit.Genres.Length > 4096 || edit.Genres.Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 1024)))
                         throw new ArgumentException("Nieprawidłowa lista gatunków (limit bezpieczeństwa 4096)");
-                    if (edit.Order is null || edit.Order.Length > 4096 || edit.Order.Any(x => string.IsNullOrEmpty(x) || x.Length > 20000 || !x.StartsWith("genre:", StringComparison.Ordinal)))
+                    if (edit.Order is null || edit.Order.Length > 4096 || edit.Order.Any(x => string.IsNullOrEmpty(x) || x.Length > 20000 || (!x.StartsWith("genre:", StringComparison.Ordinal) && !customKeys.Contains(x))))
                         throw new ArgumentException("Nieprawidłowa kolejność gatunków");
                     var genreKeys = edit.Order.ToHashSet(StringComparer.Ordinal);
                     var languageKeys = new[] { "pl_audio", "pl_subtitles", "other_audio", "other_subtitles" };
@@ -133,7 +136,7 @@ public sealed partial class MisioFlixCatalogService
                         .Where(pair => pair.Values.Length is > 0 and < 4)
                         .ToDictionary(pair => pair.Key, pair => pair.Values, StringComparer.Ordinal);
                     state = state with { Genres = edit.Genres?.Select(x => x.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-                        GenreOrder = edit.Order.Distinct(StringComparer.Ordinal).ToArray(), GenreLanguages = languages };
+                        GenreOrder = edit.Order.Distinct(StringComparer.Ordinal).Concat(customKeys.Where(key => !edit.Order.Contains(key, StringComparer.Ordinal))).ToArray(), GenreLanguages = languages, CustomCarousels = custom.Select(x => x.Clone()).ToArray() };
                     break;
                 case "genres":
                     if (edit.Genres is null || edit.Genres.Length > 4096 || edit.Genres.Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 100))
@@ -159,7 +162,7 @@ public sealed partial class MisioFlixCatalogService
         finally { HomePreferencesGate.Release(); }
     }
 
-    public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, Guid? libraryId = null, bool light = false)
+    public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, Guid? libraryId = null, bool light = false, bool carouselFacts = false)
     {
         var auth = caller.Headers.Authorization.ToString();
         if (string.IsNullOrWhiteSpace(auth))
@@ -354,6 +357,12 @@ public sealed partial class MisioFlixCatalogService
                         episode_count = PositiveInt(Get(json, "RecursiveItemCount"))
                             ?? (itemType == "Season" ? PositiveInt(Get(json, "ChildCount")) : null),
                         rating = PersonalRating(json),
+                        rating_known = Get(json, "UserData").ValueKind == JsonValueKind.Object,
+                        community_rating = PositiveRating(Get(json, "CommunityRating")),
+                        duration_minutes = Number(Get(json, "RunTimeTicks")) > 0 ? Number(Get(json, "RunTimeTicks")) / TimeSpan.TicksPerMinute : null,
+                        favorite = Get(Get(json, "UserData"), "IsFavorite").ValueKind is JsonValueKind.True or JsonValueKind.False ? Get(Get(json, "UserData"), "IsFavorite").GetBoolean() : null,
+                        last_played = Text(Get(Get(json, "UserData"), "LastPlayedDate")),
+                        remaining = NonnegativeInt(Get(Get(json, "UserData"), "UnplayedItemCount")),
                         mal_id = local?.MalId,
                         watch_status = WatchStatus(json)
                     });
@@ -362,12 +371,13 @@ public sealed partial class MisioFlixCatalogService
                 {
                     var type = Text(Get(json, "Type"));
                     // Search Seasons/Specials only for anime, where each season has its own NFO.
-                    if (type == "Season") continue;
+                    if (!carouselFacts) { if (type == "Season") continue; }
                     result.Add(new CatalogItem
                     {
                         id = itemId,
                         library_ids = libraryIds,
                         anime = false,
+                        parent_series_id = type == "Season" ? NormalizeCatalogGuid(Get(json, "SeriesId"), Get(json, "ParentId")) : string.Empty,
                         pl_audio = KnownPolishAudio(itemId, languageSnapshot),
                         pl_subtitles = KnownSubtitles(itemId, "pl", languageSnapshot),
                         en_subtitles = KnownSubtitles(itemId, "en", languageSnapshot),
@@ -382,8 +392,14 @@ public sealed partial class MisioFlixCatalogService
                         date_added = Text(Get(json, "DateCreated")),
                         progress_percent = Progress(json),
                         season_count = type == "Series" ? PositiveInt(Get(json, "ChildCount")) : null,
-                        episode_count = type == "Series" ? PositiveInt(Get(json, "RecursiveItemCount")) : null,
+                        episode_count = type == "Series" ? PositiveInt(Get(json, "RecursiveItemCount")) : type == "Season" ? PositiveInt(Get(json, "ChildCount")) ?? PositiveInt(Get(json, "RecursiveItemCount")) : null,
                         rating = PersonalRating(json),
+                        rating_known = Get(json, "UserData").ValueKind == JsonValueKind.Object,
+                        community_rating = PositiveRating(Get(json, "CommunityRating")),
+                        duration_minutes = Number(Get(json, "RunTimeTicks")) > 0 ? Number(Get(json, "RunTimeTicks")) / TimeSpan.TicksPerMinute : null,
+                        favorite = Get(Get(json, "UserData"), "IsFavorite").ValueKind is JsonValueKind.True or JsonValueKind.False ? Get(Get(json, "UserData"), "IsFavorite").GetBoolean() : null,
+                        last_played = Text(Get(Get(json, "UserData"), "LastPlayedDate")),
+                        remaining = NonnegativeInt(Get(Get(json, "UserData"), "UnplayedItemCount")),
                         watch_status = WatchStatus(json)
                     });
                 }
@@ -2740,6 +2756,8 @@ public sealed partial class MisioFlixCatalogService
         return null;
     }
 
+    private static int? NonnegativeInt(JsonElement value) => value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var n) && n >= 0 ? n : null;
+
     private static double? PersonalRating(JsonElement item)
         => PositiveRating(Get(Get(item, "UserData"), "Rating"));
 
@@ -2868,6 +2886,14 @@ public sealed class CatalogItem
     public int? season_count { get; set; }
     public int? episode_count { get; set; }
     public double? rating { get; set; }
+    public bool rating_known { get; set; }
+    public double? community_rating { get; set; }
+    public double? duration_minutes { get; set; }
+    public bool? favorite { get; set; }
+    public string last_played { get; set; } = string.Empty;
+    public int? remaining { get; set; }
+    public int? completed_count { get; set; }
+    public int? cycle { get; set; }
     public int? mal_id { get; set; }
     public string watch_status { get; set; } = "unwatched";
 }

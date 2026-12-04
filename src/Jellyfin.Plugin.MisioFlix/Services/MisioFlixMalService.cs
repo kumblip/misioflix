@@ -450,6 +450,18 @@ public sealed class MisioFlixMalService
         return new(count??(entry.is_rewatching==true?1:0),entry.episodes_watched,entry.is_rewatching==true,entry.status);
     }
 
+    // Same user-scoped cache as progress; never fetch MAL for a carousel filter.
+    public int? CachedPersonalScore(string userId,int malId)
+    {
+        var user=UserId(userId);
+        if(ItemCache.TryGetValue(ItemCacheKey(user,malId),out var hit)&&hit.Expires>DateTimeOffset.UtcNow)return hit.Entry?.score??0;
+        if(ListCache.TryGetValue(user,out var list)&&list.Expires>DateTimeOffset.UtcNow){
+            if(list.Entries.TryGetValue(malId,out var entry))return entry.score;
+            if(list.Entries.Count<20000)return 0;
+        }
+        return null;
+    }
+
     public async Task<Dictionary<int, MalEntry>> ReadAllAsync(string userId, bool refresh, CancellationToken cancel)
     {
         var user = UserId(userId);

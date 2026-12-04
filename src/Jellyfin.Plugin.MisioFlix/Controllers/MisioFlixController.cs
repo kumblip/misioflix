@@ -103,6 +103,18 @@ public sealed class MisioFlixController : ControllerBase
         catch(HttpRequestException){return StatusCode(502,new {error="Niedostępne dane Jellyfin"});}
         catch(Exception ex) when(ex is IOException or System.Text.Json.JsonException or InvalidOperationException){return StatusCode(503,new {error="Niedostępny stan MAL"});}
     }
+    [HttpGet("api/home/carousel-facts")]
+    [Authorize]
+    public async Task<IActionResult> CarouselFacts(CancellationToken cancel)
+    {
+        if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
+        Response.Headers.CacheControl="private, no-store";
+        try{return Ok(await _catalog.ReadCarouselFactsAsync(Request,cancel).ConfigureAwait(false));}
+        catch(UnauthorizedAccessException){return Unauthorized();}
+        catch(HttpRequestException){return StatusCode(502);}
+        catch(Exception ex) when(ex is IOException or System.Text.Json.JsonException or InvalidOperationException){return StatusCode(503);}
+    }
+
     [HttpGet("api/home/viewing-statistics")]
     [Authorize]
     public async Task<IActionResult> ViewingStatistics([FromQuery] string period="all",[FromQuery] string kind="all",CancellationToken cancel=default)
@@ -246,7 +258,7 @@ public sealed class MisioFlixController : ControllerBase
         {
             var state = await _catalog.HomePreferencesAsync(Request, edit, cancel).ConfigureAwait(false);
             // Stable wire contract, independent of Jellyfin's global serializer settings.
-            return Content(System.Text.Json.JsonSerializer.Serialize(new { pins = state.Pins, genres = state.Genres, libraries = state.Libraries, genreOrder = state.GenreOrder, genreLanguages = state.GenreLanguages }),
+            return Content(System.Text.Json.JsonSerializer.Serialize(new { pins = state.Pins, genres = state.Genres, libraries = state.Libraries, genreOrder = state.GenreOrder, genreLanguages = state.GenreLanguages, customCarousels = state.CustomCarousels }),
                 "application/json");
         }
         catch (UnauthorizedAccessException) { return Forbid(); }

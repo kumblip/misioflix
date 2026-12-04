@@ -2803,7 +2803,7 @@ html.misioflix-skin .mf-home-0412 .mf-home-shelf-scroll.mf-native-play-container
   box-sizing:border-box!important;
 }
 html.misioflix-skin .mf-home-0412 .mf-home-resume-items.mf-native-play-container > .mf-home-resume-card{
-  --mf-resume-card-width:245px;
+  --mf-resume-card-width:180px;
   flex:0 0 var(--mf-resume-card-width)!important;width:var(--mf-resume-card-width)!important;
   max-width:var(--mf-resume-card-width)!important;min-width:0!important;
 }
@@ -2812,7 +2812,7 @@ html.misioflix-skin .mf-home-0412 .mf-home-shelf-scroll.mf-native-play-container
 }
 @media(max-width:920px){
   html.misioflix-skin .mf-home-0412 .mf-home-shelf-scroll.mf-native-play-container > .mf-home-card{--mf-shelf-card-width:172px}
-  html.misioflix-skin .mf-home-0412 .mf-home-resume-items.mf-native-play-container > .mf-home-resume-card{--mf-resume-card-width:220px}
+  html.misioflix-skin .mf-home-0412 .mf-home-resume-items.mf-native-play-container > .mf-home-resume-card{--mf-resume-card-width:175px}
 }
 @media(max-width:680px){
   /* Also outrank the older library-specific three-column rule. */
@@ -3697,4 +3697,64 @@ html.misioflix-skin .mf-viewing-dialog progress.mf-viewing-history-bar::-moz-pro
   html.misioflix-skin .mf-viewing-dialog .mf-viewing-stats-chart{padding:4px}
   html.misioflix-skin .mf-viewing-dialog .mf-viewing-stats-chart h3{font-size:12px;margin-bottom:3px}
   html.misioflix-skin .mf-viewing-stats-more summary,html.misioflix-skin .mf-viewing-stats-note summary{padding:2px 0}
+}
+
+/* 0.4.220: compact custom carousel editor. Keep the popular genre line fixed;
+   only the explicit expanded area scrolls. No changes to poster dimensions. */
+html.misioflix-skin .mf-custom-host:empty{display:none}
+html.misioflix-skin .mf-custom-editor{box-sizing:border-box;width:min(760px,calc(100vw - 20px));max-width:760px;max-height:calc(100dvh - 24px);overflow:auto;margin:auto;color:#ffedf7;padding:8px;display:grid;gap:5px;border:1px solid #795069;border-radius:10px;background:#291c2b;min-width:0}
+html.misioflix-skin .mf-custom-editor h4{margin:0;font-size:1rem}
+html.misioflix-skin .mf-custom-editor input:not([type=checkbox]),html.misioflix-skin .mf-custom-editor select,html.misioflix-skin .mf-custom-sort{box-sizing:border-box;min-width:0;max-width:100%;padding:4px 6px;border:1px solid #795069;border-radius:6px;background:#211321;color:inherit;font:inherit;font-size:.82rem;min-height:30px}
+html.misioflix-skin .mf-custom-editor .mf-home-button,html.misioflix-skin .mf-custom-action{padding:4px 8px;min-height:30px;font-size:.78rem;line-height:1.15;white-space:nowrap}
+html.misioflix-skin .mf-custom-basics{display:grid;grid-template-columns:2fr 1fr 1fr;gap:6px;min-width:0}
+html.misioflix-skin .mf-custom-field{display:flex;align-items:center;gap:6px;font-size:.82rem;min-width:0}
+html.misioflix-skin .mf-custom-field>span{flex:0 1 auto}
+html.misioflix-skin .mf-custom-field>input:not([type=checkbox]),html.misioflix-skin .mf-custom-field>select{flex:1;min-width:0}
+html.misioflix-skin .mf-custom-section,html.misioflix-skin .mf-custom-genre-area{border:1px solid #63445d;border-radius:6px;padding:4px 6px;min-width:0}
+html.misioflix-skin .mf-custom-section summary{cursor:pointer;padding:3px 0;font-size:.82rem;font-weight:600}
+html.misioflix-skin .mf-custom-section-body{display:grid;gap:5px;padding:4px 0;max-height:28vh;overflow:auto;overscroll-behavior:contain}
+html.misioflix-skin .mf-custom-range{display:grid;grid-template-columns:minmax(0,1fr) 70px 70px;gap:5px;align-items:center;font-size:.8rem}
+html.misioflix-skin .mf-custom-genre-bar{display:flex;align-items:center;gap:4px;min-width:0;white-space:nowrap;font-size:.8rem}
+html.misioflix-skin .mf-custom-genre-popular{display:flex;gap:3px;flex:1;min-width:0;overflow:hidden;white-space:nowrap;align-items:center}
+html.misioflix-skin .mf-custom-genre-popular button{flex:0 0 auto;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+html.misioflix-skin .mf-custom-genre-popular button[hidden]{display:none!important}
+html.misioflix-skin .mf-custom-editor::backdrop{background:rgba(7,4,10,.82)}
+html.misioflix-skin .mf-custom-genre-count{font-size:.72rem;color:#d9b8d5;flex:none}
+html.misioflix-skin .mf-custom-genre-expanded[hidden],html.misioflix-skin .mf-custom-chips button[hidden]{display:none!important}
+html.misioflix-skin .mf-custom-genre-expanded{display:grid;gap:4px;padding-top:5px}
+html.misioflix-skin .mf-custom-genre-controls{display:flex;gap:4px;align-items:center;min-width:0}
+html.misioflix-skin .mf-custom-genre-controls input{flex:1;min-width:0}
+html.misioflix-skin .mf-custom-chips{display:flex;flex-wrap:wrap;gap:4px;align-content:flex-start;max-height:145px;overflow:auto;overscroll-behavior:contain}
+html.misioflix-skin .mf-custom-editor button[aria-pressed=true]{background:#31553e;border-color:#71bd8b;color:#fff}
+html.misioflix-skin .mf-custom-editor button[data-mf-genre-mode=or]{background:#304967;border-color:#7cb6eb}
+html.misioflix-skin .mf-custom-editor button[data-mf-genre-mode=not]{background:#672b38;border-color:#df8794}
+html.misioflix-skin .mf-custom-footer{display:flex;justify-content:flex-end;gap:4px;flex-wrap:wrap}
+html.misioflix-skin .mf-custom-preview{margin:0;font-size:.8rem;overflow-wrap:anywhere}
+html.misioflix-skin .mf-custom-preview:empty{display:none}
+html.misioflix-skin .mf-custom-sort{max-width:155px}
+@media(max-width:600px){
+ html.misioflix-skin .mf-custom-basics{grid-template-columns:1fr 1fr}
+ html.misioflix-skin .mf-custom-basics>.mf-custom-field:first-child{grid-column:1/-1}
+ html.misioflix-skin .mf-custom-editor{padding:6px;gap:4px}
+ html.misioflix-skin .mf-custom-sort{max-width:110px}
+}
+
+
+/* 0.4.220: narrower Continue Watching cards at all viewport sizes.
+   Keep the title, flags, info, progress and hide controls independent. */
+html.misioflix-skin .mf-home-0412 .mf-home-resume-items > .mf-home-resume-card{
+  flex:0 0 180px;width:180px;max-width:180px;min-width:0;
+  grid-template-columns:50px 24px minmax(0,1fr) auto;
+  column-gap:3px;row-gap:4px;padding:6px;
+}
+html.misioflix-skin .mf-home-0412 .mf-home-resume-items > .mf-home-resume-card > :is(.mf-home-play-poster-wrap,.mf-home-resume-poster){width:50px;flex-basis:50px}
+html.misioflix-skin .mf-home-0412 .mf-home-resume-items .mf-home-resume-poster,
+html.misioflix-skin .mf-home-0412 .mf-home-resume-items .mf-home-play-poster-wrap .mf-home-resume-poster{height:72px}
+html.misioflix-skin .mf-home-0412 .mf-home-resume-items .mf-home-resume-content{gap:3px}
+@media(max-width:920px){
+  html.misioflix-skin .mf-home-0412 .mf-home-resume-items > .mf-home-resume-card{flex-basis:175px;width:175px;max-width:175px}
+}
+@media(max-width:560px){
+  html.misioflix-skin .mf-home-0412 .mf-home-resume-items.mf-native-play-container > .mf-home-resume-card{--mf-resume-card-width:168px}
+  html.misioflix-skin .mf-home-0412 .mf-home-resume-items > .mf-home-resume-card{flex-basis:168px;width:168px;max-width:168px}
 }
