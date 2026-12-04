@@ -14,3 +14,18 @@ const snapshots=history();snapshots.record(state);state.active.phonePortrait='de
 for(const v of ['phonePortrait','phoneLandscape']){const css=cssFor(v,'libraryRail',defaults(v,'libraryRail'));assert(css.includes('flex-direction:column!important'));assert(css.includes('var(--mf-home-play-size,34px)'));}
 assert(cssFor('desktop','library',defaults('desktop','library')).includes('var(--mf-detail-play-size,34px)'));
 console.log('PASS 223: selected template activation, default fallback, view isolation, edit history 10/redo, phone flags and Play exclusion');
+// The preview and live shelves must share an actual inter-shelf gap, not
+// an unrelated margin; the editor label is never a customizable heading.
+for(const c of ['libraryRail','proposalRail']){
+ const s={...defaults('phonePortrait',c),shelfGap:101,heading:151};
+ const preview=cssFor('phonePortrait',c,s,true),live=cssFor('phonePortrait',c,s);
+ assert(preview.includes('.mf-ap-preview-stack{row-gap:32.32px!important}'));
+ assert(live.includes((c==='libraryRail'?'#mf-home-rows':'#mf-home-recommendations')+'{row-gap:32.32px!important}'));
+ assert(preview.includes('.mf-ap-sample-heading{font-size:25.67px!important}'));
+ assert(!preview.includes('.mf-ap-preview-title'));
+ assert(!cssFor('phonePortrait',c,defaults('phonePortrait',c)).includes('row-gap:32px!important'));
+}
+const src=require('node:fs').readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/appearance.js'),'utf8');
+assert(src.includes("n.step='1'"));
+assert(!src.includes("n.step='5'"));
+console.log('PASS 223: one-percent controls, shared shelf spacing, independent sample heading');

@@ -12,7 +12,7 @@ public sealed partial class MisioFlixCatalogService
             throw new ArgumentException("Nieprawidłowa personalizacja");
         string[] views = ["phonePortrait", "phoneLandscape", "tablet", "desktop"];
         string[] categories = ["libraryRail", "libraryPopup", "proposalRail", "proposalPopup", "library"];
-        string[] marks = ["kind", "year", "seasons", "episodes", "personal", "malRating", "rounds", "rewatches", "collection", "audio", "subtitles", "genres", "play", "info", "title", "description", "arrows", "sort", "scrollbar"];
+        string[] marks = ["kind", "year", "seasons", "episodes", "personal", "malRating", "rounds", "rewatches", "collection", "audio", "subtitles", "flagPl", "flagOther", "genres", "play", "info", "title", "description", "arrows", "sort", "scrollbar"];
         string[] scales = ["tile", "gap", "rowGap", "padding", "radius", "heading", "outer", "shelfGap", "popupWidth", "popupRadius", "frame", "malFrame", "malOffset", "popupOpacity"];
         bool IsConfig(JsonElement value)
         {

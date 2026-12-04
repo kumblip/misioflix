@@ -3850,3 +3850,12 @@ html.misioflix-skin .mf-ap-footer button:disabled{opacity:.42;cursor:default}
 @media(max-width:599px){html.misioflix-skin .mf-ap-footer{flex-wrap:nowrap;gap:3px;justify-content:flex-end}html.misioflix-skin .mf-ap-footer button{font-size:10px;padding:3px 5px;min-width:0}}
 
 html.misioflix-skin .mf-ap-preview-nav{display:inline-flex;align-items:center;gap:3px;flex:0 0 auto}
+
+/* 223: preview chrome remains fixed; two actual sample shelves expose the gap. */
+html.misioflix-skin .mf-ap-preview-frame{overflow:auto;align-items:flex-start}
+html.misioflix-skin .mf-ap-preview-stack{display:flex;flex-direction:column;flex:0 0 auto;min-width:0;box-sizing:border-box;align-items:stretch}
+html.misioflix-skin .mf-ap-preview-shelf{display:flex;flex-direction:column;gap:4px;flex:0 0 auto;min-width:0}
+html.misioflix-skin .mf-ap-preview-shelf[hidden],html.misioflix-skin .mf-ap-gap-info[hidden]{display:none!important}
+html.misioflix-skin .mf-ap-preview-shelf .mf-ap-preview-grid{flex:0 0 auto;width:100%;min-width:0;max-width:100%;overflow-x:auto;overflow-y:hidden}
+html.misioflix-skin .mf-ap-sample-heading{margin:0;padding:0 4px;line-height:1.28;font-weight:700;color:#fff0f7;overflow-wrap:anywhere}
+html.misioflix-skin .mf-ap-gap-info{font-size:11px;line-height:1.2;color:#dfbad3;flex:0 0 auto}
