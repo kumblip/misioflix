@@ -1,4 +1,4 @@
-/* 0.4.232 – profile appearance fixes and editor preview adjustments. */
+/* 0.4.233 – shared responsive card geometry and profile appearance. */
 (() => {
   'use strict';
   const VIEWS={phonePortrait:'Telefon pionowo',phoneLandscape:'Telefon poziomo',tablet:'Tablet',desktop:'Komputer'};
@@ -57,7 +57,24 @@
     else if(target.views[toView])delete target.views[toView][toCat];
     return activate(state,toView,toId);
   }
-  function dimensions(v,c,s){const phone=v==='phonePortrait',horizontal=!phone&&s.orientation==='horizontal';const base={phonePortrait:112,phoneLandscape:112,tablet:c==='library'?132:146,desktop:c==='library'?195:c.endsWith('Popup')?145:184}[v];const gap=Math.round((phone?8:v==='phoneLandscape'?8:12)*s.gap/100);const px=Math.round(base*(horizontal?1.55:1)*s.tile/100);return {phone,horizontal,gap,px,width:phone?`min(100%,calc((100% - ${2*gap}px) / 3 * ${s.tile/100}))`:`min(100%,${px}px)`};}
+  // All widths are final CSS pixels. No nested card zoom or compensating width.
+  const CARD_BASE={phonePortrait:{rail:112,popup:112,library:112},phoneLandscape:{rail:112,popup:112,library:112},tablet:{rail:146,popup:146,library:132},desktop:{rail:184,popup:145,library:195}};
+  function dimensions(v,c,s){
+    const phone=v==='phonePortrait',horizontal=!phone&&s.orientation==='horizontal';
+    const kind=c==='library'?'library':c.endsWith('Popup')?'popup':'rail';
+    const base=CARD_BASE[v][kind],gap=Math.round((v.startsWith('phone')?8:12)*s.gap/100);
+    const rowGap=Math.round((phone?12:24)*s.rowGap/100),px=Math.round(base*(horizontal?1.55:1)*s.tile/100);
+    const width=phone?`min(100%,max(1px,calc((100% - ${2*gap}px) / 3 * ${s.tile/100})))`:`min(100%,${px}px)`;
+    return {phone,horizontal,gap,rowGap,px,width,ratio:horizontal?'16/9':'2/3'};
+  }
+  // Preserve native grid/flex ownership (Jellyfin can virtualize its list).
+  // Both layouts consume the same track width; the preview uses the same rules.
+  function layoutRules(d,rail,native,preview){
+    const width=d.width;
+    const container=`${native?'':rail?'display:flex!important;flex-flow:row nowrap!important;':'display:grid!important;'}grid-template-columns:repeat(auto-fill,${width})!important;column-gap:${d.gap}px!important;row-gap:${d.rowGap}px!important;align-items:start!important;justify-content:${preview?'safe center':'start'}!important;${native?'flex-wrap:wrap!important;':''}min-height:0!important;`;
+    const tile=`zoom:1!important;--mf-shelf-card-width:${width};box-sizing:border-box!important;flex:${rail||native?'0 0 '+width:'none'}!important;width:${rail?width:'100%'}!important;max-width:${rail?width:'100%'}!important;min-width:0!important;height:auto!important;align-self:start!important;${native?'margin:0!important;padding:0!important;':preview?'overflow:visible!important;':''}`;
+    return {container,tile};
+  }
   const scopes={libraryRail:'.mf-home-0412 .mf-home-shelf[data-mf-library]',proposalRail:'.mf-home-0412 .mf-home-genre-shelf',libraryPopup:'.mf-home-recommendation-dialog[aria-label^="Przefiltrowana biblioteka:"]',proposalPopup:'.mf-home-recommendation-dialog[aria-label^="Wszystkie propozycje:"]',library:'.mf-native-library-route .itemsContainer:has(> .card[data-mf-card="1"])'};
   // Match the native and Home renderers without replacing DOM or handlers.
   const selectors={kind:'.mf-home-kind,.mf-native-kind',year:'.mf-home-year,.mf-native-year',seasons:'.mf-home-stat[title="Sezony"],.mf-native-stat-season,.mf-home-stat[title^="Season "]',episodes:'.mf-home-stat[title="Odcinki"],.mf-native-stat-episodes',personal:'.mf-home-stat[title="Moja ocena Jellyfin"],.mf-native-stat[title="Moja ocena Jellyfin"]',malRating:'.mf-home-mal-score,.mf-native-stat[title="Moja ocena MAL"]',collection:'.mf-home-member-collection,.mf-native-collection-member,.mf-home-collection-count',flagPl:'.mf-language-flags-item[data-language="pl"]',flagOther:'.mf-language-flags-item[data-language]:not([data-language="pl"])',genres:'.mf-home-genre,.mf-native-genre',play:'.mf-home-native-play,.mf-native-detail-play',info:'.mf-home-card-info-button,.mf-native-info-button',title:'.mf-home-card-title,.cardText-first',description:'.mf-home-card-desc,.mf-native-description',arrows:'.mf-home-nav',sort:'.mf-home-shuffle,.mf-home-latest,.mf-home-recent,.mf-home-finish,.mf-custom-sort',scrollbar:'.mf-home-shelf-scroll'};
@@ -72,16 +89,31 @@
     // Both Home rail renderers must obey the same effective text settings,
     // including defaults that were not stored as explicit overrides.
     const homeText=!native; const sharedText=k=>homeText&&(k==='description'||rail&&k==='title');
-    const gap=d.gap,rowGap=Math.round((d.phone?12:24)*s.rowGap/100);const legacyZoom=((v==='tablet'||v==='desktop')&&!native)?0.85:1;
-    // Percentage sizing only for portrait phone; all other widths are intrinsic, never a fixed column count.
-    if(native){add(grid,`grid-template-columns:repeat(auto-fill,${d.width})!important;column-gap:${gap}px!important;row-gap:${rowGap}px!important;justify-content:flex-start!important;flex-wrap:wrap!important`);add(card,`flex:0 0 ${d.width}!important;width:100%!important;max-width:100%!important;min-width:0!important;box-sizing:border-box!important;margin:0!important;padding:0!important`);}
-    else if(rail&&!preview){const width=legacyZoom===1?d.width:`min(100%,${d.px/legacyZoom}px)`;add(grid,`gap:${gap}px!important;min-height:0!important;align-items:flex-start!important;`);add(card,`zoom:${legacyZoom}!important;--mf-shelf-card-width:${width};flex:0 0 ${width}!important;width:${width}!important;max-width:${width}!important;min-width:0!important;height:auto!important;align-self:start!important`);}
-    else if(preview){add(grid,`display:flex!important;flex-wrap:${rail?'nowrap':'wrap'}!important;gap:${gap}px!important;row-gap:${rowGap}px!important;align-items:flex-start!important;justify-content:safe center!important;align-content:start!important`);add(card,`flex:0 0 ${d.phone?`calc((100% - ${2*gap}px) / 3 * ${s.tile/100})`:`${d.px}px`}!important;width:${d.phone?`calc((100% - ${2*gap}px) / 3 * ${s.tile/100})`:`${d.px}px`}!important;max-width:none!important;min-width:0!important;height:max-content!important;align-self:start!important;zoom:1!important;overflow:visible!important`);}
-    else {add(grid,`display:grid!important;grid-template-columns:repeat(auto-fill,${d.width})!important;column-gap:${gap}px!important;row-gap:${rowGap}px!important;align-items:start!important;justify-content:start!important`);add(card,`zoom:${legacyZoom}!important;width:100%!important;max-width:100%!important;min-width:0!important;flex:none!important;height:auto!important;align-self:start!important`);}
+    const layout=layoutRules(d,rail,native,preview);
+    add(grid,layout.container);add(card,layout.tile);
+    if(native)add(card+' > .cardBox','width:100%!important;max-width:100%!important;min-width:0!important;margin:0!important;box-sizing:border-box!important');
     add(inScope('.mf-home-card:has(.mf-home-poster[data-mf-round-pending="1"])'),'overflow:visible!important');
-    if(d.horizontal){add(inScope('.mf-home-poster'), 'aspect-ratio:16/9!important');add(inScope('.mf-home-cover'),'object-fit:contain!important');}if(native&&(d.phone||d.horizontal||changed('orientation'))){add(inScope('.cardScalable'),`aspect-ratio:${d.horizontal?'16/9':'2/3'}!important;height:auto!important`);add(inScope('.cardPadder'),`height:0!important;min-height:0!important;aspect-ratio:auto!important;padding:0 0 ${d.horizontal?56.25:150}% 0!important`);add(inScope('.cardImageContainer'),`background-size:${d.horizontal?'contain':'cover'}!important;background-repeat:no-repeat!important;background-position:center!important`);}
+    // Explicit aspect ratio prevents viewport-specific legacy poster rules from
+    // making the same template differ between real and preview cards.
+    if(!native){add(inScope('.mf-home-poster'),`aspect-ratio:${d.ratio}!important`);add(inScope('.mf-home-cover'),`object-fit:${d.horizontal?'contain':'cover'}!important`);}
+    if(native&&(d.phone||d.horizontal||changed('orientation'))){add(inScope('.cardScalable'),`aspect-ratio:${d.ratio}!important;height:auto!important`);add(inScope('.cardPadder'),`height:0!important;min-height:0!important;aspect-ratio:auto!important;padding:0 0 ${d.horizontal?56.25:150}% 0!important`);add(inScope('.cardImageContainer'),`background-size:${d.horizontal?'contain':'cover'}!important;background-repeat:no-repeat!important;background-position:center!important`);}
+    // Direct baseline sizes replace the former whole-card .85 zoom. Keep
+    // user marker scales independent of tile width and preview viewport.
+    const small=v.startsWith('phone'),homePlay=small?30:v==='tablet'?25.5:28.9;
+    if(!native){
+      add(inScope('.mf-home-card-title'),`font-size:${small?10.5:11.05}px!important;line-height:1.3!important`);
+      add(inScope('.mf-home-card-info-button'),`width:${small?19:21.25}px!important;min-width:${small?19:21.25}px!important;height:${small?19:21.25}px!important;flex-basis:${small?19:21.25}px!important;font-size:${small?11:12.75}px!important`);
+      add(inScope('.mf-home-kind,.mf-home-year'),`font-size:${small?10:10.2}px!important;padding:2px 4px!important`);
+      add(inScope('.mf-home-stat,.mf-home-mal-score'),`font-size:${small?10:10.2}px!important;line-height:1.1!important`);
+      add(inScope('.mf-home-paw,.mf-mal-rating-paw'),`width:${small?10:11.05}px!important;height:${small?10:11.05}px!important;flex-basis:${small?10:11.05}px!important`);
+      add(inScope('.mf-home-genre'),`font-size:${small?9:v==='tablet'?8.5:11.9}px!important;padding:${small?'2px 4px':'2px 5px'}!important`);
+      add(inScope('.mf-home-card-body'),`padding:${small?'5px 4px 7px':'8px 9px 10px'}!important;min-height:0!important;gap:3px!important`);
+      add(inScope('.mf-home-play-poster-wrap'),`--mf-home-play-size:${homePlay*s.sizeplay/100}px!important;--mf-home-play-inset:${small?5:5.1}px!important`);
+      add(inScope('.mf-home-poster > .mf-language-flags'),`top:${small?56:51.85}px!important;left:${small?4:5.1}px!important`);
+      add(inScope('svg.mf-language-flag'),`width:${small?14:13.6}px!important;height:${small?14:13.6}px!important`);
+    }
     if(native&&changed('sizeinfo'))add(inScope('.cardText-first'),`padding-right:${31*s.sizeinfo/100}px!important`);
-    if(changed('sizeplay')){add(inScope('.mf-home-play-poster-wrap'),`--mf-home-play-size:${Math.round((v.startsWith('phone')?30:34)*s.sizeplay/100)}px!important`);add(inScope('.cardScalable.mf-detail-play-surface'),`--mf-detail-play-size:${Math.round((v.startsWith('phone')?30:34)*s.sizeplay/100)}px!important`);}
+    if(native&&changed('sizeplay'))add(inScope('.cardScalable.mf-detail-play-surface'),`--mf-detail-play-size:${Math.round((v.startsWith('phone')?30:34)*s.sizeplay/100)}px!important`);
     if(changed('radius'))add(inScope('.mf-home-card,.mf-home-poster,.cardBox,.cardScalable'),`border-radius:${12*s.radius/100}px!important`);
     if(changed('padding'))add(inScope('.mf-home-card-body,.mf-native-description'),`padding:${8*s.padding/100}px!important;min-height:0!important`);
     if(changed('outer'))add(grid,`padding-inline:${8*s.outer/100}px!important;box-sizing:border-box!important`);
@@ -96,7 +128,7 @@
       if(k==='scrollbar'){if(!show)add(grid,'scrollbar-width:none!important');else if(changed('sizescrollbar')){add(grid,'scrollbar-width:auto!important');add(grid+'::-webkit-scrollbar',`height:${8*size/100}px`);}continue;}
       if(!show){if(changed('show'+k)||preview||sharedText(k))add(sel,'display:none!important');continue;}
       if(changed('show'+k)||preview||sharedText(k))add(sel,`display:${['title','description'].includes(k)?'-webkit-box':k==='play'?'grid':k==='info'?'inline-flex':['genres','kind','year'].includes(k)?'inline-block':'flex'}!important;visibility:visible!important`);
-      if(changed(sizeKey)&&k!=='play')add(sel,`zoom:${size/100}!important`);if(k==='play'&&changed('sizeplay')){add(inScope('.mf-home-native-play .play_arrow,.mf-native-detail-play .play_arrow'),`border-top-width:${7*size/100}px!important;border-bottom-width:${7*size/100}px!important;border-left-width:${11*size/100}px!important`);}
+      if(changed(sizeKey)&&k!=='play')add(sel,`zoom:${size/100}!important`);if(k==='play'){const factor=(native?1:homePlay/34)*size/100;add(inScope('.mf-home-native-play .play_arrow,.mf-native-detail-play .play_arrow'),`border-top-width:${7*factor}px!important;border-bottom-width:${7*factor}px!important;border-left-width:${11*factor}px!important`);}
       if(k==='title'||k==='description'){
         const lines=s[k+'Lines'];if(changed(k+'Lines')||changed('show'+k)||preview||sharedText(k))add(sel,`display:-webkit-box!important;-webkit-box-orient:vertical!important;-webkit-line-clamp:${lines===0?'unset':lines}!important;white-space:normal!important;overflow:hidden!important;min-height:0!important;max-height:none!important;height:auto!important;overflow-wrap:anywhere!important`);
       }
@@ -109,8 +141,8 @@
     }
     if(homeText&&s.showdescription){
       // Do not reserve space for missing metadata. Match the library rail's
-      // desktop text scale in proposals, including the legacy card zoom.
-      if(rail)add(inScope('.mf-home-card-desc'),`font-size:${v.startsWith('phone')?11:14/legacyZoom}px!important;line-height:1.45!important;margin:0!important`);
+      // desktop text scale in proposals, using final CSS pixels.
+      add(inScope('.mf-home-card-desc'),`font-size:${v.startsWith('phone')?11:rail?14:10.2}px!important;line-height:1.45!important;margin:0!important`);
       add(inScope('.mf-home-card-desc:empty'),'display:none!important');
       if(rail)add(inScope('.mf-home-card-body'),'gap:3px!important');
     }
@@ -133,7 +165,7 @@
     add(scope,`--mf-frame-width:${2*s.frame/100}px;--mf-frame-pending-width:${Math.max(2,4*s.malFrame/100)}px;--mf-frame-pending-offset:${s.malOffset/100}px`);
     return rules.join('\n');
   }
-  if(typeof module!=='undefined'&&module.exports){module.exports={viewFor,defaults,normalize,settings,dimensions,cssFor,history,activate,nextRoundMode,copyCategory};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={viewFor,defaults,normalize,settings,dimensions,layoutRules,cssFor,history,activate,nextRoundMode,copyCategory};return;}
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
   const button=(text,fn)=>{const b=el('button','mf-home-button',text);b.type='button';b.addEventListener('click',fn);return b;};
   const select=(options,value,fn)=>{const n=el('select','mf-ap-select');for(const [k,t] of Object.entries(options)){const o=el('option','',t);o.value=k;n.append(o);}n.value=value;n.addEventListener('change',()=>fn(n.value));return n;};
@@ -143,7 +175,7 @@
   let state=fresh(),session='',ready=false,loading=null,editor=null,style=null,lastView='',failedAt=0;
   function styleNode(){if(!style){style=el('style');style.id='mf-appearance-rules';document.head.append(style);}return style;}
   function apply(){const v=currentView();lastView=v;styleNode().textContent=Object.keys(CATS).map(c=>cssFor(v,c,settings(state,v,c))).join('\n');}
-  async function req(a,payload){const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);try{const r=await fetch('/MisioFlix/api/home/preferences',{method:payload?'POST':'GET',cache:'no-store',headers:{Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-appearance", Version="0.4.232", Token="${a.token.replace(/["\r\n]/g,'')}"`,...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{}),signal:controller.signal});if(!r.ok)throw Error('HTTP '+r.status);return await r.json();}finally{clearTimeout(timeout);}}
+  async function req(a,payload){const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);try{const r=await fetch('/MisioFlix/api/home/preferences',{method:payload?'POST':'GET',cache:'no-store',headers:{Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-appearance", Version="0.4.233", Token="${a.token.replace(/["\r\n]/g,'')}"`,...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{}),signal:controller.signal});if(!r.ok)throw Error('HTTP '+r.status);return await r.json();}finally{clearTimeout(timeout);}}
   async function sync(force=false){const a=account(),key=a?.key||'';if(key!==session){editor?.close();session=key;state=fresh();ready=false;loading=null;failedAt=0;apply();}else if(lastView!==currentView())apply();if(!a||ready&&!force)return ready;if(loading)return loading;if(!force&&Date.now()-failedAt<10000)return false;const job=req(a).then(data=>{if(account()?.key!==key)return false;state=normalize(data.appearance);ready=true;apply();return true;}).catch(()=>{failedAt=Date.now();return false;}).finally(()=>{if(loading===job)loading=null;});loading=job;return job;}
   async function save(next){const a=account();if(!a||a.key!==session)throw Error('Zmieniono profil');const payload=normalize(next);const data=await req(a,{action:'appearance',appearance:payload});if(account()?.key!==a.key)throw Error('Zmieniono profil');const verified=normalize(data.appearance);if(canonical(verified)!==canonical(payload))throw Error('Serwer nie potwierdził zapisu');state=verified;ready=true;apply();}
   function exampleCard(i){const sample={title:i?'Przykładowy serial':'Przykładowe anime',type:'Series',anime:!i,year:2024,seasons:2,episodes:24,userRating:8,memberCollectionCount:3,genres:['Akcja','Fantasy','Komedia','Dramat','Magia'],description:'Przykładowy opis produkcji. Zobacz, jak zmienia się tekst, wielkość oznaczeń oraz proporcje plakatu.'};const card=window.MisioFlixAppearanceCard?.(sample)||el('article','mf-home-card',sample.title);const poster=card.querySelector('.mf-home-poster');if(!poster)return card;/* Sample cards must not be hydrated as actual media. */for(const attr of ['data-mf-item-id','data-mf-mal-id','data-mf-local-id','data-mf-language-id','data-mf-flag-id'])poster.removeAttribute(attr);const image=[...document.querySelectorAll('.mf-home-0412 .mf-home-cover')][i];if(image?.src){const art=el('img','mf-home-cover');art.src=image.src;art.alt='';poster.prepend(art);}
@@ -188,7 +220,7 @@
     function ensure(){if(tpl())return true;let name='Mój wygląd',i=2;while(working.templates.some(t=>t.name===name))name='Mój wygląd '+i++;const ok=create(name,null);if(ok){const selector=controls.querySelectorAll('select')[2];if(selector){const option=el('option','',name);option.value=id;selector.append(option);selector.value=id;}working.active[view]=id;const b=controls.querySelector('.mf-ap-tools button:last-child');if(b)b.textContent='Aktywny ✓';}return ok;}
     function set(k,val,group=null){if(busy||get()[k]===val)return;change(()=>{if(!ensure())return;const t=tpl();const cfg=((t.views[view]??={})[cat]??={});cfg[k]=val;activate(working,view,id);},group);refreshPreview();}
     function refreshPreview(){const s=get(),d=dimensions(view,cat,s),rail=cat.endsWith('Rail'),two=rail&&opened==='Wymiary i odstępy'&&gapPreview;previewStyle.textContent=cssFor(view,cat,s,true);preview.dataset.view=view;preview.dataset.category=cat;const phone=view.startsWith('phone');previewTitle.textContent=`Podgląd • ${VIEWS[view]} • ${s.tile}%`;previewTools.hidden=!rail;secondShelf.hidden=!two;gapInfo.hidden=!two;gapInfo.textContent=`Odstęp karuzel: ${(32*s.shelfGap/100).toLocaleString('pl-PL',{maximumFractionDigits:2})} px · fragmenty karuzel`;sampleHeading.textContent=cat==='libraryRail'?'Anime ENG':cat==='proposalRail'?'Fantasy':cat==='libraryPopup'?'Przefiltrowana biblioteka':cat==='proposalPopup'?'Wszystkie propozycje':'Filmy PL';secondHeading.textContent=cat==='libraryRail'?'Seriale PL':'Akcja';previewFrame.dataset.phone=String(phone);previewFrame.style.background=`rgba(31,19,32,${cat.endsWith('Popup')?s.popupOpacity/100:1})`;
-      const w=Math.max(80,preview.clientWidth-14),h=Math.max(60,preview.clientHeight-previewTitle.offsetHeight-(two?gapInfo.offsetHeight+5:0)-16);const actual=currentView()===view;const ref=phone?(actual?window.innerWidth:view==='phonePortrait'?390:844):w;const base=dimensions(view,cat,defaults(view,cat));const cardW=d.phone?(ref-24-2*base.gap)/3:base.px;const logical=Math.max(80,(phone?ref-12:w)*(cat.endsWith('Popup')?s.popupWidth/100:1));const targetH=cardW*2.15+64;const z=Math.min(1,(w-8)/logical,Math.max(.10,(h-12)/targetH));previewFrame.style.width=phone?`${Math.max(1,logical*z+8)}px`:'100%';previewFrame.style.borderRadius=phone?'10px':`${cat.endsWith('Popup')?18*s.popupRadius/100:0}px`;previewStack.style.zoom=String(z);previewStack.style.width=phone?`${logical}px`:`${Math.max(1,(w-8)/z)}px`;previewStack.style.marginInline='auto';
+      const w=Math.max(80,preview.clientWidth-14),h=Math.max(60,preview.clientHeight-previewTitle.offsetHeight-(two?gapInfo.offsetHeight+5:0)-16);const actual=currentView()===view;const ref=phone?(actual?window.innerWidth:view==='phonePortrait'?390:844):w;const base=dimensions(view,cat,defaults(view,cat));const cardW=d.phone?Math.max(1,(ref-24-2*base.gap)/3):base.px;const logical=Math.max(80,(phone?ref-12:w)*(cat.endsWith('Popup')?s.popupWidth/100:1));const targetH=cardW*2.15+64;const z=Math.min(1,(w-8)/logical,Math.max(.10,(h-12)/targetH));previewFrame.style.width=phone?`${Math.max(1,logical*z+8)}px`:'100%';previewFrame.style.borderRadius=phone?'10px':`${cat.endsWith('Popup')?18*s.popupRadius/100:0}px`;previewStack.style.zoom=String(z);previewStack.style.width=phone?`${logical}px`:`${Math.max(1,(w-8)/z)}px`;previewStack.style.marginInline='auto';
       // Keep the frame at normal width. In gap mode show the bottom of the
       // first shelf and the beginning of the next, rather than tiny posters.
       previewGrid.style.maxHeight='none';secondGrid.style.maxHeight='none';

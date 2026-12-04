@@ -3526,7 +3526,7 @@ html.misioflix-skin .mf-menu-editing .mf-menu-second-level::before{
    (including poster, metadata and controls), unlike a CSS transform.
    Keep phone touch targets and the existing three-column layout unchanged. */
 @media (min-width:681px){
-  html.misioflix-skin .mf-home-0412 .mf-home-shelf-scroll.mf-native-play-container > .mf-home-card{
+  html.misioflix-skin .mf-home-0412 .mf-home-watchlist-shelf .mf-home-shelf-scroll.mf-native-play-container > .mf-home-card{
     zoom:.85;
   }
   /* 0.4.213: eight equal library columns in either native flex or grid layout. */
@@ -3556,15 +3556,13 @@ html.misioflix-skin .mf-menu-editing .mf-menu-second-level::before{
   html.misioflix-skin .mf-collections-page-grid{
     grid-template-columns:repeat(auto-fill,minmax(140px,1fr))!important;
   }
-  html.misioflix-skin .mf-home-recommendation-dialog:is([aria-label^="Przefiltrowana biblioteka:"],[aria-label^="Wszystkie propozycje:"]) .mf-home-recommendation-grid > .mf-home-card,
   html.misioflix-skin .mf-collections-page-grid > .mf-home-card{zoom:.85;}
 }
 
-/* 0.4.214: desktop library rails only. Compensate for the existing .85 card
-   zoom so the visible description matches the 14px native library text. */
+/* 0.4.233: library rail fallback uses final CSS pixels. */
 @media (min-width:681px){
   html.misioflix-skin .mf-home-0412 .mf-home-rows:not(.mf-home-recommendations) > .mf-home-shelf[data-mf-library] > .mf-home-shelf-scroll > .mf-home-card .mf-home-card-desc{
-    font-size:calc(14px / .85)!important;
+    font-size:14px!important;
     line-height:1.45!important;
     display:-webkit-box;
     -webkit-box-orient:vertical;
