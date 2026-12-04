@@ -27,7 +27,7 @@ const context={
  epoch:4,Math
 };
 Object.assign(context, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,homePreferencesReady:true,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
-    syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),setShelfKey:()=>{},closeGenrePicker:()=>{},
+    syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),setShelfKey:()=>{},closeGenrePicker:()=>{},genrePicker:null,
     applyPersonalGenres:()=>{context.recommendationPresets=context.defaultRecommendationPresets;}});
   vm.createContext(context);
 vm.runInContext(src.slice(begin,end),context);

@@ -21,8 +21,9 @@ class CarouselLanguages201(unittest.TestCase):
   self.assertIn('bool? other_audio = null, bool? other_subtitles = null',C)
   self.assertIn('return flags.other_subtitles;',C)
  def test_responsive_columns_and_local_filter(self):
-  self.assertIn('append(columns,left,right)',H)
-  self.assertIn('grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)',CSS)
-  self.assertIn('@media(min-width:1000px)',CSS)
+  self.assertIn("section('Wybór karuzel gatunkowych',left,true)",H)
+  self.assertIn("section('Kolejność karuzel',right)",H)
+  self.assertIn('mf-home-genre-manager-footer',CSS)
+  self.assertIn('overflow:auto;overscroll-behavior:contain',CSS)
   self.assertIn('inherited.some(key=>proposalTrackMatches(item,key))',H)
   self.assertIn('if(!matching.length)continue;',H)

@@ -31,7 +31,7 @@ const rows=new Element('div','mf-home-rows');rows.hidden=true;
 const proposals=new Element('div','mf-home-recommendations');proposals.hidden=false;
 let initialized=0;
 const homeRoot={isConnected:true,querySelector:q=>q==='#mf-home-rows'?rows:q==='#mf-home-recommendations'?proposals:null};
-const ctx={closeGenrePicker:()=>{},homeRoot,own:(t,c,v='')=>new Element(t,c,v),append:(p,...kids)=>kids.forEach(k=>p.appendChild(k)),recommendationInitialized:true,prepareRecommendations:()=>initialized++,epoch:5};
+const ctx={closeGenrePicker:()=>{},genrePicker:null,homeRoot,own:(t,c,v='')=>new Element(t,c,v),append:(p,...kids)=>kids.forEach(k=>p.appendChild(k)),recommendationInitialized:true,prepareRecommendations:()=>initialized++,epoch:5};
 vm.createContext(ctx);
 vm.runInContext(source.slice(start,end),ctx);
 const btn=ctx.homeContentModeToggle().children[0];

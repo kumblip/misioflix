@@ -3940,3 +3940,31 @@ html.misioflix-skin #mf-appearance-preview .card[data-mf-preview-card] .cardImag
 html.misioflix-skin #mf-appearance-preview .mf-native-info-button{display:inline-flex;align-items:center;justify-content:center;padding:0;border:1px solid #f4a5ce;border-radius:50%;background:#391d31;color:#ffe8f4;font:italic 700 15px/1 Georgia,serif}
 html.misioflix-skin #mf-appearance-preview .cardText-first{margin-inline:5px;color:#fff0f8;text-align:left}
 html.misioflix-skin #mf-appearance-preview .mf-ap-preview-tools{flex-wrap:wrap;justify-content:center}
+
+/* 0.4.240 – compact carousel manager and confirmed watchlist removal */
+html.misioflix-skin .mf-home-genre-manager{display:flex;flex-direction:column;gap:8px;max-height:min(72dvh,740px);box-sizing:border-box;padding:10px;overflow:hidden}
+html.misioflix-skin .mf-home-genre-manager-header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;flex-wrap:wrap}
+html.misioflix-skin .mf-home-genre-manager-header h3{margin:0}
+html.misioflix-skin .mf-home-genre-save-status{font-size:12px;color:#a8e8bd}
+html.misioflix-skin .mf-home-genre-save-status[data-dirty="true"]{color:#ffd18b}
+html.misioflix-skin .mf-home-genre-manager-content{min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:6px;flex:1 1 auto}
+html.misioflix-skin .mf-home-genre-manager-section{border:1px solid #795069;border-radius:8px;background:#30202e;padding:7px;min-width:0;flex:0 0 auto}
+html.misioflix-skin .mf-home-genre-manager-section>summary{cursor:pointer;font-weight:650;font-size:14px;line-height:1.4;padding:3px;list-style-position:inside}
+html.misioflix-skin .mf-home-genre-section-count{float:right;color:#e5b7d4;font-size:12px}
+html.misioflix-skin .mf-home-genre-manager-section[open]>summary{margin-bottom:6px}
+html.misioflix-skin .mf-home-genre-manager .mf-home-genre-picker-available{display:flex;flex-direction:column;align-items:stretch;gap:5px}
+html.misioflix-skin .mf-home-genre-manager .mf-home-genre-picker-search{width:100%;margin:0}
+html.misioflix-skin .mf-home-genre-manager .mf-home-genre-picker-selected{border:0;padding:0}
+html.misioflix-skin .mf-home-genre-manager .mf-home-genre-picker-list{max-height:min(35dvh,280px);padding:3px 0}
+html.misioflix-skin .mf-home-genre-manager .mf-home-layout-list{max-height:none;overflow:visible}
+html.misioflix-skin .mf-home-genre-manager-footer{flex:0 0 auto;justify-content:flex-end!important;padding-top:7px;border-top:1px solid #795069;background:#30202e}
+html.misioflix-skin .mf-home-genre-manager-footer .mf-home-button{flex:0 1 auto;min-width:0}
+html.misioflix-skin .mf-home-genre-manager .mf-home-genre-save{background:#31553e;border-color:#71bd8b;color:#effff4}
+html.misioflix-skin :is(.mf-home-genre-manager,.mf-home-switches,.mf-home-watchlist-shelf,.mf-home-watchlist-dialog) [data-mf-confirm="1"]{background:#603344;border-color:#ef9baf;color:#fff}
+html.misioflix-skin .mf-home-custom-list{display:flex;flex-direction:column;gap:5px;margin-top:6px}
+html.misioflix-skin .mf-home-custom-manager-row{display:flex;gap:4px;align-items:center;flex-wrap:wrap;border:1px solid #795069;border-radius:6px;padding:5px}
+html.misioflix-skin .mf-home-custom-manager-name{flex:1 1 100px;overflow-wrap:anywhere;min-width:0}
+html.misioflix-skin .mf-watchlist-remove{display:block;width:100%;box-sizing:border-box;margin:4px 0 0;padding:4px 6px;min-height:28px;font-size:12px;color:#f6bacd}
+html.misioflix-skin .mf-watchlist-remove-note{display:block;color:#ffb4bc;font-size:11px;overflow-wrap:anywhere}
+html.misioflix-skin .mf-watchlist-remove-note:empty{display:none}
+@media(max-width:600px){html.misioflix-skin .mf-home-genre-manager{padding:7px;max-height:70dvh}html.misioflix-skin .mf-home-genre-manager-footer .mf-home-button{flex:1 1 20%;padding:5px 4px;font-size:11px}html.misioflix-skin .mf-home-genre-manager .mf-home-layout-row{flex-wrap:wrap}}

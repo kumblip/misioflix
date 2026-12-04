@@ -1,0 +1,7 @@
+# MisioFlix 0.4.240.0 (baza 0.4.239.0)
+
+- Wspólne logiczne wymiary przycisków sortowania i strzałek w rzeczywistych karuzelach i podglądzie personalizacji. Suwak wspólny, niezależne przełączniki widoczności. Skala całego podglądu służy wyłącznie dopasowaniu do ramki.
+- Panel Moje karuzele: trzy zwijane sekcje, przewijana zawartość, stała stopka z Domyślne / Przywróć / Zapisz / Wyjdź, status zapisu. Zapis nie zamyka panelu, odświeża karuzele. Domyślne zachowują własne definicje i zerują wybór gatunków oraz języki (tak jak wcześniej). Przywróć odtwarza stan ostatniego potwierdzonego zapisu. Domyślne, Przywróć i Wyjdź wymagają powtórnego kliknięcia; inne działania anulują potwierdzenie. Zmiana widoku biblioteki/propozycji także wymaga potwierdzenia, gdy panel jest otwarty. Wyjście z całej strony Jellyfin nadal zwalnia panel.
+- Do obejrzenia: przycisk Usuń / Na pewno? na kafelku w karuzeli i popoucie Wszystkie. Drugie kliknięcie zapisuje lokalne usunięcie przez dotychczasowe API, odświeża oba widoki. Błąd nie usuwa kafelka. Bez zmian plików multimedialnych, statusów, ocen i MAL.
+- Testy: 615 Python, 125 Node; Chromium z testowym API w rozdzielczościach 390×844, 844×390, 768×1024, 1900×900. Porównanie logicznych wymiarów sortowania i strzałek 73%, 100%, 137%. Nie wykonano kompilacji .NET ani testu na rzeczywistym serwerze Jellyfin.
+- Odłożone: natywny zielony ptaszek i wydajność dużych bibliotek.
