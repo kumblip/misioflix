@@ -16,7 +16,7 @@ const ctx={compactId:x=>String(x||'').replace(/-/g,'').toLowerCase(),
  getCatalogForSearch:async(id,force)=>catalogs.get(id),catalogFetchedAt:new Map(),catalogFullKey:x=>x,
  SEARCH_CATALOG_FRESH_MS:60000,watchModeMatches:()=>true,termsForFilter:()=>new Set(['akcja']),
  normalized:x=>String(x||'').toLowerCase(),titleMatches:()=>true};
-vm.createContext(ctx);
+vm.createContext(Object.assign(ctx,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));
 for(const [a,b] of [['  function filterChoice(map, key){','  function makeFilterGroup('],
  ['  async function loadScopedCatalog(state){','  function closeSearch(){'],
  ['  function searchByType(item,state){','  // 179: search uses the same authenticated per-user history'],

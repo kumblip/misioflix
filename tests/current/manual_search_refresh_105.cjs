@@ -13,7 +13,7 @@ const ctx={sortCatalog:items=>items,indexAnimeSeasons:()=>{},
  paintSearchResults(state){state.matches=state.pool;state.shown=1},
  appendMoreResults(state){state.shown=Math.min(state.shown+1,state.matches.length)},
  refreshScopedCatalog:async()=>fake,loadScopedCatalog:async()=>fake,
-};vm.createContext(ctx);vm.runInContext(code,ctx);
+};vm.createContext(Object.assign(ctx,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));vm.runInContext(code,ctx);
 const state={kind:'anime',pool:[{anime:true,type:'Series',title:'Previous'}],genreStates:new Map([['akcja',1],['stary',2]]),genreNames:new Map([['akcja','Akcja'],['stary','Stary gatunek']]),
  shown:2,scroller:{scrollTop:220},overlay:{isConnected:true},requestId:0,
  status:{textContent:''},refresh:{disabled:false}};

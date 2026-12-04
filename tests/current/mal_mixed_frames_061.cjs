@@ -58,7 +58,7 @@ const fakeFetch=async(url,opts)=>{
  assert.equal(opts.cache,'no-store');fetchCount++;
  return {ok:true,json:async()=>payload};
 };
-vm.runInNewContext(source,{window:browser,document:fakeDoc,location:browser.location,
+vm.runInNewContext(source,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js"),window:browser,document:fakeDoc,location:browser.location,
  fetch:fakeFetch,localStorage,URLSearchParams,AbortController,Event:class{constructor(type){this.type=type;}},console},
  {filename:'mal.js',timeout:1000});
 (async()=>{

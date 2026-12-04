@@ -50,7 +50,8 @@ class Features0422(unittest.TestCase):
         self.assertIn('ReadNfo(libItem.Path, type)',SERVICE)
         self.assertIn('const names=state.kind===\'anime\'',HOME)
         self.assertIn('ANIME_GENRES.filter(g=>counts.has(normalized(g)))',HOME)
-        self.assertIn('!x.anime',HOME)
+        self.assertIn('searchCatalogIncludes(x,state.kind)',HOME)
+        self.assertIn("kind==='anime'?!!item?.anime:!item?.anime",(ROOT/'src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js').read_text())
     def test_landing_search_has_required_green_genre(self):
         self.assertIn('linkedGenreRequest()',HOME)
         self.assertIn('maybeOpenLinkedGenre()',HOME)

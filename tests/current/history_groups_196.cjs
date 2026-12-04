@@ -2,7 +2,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const source=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/home.js','utf8');
 const start=source.indexOf('  function historyDateGroup('),end=source.indexOf('  function paintFolderButtons()',start);
-const ctx={Date};vm.createContext(ctx);vm.runInContext(source.slice(start,end),ctx);
+const ctx={Date};vm.createContext(Object.assign(ctx,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));vm.runInContext(source.slice(start,end),ctx);
 const now=new Date(2026,11,3,1,30);const date=(y,m,d,h=23)=>new Date(y,m,d,h).toISOString();
 const group=(...args)=>ctx.historyDateGroup(date(...args),now);
 assert.equal(group(2026,11,3).key,'today');assert.equal(group(2026,11,2).key,'yesterday');assert.equal(group(2026,10,27).key,'week');assert.equal(group(2026,10,26).key,'2026-11');assert.equal(group(2025,11,3).key,'2025-12');assert.equal(group(2026,10,26).label,'Listopad 2026');

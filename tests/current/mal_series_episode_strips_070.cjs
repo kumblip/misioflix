@@ -40,7 +40,7 @@ async function runCase(name,episodes,rows,expected,resuming=[]){
   assert(url.includes('EnableUserData=true'));
   requests++;return {ok:true,json:async()=>({Items:episodes})};
  };
- vm.runInNewContext(script,{document:doc,window:browser,location:browser.location,fetch,URLSearchParams,console,AbortController},
+ vm.runInNewContext(script,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js"),document:doc,window:browser,location:browser.location,fetch,URLSearchParams,console,AbortController},
   {timeout:2500,filename:'mal.js'});
  const t=browser.__episodeTest070;
  t.setUser(user);

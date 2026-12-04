@@ -27,9 +27,9 @@ class MalView0433(unittest.TestCase):
         nfo_reader=CAT.split('private static LocalNfo? ReadNfo(',1)[1].split('private static double? ParseNfoRating(',1)[0]
         self.assertNotIn('WriteAllText',nfo_reader)
     def test_mal_status_authoritative_for_anime_only(self):
-        self.assertIn("if(x.status==='completed')return 'watched'",MAL)
-        self.assertIn("if(x.status==='watching'||x.status==='on_hold'||x.status==='dropped')return 'started'",MAL)
-        self.assertIn("if(!entry)return 'unknown'",MAL)
+        self.assertIn("if(status==='completed')return 'watched'",(SRC/'Web/catalog-rules.js').read_text())
+        self.assertIn("if(['watching','on_hold','dropped'].includes(status))return 'started'",(SRC/'Web/catalog-rules.js').read_text())
+        self.assertIn("malWatchState(entry?entryFields(entry).status:null)",MAL)
         self.assertIn("item.anime?'unknown':(preview?state:globalThis.window?.MisioFlixLocalWatchState",HOME)
         self.assertNotIn("addStat(item.userRating",HOME)
         self.assertIn("mfLocalId",HOME)

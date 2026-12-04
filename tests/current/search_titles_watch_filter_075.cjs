@@ -22,7 +22,7 @@ const ctx={
  toHomeCardItem:x=>({title:x.title,seasons:x.season_count,episodes:x.episode_count}),
  own,short:String,nativeDetails:id=>'#/details?id='+id,closeSearch:()=>{},append:(p,...x)=>x.forEach(y=>p.appendChild(y)),imageFor:()=>''
 };
-vm.createContext(ctx);
+vm.createContext(Object.assign(ctx,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));
 vm.runInContext(crop('  function catalogGenres(item,kind){','  function updateGenreSummary(state){'),ctx);
 const mediaItems=[
  {id:'1'.repeat(32),type:'Movie',anime:false,title:'Brzeg ciszy',plot:'Bohaterka spotyka Marię',genres:['Przygoda']},

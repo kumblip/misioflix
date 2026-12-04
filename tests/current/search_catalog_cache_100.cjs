@@ -44,7 +44,7 @@ function create(idb){
     compactId:value=>String(value||'').replace(/-/g,'').toLowerCase(),
     currentToken:()=>token, request:async()=>({items:[{id:GUID_C,anime:true,title:'Seria '+(++network),type:'Series'}],genres:{anime:['Akcja'],media:[]}}),
     setTimeout,clearTimeout,encodeURIComponent};
-  vm.createContext(context);
+  vm.createContext(Object.assign(context,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));
   vm.runInContext(cacheBlock+getBlock+scopedBlock,context);
   return {context,window,number:()=>network,user:v=>{user=v},token:v=>{token=v}};
 }

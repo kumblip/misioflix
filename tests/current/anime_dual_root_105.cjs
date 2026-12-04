@@ -12,7 +12,7 @@ const filter=slice('  function searchYear(value){','  function closeWhenNavigate
 const context={
  allowGroup:()=>true,searchByType:()=>true,watchModeMatches:()=>true,compactId:v=>String(v||""),
  termsForFilter:()=>new Set(),normalized:()=>'',titleMatches:()=>true,
-};vm.createContext(context);vm.runInContext(filter,context);
+};vm.createContext(Object.assign(context,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));vm.runInContext(filter,context);
 const state={kind:'anime',unmatchedGenre:'',libraryStates:new Map(),
   typeStates:new Map(),genreStates:new Map(),input:{value:''},lektor:{value:'lektor'}};
 function sourceMatches(source){return context.fitsSearch({anime:true,anime_source:source,type:'Series'},state)}

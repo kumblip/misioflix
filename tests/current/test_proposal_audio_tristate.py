@@ -35,7 +35,7 @@ class ProposalAudioTristate(unittest.TestCase):
         self.assertIn('_languageIndex = new LanguageIndexSnapshot(fresh, refreshedUtc)',self.server)
         self.assertIn('await SaveLanguageIndexUnderGateAsync(cancel',self.server)
         self.assertIn('pl_audio = KnownPolishAudio(itemId, languageSnapshot)',self.server)
-        self.assertIn('item?.other_audio===true',self.web)
+        self.assertIn('item?.other_audio===true',WEB.with_name('catalog-rules.js').read_text())
         self.assertNotIn('fetch(\'/MisioFlix/api/language-flags',self.web)
 
     def test_labels_are_the_requested_polish_phrases(self):
@@ -50,8 +50,8 @@ class ProposalAudioTristate(unittest.TestCase):
         self.assertIn("const modes=['default','pl','original','all']",self.web)
         self.assertIn("modes[(modes.indexOf(recommendationAudioMode)+1)%modes.length]",self.web)
         self.assertIn('if(!recommendationHasRequestedAudio(item))return false;',self.web)
-        self.assertIn("if(recommendationAudioMode==='default'||recommendationAudioMode==='all')return true;",self.web)
-        self.assertIn("hasPolishAudio(item) : hasNonPolishAudio(item)",self.web)
+        self.assertIn("languageMatches(item,'audio',recommendationAudioMode)",self.web)
+        self.assertIn("group==='audio'?'other_audio':'en_subtitles'",WEB.with_name('catalog-rules.js').read_text())
         self.assertIn('switches.appendChild(recommendationAudioToggle())',self.web)
 
 if __name__=='__main__': unittest.main()

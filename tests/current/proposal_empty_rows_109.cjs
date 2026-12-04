@@ -39,7 +39,7 @@ ctx.recommendationGenresById=new Map([['a'.repeat(32),new Set(['isekai'])]]);
 Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,homePreferencesReady:true,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
     syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),setShelfKey:()=>{},closeGenrePicker:()=>{},
     applyPersonalGenres:()=>{ctx.recommendationPresets=ctx.defaultRecommendationPresets;}});
-  vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf('  const shelfSortModes='),src.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);
+  vm.createContext(Object.assign(ctx,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));vm.runInContext(src.slice(src.indexOf('  const shelfSortModes='),src.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);
 const a=src.indexOf('  function paintRecommendationSets(){');
 const b=src.indexOf('  async function initializeRecommendations(serial){',a);
 assert(a>=0&&b>a);
@@ -54,7 +54,7 @@ assert(loaderSrc.startsWith('  async function loadRecommendationPage'));
 const hydration={
   ...ctx,recommendationCards:async()=>[],makeCard:()=>new El('article','mf-home-card'),
 };
-vm.createContext(hydration);vm.runInContext(src.slice(src.indexOf('  const shelfSortModes='),src.indexOf('  // Pointer-driven mouse / stylus drag')),hydration);
+vm.createContext(Object.assign(hydration,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));vm.runInContext(src.slice(src.indexOf('  const shelfSortModes='),src.indexOf('  // Pointer-driven mouse / stylus drag')),hydration);
 vm.runInContext(loaderSrc,hydration);
 const row=()=>({
   busy:false,shuffle:new El('button'),reset:new El('button'),

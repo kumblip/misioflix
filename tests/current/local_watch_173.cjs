@@ -16,7 +16,7 @@ let uid=u,token='first',requests=[],answer=[],now=100000;
 const poster=new Node(a),detail=new Node(a),episode=new Node(b),native=new Node(a);
 const window={ApiClient:{getCurrentUserId:()=>uid,accessToken:()=>token,serverId:()=> 'server'},setTimeout:()=>1,dispatchEvent(){}};
 const document={hidden:false,readyState:'loading',addEventListener(){},querySelectorAll:s=>s.includes('local-painted')?[poster,native]:s.includes('local-episode-watch')?[detail,episode]:[]};
-const context=vm.createContext({window,document,location:{hash:'#/home'},AbortController,Event,Date:{now:()=>now},clearTimeout(){},fetch:async(url,options)=>{requests.push({url,options});return {ok:true,json:async()=>answer};}});
+const context=vm.createContext({MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js"),window,document,location:{hash:'#/home'},AbortController,Event,Date:{now:()=>now},clearTimeout(){},fetch:async(url,options)=>{requests.push({url,options});return {ok:true,json:async()=>answer};}});
 vm.runInContext(src.replace(/\}\)\(\);\s*$/,'window.test={cache,paint,refresh,checkOwner,setCollect:(fn)=>collect=fn};})();'),context);
 const t=window.test;
 const rows=()=>[{node:poster,id:a,kind:'poster'},{node:native,id:a,kind:'native'},{node:detail,id:a,kind:'detail'},{node:episode,id:b,kind:'episode'}];

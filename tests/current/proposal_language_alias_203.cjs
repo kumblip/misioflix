@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const src=fs.readFileSync(require('node:path').join(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
-const ctx={};vm.createContext(ctx);
+const ctx={};vm.createContext(Object.assign(ctx,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));
 function extract(a,b){const start=src.indexOf(a),end=src.indexOf(b,start);assert(start>=0&&end>start);vm.runInContext(src.slice(start,end),ctx);}
 extract('  function hasPolishAudio(','  // Match any of the selected, positively known track types.');
 extract('  function recommendationAudioToggle(){','  // The watch filter is separate from search and from MAL writes.');

@@ -32,9 +32,9 @@ class ProposalSubtitlesTristate(unittest.TestCase):
         self.assertNotIn('await request(',src)
         self.assertNotIn('fetch(',src)
         self.assertNotIn('RefreshLanguageFlagsIndexAsync',src)
-        self.assertIn("if(recommendationSubtitlesMode==='default'||recommendationSubtitlesMode==='all')return true;",src)
-        self.assertIn("hasPolishSubtitles(item)",src)
-        self.assertIn("hasEnglishSubtitles(item)",src)
+        self.assertIn("languageMatches(item,'subtitles',recommendationSubtitlesMode)",src)
+        self.assertIn("group==='audio'?'pl_audio':'pl_subtitles'",(ROOT/'src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js').read_text())
+        self.assertIn("group==='audio'?'other_audio':'en_subtitles'",(ROOT/'src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js').read_text())
         self.assertIn('if(!recommendationHasRequestedSubtitles(item))return false;',self.web)
     def test_css_four_states_present(self):
         for state in ('default','all','pl','other'):

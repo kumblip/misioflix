@@ -1,4 +1,5 @@
 'use strict';
+globalThis.MisioFlixCatalogRules=require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js");
 // Behavioral regression coverage of the current MAL detail functions.
 // Does not need Jellyfin, MyAnimeList, jsdom, or a network connection.
 const assert = require('node:assert/strict');

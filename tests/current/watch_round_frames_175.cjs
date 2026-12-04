@@ -11,7 +11,7 @@ class Node{
 const poster=new Node(a),anime=new Node(b,true);let user=uid,token='first',answer=[],time=10000;
 const window={ApiClient:{getCurrentUserId:()=>user,accessToken:()=>token,serverId:()=> 'server'},setTimeout:()=>1,dispatchEvent(){}};
 const document={hidden:false,readyState:'loading',addEventListener(){},createElement(){return {textContent:'',className:''};},querySelectorAll(){return [poster,anime];}};
-const context=vm.createContext({window,document,location:{hash:'#/home'},AbortController,Event,Date:{now:()=>time},clearTimeout(){},fetch:async()=>({ok:true,json:async()=>answer})});
+const context=vm.createContext({MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js"),window,document,location:{hash:'#/home'},AbortController,Event,Date:{now:()=>time},clearTimeout(){},fetch:async()=>({ok:true,json:async()=>answer})});
 vm.runInContext(src.replace(/\}\)\(\);\s*$/,'window.test={cache,paint,refresh,checkOwner,roundState,setCollect:(fn)=>collect=fn};})();'),context);
 const t=window.test;
 t.setCollect(()=>[{node:poster,id:a,kind:'poster'},{node:anime,id:b,kind:'poster'}]);

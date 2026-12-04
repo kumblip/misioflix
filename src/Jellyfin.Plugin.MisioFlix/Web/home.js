@@ -827,29 +827,15 @@
   }
   function applyLibraryLayout(){renderLibraryRows(true);}
   function genreLanguageOptions(){return [['pl_audio','Dźwięk PL'],['pl_subtitles','Napisy PL'],['other_audio','Dźwięk inny'],['other_subtitles','Napisy EN']];}
-  function hasPolishAudio(item){return item?.pl_audio===true;}
-  function hasNonPolishAudio(item){return item?.other_audio===true||(item?.other_audio==null&&item?.pl_audio===false);}
-  function hasPolishSubtitles(item){return item?.pl_subtitles===true;}
-  function hasEnglishSubtitles(item){return item?.en_subtitles===true;}
+  function hasPolishAudio(item){return globalThis.MisioFlixCatalogRules.trackMatches(item,'pl_audio');}
+  function hasNonPolishAudio(item){return globalThis.MisioFlixCatalogRules.trackMatches(item,'other_audio');}
+  function hasPolishSubtitles(item){return globalThis.MisioFlixCatalogRules.trackMatches(item,'pl_subtitles');}
+  function hasEnglishSubtitles(item){return globalThis.MisioFlixCatalogRules.trackMatches(item,'en_subtitles');}
   function proposalTrackMatches(item,key){
-    switch(key){
-      case 'pl_audio': return hasPolishAudio(item);
-      case 'other_audio': return hasNonPolishAudio(item);
-      case 'pl_subtitles': return hasPolishSubtitles(item);
-      case 'other_subtitles':
-      case 'en_subtitles': return hasEnglishSubtitles(item);
-      default: return false;
-    }
+    return globalThis.MisioFlixCatalogRules.trackMatches(item,key);
   }
   function proposalTrackKnown(item,key){
-    switch(key){
-      case 'pl_audio': return typeof item?.pl_audio==='boolean';
-      case 'other_audio': return typeof item?.other_audio==='boolean'||typeof item?.pl_audio==='boolean';
-      case 'pl_subtitles': return typeof item?.pl_subtitles==='boolean';
-      case 'other_subtitles':
-      case 'en_subtitles': return typeof item?.en_subtitles==='boolean';
-      default: return false;
-    }
+    return globalThis.MisioFlixCatalogRules.trackKnown(item,key);
   }
   function genreLanguageMap(raw,order){
     const result={};const keys=genreLanguageOptions().map(x=>x[0]);
@@ -966,7 +952,7 @@
   function customSortLabel(mode){return customSortOptions.find(x=>x[0]===mode)?.[1]||'Ostatnio dodane';}
   const customRanges=[['year','Rok produkcji'],['episode_count','Liczba odcinków'],['season_count','Liczba sezonów'],['duration_minutes','Długość filmu (min)'],['rating','Moja ocena'],['community_rating','Ocena społeczności'],['completed_count','Pełne obejrzenia'],['rewatches','Ponowne obejrzenia'],['days','Dni od ostatniego oglądania']];
   function customNumber(v){return v===null||v===undefined||v===''||!Number.isFinite(Number(v))?null:Number(v);}
-  function customStatus(item){return item.watch_status==='watched'?'completed':item.watch_status;}
+  function customStatus(item){return globalThis.MisioFlixCatalogRules.normalizeWatchStatus(item.watch_status);}
   function customFinish(item){const n=customNumber(item?.remaining);return item?.type==='Series'&&customStatus(item)==='started'&&n!==null&&Number.isInteger(n)&&n>0?n:null;}
   function customRewatches(item){const n=customNumber(item.completed_count);return n===null?null:Math.max(0,n-1);}
   function customDate(item){const t=Date.parse(item?.last_played||'');return Number.isFinite(t)?t:null;}
@@ -1012,14 +998,13 @@
   }
   function customDefinitionMatches(def,item,facts,genres,isAnime){
     const id=compactId(item.id),x=facts.byId.get(id);if(!x)return false;
-    const kind=isAnime?'anime':item.type==='Movie'?'movie':item.type==='Series'?'series':null;if(!customKinds(def).includes(kind))return false;
+    const kind=globalThis.MisioFlixCatalogRules.mediaKind(item.type,isAnime);if(!customKinds(def).includes(kind))return false;
     if(def.libraries?.length&&!item.library_ids?.some(v=>def.libraries.includes(compactId(v))))return false;
     const rules=def.genres||{},g=genres||new Set();
-    if((rules.and||[]).some(v=>!g.has(v))||(rules.not||[]).some(v=>g.has(v))||(rules.or||[]).length&&!(rules.or||[]).some(v=>g.has(v)))return false;
+    if(!globalThis.MisioFlixCatalogRules.genresMatch(g,{and:rules.and||[],or:rules.or||[],not:rules.not||[]}))return false;
     const status=def.status||'all',state=customStatus(x),count=customNumber(x.completed_count);
-    if(status==='rewatch'?(state!=='started'||count===null||count<1):status!=='all'&&state!==status)return false;
-    if(def.audio==='pl'&&!hasPolishAudio(item)||def.audio==='other'&&!hasNonPolishAudio(item)||def.audio==='both'&&(!hasPolishAudio(item)||!hasNonPolishAudio(item)))return false;
-    if(def.subtitles==='pl'&&!hasPolishSubtitles(item)||def.subtitles==='other'&&!hasEnglishSubtitles(item)||def.subtitles==='both'&&(!hasPolishSubtitles(item)||!hasEnglishSubtitles(item)))return false;
+    if(!globalThis.MisioFlixCatalogRules.customWatchMatches(state,count,status))return false;
+    if(!globalThis.MisioFlixCatalogRules.languageMatches(item,'audio',def.audio)||!globalThis.MisioFlixCatalogRules.languageMatches(item,'subtitles',def.subtitles))return false;
     if(def.planned==='yes'&&!facts.planned.has(id)||def.planned==='no'&&facts.planned.has(id))return false;
     if(def.favorite==='yes'&&x.favorite!==true||def.favorite==='no'&&x.favorite!==false)return false;
     if(def.pending==='yes'&&!facts.pending?.has(id))return false;
@@ -1288,7 +1273,7 @@
     return result;
   }
   function watchlistMatches(item,filter){
-    return filter==='all'||(filter==='anime'?item.anime===true:!item.anime&&(filter==='movie'?item.type==='Movie':['Series','Season'].includes(item.type)));
+    return globalThis.MisioFlixCatalogRules.matchesMediaKind(item,filter,{includeSeason:true});
   }
   function watchlistFilters(host,select){
     const buttons=new Map();let selected='all';host.setAttribute('role','group');host.setAttribute('aria-label','Rodzaj produkcji');
@@ -2059,11 +2044,7 @@
     return Number(map?.get(key)||0);
   }
   function allowGroup(value, map){
-    if(!map || !map.size) return true;
-    const allowed=[...map].filter(([,mode])=>mode===1).map(([key])=>key);
-    const prohibited=[...map].filter(([,mode])=>mode===2).map(([key])=>key);
-    if(prohibited.includes(value)) return false;
-    return !allowed.length || allowed.includes(value);
+    return globalThis.MisioFlixCatalogRules.groupMatches(value,map);
   }
   function makeFilterGroup(title, caption){
     const wrap=own('div','mf-home-choice-group');
@@ -2276,9 +2257,7 @@
   // Native Jellyfin is the fallback; MAL and its archive are merged server-side.
   function watchClassification(item,state){
     const row=state.watchSnapshot?.get(compactId(item.id));
-    if(row?.watchStatus==='watched')return 'watched';
-    if(row?.watchStatus==='started'||row?.watchStatus==='unwatched')return 'unwatched';
-    return 'unknown';
+    return globalThis.MisioFlixCatalogRules.searchWatchClassification(row?.watchStatus);
   }
   function watchMinimum(value){
     const n=Number(value);
@@ -2390,10 +2369,7 @@
     if(!matchesSearchDates(item,state))return false;
     if(withWatch&&!watchModeMatches(item,state))return false;
     const terms=termsForFilter(item,state);
-    for(const [term,mode] of state.genreStates){
-      if(mode===1&&!terms.has(term))return false;
-      if(mode===2&&terms.has(term))return false;
-    }
+    if(!globalThis.MisioFlixCatalogRules.genreChoicesMatch(terms,state.genreStates))return false;
     const q=normalized(state.input.value);
     if(withText&&q){
       // For the parent Series: its own title and alternatives from tvshow.nfo.
@@ -2782,9 +2758,7 @@
     const previousNames=preserveFilters?new Map([...(state.unavailableGenres||[]),...state.genreNames]):null;
     const previousCount=preserveFilters?state.shown:0;
     const previousScroll=preserveFilters?state.scroller.scrollTop:0;
-    state.pool=sortCatalog(data.items.filter(x=>state.kind==='anime'
-      ? x.anime && ['Series','Movie','Season'].includes(x.type)
-      : !x.anime && ['Series','Movie'].includes(x.type)));
+    state.pool=sortCatalog(data.items.filter(x=>globalThis.MisioFlixCatalogRules.searchCatalogIncludes(x,state.kind)));
     indexAnimeSeasons(state);
     refreshDateChoices(state);
     state.unmatchedGenre='';
@@ -2997,7 +2971,7 @@
     return {key:`${date.getFullYear()}-${date.getMonth()+1}`,label:month.charAt(0).toUpperCase()+month.slice(1)};
   }
   function historyMatches(row,filter){
-    return filter==='all'||(filter==='anime'?row.anime===true:row.anime===false&&row.type===(filter==='movie'?'Movie':'Series'));
+    return globalThis.MisioFlixCatalogRules.matchesMediaKind(row,filter,{requireKnownNonAnime:true});
   }
   function openHistory(){
     if(!homeRoot?.isConnected)return;
@@ -3410,13 +3384,10 @@
   // No permanent preference or library/recommendation configuration is modified.
   function libraryFiltersActive(){return Object.values(libraryFilters).some(x=>x!=='all'&&x!=='default');}
   function libraryCandidateMatches(item,filters,snapshot){
-    if(filters.audio==='pl'&&!hasPolishAudio(item))return false;
-    if(filters.audio==='original'&&!hasNonPolishAudio(item))return false;
-    if(filters.subtitles==='pl'&&!hasPolishSubtitles(item))return false;
-    if(filters.subtitles==='other'&&!hasEnglishSubtitles(item))return false;
+    if(!globalThis.MisioFlixCatalogRules.languageMatches(item,'audio',filters.audio))return false;
+    if(!globalThis.MisioFlixCatalogRules.languageMatches(item,'subtitles',filters.subtitles))return false;
     if(filters.watch==='all')return true;
-    const status=snapshot?.get(compactId(item.id));
-    return status===filters.watch||(status==='mixed'&&['started','completed'].includes(filters.watch));
+    return globalThis.MisioFlixCatalogRules.shelfWatchMatches(snapshot?.get(compactId(item.id)),filters.watch);
   }
   function getLibraryFilterIndex(filters){
     const key=JSON.stringify(filters);if(libraryFilterIndex?.key===key)return libraryFilterIndex.promise;
@@ -3581,9 +3552,7 @@
     return control;
   }
   function recommendationHasRequestedAudio(item){
-    if(recommendationAudioMode==='default'||recommendationAudioMode==='all')return true;
-    // Accept both the durable dual-flag index and the legacy pl_audio boolean.
-    return recommendationAudioMode==='pl' ? hasPolishAudio(item) : hasNonPolishAudio(item);
+    return globalThis.MisioFlixCatalogRules.languageMatches(item,'audio',recommendationAudioMode);
   }
   // Independent four-state subtitle filter for genre recommendations only.
   // It uses flags from the same manually refreshed server-side language index as
@@ -3618,21 +3587,14 @@
     return control;
   }
   function recommendationHasRequestedSubtitles(item){
-    if(recommendationSubtitlesMode==='default'||recommendationSubtitlesMode==='all')return true;
-    // Missing/partial index results must not be treated as verified subtitles.
-    return recommendationSubtitlesMode==='pl' ? hasPolishSubtitles(item) : hasEnglishSubtitles(item);
+    return globalThis.MisioFlixCatalogRules.languageMatches(item,'subtitles',recommendationSubtitlesMode);
   }
   // The watch filter is separate from search and from MAL writes.
   function normalizeRecommendationWatchStatus(status){
-    const value=String(status||'').toLowerCase();
-    // Keep the mixed green/gold frame as its own state: it belongs to both filters.
-    return value==='watched'?'completed':value;
+    return globalThis.MisioFlixCatalogRules.normalizeWatchStatus(status,{caseInsensitive:true});
   }
   function recommendationFrameStatus(id,input,malFrame){
-    if(!input||typeof input!=='object')return 'unknown';
-    if(['unwatched','started','watched'].includes(input.localState))return input.localState;
-    if(input.anime)return malFrame?malFrame(id,input.malId,input.resuming===true):'unknown';
-    return input.resuming===true?'started':input.watchStatus;
+    return globalThis.MisioFlixCatalogRules.recommendationFrameStatus(id,input,malFrame);
   }
   function recommendationWatchToggle(){
     const control=own('div','mf-home-libraries-control mf-home-watch-control mf-home-proposal-filter-control');
@@ -3670,8 +3632,7 @@
   function recommendationHasRequestedWatchStatus(item){
     if(recommendationWatchMode==='all')return true;
     const status=normalizeRecommendationWatchStatus(recommendationWatchSnapshot?.get(compactId(item.id)));
-    return status===recommendationWatchMode || (status==='mixed' &&
-      (recommendationWatchMode==='started'||recommendationWatchMode==='completed'));
+    return globalThis.MisioFlixCatalogRules.shelfWatchMatches(status,recommendationWatchMode);
   }
   function resetRecommendationWatchStatuses(){
     recommendationWatchSnapshot=null;recommendationWatchPending=null;recommendationWatchError=false;
@@ -4010,9 +3971,7 @@
   // Home's own role-based library list is authoritative, including after
   // rename/move. Also guards against a stale authorized catalog snapshot.
   function recommendationIsAnime(item){
-    if(item?.anime===true)return true;
-    if(!Array.isArray(item?.library_ids))return false;
-    return item.library_ids.some(id=>recommendationAnimeIds.has(compactId(id)));
+    return globalThis.MisioFlixCatalogRules.isAnime(item,recommendationAnimeIds);
   }
   // Filter the existing authorized catalog for each independently configured
   // AND/OR proposal. Status snapshot is fetched separately; no library/search cache changes.
@@ -4038,8 +3997,7 @@
       area.appendChild(message);return;
     }
     // Evaluate all personal filters once, not once per configured preset.
-    const isAnime=item=>item?.anime===true ||
-      (Array.isArray(item?.library_ids) && item.library_ids.some(id=>recommendationAnimeIds.has(compactId(id))));
+    const isAnime=item=>globalThis.MisioFlixCatalogRules.isAnime(item,recommendationAnimeIds);
     const eligible=new Set(recommendationCandidates.filter(item=>{
       if(!recommendationIncludeAnime&&isAnime(item))return false;
       if(!recommendationHasRequestedAudio(item))return false;
@@ -4087,7 +4045,7 @@
           }
           const genres=recommendationGenresById.get(compactId(item.id));
           if(!genres)return false;
-          return preset.matchAll?selected.every(g=>genres.has(g)):selected.some(g=>genres.has(g));
+          return globalThis.MisioFlixCatalogRules.genresMatch(genres,preset.matchAll?{and:selected}:{or:selected});
         });
       }
       // Any explicit global language selection replaces the entire saved

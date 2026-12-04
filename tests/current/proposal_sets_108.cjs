@@ -54,7 +54,7 @@ ctx.recommendationPresets.forEach(p=>{
 Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,homePreferencesReady:true,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
     syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),setShelfKey:()=>{},closeGenrePicker:()=>{},
     applyPersonalGenres:()=>{ctx.recommendationPresets=ctx.defaultRecommendationPresets;}});
-  vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf('  const shelfSortModes='),src.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);
+  vm.createContext(Object.assign(ctx,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));vm.runInContext(src.slice(src.indexOf('  const shelfSortModes='),src.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);
 const a=src.indexOf('  function paintRecommendationSets(){');
 const b=src.indexOf('  async function initializeRecommendations(serial){',a);
 assert(a>=0&&b>a);
@@ -87,7 +87,7 @@ assert(!created.some(x=>x.genre.includes('Propozycja')));
 const s1=src.indexOf('  function randomizeRecommendations(');
 const s2=src.indexOf('  async function loadRecommendationPage(',s1);
 const more={...ctx,Math,nativeItemsContainer:cls=>new El('div',cls),enableShelfDrag:()=>{},loadRecommendationPage:async()=>{}};
-vm.createContext(more);vm.runInContext(src.slice(src.indexOf('  const shelfSortModes='),src.indexOf('  // Pointer-driven mouse / stylus drag')),more);
+vm.createContext(Object.assign(more,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));vm.runInContext(src.slice(src.indexOf('  const shelfSortModes='),src.indexOf('  // Pointer-driven mouse / stylus drag')),more);
 vm.runInContext(src.slice(s1,s2),more);
 const shelf=more.recommendationShelf('Akcja',Array.from({length:83},(_,i)=>({id:id(i+1),date_added:String(i)})));
 assert.equal(shelf.mode,'random');

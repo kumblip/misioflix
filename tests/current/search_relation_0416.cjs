@@ -17,7 +17,7 @@ const ctx={
   normalized: s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pl-PL').trim(),
   toHomeCardItem: x => ({id:x.id,title:x.title,type:x.type,anime:x.anime,seasons:x.season_count??null,episodes:x.episode_count??null})
 };
-vm.createContext(ctx);
+vm.createContext(Object.assign(ctx,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));
 vm.runInContext(functions,ctx);
 const P='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const S='dddddddddddddddddddddddddddddddd';

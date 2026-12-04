@@ -15,7 +15,7 @@ const context={
  normalized:s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim(),
  toHomeCardItem:s=>({id:s.id,type:s.type,title:s.title,anime:s.anime,seasons:s.season_count??null,episodes:s.episode_count??null,userRating:s.rating??null})
 };
-vm.createContext(context);vm.runInContext(src.slice(b,e),context);
+vm.createContext(Object.assign(context,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));vm.runInContext(src.slice(b,e),context);
 const seriesId='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const parent={id:seriesId,type:'Series',anime:true,title:'Arifureta Shokugyou de Sekai Saikyou',season_count:5,episode_count:43,genres:['Fantasy']};
 const ns=[1,2,3,4,5];

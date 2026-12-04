@@ -23,8 +23,7 @@ class SearchRelation0416(unittest.TestCase):
                        'return titleMatches(item,q);',
                        'function titleMatches(item,term)',
                        'function searchTile(item,state)',
-                       'data.items.filter(x=>state.kind===\'anime\'',
-                       ": !x.anime && ['Series','Movie'].includes(x.type)"]:
+                       'data.items.filter(x=>globalThis.MisioFlixCatalogRules.searchCatalogIncludes(x,state.kind))']:
             self.assertIn(symbol,CLIENT)
         self.assertNotIn('relatedSeasons(item,state).some(season=>titleMatches(season,q))',CLIENT)
         self.assertIn("const names=state.kind==='anime'",CLIENT)

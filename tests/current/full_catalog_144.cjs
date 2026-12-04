@@ -28,7 +28,7 @@ test('real Home initialization retains candidates beyond 16000 and inherits anim
   Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,homePreferencesReady:true,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
     syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),setShelfKey:()=>{},closeGenrePicker:()=>{},
     applyPersonalGenres:()=>{ctx.recommendationPresets=ctx.defaultRecommendationPresets;}});
-  vm.createContext(ctx);
+  vm.createContext(Object.assign(ctx,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));
   vm.runInContext(extract('  function recommendationIsAnime(item){','  // Filter the existing authorized catalog'),ctx);
   vm.runInContext(extract('  async function initializeRecommendations(serial){','  async function loadLibraries(serial){'),ctx);
   await ctx.initializeRecommendations(1);

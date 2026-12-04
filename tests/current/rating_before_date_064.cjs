@@ -1,4 +1,5 @@
 'use strict';
+globalThis.MisioFlixCatalogRules=require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js");
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const web=path.resolve(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web');
 const mal=fs.readFileSync(path.join(web,'mal.js'),'utf8');

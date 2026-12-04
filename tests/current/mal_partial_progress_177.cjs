@@ -1,4 +1,5 @@
 'use strict';
+globalThis.MisioFlixCatalogRules=require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js");
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const dir='src/Jellyfin.Plugin.MisioFlix/Web/';
 const src=fs.readFileSync(dir+'local-watch.js','utf8');
@@ -9,7 +10,7 @@ class Node{
  querySelector(q){return this.children.find(x=>'.'+x.className===q)||null;}appendChild(x){this.children.push(x);x.parent=this;}remove(){this.parent.children=this.parent.children.filter(x=>x!==this);}
 }
 const window={},document={readyState:'loading',addEventListener(){},createElement:()=>new Node()};
-vm.runInContext(src.replace(/\}\)\(\);\s*$/,'window.test={cache,paint};})();'),vm.createContext({window,document}));
+vm.runInContext(src.replace(/\}\)\(\);\s*$/,'window.test={cache,paint};})();'),vm.createContext({MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js"),window,document}));
 const t=window.test,node=new Node();
 const paint=(pendingStatus,state='started',count=0,pending=false)=>{t.cache.set(id,{state,count,round:1,type:'Series',pendingStatus,pending});t.paint([{node,id,kind:'poster'}]);};
 paint('on_hold');assert.equal(node.getAttribute('data-mf-round-state'),'on_hold');

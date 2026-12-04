@@ -68,7 +68,7 @@ const fetch=async(url,options)=>{
  reads++;
  return {ok:true,json:async()=>({Items:ids.map((Id,i)=>({Id,IndexNumber:i+1,UserData:{Played:i===0||i===2}}))})};
 };
-vm.runInNewContext(code,{document:doc,window:browser,location:browser.location,fetch,URLSearchParams,
+vm.runInNewContext(code,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js"),document:doc,window:browser,location:browser.location,fetch,URLSearchParams,
   localStorage:{},console,AbortController}, {filename:'mal.js',timeout:1500});
 (async()=>{
  const t=browser.__malEpisodeTest;

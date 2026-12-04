@@ -6,7 +6,7 @@
   const compact=id=>String(id||'').replace(/-/g,'').toLowerCase();
   const valid=id=>/^[0-9a-f]{32}$/.test(compact(id));
   const states=new Set(['unwatched','started','watched']);
-  const roundState=(state,count)=>state==='watched'?'watched':count>0?(state==='started'?'rewatching':'rewatch-waiting'):state;
+  const roundState=(state,count)=>globalThis.MisioFlixCatalogRules.roundState(state,count);
   const api=()=>window.ApiClient||window.ConnectionManager?.getApiClient?.();
   const identity=()=>{
     const a=api();const uid=compact(a?.getCurrentUserId?.());

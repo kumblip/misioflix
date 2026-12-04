@@ -43,8 +43,8 @@ class TestSearch0415(unittest.TestCase):
 
     def test_tristate_boolean_and_results(self):
         self.assertIn('state.genreStates.set(term,(mode+1)%3)', HOME)
-        self.assertIn('mode===1&&!terms.has(term)',HOME)
-        self.assertIn('mode===2&&terms.has(term)',HOME)
+        self.assertIn('mode===1&&!genres.has(term)',(ROOT/'src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js').read_text())
+        self.assertIn('mode===2&&genres.has(term)',(ROOT/'src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js').read_text())
         self.assertIn("mf-genre-on", CSS)
         self.assertIn("mf-genre-no", CSS)
         self.assertIn('state.matches.slice(state.shown,state.shown+30)',HOME)

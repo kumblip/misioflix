@@ -24,7 +24,7 @@ class AnimeLibraryAudioRepair(unittest.TestCase):
                      'Parent(parentId).Merge(flags)']:
             self.assertIn(code,s)
         self.assertIn('return flags.partial ? null : false',s)
-        self.assertIn("item?.other_audio===true",h)
+        self.assertIn("item?.other_audio===true",(root/'src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js').read_text())
     def test_cached_old_classifications_are_invalidated(self):
         self.assertIn('v14-atomic-language-revision',h)
         self.assertIn('if(!recommendationIncludeAnime&&isAnime(item))return false',h)

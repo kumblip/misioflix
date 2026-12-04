@@ -15,7 +15,7 @@ const row=new Node('DIV','listItem',id),thumb=row.appendChild(new Node('DIV','li
 const detail=new Node('DIV','detail',id),poster=detail.appendChild(new Node('DIV','detailImageContainer'));
 const related=new Node('DIV','card',id),scalable=related.appendChild(new Node('DIV','cardScalable'));
 const window={};const document={readyState:'loading',addEventListener(){},createElement:t=>new Node(t.toUpperCase())};
-const context=vm.createContext({window,document});
+const context=vm.createContext({MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js"),window,document});
 vm.runInContext(src.replace(/\}\)\(\);\s*$/,'window.test={cache,paint,clearRound};})();'),context);
 const t=window.test;
 const paint=()=>t.paint([{node:detail,id,kind:'detail'},{node:row,id,kind:'episode'},{node:related,id,kind:'native'}]);

@@ -8,7 +8,7 @@ const end=source.indexOf('  function fitsSearch(',begin);assert(begin>=0&&end>be
 const a='a'.repeat(32),b='b'.repeat(32),c='c'.repeat(32),requests=[];
 const ctx={activeSearch:undefined,owner:'token',currentToken:()=> 'token',catalogScope:()=> 'server:user',compactId:x=>String(x||'').replace(/-/g,'').toLowerCase(),validId:x=>/^[a-f0-9]{32}$/.test(x),fitsSearch:()=>true,
  request:async url=>{requests.push(url);if(url.startsWith('/mal/status'))throw Error('offline');if(url.startsWith('/local-watch?'))return [{id:a,watchStatus:'watched',count:3},{id:b,watchStatus:'started',count:0}];throw Error('Unexpected '+url);},paintSearchResults:()=>{}};
-vm.createContext(ctx);vm.runInContext(source.slice(begin,end),ctx);
+vm.createContext(Object.assign(ctx,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));vm.runInContext(source.slice(begin,end),ctx);
 const state={kind:'anime',watchSnapshot:new Map(),watchLoaded:new Set(),watchMode:1,watchLoading:false,watchRequestId:0,overlay:{isConnected:true},pool:[{id:a},{id:b},{id:c}],status:{}};ctx.activeSearch=state;
 (async()=>{
  await ctx.loadWatchStatusSnapshot(state);

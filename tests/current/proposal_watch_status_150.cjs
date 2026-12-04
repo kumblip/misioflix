@@ -10,7 +10,7 @@ const area=new El(); const pending=[];let valid=true;
 const mal=fs.readFileSync(path.join(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web/mal.js'),'utf8');
 // The MAL resolver runs against the same local index as the card decorator.
 const malContext={window:{},userId:()=>id(99),compact:x=>x,valid:()=>true,token:()=> 'token',indexState:()=>({full:true,entries:{1:{status:'completed'},2:{status:'watching'},3:{status:'plan_to_watch'}}}),loadBindings:()=>({}),loadCache:()=>null,entryFields:x=>x};
-vm.createContext(malContext);
+vm.createContext(Object.assign(malContext,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));
 vm.runInContext(mal.slice(mal.indexOf('  const statusState='),mal.indexOf('  const statusLabel=')),malContext);
 vm.runInContext(mal.slice(mal.indexOf('  function malCardStatus('),mal.indexOf('  function decorateMalCards(')),malContext);
 const malFrame=malContext.window.MisioFlixMalProposalFrames();
@@ -26,7 +26,7 @@ const ctx={window:{MisioFlixMalProposalFrames:malContext.window.MisioFlixMalProp
 Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,homePreferencesReady:true,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
     syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),setShelfKey:()=>{},closeGenrePicker:()=>{},
     applyPersonalGenres:()=>{ctx.recommendationPresets=ctx.defaultRecommendationPresets;}});
-  vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  const shelfSortModes='),source.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);
+  vm.createContext(Object.assign(ctx,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));vm.runInContext(source.slice(source.indexOf('  const shelfSortModes='),source.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);
 vm.runInContext(source.slice(source.indexOf('  function hasPolishAudio('),source.indexOf('  function genreLanguageMap(')),ctx);
 vm.runInContext(source.slice(source.indexOf('  function normalizeRecommendationWatchStatus(status){'),source.indexOf('  function randomizeRecommendations(pool){')),ctx);
 vm.runInContext(source.slice(source.indexOf('  function hasPolishAudio('),source.indexOf('  function genreLanguageMap(')),ctx);

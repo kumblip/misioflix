@@ -43,14 +43,7 @@
     const bindings=loadBindings(uid);bindings[compact(id)]=Number(malId);
     try{localStorage.setItem(mappingKey(uid),JSON.stringify(bindings));}catch{}
   }
-  const statusState=entry=>{
-    if(!entry)return 'unknown';
-    const x=entryFields(entry);
-    if(x.status==='completed')return 'watched';
-    if(x.status==='watching'||x.status==='on_hold'||x.status==='dropped')return 'started';
-    if(x.status==='plan_to_watch')return 'unwatched';
-    return 'unknown';
-  };
+  const statusState=entry=>globalThis.MisioFlixCatalogRules.malWatchState(entry?entryFields(entry).status:null);
   const statusLabel=status=>Object.fromEntries(statuses)[status]||'Nieznany';
 
   // v0.4.61: ONLY a visual fourth MAL state. A completed MAL entry keeps its
@@ -285,7 +278,7 @@
     return (id,malId,resuming)=>{
       const {state}=malCardStatus(uid,snapshot,bindings,compact(id),malId);
       // Mixed CSS on Home requires an actual data-mf-mal-id on the poster.
-      return state==='watched'&&Number(malId)>0&&resuming?'mixed':state;
+      return globalThis.MisioFlixCatalogRules.malFrameState(state,malId,resuming);
     };
   };
   function decorateMalCards(){

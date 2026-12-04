@@ -10,7 +10,7 @@ const ctx={owner:token,currentToken:()=>token,catalogScope:()=>scope,activeSearc
  requests.push(url);if(fail)throw Error('offline');const ids=decodeURIComponent(url.split('&ids=')[1]).split(',');assert.ok(ids.length<=80);if(changeOwner){token='user2';scope='server:user2';}
  return ids.filter(x=>x!==id(173)).map(x=>{const n=parseInt(x,16);return {id:x,watchStatus:n===1?'watched':n===2?'started':'unwatched',count:n===1?1:n===2?3:n===3?2:n===4?5:0};}).concat({id:id(999),watchStatus:'watched',count:10});
 }};
-vm.createContext(ctx);vm.runInContext(source.slice(begin,end),ctx);
+vm.createContext(Object.assign(ctx,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));vm.runInContext(source.slice(begin,end),ctx);
 (async()=>{
  const s={kind:'media',pool,overlay:{isConnected:true},status:{},watchChoices:own('div'),watchMode:0,watchMin:2,watchRequestId:0};ctx.activeSearch=s;ctx.resetWatchStatusSnapshot(s);ctx.drawWatchFilter(s);
  assert.equal(s.watchSelect.children.length,4);assert.equal(s.watchMinLabel.hidden,true);

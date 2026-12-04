@@ -44,7 +44,7 @@ function harness(withObserver=false){
   Object.assign(ctx, {homePreferences:{pins:[],genres:null},homePreferencesPromise:null,homePreferencesReady:true,defaultRecommendationPresets:[],recommendationGenreOptions:new Map(),recommendationCatalogReady:false,
     syncPinButtons:()=>{},preferenceOrder:entries=>entries,genrePinKey:p=>'genre:'+p.genres.join('|'),setShelfKey:()=>{},closeGenrePicker:()=>{},
     applyPersonalGenres:()=>{ctx.recommendationPresets=ctx.defaultRecommendationPresets;}});
-  vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  const shelfSortModes='),source.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);vm.runInContext(source.slice(source.indexOf('  function hasPolishAudio('),source.indexOf('  function genreLanguageMap(')),ctx);vm.runInContext(code,ctx);
+  vm.createContext(Object.assign(ctx,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));vm.runInContext(source.slice(source.indexOf('  const shelfSortModes='),source.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);vm.runInContext(source.slice(source.indexOf('  function hasPolishAudio('),source.indexOf('  function genreLanguageMap(')),ctx);vm.runInContext(code,ctx);
   return {ctx,area,calls,cache,pending,observers,created:()=>created,setNow:x=>now=x,setRandom:x=>random=x,setHold:x=>hold=x,
     row:(n=1)=>ctx.recommendationRows.get('proposal-'+n),mode:m=>{ctx.recommendationAudioMode=m;ctx.paintRecommendationSets();}};
 }
