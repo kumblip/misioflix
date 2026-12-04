@@ -88,6 +88,7 @@ public sealed class MisioFlixController : ControllerBase
             return BadRequest(new { error = "Nieprawidłowa lista identyfikatorów" });
         Response.Headers.CacheControl = "private, no-store";
         try { return Ok(await _catalog.ReadLocalWatchStatusesAsync(Request, ids, cancel, includeNative, summaryOnly).ConfigureAwait(false)); }
+        catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested) { return new EmptyResult(); }
         catch (UnauthorizedAccessException) { return Unauthorized(); }
         catch (HttpRequestException) { return StatusCode(502, new { error = "Nie można odczytać lokalnego stanu Jellyfin" }); }
         catch (InvalidOperationException) { return StatusCode(503, new { error = "Niedostępny stan oglądania" }); }
@@ -224,6 +225,7 @@ public sealed class MisioFlixController : ControllerBase
         if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
         Response.Headers.CacheControl="private, no-store";
         try{return Ok(await _catalog.ReadWatchlistAsync(Request,cancel).ConfigureAwait(false));}
+        catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested) { return new EmptyResult(); }
         catch(UnauthorizedAccessException){return Forbid();}
         catch(IOException){return StatusCode(503,new{error="Lista niedostępna"});}
         catch(HttpRequestException){return StatusCode(502);}
@@ -248,6 +250,7 @@ public sealed class MisioFlixController : ControllerBase
         if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
         Response.Headers.CacheControl="private, no-store";
         try{return Ok(await _catalog.ReadRatingOffersAsync(Request,cancel).ConfigureAwait(false));}
+        catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested) { return new EmptyResult(); }
         catch(UnauthorizedAccessException){return Forbid();}
         catch(IOException){return StatusCode(503);}
         catch(HttpRequestException){return StatusCode(502);}

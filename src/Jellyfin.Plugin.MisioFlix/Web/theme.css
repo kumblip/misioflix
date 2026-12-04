@@ -3571,3 +3571,7 @@ html.misioflix-skin .mf-menu-editing .mf-menu-second-level::before{
     max-height:5.8em;
   }
 }
+
+/* 0.4.215: watchlist category controls, no changes to card geometry. */
+html.misioflix-skin .mf-home-watchlist-filters{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+html.misioflix-skin .mf-home-watchlist-filters [aria-pressed="true"]{border-color:#e88bae;background:rgba(244,165,206,.2)}

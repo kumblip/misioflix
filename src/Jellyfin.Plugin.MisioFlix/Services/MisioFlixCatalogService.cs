@@ -2627,6 +2627,15 @@ public sealed class MisioFlixCatalogService
         return (date.Year, date.Month switch { <= 3 => "winter", <= 6 => "spring", <= 9 => "summer", _ => "autumn" });
     }
 
+    public async Task<object> ReadDiagnosticStorageAsync(HttpRequest caller, CancellationToken cancel)
+    {
+        var (_, _, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
+        var uid = Guid.Parse(userId);
+        var history = _history.ReadPlaybackRoots(uid);
+        var watchlist = _history.ReadWatchlist(uid);
+        return new { historyRoots = history.Count, watchlistEntries = watchlist.Count };
+    }
+
     public async Task<Dictionary<Guid,DateTimeOffset>> ReadWatchlistAsync(HttpRequest caller,CancellationToken cancel)
     {
         var (_,_,userId)=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);

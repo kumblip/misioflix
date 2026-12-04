@@ -1139,22 +1139,52 @@
     if(activeSearch?.kind==='watchlist')activeSearch.reload?.();
     return result;
   }
+  function watchlistMatches(item,filter){
+    return filter==='all'||(filter==='anime'?item.anime===true:!item.anime&&(filter==='movie'?item.type==='Movie':['Series','Season'].includes(item.type)));
+  }
+  function watchlistFilters(host,select){
+    const buttons=new Map();let selected='all';host.setAttribute('role','group');host.setAttribute('aria-label','Rodzaj produkcji');
+    for(const [key,label] of [['all','Wszystkie'],['movie','Filmy'],['series','Seriale'],['anime','Anime']]){
+      const button=own('button','mf-home-button',label);button.type='button';buttons.set(key,button);host.appendChild(button);
+      button.addEventListener('click',()=>{if(key===selected)return;paint(key);select(key);});
+    }
+    function paint(key){selected=key;for(const [k,b] of buttons){b.setAttribute('aria-pressed',String(k===key));b.classList.toggle('mf-home-view-active',k===key);}}
+    paint('all');return paint;
+  }
+  async function watchlistFilteredPage(ids,start,limit,filter,alive){
+    let next=start,items=[];
+    while(next<ids.length&&items.length<limit&&alive()){
+      const batch=ids.slice(next,next+24);
+      const cards=await recommendationCards(batch,alive);if(!alive())break;
+      const byId=new Map(cards.map(item=>[compactId(item.id),item]));
+      // Stop at the last consumed ID, not at the end of the fetched batch.
+      // Remaining authorized cards stay in the shared cache for the next page.
+      for(const id of batch){
+        next++;const item=byId.get(compactId(id));
+        if(item&&watchlistMatches(item,filter))items.push(item);
+        if(items.length===limit)break;
+      }
+    }
+    return {items,nextStartIndex:next,hasMore:next<ids.length};
+  }
   function makeWatchlistShelf(){
     const section=own('section','mf-home-shelf mf-home-watchlist-shelf');section.hidden=true;
     const head=own('div','mf-home-shelf-heading'),title=own('h2','','Do obejrzenia');
     const tools=own('div','mf-home-actions');
     const toggle=own('button','mf-home-button mf-home-watchlist-toggle','Pokaż');toggle.type='button';toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls','mf-home-watchlist-content');
     const controls=own('div','mf-home-actions mf-home-watchlist-controls');controls.hidden=true;
-    const all=own('button','mf-home-button','Wszystkie');all.type='button';all.addEventListener('click',openWatchlist);
+    const all=own('button','mf-home-button','Pełna lista');all.type='button';all.addEventListener('click',()=>openWatchlist(row.filter));
+    const filters=own('div','mf-home-watchlist-filters');
     const refresh=own('button','mf-home-button','Odśwież');refresh.type='button';refresh.addEventListener('click',()=>void paintWatchlistShelf(true));
     const prev=own('button','mf-home-nav','‹'),next=own('button','mf-home-nav','›');prev.type=next.type='button';
-    append(controls,all,refresh,prev,next);append(tools,controls);
+    append(controls,filters,all,refresh,prev,next);append(tools,controls);
     const titleGroup=own('div','mf-home-watchlist-title-group');append(titleGroup,title,toggle);append(head,titleGroup,tools);
     const scroll=nativeItemsContainer('mf-home-shelf-scroll');scroll.id='mf-home-watchlist-content';scroll.hidden=true;append(section,head,scroll);
     enableShelfDrag(scroll,{prev,next,busy:true,hasMore:false,mode:'watchlist'});
     prev.addEventListener('click',()=>scroll.scrollBy({left:-scroll.clientWidth,behavior:'smooth'}));
     next.addEventListener('click',()=>scroll.scrollBy({left:scroll.clientWidth,behavior:'smooth'}));
-    const row={section,scroll,refresh,toggle,controls,job:0,expanded:false};watchlistShelf=row;
+    const row={section,scroll,refresh,toggle,controls,job:0,expanded:false,filter:'all'};watchlistShelf=row;
+    watchlistFilters(filters,key=>{row.filter=key;scroll.scrollLeft=0;void paintWatchlistShelf();});
     toggle.addEventListener('click',()=>{
       setWatchlistExpanded(row,!row.expanded);
       if(row.expanded)void paintWatchlistShelf(true);
@@ -1180,29 +1210,30 @@
       if(!ids.length){hideEmptyWatchlist(row);return;}
       row.section.hidden=false;
       if(!row.expanded)return;
-      const page=await historyCardPage(ids.map(id=>({id})),0,SHELF_LIMIT);
+      const page=row.filter==='all'?await historyCardPage(ids.map(id=>({id})),0,SHELF_LIMIT):await watchlistFilteredPage(ids,0,SHELF_LIMIT,row.filter,alive);
       if(!alive()||!row.expanded)return;
-      if(!page.items.length){hideEmptyWatchlist(row);return;}
+      if(!page.items.length){if(row.filter==='all'){hideEmptyWatchlist(row);return;}row.scroll.replaceChildren(own('p','mf-home-empty','Brak produkcji w tej kategorii.'));return;}
       row.scroll.replaceChildren(...page.items.map(makeWatchlistCard));
     }catch{if(alive()&&row.expanded)row.scroll.replaceChildren(own('p','mf-home-empty','Lista niedostępna – odśwież.'));}
     finally{if(job===row.job)row.refresh.disabled=false;}
   }
-  function openWatchlist(){
+  function openWatchlist(initialFilter='all'){
     if(!homeRoot?.isConnected)return;closeSearch();
     const serial=epoch,opener=document.activeElement,overlay=own('div','mf-home-search-overlay');
     const dialog=own('section','mf-home-search-dialog mf-home-watchlist-dialog');dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Do obejrzenia');
     const header=own('div','mf-home-search-modal-header'),close=own('button','mf-home-button mf-home-search-close','✕ Zamknij');close.type='button';close.addEventListener('click',closeSearch);append(header,own('h2','','Do obejrzenia'),close);
     const main=own('div','mf-home-search-modal-main'),refresh=own('button','mf-home-button','Odśwież listę');refresh.type='button';
     const grid=nativeItemsContainer('mf-home-search-grid'),status=own('p','mf-home-search-status'),more=own('button','mf-home-button','Wczytaj kolejne');more.type='button';more.hidden=true;
-    append(main,refresh,grid,status,more);append(dialog,header,main);overlay.appendChild(dialog);
-    const state={kind:'watchlist',opener,overlay,reload:null};let ids=[],offset=0,busy=false,job=0;
+    const filters=own('div','mf-home-watchlist-filters');append(main,filters,refresh,grid,status,more);append(dialog,header,main);overlay.appendChild(dialog);
+    const state={kind:'watchlist',opener,overlay,reload:null};let ids=[],offset=0,busy=false,job=0,filter=typeof initialFilter==='string'?initialFilter:'all',rendered=0;
     const alive=()=>activeSearch===state&&isCurrent(serial)&&overlay.isConnected;
+    const paintFilters=watchlistFilters(filters,key=>{filter=key;main.scrollTop=0;void reload(false,false);});paintFilters(filter);
     async function next(){if(!alive()||busy||offset>=ids.length)return;busy=true;more.disabled=true;const j=job;
-      try{const page=await historyCardPage(ids.map(id=>({id})),offset,24);if(!alive()||j!==job)return;offset=page.nextStartIndex;for(const item of page.items)grid.appendChild(makeCard(item));more.hidden=!page.hasMore;status.textContent='Na liście: '+ids.length;}
-      catch{if(alive())status.textContent='Nie udało się odczytać kart.';}finally{if(j===job){busy=false;more.disabled=false;}}}
-    async function reload(force=false){const j=++job;busy=true;more.hidden=true;grid.replaceChildren();status.textContent='Wczytywanie…';offset=0;
-      try{ids=await loadWatchlist(force);if(!alive()||j!==job)return;status.textContent=ids.length?'Na liście: '+ids.length:'Brak produkcji na liście.';void paintWatchlistShelf();}
-      catch{if(alive())status.textContent='Lista niedostępna.';return;}finally{if(j===job)busy=false;}
+      try{const current=()=>alive()&&j===job;const page=filter==='all'?await historyCardPage(ids.map(id=>({id})),offset,24,current):await watchlistFilteredPage(ids,offset,24,filter,current);if(!alive()||j!==job)return;offset=page.nextStartIndex;for(const item of page.items)grid.appendChild(makeCard(item));more.hidden=!page.hasMore;rendered+=page.items.length;status.textContent=filter==='all'?'Na liście: '+ids.length:rendered?'Wyświetlono: '+rendered:'Brak produkcji w tej kategorii.';}
+      catch{if(alive()&&j===job){status.textContent='Nie udało się odczytać kart.';more.hidden=false;}}finally{if(j===job){busy=false;more.disabled=false;}}}
+    async function reload(force=false,refreshShelf=true){const j=++job;busy=true;more.hidden=true;grid.replaceChildren();status.textContent='Wczytywanie…';offset=0;rendered=0;ids=[];
+      try{const loaded=await loadWatchlist(force);if(!alive()||j!==job)return;ids=loaded;status.textContent=ids.length?'Na liście: '+ids.length:'Brak produkcji na liście.';if(refreshShelf)void paintWatchlistShelf();}
+      catch{if(alive()&&j===job)status.textContent='Lista niedostępna.';return;}finally{if(j===job)busy=false;}
       if(alive()&&j===job)void next();}
     state.reload=reload;refresh.addEventListener('click',()=>void reload(true));more.addEventListener('click',()=>void next());
     main.addEventListener('scroll',()=>{if(main.scrollTop+main.clientHeight>=main.scrollHeight-400)void next();},{passive:true});

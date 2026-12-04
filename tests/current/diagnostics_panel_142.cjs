@@ -2,7 +2,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'), vm=require('node:vm');
 const html=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/configPage.html'),'utf8');
-const script=html.slice(html.indexOf('  const diagnostics=(()=>{'),html.indexOf('  // Independent status.'));
+const script=html.slice(html.indexOf('  const diagnostics=(()=>{'),html.indexOf('  const healthPanel='));
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function fixture({hasSession=true, token='admin', getUrl=true}={}){
  const nodes=new Map(), calls=[], timers=new Map(); let nextTimer=0, enabled=false;

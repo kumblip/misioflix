@@ -33,6 +33,16 @@ public sealed class MisioFlixNfoCollectionsController : ControllerBase
         return Ok(_service.Diagnostic);
     }
 
+    [HttpGet("scan")]
+    public IActionResult Scan(CancellationToken cancellationToken)
+    {
+        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        try { return Ok(_service.ScanNfo(cancellationToken)); }
+        catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested) { return new EmptyResult(); }
+        catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+    }
+
     [HttpPost("sync")]
     public async Task<IActionResult> Sync(CancellationToken cancellationToken)
     {

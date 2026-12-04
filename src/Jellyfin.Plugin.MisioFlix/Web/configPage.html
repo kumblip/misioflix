@@ -4,6 +4,11 @@
  <style>
  #misioflixConfigPage .mf-config-collapse{border:1px solid rgba(255,190,222,.27);border-radius:12px;margin:12px 0;background:rgba(255,255,255,.025)}
  #misioflixConfigPage .mf-config-collapse>summary{display:list-item;cursor:pointer;padding:14px 16px;color:#ffe6f4;font-size:17px;font-weight:650;list-style-position:inside}
+ #misioflixConfigPage .mf-health-row{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid rgba(255,190,222,.14);overflow-wrap:anywhere}
+ #misioflixConfigPage .mf-health-row>span{min-width:0;flex:0 1 43%}
+ #misioflixConfigPage .mf-health-row>strong{min-width:0;flex:1;text-align:right;font-weight:600;overflow-wrap:anywhere}
+ #misioflixConfigPage .mf-health-row[data-state="ok"]>strong{color:#8bd5a7}
+ #misioflixConfigPage .mf-health-row[data-state="warn"]>strong{color:#eec68d}
  #misioflixConfigPage .mf-config-collapse>summary:focus-visible{outline:2px solid #ffb7d9;outline-offset:2px}
  #misioflixConfigPage .mf-config-collapse[open]>summary{border-bottom:1px solid rgba(255,190,222,.2)}
  #misioflixConfigPage .mf-config-collapse> :not(summary){margin-left:14px;margin-right:14px}
@@ -239,6 +244,18 @@
   <div id="mf-backup-list"></div>
   <p><small>Przywrócenie wymaga tej samej wersji MisioFlixa, z której pochodzi kopia. Po zatwierdzeniu uruchom ponownie Jellyfin; przed przywróceniem powstanie dodatkowa kopia zabezpieczająca. Kopie nie obejmują całej bazy ani kont Jellyfin.</small></p>
  </details>
+ <details class="mf-config-collapse" id="mf-health-panel">
+  <summary>Centrum diagnostyczne</summary>
+  <p>Kontrola na żądanie. Skan NFO filmów, seriali, sezonów i folderów używanych przez kolekcje nie zmienia plików ani kolekcji. Odczyt historii, listy i MAL dotyczy bieżącego administratora. Eksport NFO zawiera lokalne ścieżki plików.</p>
+  <div style="display:flex;flex-wrap:wrap;gap:8px">
+   <button type="button" class="raised" data-mf-health="state">Sprawdź stan</button>
+   <button type="button" class="raised" data-mf-health="scan">Sprawdź NFO</button>
+   <button type="button" class="raised" data-mf-health="export">Eksport raportu</button>
+  </div>
+  <p id="mf-health-status" role="status">Wybierz kontrolę.</p>
+  <div id="mf-health-results"></div>
+  <div id="mf-health-nfo"></div>
+ </details>
  <details class="mf-config-collapse" id="mf-diagnostics-panel">
   <summary>Diagnostyka wydajności</summary>
   <p>Domyślnie wyłączona. Dane zbiorcze serwera do restartu; dane przeglądarki tylko w tej karcie (do godziny, również po przeładowaniu). Bez zapisu tytułów, tokenów ani adresów. Pomiary ostatnich 256 próbek na metrykę.</p>
@@ -408,6 +425,52 @@
    panel.addEventListener('toggle',()=>{if(panel.open)void run('refresh');});
    return {activate(){if(panel.open)void run('refresh');}};
   })();
+
+  const healthPanel=view.querySelector('#mf-health-panel');
+  if(healthPanel && typeof healthPanel.querySelector==='function' && typeof healthPanel.querySelectorAll==='function'){
+   const status=healthPanel.querySelector('#mf-health-status'),results=healthPanel.querySelector('#mf-health-results'),nfo=healthPanel.querySelector('#mf-health-nfo');
+   const buttons=[...healthPanel.querySelectorAll('button[data-mf-health]')];
+   let active=false,report={},reportToken=null;
+   const getApi=()=>typeof ApiClient!=='undefined'&&ApiClient?ApiClient:window.ApiClient||window.ConnectionManager?.getApiClient?.();
+   const tokenOf=api=>typeof api?.accessToken==='function'?api.accessToken():api?.accessToken;
+   function line(host,label,value,state){const p=document.createElement('div'),left=document.createElement('span'),right=document.createElement('strong');p.className='mf-health-row';if(state)p.dataset.state=state;left.textContent=label;right.textContent=String(value);p.appendChild(left);p.appendChild(right);host.appendChild(p);}
+   for(const button of buttons)button.addEventListener('click',async()=>{
+    if(active)return;const action=button.dataset.mfHealth,api=getApi(),token=tokenOf(api);
+    if(!token){report={};reportToken=null;results.replaceChildren();nfo.replaceChildren();status.textContent='Brak sesji administratora.';return;}
+    if(reportToken!==token){report={};results.replaceChildren();nfo.replaceChildren();reportToken=token;}
+    if(action==='export'){
+     if(!report.state&&!report.nfo){status.textContent='Najpierw wykonaj kontrolę.';return;}
+     const url=URL.createObjectURL(new Blob([JSON.stringify({schemaVersion:1,...report,browserPerformance:window.MisioFlixDiagnosticSession?.snapshot()||null},null,2)],{type:'application/json'}));
+     const link=document.createElement('a');link.href=url;link.download='MisioFlix-centrum-diagnostyczne.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;
+    }
+    active=true;buttons.forEach(b=>b.disabled=true);status.textContent='Sprawdzanie…';
+    const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),action==='scan'?180000:60000);
+    try{
+     const path=action==='scan'?'nfo-collections/scan':'diagnostics/state';
+     const headers={Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-diagnostics", Version="0.4.215", Token="'+String(token).replace(/["\r\n]/g,'')+'"'};
+     const response=await fetch(api.getUrl('MisioFlix/api/'+path),{headers,cache:'no-store',signal:controller.signal});
+     if(!response.ok)throw Error('HTTP '+response.status);
+     const data=await response.json();if(getApi()!==api||tokenOf(api)!==token)throw Error('Zmieniono sesję Jellyfin');
+     if(action==='scan'){
+      if(!Array.isArray(data.problems))throw Error('Nieprawidłowy raport NFO');report.nfo=data;nfo.replaceChildren();
+      line(nfo,'NFO','Sprawdzono '+data.scanned+'; błędne '+data.invalid+'; brak pliku '+data.missing);
+      if(data.truncated||data.problemsTruncated)line(nfo,'Uwaga','Raport ograniczony limitem skanowania lub liczby błędów.');
+      for(const problem of data.problems){const box=document.createElement('div');box.style.cssText='border:1px solid #795069;border-radius:8px;padding:8px;margin:6px 0;overflow-wrap:anywhere';line(box,problem.name||problem.id,problem.path);line(box,problem.error,problem.message+(problem.line?' (linia '+problem.line+', kolumna '+problem.column+')':''));nfo.appendChild(box);}
+     }else{
+      if(!data.checks)throw Error('Nieprawidłowy raport stanu');report.state=data;results.replaceChildren();
+      line(results,'MisioFlix',data.version+(data.enabled?' · włączony':' · wyłączony'));line(results,'Jellyfin','Połączono','ok');
+      const c=data.checks;line(results,'MAL',c.mal.ok?(c.mal.data.connected?'Połączono':'Nie połączono'):c.mal.error,c.mal.ok&&c.mal.data.connected?'ok':'warn');
+      line(results,'Historia oglądania',c.storage.ok?'Odczytano: '+c.storage.data.historyRoots:c.storage.error,c.storage.ok?'ok':'warn');
+      line(results,'Do obejrzenia',c.storage.ok?'Odczytano: '+c.storage.data.watchlistEntries:c.storage.error,c.storage.ok?'ok':'warn');
+      line(results,'Indeks językowy',c.languageIndex.ok?c.languageIndex.data.indexed+' pozycji':c.languageIndex.error,c.languageIndex.ok?'ok':'warn');
+      line(results,'NFO — ostatnia synchronizacja',data.nfo?.running?'W toku':data.nfo?.lastRunUtc?(data.nfo.error||new Date(data.nfo.lastRunUtc).toLocaleString('pl-PL')):'Brak danych');
+      line(results,'Diagnostyka wydajności',data.performance.enabled?'Włączona':'Wyłączona');
+     }
+     status.textContent='Kontrola zakończona.';
+    }catch(e){if(getApi()!==api||tokenOf(api)!==token){report={};reportToken=null;results.replaceChildren();nfo.replaceChildren();}else if(action==='scan'){delete report.nfo;nfo.replaceChildren();}else{delete report.state;results.replaceChildren();}status.textContent='Kontrola niedostępna: '+e.message;}
+    finally{clearTimeout(timeout);active=false;buttons.forEach(b=>b.disabled=false);}
+   });
+  }
 
   // Independent status. Install/scheduled task operations go through
   // Jellyfin's NATIVE admin-protected endpoints with user's own API token.

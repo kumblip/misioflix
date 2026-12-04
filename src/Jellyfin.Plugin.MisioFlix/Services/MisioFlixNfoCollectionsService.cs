@@ -84,6 +84,42 @@ public sealed class MisioFlixNfoCollectionsService : BackgroundService
         get { lock (_statusLock) return _lastDiagnostic; }
     }
 
+    public object ScanNfo(CancellationToken cancel)
+    {
+        if (!_runGate.Wait(0, cancel)) throw new InvalidOperationException("Skan lub synchronizacja NFO już trwa.");
+        try { return ScanNfoCore(cancel); }
+        finally { _runGate.Release(); }
+    }
+
+    private object ScanNfoCore(CancellationToken cancel)
+    {
+        var problems = new List<object>();
+        var seen = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        int scanned = 0, missing = 0, invalid = 0;
+        bool truncated = false;
+        foreach (var kind in new[] { BaseItemKind.Movie, BaseItemKind.Series, BaseItemKind.Season, BaseItemKind.Folder })
+        {
+            cancel.ThrowIfCancellationRequested();
+            var items = _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { kind }, Recursive = true, Limit = MaxMediaItems + 1, EnableTotalRecordCount = false });
+            if (items.Count > MaxMediaItems) truncated = true;
+            foreach (var item in items.Take(MaxMediaItems))
+            {
+                cancel.ThrowIfCancellationRequested();
+                var candidate = CandidateNfoPath(item.Path, kind);
+                if (candidate.Path is not string path) { if (kind != BaseItemKind.Folder) missing++; continue; }
+                if (!seen.Add(path)) continue;
+                scanned++;
+                try { ReadNfoSnapshot(path); }
+                catch (Exception ex) when (ex is XmlException or IOException or UnauthorizedAccessException or InvalidDataException)
+                {
+                    invalid++;
+                    if (problems.Count < 500) problems.Add(new { id = item.Id, name = item.Name, path, error = ex.GetType().Name, message = ex.Message, line = (ex as XmlException)?.LineNumber, column = (ex as XmlException)?.LinePosition });
+                }
+            }
+        }
+        return new { scanned, missing, invalid, truncated, problemsTruncated = invalid > problems.Count, problems, checkedUtc = DateTimeOffset.UtcNow };
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         try { await Task.Delay(TimeSpan.FromMinutes(2), stoppingToken).ConfigureAwait(false); }
@@ -310,8 +346,8 @@ public sealed class MisioFlixNfoCollectionsService : BackgroundService
                     invalidNfo++;
                     canRemove = false;
                     foreach (var lib in itemLibraries) { lib.InvalidNfo++; lib.Complete = false; }
-                    _logger.LogWarning("MisioFlix skipped invalid/unavailable NFO for {ItemId}: {ErrorType}",
-                        item.Id, ex.GetType().Name);
+                    _logger.LogWarning("MisioFlix skipped invalid/unavailable NFO for {ItemId}: {ErrorType}; {Name}; {Path}; line {Line}, column {Column}",
+                        item.Id, ex.GetType().Name, item.Name, nfo, (ex as XmlException)?.LineNumber, (ex as XmlException)?.LinePosition);
                     if (isMovie && invalidMovieNfo.Count < 20)
                         invalidMovieNfo.Add(item.Name ?? id);
                     continue;

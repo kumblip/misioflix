@@ -1,8 +1,8 @@
 'use strict';
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const js=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/home.js','utf8');
-const a=js.indexOf('  function makeWatchlistShelf'),b=js.indexOf('  function openWatchlist',a);
-function own(tag,cls='',text=''){return {tag,cls,textContent:text,hidden:false,children:[],attrs:{},events:{},isConnected:true,addEventListener(k,f){this.events[k]=f},setAttribute(k,v){this.attrs[k]=v},replaceChildren(...c){this.children=c},appendChild(c){this.children.push(c)},scrollBy(){}}}
+const a=js.indexOf('  function watchlistMatches'),b=js.indexOf('  function openWatchlist',a);
+function own(tag,cls='',text=''){return {tag,cls,textContent:text,hidden:false,children:[],attrs:{},classList:{toggle(){}},events:{},isConnected:true,addEventListener(k,f){this.events[k]=f},setAttribute(k,v){this.attrs[k]=v},replaceChildren(...c){this.children=c},appendChild(c){this.children.push(c)},scrollBy(){}}}
 function append(parent,...children){parent.children.push(...children)}
 let calls=0,pages=0,resolveLoad,results=['film'];
 const ctx={own,append,nativeItemsContainer:cls=>own('div',cls),enableShelfDrag(){},openWatchlist(){},watchlistShelf:null,epoch:1,isCurrent:n=>n===1,SHELF_LIMIT:24,loadWatchlist:()=>{calls++;return new Promise(r=>resolveLoad=r)},historyCardPage:async()=>{pages++;return{items:results}},makeWatchlistCard:x=>own('div','card',x)};
