@@ -13,13 +13,14 @@ public sealed partial class MisioFlixCatalogService
         string[] views = ["phonePortrait", "phoneLandscape", "tablet", "desktop"];
         string[] categories = ["libraryRail", "libraryPopup", "proposalRail", "proposalPopup", "library"];
         string[] marks = ["kind", "year", "seasons", "episodes", "personal", "malRating", "rounds", "rewatches", "collection", "audio", "subtitles", "flagPl", "flagOther", "genres", "play", "info", "title", "description", "arrows", "sort", "scrollbar"];
-        string[] scales = ["tile", "gap", "rowGap", "padding", "radius", "heading", "outer", "shelfGap", "popupWidth", "popupRadius", "frame", "malFrame", "malOffset", "popupOpacity"];
+        string[] scales = ["sizecounts", "sizenavigation", "tile", "gap", "rowGap", "padding", "radius", "heading", "outer", "shelfGap", "popupWidth", "popupRadius", "frame", "malFrame", "malOffset", "popupOpacity"];
         bool IsConfig(JsonElement value)
         {
             if (value.ValueKind != JsonValueKind.Object) return false;
             foreach (var field in value.EnumerateObject())
             {
                 var k = field.Name; var v = field.Value;
+                if (k == "roundMode") { if (v.ValueKind != JsonValueKind.String || v.GetString() is not ("full" or "rewatch" or "off")) return false; continue; }
                 if (k == "orientation") { if (v.ValueKind != JsonValueKind.String || v.GetString() is not ("vertical" or "horizontal")) return false; continue; }
                 if (k.StartsWith("show", StringComparison.Ordinal) && marks.Contains(k[4..], StringComparer.Ordinal)) { if (v.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return false; continue; }
                 if (v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out int n)) return false;

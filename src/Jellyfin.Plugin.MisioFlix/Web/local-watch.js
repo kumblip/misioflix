@@ -21,7 +21,15 @@
   // but nested episode cards have 2× or more.
   const directCountBadge=anchor=>Array.from(anchor?.children||[]).find(child=>child.classList?.contains('mf-round-count')||child.className==='mf-round-count');
   const directRewatchBadge=anchor=>Array.from(anchor?.children||[]).find(child=>child.classList?.contains('mf-ap-rewatch-count')||child.className==='mf-ap-rewatch-count');
+  function playCount(node,count){
+    // The Play button is a sibling of the Home poster, or a child of the native card surface.
+    const btn=node.matches?.('.mf-home-poster')?node.parentElement?.querySelector(':scope > .mf-home-native-play'):node.querySelector?.('.cardScalable .mf-native-detail-play');
+    if(!btn)return;
+    set(btn,'data-mf-play-full',count>0?String(count)+'×':null);
+    set(btn,'data-mf-play-rewatch',count>1?String(count-1)+'↻':null);
+  }
   function clearRound(node){
+    playCount(node,0);
     for(const attr of ['data-mf-round-state','data-mf-round-count','data-mf-round-pending','data-mf-round-episode'])node.removeAttribute(attr);
     directCountBadge(node)?.remove();directRewatchBadge(node)?.remove();
     const anchor=node.matches?.('.card')?node.querySelector('.cardScalable'):
@@ -113,6 +121,7 @@
         set(node,'data-mf-round-episode',item.type==='Episode'?'1':null);
         set(node,'data-mf-round-state',item.pendingStatus||roundState(state,item.count));
         set(node,'data-mf-round-count',item.count>0?String(item.count):null);
+        if(kind==='native'||kind==='poster')playCount(node,item.count);
         set(node,'data-mf-round-pending',item.pending?'1':null);
         // A list row is wider than its artwork: attach the non-clickable edge
         // decoration to the thumbnail, not the text/actions of the episode.

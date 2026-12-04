@@ -3859,3 +3859,6 @@ html.misioflix-skin .mf-ap-preview-shelf[hidden],html.misioflix-skin .mf-ap-gap-
 html.misioflix-skin .mf-ap-preview-shelf .mf-ap-preview-grid{flex:0 0 auto;width:100%;min-width:0;max-width:100%;overflow-x:auto;overflow-y:hidden}
 html.misioflix-skin .mf-ap-sample-heading{margin:0;padding:0 4px;line-height:1.28;font-weight:700;color:#fff0f7;overflow-wrap:anywhere}
 html.misioflix-skin .mf-ap-gap-info{font-size:11px;line-height:1.2;color:#dfbad3;flex:0 0 auto}
+
+/* 0.4.225 – compact shared size controls, independent visibility. */
+html.misioflix-skin .mf-ap-group-toggles{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
