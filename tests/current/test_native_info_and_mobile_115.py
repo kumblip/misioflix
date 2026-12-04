@@ -24,7 +24,7 @@ class Info115(unittest.TestCase):
   self.assertGreaterEqual(p.count('-webkit-line-clamp:2!important'),2)
  def test_full_genres_preview_and_version(self):
   self.assertIn('genres = genres.ToList()',B)
-  self.assertIn('item.genres.slice(0,3)',H)
+  self.assertIn('options:{limit:64}',H)
   self.assertIn('const posterUrl=imageFor(item);',H)
   self.assertIn('append(actions,open,close)',H)
   v=json.loads((R/'meta.json').read_text(encoding='utf8'))['version']

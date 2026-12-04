@@ -14,7 +14,7 @@ class Playback0420(unittest.TestCase):
         self.assertIn("append(wrap,poster,nativePlayButton(",JS)
     def test_info_still_opens_root(self):
         self.assertIn('const details=nativeDetails(item.id,item.serverId)',JS)
-        self.assertIn("own('a','mf-home-resume-info','i')",JS)
+        self.assertIn("tag:'a',cls:'mf-home-resume-info'",JS)
         self.assertIn(".mf-home-resume-card-actions'))return;",JS)
     def test_exact_id_and_native_player(self):
         self.assertIn('function nativeContainerReady(node)',JS)

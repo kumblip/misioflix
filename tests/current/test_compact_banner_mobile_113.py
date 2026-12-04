@@ -41,7 +41,7 @@ class CompactBannerMobile113(unittest.TestCase):
         self.assertIn('.mf-home-genres',block)
         # The same card component supports the full description in the info modal.
         self.assertIn('openCardInfo(item,info)',HOME)
-        self.assertIn("item.description.trim()",HOME)
+        self.assertIn("globalThis.MisioFlixMarks.descriptionText(item.description,'full')",HOME)
         self.assertIn('mf-home-search-dialog',CSS)
     def test_versions_and_original_release_jobs(self):
         meta=json.loads((ROOT/'meta.json').read_text(encoding='utf-8'))

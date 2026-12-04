@@ -206,8 +206,11 @@ html.misioflix-skin .mf-native-stats {
 html.misioflix-skin .mf-native-stat {display:flex;align-items:center;gap:4px;justify-content:flex-end;min-width:38px}
 html.misioflix-skin .mf-native-stat-number {font-weight:800;color:white;font-size:14px;line-height:1.15;font-variant-numeric:tabular-nums}
 html.misioflix-skin .mf-native-stat .mf-paw{width:14px;height:14px;flex-shrink:0}
+/* 231: shared genre layout; each surface keeps its own placement and spacing. */
+html.misioflix-skin .mf-native-genres,
+html.misioflix-skin .mf-home-genres{display:flex;flex-wrap:wrap}
 html.misioflix-skin .mf-native-genres {
-  display:flex;flex-wrap:wrap;gap:4px;padding:12px 7px 8px;
+  gap:4px;padding:12px 7px 8px;
   background:linear-gradient(to top,rgba(13,6,16,.91),rgba(13,6,16,0));
 }
 html.misioflix-skin .mf-native-genre {
@@ -416,9 +419,11 @@ html.misioflix-skin .card[data-mf-card="1"] .cardText-first {
   line-height:1.28!important;font-weight:650!important;
   margin-top:8px!important;margin-bottom:3px!important;
 }
+/* Shared text clipping; the native title and its React owner are untouched. */
+html.misioflix-skin .card[data-mf-card="1"] .mf-native-description,
+html.misioflix-skin .mf-home-card-desc{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
 html.misioflix-skin .card[data-mf-card="1"] .mf-native-description {
-  display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;
-  overflow:hidden;white-space:normal;
+  white-space:normal;
   font-size:12.5px;line-height:1.55;color:#dec4d6;
   margin:4px 11px 13px;min-height:6.2em;
   overflow-wrap:anywhere;
@@ -762,7 +767,7 @@ html.misioflix-skin .mf-home-stats{
 html.misioflix-skin .mf-home-stat{display:flex;align-items:center;gap:3px;justify-content:flex-end;font-size:12px;font-weight:750;color:#fff}
 html.misioflix-skin .mf-home-paw{width:13px;height:13px;flex:0 0 13px}
 html.misioflix-skin .mf-home-genres{
-  position:absolute;z-index:2;left:7px;right:7px;bottom:8px;display:flex;flex-wrap:wrap;gap:3px;
+  position:absolute;z-index:2;left:7px;right:7px;bottom:8px;gap:3px;
 }
 html.misioflix-skin .mf-home-genre{
   background:rgba(40,22,43,.8);border:1px solid rgba(255,255,255,.22);
@@ -774,7 +779,6 @@ html.misioflix-skin .mf-home-card-title{
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;min-height:34px;
 }
 html.misioflix-skin .mf-home-card-desc{
-  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;
   margin:0;color:#d8c7d5;font-size:12px;line-height:1.48;max-height:71px;
 }
 html.misioflix-skin .mf-home-empty{padding:12px 6px;color:#c8b5c5;font-size:13px}
@@ -1890,12 +1894,16 @@ html.misioflix-skin .mf-home-card-title-row{
 html.misioflix-skin .mf-home-card-title-row > .mf-home-card-title{
   flex:1 1 auto;min-width:0;max-width:100%;
 }
-html.misioflix-skin .mf-home-card-info-button{
-  flex:0 0 25px;width:25px;height:25px;min-width:25px;
-  display:flex;align-items:center;justify-content:center;
-  padding:0;margin:0;border:1px solid #f4a5ce;border-radius:50%;
-  background:rgba(57,29,49,.94);color:#ffe8f4;
+/* Standard information controls share visual properties. Resume links keep
+   their compact geometry, typography and native link behavior. */
+html.misioflix-skin .mf-home-card-info-button,
+html.misioflix-skin.mf-native-library-route .card[data-mf-card="1"] .mf-native-info-button{
+  align-items:center;justify-content:center;padding:0;margin:0;
+  border:1px solid #f4a5ce;border-radius:50%;background:rgba(57,29,49,.94);color:#ffe8f4;
   font:italic 700 15px/1 Georgia,serif;cursor:pointer;
+}
+html.misioflix-skin .mf-home-card-info-button{
+  flex:0 0 25px;width:25px;height:25px;min-width:25px;display:flex;
 }
 html.misioflix-skin .mf-home-card-info-button:hover{background:#874069;color:#fff}
 html.misioflix-skin .mf-home-card-info-button:focus-visible{
@@ -2208,10 +2216,7 @@ html.misioflix-skin.mf-native-library-route .card[data-mf-card="1"] .cardBox{pos
 html.misioflix-skin.mf-native-library-route .card[data-mf-card="1"] .cardText-first{padding-right:31px!important;box-sizing:border-box}
 html.misioflix-skin.mf-native-library-route .card[data-mf-card="1"] .mf-native-info-button{
   position:absolute;top:0;right:6px;z-index:12;width:25px;min-width:25px;height:25px;
-  display:inline-flex!important;align-items:center;justify-content:center;
-  padding:0;margin:0;border:1px solid #f4a5ce;border-radius:50%;
-  background:rgba(57,29,49,.94);color:#ffe8f4;
-  font:italic 700 15px/1 Georgia,serif;cursor:pointer;touch-action:manipulation;
+  display:inline-flex!important;touch-action:manipulation;
 }
 html.misioflix-skin.mf-native-library-route .card[data-mf-card="1"] .mf-native-info-button:hover{background:#874069;color:white}
 html.misioflix-skin.mf-native-library-route .card[data-mf-card="1"] .mf-native-info-button:focus-visible{outline:2px solid white;outline-offset:2px}
@@ -2763,13 +2768,6 @@ html.misioflix-skin .cardScalable .mf-native-detail-play{
 }
 html.misioflix-skin .cardScalable .mf-native-detail-play:hover{background:#74334f!important}
 html.misioflix-skin .cardScalable .mf-native-detail-play:focus-visible{outline:2px solid #fff;outline-offset:2px}
-html.misioflix-skin .mf-native-detail-play .play_arrow{
-  position:static!important;display:block!important;box-sizing:content-box!important;width:0!important;height:0!important;min-width:0!important;min-height:0!important;
-  font-size:0!important;line-height:0!important;margin:0 0 0 2px!important;padding:0!important;transform:none!important;pointer-events:none!important;
-  border-top:7px solid transparent!important;border-bottom:7px solid transparent!important;border-left:11px solid currentColor!important;border-right:0!important;
-}
-html.misioflix-skin .mf-native-detail-play .play_arrow::before,
-html.misioflix-skin .mf-native-detail-play .play_arrow::after{content:none!important;display:none!important}
 html.misioflix-skin .cardScalable.mf-detail-play-surface .mf-native-genres{
   padding-right:calc(var(--mf-detail-play-size,34px) + var(--mf-detail-play-inset,6px) + 4px);
 }
@@ -2837,12 +2835,17 @@ html.misioflix-skin .mf-home-play-poster-wrap > .mf-home-native-play{
   position:absolute!important;left:auto!important;top:auto!important;right:var(--mf-home-play-inset)!important;bottom:var(--mf-home-play-inset)!important;
   transform:none!important;pointer-events:auto!important;
 }
-html.misioflix-skin .mf-home-native-play .play_arrow{
-  position:static!important;display:block!important;box-sizing:content-box!important;width:0!important;height:0!important;
-  font-size:0!important;line-height:0!important;margin:0 0 0 2px!important;padding:0!important;transform:none!important;
+/* 231: both native and Home poster Play variants use one triangle rule. */
+html.misioflix-skin .mf-home-native-play .play_arrow,
+html.misioflix-skin .mf-native-detail-play .play_arrow{
+  position:static!important;display:block!important;box-sizing:content-box!important;width:0!important;height:0!important;min-width:0!important;min-height:0!important;
+  font-size:0!important;line-height:0!important;margin:0 0 0 2px!important;padding:0!important;transform:none!important;pointer-events:none!important;
   border-top:7px solid transparent!important;border-bottom:7px solid transparent!important;border-left:11px solid currentColor!important;border-right:0!important;
 }
-html.misioflix-skin .mf-home-native-play .play_arrow::before,html.misioflix-skin .mf-home-native-play .play_arrow::after{display:none!important;content:none!important}
+html.misioflix-skin .mf-home-native-play .play_arrow::before,
+html.misioflix-skin .mf-home-native-play .play_arrow::after,
+html.misioflix-skin .mf-native-detail-play .play_arrow::before,
+html.misioflix-skin .mf-native-detail-play .play_arrow::after{content:none!important;display:none!important}
 html.misioflix-skin .mf-home-play-poster-wrap .mf-home-genre{min-width:0;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal}
 html.misioflix-skin .mf-home-search-grid .mf-home-play-poster-wrap{width:100%;min-width:0;max-width:100%}
 html.misioflix-skin .mf-home-search-grid .mf-home-card.mf-native-play-card{width:100%;min-width:0;max-width:100%;flex:none}

@@ -32,7 +32,7 @@ const ctx={
   currentToken:()=>'',currentUserId:()=>'',
   document:{body,activeElement:null,createElement:tag=>new Node(tag)},
 };
-vm.createContext(ctx);
+ctx.MisioFlixMarks=require("../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js");vm.createContext(ctx);
 const modalSrc=src.slice(src.indexOf('  let cardInfoModal = null;'),src.indexOf('  function sortCatalog('));
 assert(modalSrc.includes('function openCardInfo('));
 vm.runInContext(modalSrc,ctx);

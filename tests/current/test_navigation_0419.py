@@ -23,9 +23,9 @@ class Navigation0419(unittest.TestCase):
         self.assertIn('entry.next_up, entry.position_ticks, entry.resume_type',SVC)
     def test_info_targets_root_not_resume_episode(self):
         self.assertIn('const details=nativeDetails(item.id,item.serverId)',JS)
-        self.assertIn("own('a','mf-home-resume-info','i')",JS)
+        self.assertIn("tag:'a',cls:'mf-home-resume-info'",JS)
         self.assertIn("nativePlayIdentity(item,entry.resumeId,type,entry.nextUp?0:entry.positionTicks)",JS)
-        self.assertIn("const info=set(own('a','mf-home-resume-info','i'),'href',details)",JS)
+        self.assertIn("const info=globalThis.MisioFlixMarks.infoControl(own,{tag:'a',cls:'mf-home-resume-info',href:details",JS)
         self.assertNotIn("window.location.hash=details",JS)
     def test_hide_remains_reversible_and_delete_is_separate(self):
         self.assertIn("`/resume/${hidden?'restore':'hide'}`",JS)

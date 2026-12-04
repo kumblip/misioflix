@@ -4,7 +4,7 @@ const src=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/home.js','utf8');
 const css=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/theme.css','utf8');
 let removed=[],inserted=[];
 const ctx={makeCard:()=>({querySelector:selector=>selector==='.mf-home-card-body'?{prepend:x=>inserted.push(x)}:{remove:()=>removed.push(selector)}}),own:(tag,className,textContent)=>({tag,className,textContent})};
-vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf('  function makeWatchlistCard('),src.indexOf('  // Pointer-driven mouse')),ctx);
+ctx.MisioFlixMarks=require("../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js");vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf('  function makeWatchlistCard('),src.indexOf('  // Pointer-driven mouse')),ctx);
 ctx.makeWatchlistCard({genres:[' Akcja ','FANTASY','akcja','Życie codzienne',null]});
 assert.deepEqual(removed,['.mf-home-card-desc','.mf-home-genres']);assert.equal(inserted.length,1);
 assert.equal(inserted[0].textContent,'akcja · fantasy · życie codzienne');assert.equal(inserted[0].title,inserted[0].textContent);assert.equal(inserted[0].tag,'div');

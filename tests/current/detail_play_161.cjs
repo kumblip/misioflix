@@ -23,7 +23,7 @@ class Legacy extends Node {attachedCallback(){} detachedCallback(){}}
 class Native extends Node {}
 let active=S,library=false;
 const context={window:{customElements:{get:()=>Native},location:{hash:'#/home'}},mfLibraryRoute:()=>library,document:{createElement:t=>new Node(t)},makeEl:(t,c)=>new Node(t,c),mfValid:x=>/^[a-f0-9]{32}$/i.test(x||''),mfCompact:x=>x.toLowerCase(),mfServerId:()=>active};
-vm.createContext(context);vm.runInContext(code,context);
+context.MisioFlixMarks=require("../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js");vm.createContext(context);vm.runInContext(code,context);
 function fixture(type='Season',Container=Legacy){const page=new Node();page.id='itemDetailPage';const rail=page.appendChild(new Container());rail.setAttribute('is','emby-itemscontainer');const card=rail.appendChild(new Node('div','card'));card.setAttribute('data-type',type);card.setAttribute('data-id',A);card.setAttribute('data-serverid',S);const surface=card.appendChild(new Node('div','cardScalable'));return {page,rail,card,surface};}
 {
  const {card,surface}=fixture('Series');const original=surface.appendChild(new Node('button','itemAction'));original.setAttribute('data-action','resume');const callback=()=>42;original.onclick=callback;

@@ -101,6 +101,46 @@
     }
     return row;
   }
-  const api=Object.freeze({colors,kindLabel,headerBadges,countText,paw,statRow,fillRow,collectionRow,flagSvg,flagRow});
+  // Common UI construction, not a playback or catalogue data source. All host
+  // classes, link ownership, positions and native event delegation stay intact.
+  function titleText(value,fallback='Brak tytułu'){return value||fallback;}
+  function descriptionText(value,mode='card'){
+    if(mode==='native')return String(value||'').replace(/\s+/g,' ').trim();
+    if(mode==='full')return typeof value==='string'&&value.trim()?value.trim():'Brak opisu.';
+    return value||'';
+  }
+  function genreNames(values,{limit=Infinity,normalize=false,unique=false,lowercase=false}={}){
+    const result=[];
+    for(const value of (Array.isArray(values)?values:[])){
+      if(typeof value!=='string'||!value.trim())continue;
+      const name=normalize?value.trim():value;
+      const label=lowercase?name.toLocaleLowerCase('pl-PL'):name;
+      if(!unique||!result.includes(label))result.push(label);
+      if(result.length>=limit)break;
+    }
+    return result;
+  }
+  function genreChips(make,{cls,chipClass,values,options}){
+    const row=make('div',cls);
+    for(const name of genreNames(values,options))row.appendChild(make('span',chipClass,name));
+    return row;
+  }
+  function infoControl(make,{tag='button',cls,label,hint,href}){
+    const node=make(tag,cls,'i');
+    if(tag==='button')node.type='button';
+    if(href!==undefined)node.setAttribute('href',href);
+    node.setAttribute('aria-label',label);
+    node.title=hint;return node;
+  }
+  function playGlyph(make,{cls='material-icons play_arrow',text=''}={}){
+    const icon=make('span',cls,text);icon.setAttribute('aria-hidden','true');return icon;
+  }
+  function playControl(make,button,{cls,label='Odtwarzaj / wznów',native=true}){
+    button.className=cls;button.type='button';
+    if(native){button.setAttribute('is','paper-icon-button-light');button.setAttribute('data-action','resume');}
+    button.setAttribute('aria-label',label);button.title='Odtwarzaj / wznów';
+    button.appendChild(playGlyph(make));return button;
+  }
+  const api=Object.freeze({colors,kindLabel,headerBadges,countText,paw,statRow,fillRow,collectionRow,flagSvg,flagRow,titleText,descriptionText,genreNames,genreChips,infoControl,playGlyph,playControl});
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.MisioFlixMarks=api;
 })(globalThis);

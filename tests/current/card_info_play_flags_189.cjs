@@ -24,7 +24,7 @@ function harness(responses=[],{ready=true,consume=true,saved=[],fallback=true}={
  nativeContainerReady:()=>ready,createNativeElement:tag=>new El(tag),stampNativePlayCard:(el,x)=>{el.setAttribute('data-id',x.id);el.setAttribute('data-type',x.type);el.setAttribute('data-serverid',x.server);if(x.ticks)el.setAttribute('data-positionticks',x.ticks);else el.removeAttribute('data-positionticks')},
  nativeCardResume:()=>{throw Error('Hidden bridge must never be used by the preview')},showNativePlaybackWarning:()=>warnings.push(true),console,
  fetch:async(url,opt)=>{calls.push(url);assert.match(opt.headers.Authorization,/Token="token"/);const response=responses.shift();if(response instanceof Error)throw response;return {ok:true,json:async()=>response};}};
- vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf('  let cardInfoModal = null;'),src.indexOf('  function sortCatalog(')),ctx);
+ ctx.MisioFlixMarks=require("../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js");vm.createContext(ctx);vm.runInContext(src.slice(src.indexOf('  let cardInfoModal = null;'),src.indexOf('  function sortCatalog(')),ctx);
  const open=(type,positionTicks,itemId=id)=>{ctx.openCardInfo({id:itemId,type,positionTicks,title:'Przykład',genres:[]});const overlay=body.children.at(-1),actions=overlay.children[0].children[2].children;return {overlay,actions,watch:actions[0]?.children[0]?.children[0]}};
  const flush=()=>new Promise(resolve=>setImmediate(resolve));
  const tick=delay=>{clock+=delay;for(const t of timers.splice(0)){if(!t.cancelled&&t.delay<=delay)t.fn();else if(!t.cancelled)timers.push(t)}};

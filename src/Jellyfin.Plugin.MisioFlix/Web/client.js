@@ -176,7 +176,7 @@
     // An external metadata enrichment may set data-mf-genres from NFO for anime.
     // Never copy anime genres from Jellyfin's generic catalog as a fallback.
     const raw=card.getAttribute('data-mf-genres')||'';
-    return [...new Set(raw.split(/[|,;]/).map(x=>x.trim()).filter(Boolean))].slice(0,64);
+    return globalThis.MisioFlixMarks.genreNames(raw.split(/[|,;]/),{normalize:true,unique:true,limit:64});
   }
   function attachOverlay(card){
     // v0.4.29 ornament: same markup and paw icons in home/native library views.
@@ -219,8 +219,7 @@
     }
     overlay.appendChild(top);
     if(chips.length){
-      const tags=makeEl('div','mf-native-genres');
-      for(const g of chips)tags.appendChild(makeEl('span','mf-native-genre',g));
+      const tags=globalThis.MisioFlixMarks.genreChips(makeEl,{cls:'mf-native-genres',chipClass:'mf-native-genre',values:chips});
       overlay.appendChild(tags);
     }
     surface.appendChild(overlay);
@@ -231,7 +230,7 @@
     const box=card.querySelector('.cardBox');
     if(!box)return;
     let d=box.querySelector('.mf-native-description');
-    const value=String(raw||'').replace(/\s+/g,' ').trim();
+    const value=globalThis.MisioFlixMarks.descriptionText(raw,'native');
     if(!value){d?.remove();card.removeAttribute('data-mf-has-summary');return;}
     if(!d){d=makeEl('div','mf-native-description');box.appendChild(d);}
     // textContent ensures file metadata can never inject HTML.
@@ -261,8 +260,7 @@
     if(!box||!title)return;
     let button=box.querySelector(':scope > .mf-native-info-button');
     if(!button){
-      button=makeEl('button','mf-native-info-button','i');button.type='button';
-      button.title='Pełna nazwa, plakat, gatunki i opis';
+      button=globalThis.MisioFlixMarks.infoControl(makeEl,{cls:'mf-native-info-button',label:'Informacje: '+text(title),hint:'Pełna nazwa, plakat, gatunki i opis'});
       button.addEventListener('click',event=>{
         event.preventDefault();event.stopPropagation();event.stopImmediatePropagation();
         const id=mfCompact(card.getAttribute('data-id'));
@@ -336,12 +334,7 @@
     const holder=document.createElement('div');
     holder.innerHTML='<button is="paper-icon-button-light"></button>';
     const button=holder.firstElementChild||document.createElement('button');
-    button.type='button';button.setAttribute('is','paper-icon-button-light');
-    button.className='mf-native-detail-play mf-detail-added-play cardOverlayButton cardOverlayFab-primary itemAction paper-icon-button-light';
-    button.setAttribute('data-action','resume');
-    button.setAttribute('aria-label','Odtwarzaj / wznów');button.title='Odtwarzaj / wznów';
-    const icon=makeEl('span','material-icons play_arrow');icon.setAttribute('aria-hidden','true');
-    button.appendChild(icon);
+    globalThis.MisioFlixMarks.playControl(makeEl,button,{cls:'mf-native-detail-play mf-detail-added-play cardOverlayButton cardOverlayFab-primary itemAction paper-icon-button-light'});
     let until=0;
     button.addEventListener('click',event=>{
       const stop=()=>{event.preventDefault();event.stopImmediatePropagation();};

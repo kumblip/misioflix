@@ -611,7 +611,7 @@
       fill.style.width=Math.max(0,Math.min(100,Number(progress)))+'%';
       bar.append(fill);body.append(bar);
     }
-    const play=create('span','mf-detail-quick-icon','▶');play.setAttribute('aria-hidden','true');
+    const play=globalThis.MisioFlixMarks.playGlyph(create,{cls:'mf-detail-quick-icon',text:'▶'});
     card.append(body,play);
     const route=itemRoute(),renderUser=compact(userId()),renderServer=serverId();
     card.addEventListener('click',event=>{

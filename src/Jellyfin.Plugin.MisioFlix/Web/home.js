@@ -491,8 +491,7 @@
       }
     }
     if(count.childElementCount)link.appendChild(count);
-    const chips=own('div','mf-home-genres'+(nonAnimeMedia?' mf-local-media-genres':''));
-    (Array.isArray(item.genres) ? item.genres.slice(0,3).concat(item.genres.slice(3,64)) : []).forEach(v=>{if(v)badge(chips,v,'mf-home-genre');});
+    const chips=globalThis.MisioFlixMarks.genreChips(own,{cls:'mf-home-genres'+(nonAnimeMedia?' mf-local-media-genres':''),chipClass:'mf-home-genre',values:item.genres,options:{limit:64}});
     if(chips.childElementCount)link.appendChild(chips);
     // A collection has no single watched state: don't show a misleading frame.
     if(item.type!=='BoxSet'){
@@ -557,13 +556,7 @@
   let nativePlayUntil=0;
   function nativePlayButton(card,identity,label,details){
     const button=createNativeElement('button','paper-icon-button-light');
-    button.setAttribute('is','paper-icon-button-light');
-    button.className='mf-home-native-play cardOverlayButton cardOverlayFab-primary itemAction paper-icon-button-light';
-    button.type='button';button.setAttribute('data-action','resume');
-    button.setAttribute('aria-label','Odtwarzaj: '+label);button.title='Odtwarzaj / wznów';
-    const icon=own('span','material-icons play_arrow','');icon.setAttribute('aria-hidden','true');
-    // Scoped CSS renders the triangle even if the native icon font is missing.
-    button.appendChild(icon);
+    globalThis.MisioFlixMarks.playControl(own,button,{cls:'mf-home-native-play cardOverlayButton cardOverlayFab-primary itemAction paper-icon-button-light',label:'Odtwarzaj: '+label});
     const renderToken=currentToken();
     button.addEventListener('click',event=>{
       const now=Date.now();
@@ -624,14 +617,12 @@
     append(card,posterWithNativePlay(card,poster,identity,item.title||'Brak tytułu',nativeDetails(item.id,item.serverId)));
     const content=own('div','mf-home-card-body');
     const titleRow=own('div','mf-home-card-title-row');
-    const title=set(own('a','mf-home-card-title'+(nonAnimeMedia?' mf-local-media-title':''),item.title||'Brak tytułu'), 'href',nativeDetails(item.id,item.serverId));
-    const info=own('button','mf-home-card-info-button','i');
-    info.type='button';info.setAttribute('aria-label','Informacje: '+(item.title||'Brak tytułu'));
-    info.title='Pełna nazwa, opis i gatunki';
+    const title=set(own('a','mf-home-card-title'+(nonAnimeMedia?' mf-local-media-title':''),globalThis.MisioFlixMarks.titleText(item.title)), 'href',nativeDetails(item.id,item.serverId));
+    const info=globalThis.MisioFlixMarks.infoControl(own,{cls:'mf-home-card-info-button',label:'Informacje: '+globalThis.MisioFlixMarks.titleText(item.title),hint:'Pełna nazwa, opis i gatunki'});
     info.addEventListener('click',()=>openCardInfo(item,info));
     append(titleRow,title,info);
     if(item.matchedAlias)content.appendChild(own('span','mf-home-card-search-alias',`Dopasowano: ${item.matchedAlias}`));
-    const description=own('p','mf-home-card-desc'+(nonAnimeMedia?' mf-local-media-desc':''),item.description||'');
+    const description=own('p','mf-home-card-desc'+(nonAnimeMedia?' mf-local-media-desc':''),globalThis.MisioFlixMarks.descriptionText(item.description));
     append(content,titleRow,description);
     append(card,content);
     return card;
@@ -641,8 +632,7 @@
     card.querySelector('.mf-home-card-desc')?.remove();
     // Keep language badges clear of genre text in the short landscape image.
     card.querySelector('.mf-home-genres')?.remove();
-    const names=[...new Set((Array.isArray(item.genres)?item.genres:[])
-      .filter(v=>typeof v==='string'&&v.trim()).map(v=>v.trim().toLocaleLowerCase('pl-PL')))];
+    const names=globalThis.MisioFlixMarks.genreNames(item.genres,{normalize:true,unique:true,lowercase:true});
     if(names.length){
       const line=own('div','mf-home-watchlist-genres',names.join(' · '));
       line.title=names.join(' · ');
@@ -1584,9 +1574,7 @@
       bar.style.width=`${Math.max(0,Math.min(100,Number(entry.progress)))}%`;
       p.appendChild(bar);body.appendChild(p);
     }
-    const info=set(own('a','mf-home-resume-info','i'),'href',details);
-    info.setAttribute('aria-label','Informacje o: '+(item.title||''));
-    info.setAttribute('title','Otwórz stronę główną filmu lub serialu');
+    const info=globalThis.MisioFlixMarks.infoControl(own,{tag:'a',cls:'mf-home-resume-info',href:details,label:'Informacje o: '+(item.title||''),hint:'Otwórz stronę główną filmu lub serialu'});
     info.addEventListener('click',event=>event.stopImmediatePropagation());
     const actions=own('div','mf-home-resume-card-actions');
     const toggle=own('button','mf-home-resume-remove',hidden?'Przywróć':'×');
@@ -1884,15 +1872,13 @@
     heading.id=titleId;
     const header=own('header','mf-home-card-info-header');header.appendChild(heading);
     const details=own('div','mf-home-card-info-content');
-    const genres=own('div','mf-home-card-info-genres');
-    const names=[...new Set((Array.isArray(item.genres)?item.genres:[])
-      .filter(v=>typeof v==='string'&&v.trim()).map(v=>v.trim()))];
-    for(const name of names)genres.appendChild(own('span','mf-home-card-info-genre',name));
+    const names=globalThis.MisioFlixMarks.genreNames(item.genres,{normalize:true,unique:true});
+    const genres=globalThis.MisioFlixMarks.genreChips(own,{cls:'mf-home-card-info-genres',chipClass:'mf-home-card-info-genre',values:names});
     if(!names.length)genres.appendChild(own('span','mf-home-card-info-muted','Brak informacji o gatunkach'));
     const genreLabel=own('h3','mf-home-card-info-subtitle','Gatunki');
     const descriptionLabel=own('h3','mf-home-card-info-subtitle','Opis');
     const description=own('p','mf-home-card-info-description',
-      (typeof item.description==='string'&&item.description.trim())?item.description.trim():'Brak opisu.');
+      globalThis.MisioFlixMarks.descriptionText(item.description,'full'));
     append(details,genreLabel,genres,descriptionLabel,description);
     // Reuse the SAME authenticated Jellyfin primary-poster URL as the tile;
     // never fetch MAL or a second catalogue for the read-only preview.
@@ -2501,7 +2487,7 @@
     const chosen=[];
     for(const [term,mode] of state.genreStates){
       if(!mode)continue;
-      chosen.push(`${mode===1?'✓':'✕'} ${state.genreNames.get(term)||term}`);
+      chosen.push(`${mode===1?'✓':'✕'} ${state.genreNames.get(term)||state.unavailableGenres?.get(term)||term}${state.unavailableGenres?.has(term)?' (brak w katalogu)':''}`);
     }
     state.summary.textContent=chosen.length?'Wybrane filtry: '+chosen.join(' · '):'Brak aktywnych filtrów gatunkowych';
     state.toggle.textContent=(state.genresExpanded?'Ukryj':'Pokaż')+` gatunki (${state.genreNames.size})`;
@@ -2552,6 +2538,7 @@
     state.genreNames=new Map(names.map(name=>[normalized(name),name]));
     state.genreCounts=counts;
     state.genreStates=new Map();
+    state.unavailableGenres=new Map();
     // Clicking a genre on a Jellyfin detail page opens the correct catalog
     // with its positive (green) AND filter already selected.
     if(state.initialGenre) {
@@ -2730,7 +2717,7 @@
     reset.addEventListener('click',()=>{
       input.value='';includeSeasons.checked=false;lektor.value='lektor';
       syncSearchPlaceholder();
-      state.libraryStates.clear();state.typeStates.clear();state.genreStates.clear();
+      state.libraryStates.clear();state.typeStates.clear();state.genreStates.clear();state.unavailableGenres?.clear();
       for(const select of [state.yearFrom,state.yearTo,state.airYear,state.airSeason])if(select)select.value='';
       state.watchMode=0;state.watchMin=2;drawWatchFilter(state);
       state.unmatchedGenre='';state.initialGenre='';
@@ -2768,7 +2755,7 @@
   }
   function displaySearchCatalog(state,data,preserveFilters=false){
     const previous=preserveFilters?new Map(state.genreStates):null;
-    const previousNames=preserveFilters?new Map(state.genreNames):null;
+    const previousNames=preserveFilters?new Map([...(state.unavailableGenres||[]),...state.genreNames]):null;
     const previousCount=preserveFilters?state.shown:0;
     const previousScroll=preserveFilters?state.scroller.scrollTop:0;
     state.pool=sortCatalog(data.items.filter(x=>state.kind==='anime'
@@ -2781,11 +2768,10 @@
     if(previous){
       for(const [genre,mode] of previous){
         if(!mode)continue;
-        // A removed/renamed Jellyfin genre remains visibly selected with count
-        // zero after refresh; never silently broaden a user's search.
+        // Preserve the active filter, but never advertise a missing genre
+        // as available in this catalogue. Reset still clears these filters.
         if(!state.genreNames.has(genre)){
-          state.genreNames.set(genre,previousNames.get(genre)||genre);
-          state.genreCounts.set(genre,0);
+          (state.unavailableGenres??=new Map()).set(genre,previousNames.get(genre)||genre);
         }
         state.genreStates.set(genre,mode);
       }

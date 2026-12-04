@@ -12,7 +12,7 @@ class El {
 }
 const body=new El('body');
 const ctx={own:(...args)=>new El(...args),set:(n,k,v)=>{n.setAttribute(k,v);return n},append:(n,...c)=>{c.forEach(x=>n.appendChild(x));return n},imageFor:(item)=>item.hasPrimary?'/Items/'+item.id+'/Images/Primary':'',nativeDetails:(id)=>'#/details?id='+id,closeSearch:()=>{},document:{body,activeElement:null}};
-vm.createContext(ctx);
+ctx.MisioFlixMarks=require("../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js");vm.createContext(ctx);
 vm.runInContext(src.slice(src.indexOf('  let cardInfoModal = null;'),src.indexOf('  function sortCatalog(')),ctx);
 const base={id:'b'.repeat(32),title:'Przykładowy tytuł',genres:['Romans','Fantasy'],description:'Pełny opis.'};
 ctx.openCardInfo({...base,hasPrimary:false});

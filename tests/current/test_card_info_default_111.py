@@ -43,9 +43,9 @@ class CardInfoAndVisibleProposals111(unittest.TestCase):
 
     def test_all_genres_pass_through_without_touching_poster_three_chips(self):
         self.assertIn("genres = (isAnime ? nfo?.Genres ?? new List<string>() : Strings(Get(item, \"Genres\"))).ToList()",SERVICE)
-        self.assertIn("item.genres.slice(0,3)",HOME)
-        self.assertIn("const names=[...new Set((Array.isArray(item.genres)?item.genres:[])",HOME)
-        self.assertIn("item.description.trim()",HOME)
+        self.assertIn("options:{limit:64}",HOME)
+        self.assertIn("const names=globalThis.MisioFlixMarks.genreNames(item.genres,{normalize:true,unique:true})",HOME)
+        self.assertIn("globalThis.MisioFlixMarks.descriptionText(item.description,'full')",HOME)
         self.assertIn("item.title||'Brak tytułu'",HOME)
         self.assertIn('mf-home-card-info-dialog',CSS)
         self.assertIn('.mf-home-card-title-row',CSS)

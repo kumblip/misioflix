@@ -25,7 +25,7 @@ function harness(upgraded=true){
    own:(...v)=>new El(...v),set:(e,k,v)=>(e.setAttribute(k,v),e),append:(e,...children)=>(children.forEach(c=>e.appendChild(c)),e),
    nativeDetails:id=>'#/details?id='+id,imageFor:()=>'',makePoster:item=>{const a=new El('a','mf-home-poster');a.setAttribute('href','#/details?id='+item.id);return a},
    openCardInfo:()=>actions.push('info'),request:async()=>{},paintResume:()=>{},showNativePlaybackWarning:()=>fallback.push('warning')};
- vm.createContext(ctx);vm.runInContext(cut('  function nativeItemsContainer(cls){','  // Pointer-driven mouse / stylus drag')+cut('  function resumeTile(entry,hidden=false){','  function paintResume(){'),ctx);
+ ctx.MisioFlixMarks=require("../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js");vm.createContext(ctx);vm.runInContext(cut('  function nativeItemsContainer(cls){','  // Pointer-driven mouse / stylus drag')+cut('  function resumeTile(entry,hidden=false){','  function paintResume(){'),ctx);
  function click(target){let stopped=false,prevented=false;const event={target,get defaultPrevented(){return prevented},preventDefault(){prevented=true},stopImmediatePropagation(){stopped=true}};let n=target;while(n&&!stopped){n.listeners.click?.(event);if((n instanceof Native||n instanceof Legacy)&&!stopped&&target.attrs['data-action']==='resume')actions.push({id:target.parent.parent.attrs['data-id'],type:target.parent.parent.attrs['data-type'],ticks:target.parent.parent.attrs['data-positionticks']});n=n.parent;}return {stopped,prevented};}
  El.prototype.click=function(){return click(this)};
  return {ctx,fallback,actions,click,advance:()=>{now+=2000},token:t=>{token=t},server:s=>{server=s}};
