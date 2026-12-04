@@ -59,6 +59,20 @@
     for(const [term,mode] of choices){if(mode===1&&!genres.has(term)||mode===2&&genres.has(term))return false;}
     return true;
   }
+  // Facets are derived from the COMPLETE already-filtered result set, not
+  // the displayed page. Neutral = require this genre in addition; green/red
+  // = number satisfying the current required/excluded condition respectively.
+  // One pass over matching titles, each genre counted at most once per title.
+  function genreCountsForMatches(matches,termsForItem,choices,vocabulary){
+    const counts=new Map([...vocabulary].map(term=>[term,0]));
+    for(const item of matches){
+      for(const term of new Set(termsForItem(item))){
+        if(counts.has(term)&&choices.get(term)!==2)counts.set(term,counts.get(term)+1);
+      }
+    }
+    for(const term of counts.keys())if(choices.get(term)===2)counts.set(term,matches.length);
+    return counts;
+  }
   function groupMatches(value,map){
     if(!map||!map.size)return true;
     let hasAllowed=false,allowed=false;
@@ -91,6 +105,6 @@
     if(input.anime)return malFrame?malFrame(id,input.malId,input.resuming===true):'unknown';
     return input.resuming===true?'started':input.watchStatus;
   }
-  const api=Object.freeze({trackMatches,trackKnown,languageMatches,isAnime,mediaKind,matchesMediaKind,searchCatalogIncludes,customWatchMatches,genresMatch,genreChoicesMatch,groupMatches,normalizeWatchStatus,shelfWatchMatches,searchWatchClassification,localWatchState,roundState,malWatchState,malFrameState,recommendationFrameStatus});
+  const api=Object.freeze({trackMatches,trackKnown,languageMatches,isAnime,mediaKind,matchesMediaKind,searchCatalogIncludes,customWatchMatches,genresMatch,genreChoicesMatch,genreCountsForMatches,groupMatches,normalizeWatchStatus,shelfWatchMatches,searchWatchClassification,localWatchState,roundState,malWatchState,malFrameState,recommendationFrameStatus});
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.MisioFlixCatalogRules=api;
 })(globalThis);

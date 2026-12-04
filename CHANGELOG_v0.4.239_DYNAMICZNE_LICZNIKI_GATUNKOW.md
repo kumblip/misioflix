@@ -1,0 +1,10 @@
+# MisioFlix 0.4.239.0 – dynamiczne liczniki gatunków
+
+Baza: 0.4.238.0. Zakres: wyłącznie wyszukiwarki anime oraz filmów i seriali, wspólne reguły liczników, numer wersji i testy.
+
+- Liczniki korzystają z kompletnej listy wyników po wszystkich aktywnych filtrach, nie z liczby aktualnie wyrenderowanych kafelków. Neutralny gatunek pokazuje liczbę wyników po dodatkowym wymaganiu tego gatunku, zielony – wynik z wymaganym gatunkiem, czerwony – wynik po wykluczeniu gatunku (liczba pozostałych pozycji). Kilka aktywnych zielonych/czerwonych liczników może zatem pokazywać tę samą liczbę aktualnych wyników.
+- Zmiana języka anime (lektor / bez lektora / wszystkie), biblioteki, typu, dat, historii oglądania, liczby pełnych obejrzeń, zapytania tekstowego, gatunków lub odświeżenie katalogu aktualizuje liczniki. Liczby w trakcie odczytu historii są częściowe, zgodnie z istniejącą informacją o postępie odczytu.
+- Gatunki z wynikiem 0 pozostają widoczne i klikalne. Aktywne filtry niedostępnych gatunków po odświeżeniu pozostają w podsumowaniu zgodnie z dotychczasową regułą. Rozdzielone katalogi anime i filmów/seriali; słownik anime obejmuje również gatunki występujące w samodzielnych sezonach. Liczniki sezonów odpowiadają aktualnie wybranemu typowi wyszukiwania.
+- Zliczanie odbywa się lokalnie w jednym przebiegu po przefiltrowanych wynikach, bez dodatkowych zapytań API. Aktualizacja przycisków zachowuje ich węzły DOM i fokus przy zmianie filtrów.
+- Nie zmieniono algorytmu filtrowania wyników, statusów, synchronizacji MAL, zapisanych szablonów ani serwerowego API. Pozostałe zgłoszenia (zielony ptaszek, wydajność bibliotek, skala sortowania w podglądzie, panel Moje karuzele, usuwanie z Do obejrzenia) pozostają poza zakresem.
+- Testy: 615 istniejących testów Python, 124 istniejące skrypty Node.js oraz nowy skrypt z 4860 sprawdzeniami liczników. Nowy test rzeczywistych funkcji i zdarzeń modalu w Chromium: 390×844, 844×390, 768×1024, 1900×900, z przykładowym katalogiem i historią; bez połączenia z serwerem Jellyfin. Kompilacja .NET i rzeczywisty serwer niezweryfikowane.

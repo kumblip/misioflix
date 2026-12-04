@@ -2384,6 +2384,7 @@
     if(state.advanced)syncAdvancedSearch(state);
     if(state.watchSnapshot)void loadWatchStatusSnapshot(state);
     state.matches=state.pool.filter(item=>fitsSearch(item,state));
+    if(state.genreButtons)refreshGenreCounts(state);
     state.shown=Math.min(preserveShown?Math.max(30,state.shown):30,state.matches.length);
     state.grid.replaceChildren();
     for(const item of state.matches.slice(0,state.shown))state.grid.appendChild(makeCard(searchTile(item,state)));
@@ -2504,20 +2505,38 @@
     state.summary.hidden=!state.genresExpanded&&!chosen.length;
     state.help.hidden=!state.genresExpanded;
   }
+  function paintGenreButton(state,term,button){
+    const mode=state.genreStates.get(term)||0;
+    const count=state.genreCounts.get(term)||0;
+    const name=state.genreNames.get(term)||term;
+    const label=`${mode===1?'✓ ':mode===2?'✕ ':''}${name} (${count})`;
+    if(button.textContent!==label)button.textContent=label;
+    button.classList.toggle('mf-genre-on',mode===1);
+    button.classList.toggle('mf-genre-no',mode===2);
+    button.setAttribute('aria-pressed',String(mode!==0));
+    button.title=(mode===2?'Liczba wyników bez tego gatunku, po zastosowaniu wszystkich filtrów.':
+      'Liczba wyników z tym gatunkiem, po zastosowaniu wszystkich filtrów.')+
+      ' Kliknij: neutralny → wymagaj → wyklucz → neutralny';
+  }
+  function refreshGenreCounts(state){
+    state.genreCounts=globalThis.MisioFlixCatalogRules.genreCountsForMatches(
+      state.matches,item=>termsForFilter(item,state),state.genreStates,state.genreNames.keys());
+    for(const [term,button] of state.genreButtons)paintGenreButton(state,term,button);
+    updateGenreSummary(state);
+  }
   function drawGenreButtons(state){
     state.genres.replaceChildren();
-    for(const [term,name] of state.genreNames){
-      const mode=state.genreStates.get(term)||0;
-      const count=state.genreCounts.get(term)||0;
-      const button=own('button',`mf-home-genre-filter ${mode===1?'mf-genre-on':mode===2?'mf-genre-no':''}`,
-        `${mode===1?'✓ ':mode===2?'✕ ':''}${name} (${count})`);
-      button.type='button';button.setAttribute('aria-pressed',String(mode!==0));
-      button.title='Kliknij: neutralny → wymagaj → wyklucz → neutralny';
+    state.genreButtons=new Map();
+    for(const [term] of state.genreNames){
+      const button=own('button','mf-home-genre-filter');
+      button.type='button';
+      paintGenreButton(state,term,button);
       button.addEventListener('click',()=>{
+        const mode=state.genreStates.get(term)||0;
         state.genreStates.set(term,(mode+1)%3);
-        drawGenreButtons(state);
         paintSearchResults(state);
       });
+      state.genreButtons.set(term,button);
       state.genres.appendChild(button);
     }
     updateGenreSummary(state);
@@ -2526,8 +2545,9 @@
     const counts=new Map(), display=new Map();
     // Non-anime vocabulary comes EXCLUSIVELY from actual Jellyfin genres of
     // non-anime Movie/Series entries, never the 52-genre anime allowlist.
-    // Anime counts represent parent series/movies, not every linked season.
-    const countPool=state.pool.filter(item=>item.type==='Series'||item.type==='Movie');
+    // Keep a stable vocabulary from the scoped catalogue, including separate
+    // anime seasons. Dynamic counts use only the currently matching result types.
+    const countPool=state.pool.filter(item=>item.type==='Series'||item.type==='Movie'||state.kind==='anime'&&item.type==='Season');
     for(const item of countPool){
       const used=termsForFilter(item,state);
       for(const key of used){
@@ -2543,7 +2563,7 @@
       ? ANIME_GENRES.filter(g=>counts.has(normalized(g))).sort((a,b)=>a.localeCompare(b,'pl'))
       : [...display.values()].sort((a,b)=>a.localeCompare(b,'pl'));
     state.genreNames=new Map(names.map(name=>[normalized(name),name]));
-    state.genreCounts=counts;
+    state.genreCounts=new Map();
     state.genreStates=new Map();
     state.unavailableGenres=new Map();
     // Clicking a genre on a Jellyfin detail page opens the correct catalog
@@ -2662,7 +2682,7 @@
     append(toggles,advancedToggle,toggle,reset,refresh);
     append(advanced,advancedToolbar,choicesWrap,dates.wrap);
     const summary=own('p','mf-home-search-summary','Brak aktywnych filtrów gatunkowych');
-    const help=own('p','mf-home-search-help','1× zielony = wymagaj · 2× czerwony = wyklucz · 3× neutralny = wyłącz. Gatunki łączą się przez AND.');
+    const help=own('p','mf-home-search-help','1× zielony = wymagaj · 2× czerwony = wyklucz · 3× neutralny = wyłącz. Gatunki łączą się przez AND. Liczby uwzględniają wszystkie filtry: neutralny/zielony – z gatunkiem, czerwony – bez niego.');
     const genres=own('div','mf-home-genre-filters');
     const status=own('p','mf-home-search-status','Ładowanie katalogu…');
     status.setAttribute('role','status');
