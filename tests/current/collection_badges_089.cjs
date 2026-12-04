@@ -16,7 +16,7 @@ const ctx={own:create,set:(e,k,v)=>{e.setAttribute(k,v);return e},append:(e,...c
   validId:id=>/^[a-f0-9]{32}$/.test(String(id).replace(/-/g,'')),compactId:id=>String(id).replace(/-/g,''),nativeDetails:id=>'#/details?id='+id,
   short:v=>v==null||v===''?'':String(v),paw:()=>create('svg','mf-home-paw'),
   document:{createElement:tag=>create(tag)}};
-vm.createContext(ctx);
+ctx.MisioFlixMarks=require('../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js');vm.createContext(ctx);
 vm.runInContext(source.slice(start,end),ctx);
 const item={type:'BoxSet',id:'0123456789abcdef0123456789abcdef',hasPrimary:true,year:2006,collectionCount:3,title:'Kolekcja testowa',genres:['Akcja']};
 const poster=ctx.makePoster(item);

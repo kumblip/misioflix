@@ -217,29 +217,8 @@
       throw error;
     } finally { window.clearTimeout(timeout); }
   }
-  function paw(color) {
-    const ns='http://www.w3.org/2000/svg';
-    const svg=document.createElementNS(ns,'svg');
-    svg.setAttribute('viewBox','0 0 24 24');
-    svg.setAttribute('aria-hidden','true');
-    svg.classList.add('mf-home-paw');
-    svg.style.color=color;
-    for(const [cx,cy] of [[5,8.7],[9.5,5.8],[14.5,5.8],[19,8.7]]){
-      const node=document.createElementNS(ns,'ellipse');
-      for(const [k,v] of [['cx',cx],['cy',cy],['rx',1.9],['ry',2.55],['fill','currentColor']])node.setAttribute(k,String(v));
-      svg.appendChild(node);
-    }
-    const foot=document.createElementNS(ns,'path');
-    foot.setAttribute('d','M12.2 10.6c-2.2 0-3.5 1.9-5.2 4-.9 1.1-1.8 2.3-1.8 3.6 0 1.6 1.3 2.7 2.8 2.7 1.4 0 2.5-.9 4-.9s2.6.9 4 .9c1.5 0 2.8-1.1 2.8-2.7 0-1.3-.9-2.5-1.8-3.6-1.7-2.1-3-4-5.2-4Z');
-    foot.setAttribute('fill','currentColor');svg.appendChild(foot);
-    return svg;
-  }
-  const short = (v, rating=false) => {
-    if (v === undefined || v === null || v === '') return '';
-    const n = Number(v);
-    if (!Number.isFinite(n) || n <= 0) return '';
-    return rating ? n.toFixed(1) : n > 99 ? '99+' : String(Math.floor(n));
-  };
+  function paw(color) {return globalThis.MisioFlixMarks.paw(document,color,'mf-home-paw');}
+  const short = (v,rating=false) => globalThis.MisioFlixMarks.countText(v,{decimal:rating});
   function nativeDetails(id, serverId){
     // Preserve the same URL shape as Jellyfin's own details links, including serverId.
     if(!validId(id))return '#/home';
@@ -465,17 +444,13 @@
       if(item.type==='BoxSet' && validId(item.id))queueHomeCollectionPreview(link,item.id);
     }
     const left=own('div','mf-home-top-left');
-    badge(left,item.type==='BoxSet'?'KOLEKCJA':item.anime?'ANIME':item.type==='Movie'?'FILM':'SERIAL','mf-home-kind');
-    if(item.year)badge(left,String(item.year).slice(0,14),'mf-home-year'+(nonAnimeMedia?' mf-local-media-year':''));
+    globalThis.MisioFlixMarks.headerBadges(own,left,{kind:item.type==='BoxSet'?'collection':item.anime?'anime':item.type==='Movie'?'film':'serial',year:item.year?String(item.year).slice(0,14):'',kindClass:'mf-home-kind',yearClass:'mf-home-year'+(nonAnimeMedia?' mf-local-media-year':'')});
     link.appendChild(left);
     const count=own('div','mf-home-stats'+(nonAnimeMedia?' mf-local-media-stats':''));
     const addStat=(v,label,color,rating=false,overrideText=null)=>{
       const val=overrideText??short(v,rating);
       if(!val)return;
-      const stat=own('div','mf-home-stat'+(nonAnimeMedia?' mf-local-media-stat':''));
-      stat.setAttribute('title',label);
-      append(stat,own('span','',val),paw(color));
-      count.appendChild(stat);
+      count.appendChild(globalThis.MisioFlixMarks.statRow(own,{cls:'mf-home-stat'+(nonAnimeMedia?' mf-local-media-stat':''),label,value:val,icon:paw(color)}));
     };
     if(item.type==='BoxSet'){
       // The same right-top collection counter is used in the home shelf and
@@ -495,26 +470,23 @@
           const number=Number(item.seasonNumber);
           if(Number.isSafeInteger(number)&&number>0){
             const label=`Season ${String(number).padStart(2,'0')}`;
-            addStat(number,label,'#ff606b',false,String(number).padStart(2,'0'));
+            addStat(number,label,globalThis.MisioFlixMarks.colors.ordinal,false,String(number).padStart(2,'0'));
           }
         }
-        addStat(item.seasons,'Sezony','#f7b449');
-        addStat(item.episodes,'Odcinki','#6bd1f6');
+        addStat(item.seasons,'Sezony',globalThis.MisioFlixMarks.colors.season);
+        addStat(item.episodes,'Odcinki',globalThis.MisioFlixMarks.colors.episodes);
       }
       // Personal Jellyfin rating, not a community score or MAL score.
       if(nonAnimeMedia){
         const score=Number(globalThis.window?.MisioFlixPersonalRatingFor?.(item.id)??item.userRating);
         if(Number.isFinite(score)&&score>=1&&score<=10)
-          addStat(score,'Moja ocena Jellyfin','#ee9fc9',true,String(score));
+          addStat(score,'Moja ocena Jellyfin',globalThis.MisioFlixMarks.colors.rating,true,String(score));
       }
       // Films and series use local playback state.
       // A real BoxSet membership is independent of watched state and local playback.
       const size=Number(item.memberCollectionCount);
       if((item.type==='Movie'||item.type==='Series')&&Number.isInteger(size)&&size>0){
-        const mark=own('span','mf-home-stat mf-home-member-collection');
-        mark.appendChild(own('span','mf-home-stat-number',size));
-        mark.appendChild(set(own('span','mf-home-box-icon','📦'),'aria-hidden','true'));
-        mark.setAttribute('title',`Kolekcja: ${item.memberCollectionName||'bez nazwy'} · ${size} pozycji`);
+        const mark=globalThis.MisioFlixMarks.collectionRow(own,{tag:'span',cls:'mf-home-stat mf-home-member-collection',numberClass:'mf-home-stat-number',iconClass:'mf-home-box-icon',value:size,name:item.memberCollectionName});
         count.appendChild(mark);
       }
     }
@@ -3275,8 +3247,8 @@
     frames.appendChild(own('p','mf-home-legend-note','Przy odcinkach pierwszy kolor jest po lewej, a drugi na dole.'));
     const counters=group('Łapki i liczniki');
     for(const [value,color,title,desc] of [
-      ['3','#f7b449','Złota łapka','Liczba sezonów.'],['24','#6bd1f6','Niebieska łapka','Liczba odcinków.'],
-      ['02','#ff606b','Czerwona łapka','Numer sezonu anime.'],['8','#ee9fc9','Różowa łapka','Twoja ocena MAL (anime) albo Jellyfin (film i serial).']
+      ['3',globalThis.MisioFlixMarks.colors.season,'Złota łapka','Liczba sezonów.'],['24',globalThis.MisioFlixMarks.colors.episodes,'Niebieska łapka','Liczba odcinków.'],
+      ['02',globalThis.MisioFlixMarks.colors.ordinal,'Czerwona łapka','Numer sezonu anime.'],['8',globalThis.MisioFlixMarks.colors.rating,'Różowa łapka','Twoja ocena MAL (anime) albo Jellyfin (film i serial).']
     ]){const mark=own('span','mf-home-legend-paw');append(mark,own('strong','',value),paw(color));line(counters,mark,title,desc);}
     line(counters,own('span','mf-home-legend-number','2×'),'Licznik obejrzeń','Liczba pełnych obejrzeń; pojawia się od 2.');
     line(counters,own('span','mf-home-legend-number','6 📦'),'Kolekcja','Liczba pozycji w kolekcji, do której należy produkcja.');
@@ -4624,7 +4596,7 @@
         const collection=holder.querySelector('.mf-home-member-collection');
         holder.insertBefore(stat,collection||null);
       }
-      stat.replaceChildren(own('span','',String(score)),paw('#ee9fc9'));
+      globalThis.MisioFlixMarks.fillRow(own,stat,'',score,paw(globalThis.MisioFlixMarks.colors.rating));
     }
   });
   function start(){

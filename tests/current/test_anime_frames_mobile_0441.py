@@ -19,7 +19,7 @@ class AnimeFramesMobile0441(unittest.TestCase):
         csproj = (BASE/'Jellyfin.Plugin.MisioFlix.csproj').read_text()
         self.assertIn(f'<AssemblyVersion>{ver}</AssemblyVersion>', csproj)
     def test_restore_v039_single_year_ornament_without_reparenting_native_cards(self):
-        self.assertIn("topLeft.appendChild(makeEl('span','mf-native-year',year+format));",CLIENT)
+        self.assertIn("year:year?year+format:''",CLIENT)
         self.assertNotIn("makeEl('span','mf-native-format',format)",CLIENT)
         self.assertIn('surface.appendChild(overlay)',CLIENT)
         self.assertNotIn('addScrollEventListener',CLIENT)

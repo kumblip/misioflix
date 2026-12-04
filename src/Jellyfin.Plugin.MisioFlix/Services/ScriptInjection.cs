@@ -110,6 +110,8 @@ public sealed class MisioFlixStartupFilter : IStartupFilter
         if (config.WebSkinEnabled)
             inject.Append("<link data-misioflix=\"skin\" rel=\"stylesheet\" href=\"../MisioFlix/assets/theme.css?v=" + version + "\">");
         if (config.WebSkinEnabled)
+            inject.Append("<script data-misioflix=\"marks\" defer src=\"../MisioFlix/assets/marks.js?v=" + version + "\"></script>");
+        if (config.WebSkinEnabled)
             inject.Append("<script data-misioflix=\"skin\" defer src=\"../MisioFlix/assets/client.js?v=" + version + "\"></script>");
         if (config.WebDiagnosticsEnabled)
             inject.Append("<script data-misioflix=\"diagnostics\" defer src=\"../MisioFlix/assets/diagnostics.js?v=" + version + "\"></script>");

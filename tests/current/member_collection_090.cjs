@@ -16,7 +16,7 @@ class Elem {
 const ctx={own:(...a)=>new Elem(...a),set:(el,k,v)=>{el.setAttribute(k,v);return el},append:(el,...children)=>{children.forEach(c=>el.appendChild(c));return el},
  validId:id=>/^[a-f0-9]{32}$/.test(String(id).replace(/-/g,'')),compactId:id=>String(id).replace(/-/g,''),nativeDetails:id=>'#/details?id='+id,
  short:v=>v==null||v===''?'':String(v),paw:()=>new Elem('svg','mf-home-paw'),document:{createElement:tag=>new Elem(tag)}};
-vm.createContext(ctx);vm.runInContext(source.slice(begin,end),ctx);
+ctx.MisioFlixMarks=require('../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js');vm.createContext(ctx);vm.runInContext(source.slice(begin,end),ctx);
 const common={id:'0123456789abcdef0123456789abcdef',hasPrimary:true,year:2010,genres:[],title:'Example',watchStatus:'started'};
 const childrenOf=element=>element.children.flatMap(ch=>[ch,...childrenOf(ch)]);
 for(const type of ['Movie','Series']){

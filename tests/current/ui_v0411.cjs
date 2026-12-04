@@ -78,7 +78,7 @@ const document={body,documentElement:html,readyState:'complete',
 const window={addEventListener(){},setTimeout(fn){fn();return 1},ApiClient:null};
 const sandbox={document,window,console,fetch(){networkCalls++},IntersectionObserver:undefined,
   MutationObserver:class{observe(){}},history:{pushState(){navigated++}}};
-vm.runInNewContext(script,sandbox,{filename:'client.js'});
+sandbox.MisioFlixMarks=require('../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js');vm.runInNewContext(script,sandbox,{filename:'client.js'});
 assert.equal(section.attrs['data-mf-section'],'latest');
 assert.equal(section.attrs['data-mf-anime-shelf'],'1');
 assert.equal(a.card.attrs['data-mf-card'],'1');

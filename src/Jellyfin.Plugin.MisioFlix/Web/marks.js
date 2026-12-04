@@ -1,0 +1,106 @@
+/* 0.4.230 — shared read-only visual ornaments; data ownership stays in callers. */
+(function(root){
+  'use strict';
+  const SVG='http://www.w3.org/2000/svg';
+  let sequence=0;
+  const colors=Object.freeze({season:'#f7b449',episodes:'#6bd1f6',ordinal:'#ff606b',rating:'#ee9fc9'});
+  const kinds=Object.freeze({anime:'ANIME',film:'FILM',serial:'SERIAL',odcinek:'ODCINEK',collection:'KOLEKCJA'});
+  function kindLabel(kind){return Object.hasOwn(kinds,kind)?kinds[kind]:'';}
+  // The host chooses year text (e.g. format suffix) and positioning classes.
+  function headerBadges(make,parent,{kind,year,kindClass,yearClass}){
+    const label=kindLabel(kind);
+    if(label)parent.appendChild(make('span',kindClass,label));
+    if(year)parent.appendChild(make('span',yearClass,year));
+    return parent;
+  }
+  function countText(value,{decimal=false,native=false}={}){
+    if(value===undefined||value===null||String(value).trim()==='')return '';
+    const n=Number(native?String(value).trim().replace(',','.'):value);
+    if(!Number.isFinite(n)||n<0||(!native&&n===0))return '';
+    if(decimal)return native&&(n>10||n<=0)?'':n.toFixed(1);
+    return n>99?'99+':String(Math.floor(n));
+  }
+  function fillRow(make,row,numberClass,value,icon){
+    row.replaceChildren(make('span',numberClass,String(value)),icon);return row;
+  }
+  function statRow(make,{tag='div',cls,numberClass='',label,value,icon}){
+    const row=make(tag,cls);row.setAttribute('title',label);
+    row.appendChild(make('span',numberClass,String(value)));row.appendChild(icon);return row;
+  }
+  function collectionRow(make,{tag='div',cls,numberClass,iconClass,value,name}){
+    const icon=make('span',iconClass,'📦');icon.setAttribute('aria-hidden','true');
+    return statRow(make,{tag,cls,numberClass,value,icon,label:`Kolekcja: ${name||'bez nazwy'} · ${value} pozycji`});
+  }
+  function paw(document,color,...classes) {
+    const ns='http://www.w3.org/2000/svg';
+    const svg=document.createElementNS(ns,'svg');
+    svg.setAttribute('viewBox','0 0 24 24');
+    svg.setAttribute('aria-hidden','true');
+    for(const cls of classes)svg.classList.add(cls);
+    svg.style.color=color;
+    for(const [cx,cy] of [[5,8.7],[9.5,5.8],[14.5,5.8],[19,8.7]]){
+      const node=document.createElementNS(ns,'ellipse');
+      for(const [k,v] of [['cx',cx],['cy',cy],['rx',1.9],['ry',2.55],['fill','currentColor']])node.setAttribute(k,String(v));
+      svg.appendChild(node);
+    }
+    const foot=document.createElementNS(ns,'path');
+    foot.setAttribute('d','M12.2 10.6c-2.2 0-3.5 1.9-5.2 4-.9 1.1-1.8 2.3-1.8 3.6 0 1.6 1.3 2.7 2.8 2.7 1.4 0 2.5-.9 4-.9s2.6.9 4 .9c1.5 0 2.8-1.1 2.8-2.7 0-1.3-.9-2.5-1.8-3.6-1.7-2.1-3-4.8-4 0Z');
+    foot.setAttribute('fill','currentColor');svg.appendChild(foot);
+    return svg;
+  }
+  function node(document,name, attributes = {}) {
+    const result = document.createElementNS(SVG, name);
+    for (const [key,value] of Object.entries(attributes)) result.setAttribute(key, String(value));
+    return result;
+  }
+  function flagShape(document,mode) {
+    if (mode === 'audio') return node(document,'circle',{cx:16,cy:16,r:13});
+    if (mode === 'subtitles') return node(document,'path',{d:'M16 1 L31 16 L16 31 L1 16 Z'});
+    return node(document,'path',{d:'M16 1 L30 11 L25 30 L7 30 L2 11 Z'});
+  }
+  function flagSvg(document,language, mode) {
+    if(!['pl','en'].includes(language)||!['audio','subtitles','both'].includes(mode))return null;
+    const svg = node(document,'svg',{viewBox:'0 0 32 32','aria-hidden':'true',focusable:'false'});
+    svg.classList.add('mf-language-flag');
+    const id = `mf-flag-clip-${++sequence}`;
+    const defs = node(document,'defs');
+    const clip = node(document,'clipPath',{id});
+    clip.appendChild(flagShape(document,mode));defs.appendChild(clip);svg.appendChild(defs);
+    const contents = node(document,'g',{'clip-path':`url(#${id})`});
+    if (language === 'pl') {
+      contents.appendChild(node(document,'rect',{x:0,y:0,width:32,height:16,fill:'#fff'}));
+      contents.appendChild(node(document,'rect',{x:0,y:16,width:32,height:16,fill:'#dc143c'}));
+    } else {
+      // Locally drawn Union Jack; no network requests or third-party flag assets.
+      contents.appendChild(node(document,'rect',{x:0,y:0,width:32,height:32,fill:'#012169'}));
+      contents.appendChild(node(document,'path',{d:'M-4 -4 L36 36 M36 -4 L-4 36',stroke:'#fff','stroke-width':8}));
+      contents.appendChild(node(document,'path',{d:'M-4 -4 L36 36 M36 -4 L-4 36',stroke:'#c8102e','stroke-width':3.1}));
+      contents.appendChild(node(document,'path',{d:'M16 -2 V34 M-2 16 H34',stroke:'#fff','stroke-width':9}));
+      contents.appendChild(node(document,'path',{d:'M16 -2 V34 M-2 16 H34',stroke:'#c8102e','stroke-width':5}));
+    }
+    svg.appendChild(contents);
+    const outline=flagShape(document,mode);
+    outline.setAttribute('fill','none');
+    outline.setAttribute('stroke','#f7eef5');
+    outline.setAttribute('stroke-width','1.4');
+    svg.appendChild(outline);
+    return svg;
+  }
+  const modeLabel=Object.freeze({audio:'dźwięk',subtitles:'napisy',both:'dźwięk i napisy'});
+  function flagRow(document,info){
+    const modes=['pl','en'].map(lang=>[lang,info?.[lang]]).filter(([,value])=>Object.hasOwn(modeLabel,value));
+    if(!modes.length)return null;
+    const row=document.createElement('span');row.className='mf-language-flags';row.setAttribute('aria-hidden','true');
+    for(const [language,mode] of modes){
+      const mark=document.createElement('span');mark.className='mf-language-flags-item';
+      mark.setAttribute('data-language',language);mark.setAttribute('data-mode',mode);
+      mark.title=`${language==='pl'?'Polski':'Angielski'}: ${modeLabel[mode]}`+(info.partial?' (sprawdzono część odcinków)':'');
+      mark.appendChild(flagSvg(document,language,mode));
+      if(mode==='both')for(const variant of ['audio','subtitles']){const svg=flagSvg(document,language,variant);svg.classList.add('mf-ap-flag-alternate','mf-ap-flag-'+variant);mark.appendChild(svg);}
+      row.appendChild(mark);
+    }
+    return row;
+  }
+  const api=Object.freeze({colors,kindLabel,headerBadges,countText,paw,statRow,fillRow,collectionRow,flagSvg,flagRow});
+  if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.MisioFlixMarks=api;
+})(globalThis);

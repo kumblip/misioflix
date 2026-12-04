@@ -27,7 +27,7 @@ class MALRewatch0439(unittest.TestCase):
   self.assertNotIn("['Obejrzane',watched?'Tak':'Nie']",MAL)
   self.assertIn('misioflix-mal-v3:',MAL)
  def test_0429_native_badges_in_mixed_and_scrolled_rows(self):
-  for token in ("'mf-native-overlay'","'mf-native-year'","'mf-native-genres'","appendChild(paw(s.color))", "'mf-native-description'"):
+  for token in ("'mf-native-overlay'","'mf-native-year'","'mf-native-genres'","icon:paw(s.color)", "'mf-native-description'"):
    self.assertIn(token,CLIENT)
   self.assertIn('resetCardIfReused(card)',CLIENT)
   self.assertIn('seenCards.delete(card)',CLIENT)

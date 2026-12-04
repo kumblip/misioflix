@@ -270,23 +270,7 @@
     }).catch(()=>{ /* one detail lookup still works if whole-list snapshot is unavailable */ })
       .finally(()=>{indexRequest=null;});
   }
-  function malRatingPaw(){
-    const ns='http://www.w3.org/2000/svg';
-    const svg=document.createElementNS(ns,'svg');
-    svg.setAttribute('viewBox','0 0 24 24');
-    svg.setAttribute('aria-hidden','true');
-    svg.classList.add('mf-home-paw','mf-mal-rating-paw');
-    svg.style.color='#ee9fc9';
-    for(const [cx,cy] of [[5,8.7],[9.5,5.8],[14.5,5.8],[19,8.7]]){
-      const toe=document.createElementNS(ns,'ellipse');
-      for(const [key,value] of [['cx',cx],['cy',cy],['rx',1.9],['ry',2.55],['fill','currentColor']])toe.setAttribute(key,String(value));
-      svg.appendChild(toe);
-    }
-    const foot=document.createElementNS(ns,'path');
-    foot.setAttribute('d','M12.2 10.6c-2.2 0-3.5 1.9-5.2 4-.9 1.1-1.8 2.3-1.8 3.6 0 1.6 1.3 2.7 2.8 2.7 1.4 0 2.5-.9 4-.9s2.6.9 4 .9c1.5 0 2.8-1.1 2.8-2.7 0-1.3-.9-2.5-1.8-3.6-1.7-2.1-3-4.8-4 0Z');
-    foot.setAttribute('fill','currentColor');svg.appendChild(foot);
-    return svg;
-  }
+  function malRatingPaw(){return globalThis.MisioFlixMarks.paw(document,globalThis.MisioFlixMarks.colors.rating,'mf-home-paw','mf-mal-rating-paw');}
   function malCardStatus(uid, snapshot, bindings, mediaId, suppliedMalId){
     const malId=Number(suppliedMalId||bindings[mediaId]||0);
     const entry=malId>0?snapshot.entries[malId]||loadCache(uid,malId)?.entry:null;
@@ -331,7 +315,7 @@
         if(!holder.isConnected)card.append(holder);
         let label=existing;
         if(!label){label=el('span','mf-home-stat mf-home-mal-score');label.title='Moja ocena MyAnimeList';holder.append(label);}
-        label.replaceChildren(el('span','mf-mal-score-number',text),malRatingPaw());
+        globalThis.MisioFlixMarks.fillRow(el,label,'mf-mal-score-number',text,malRatingPaw());
       }
     }
     if(overlayChanged)window.dispatchEvent(new Event('misioflix-mal-cards-updated'));

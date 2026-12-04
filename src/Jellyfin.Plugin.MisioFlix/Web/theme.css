@@ -3948,3 +3948,8 @@ html.misioflix-skin.misioflix-skin.misioflix-skin #itemDetailPage.mf-detail-comp
  background:linear-gradient(var(--mf-episode-left),var(--mf-episode-left)) left / 4px 100% no-repeat,linear-gradient(var(--mf-episode-bottom),var(--mf-episode-bottom)) bottom / 100% 4px no-repeat!important;
  -webkit-mask:none!important;mask:none!important;
 }
+
+/* 0.4.230 — common number alignment. Existing context-specific icon sizes,
+   offsets and compact variants remain in their original adapters. */
+html.misioflix-skin :is(.mf-home-stat,.mf-native-stat,.mf-home-mal-score) > span:first-child{font-variant-numeric:tabular-nums;text-align:right}
+html.misioflix-skin :is(.mf-home-stats,.mf-native-stats):empty{display:none!important}

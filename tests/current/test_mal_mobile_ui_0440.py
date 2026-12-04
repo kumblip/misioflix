@@ -43,8 +43,8 @@ class MalMobile0440(unittest.TestCase):
             self.assertIn(color,CSS)
         self.assertIn('>.detailImageContainer'.replace('>','> '),CSS)
     def test_home_and_search_personal_score_as_pink_paw(self):
-        self.assertIn("label.replaceChildren(el('span','mf-mal-score-number',text),malRatingPaw())",MAL)
-        self.assertIn("svg.style.color='#ee9fc9'",MAL)
+        self.assertIn("MisioFlixMarks.fillRow(el,label,'mf-mal-score-number',text,malRatingPaw())",MAL)
+        self.assertIn("MisioFlixMarks.colors.rating",MAL)
         self.assertNotIn('`${score}/10`',MAL)
         self.assertIn('.mf-home-mal-score .mf-mal-rating-paw',CSS)
         self.assertIn("const rawRating=card.getAttribute('data-mf-user-rating')",CLIENT)

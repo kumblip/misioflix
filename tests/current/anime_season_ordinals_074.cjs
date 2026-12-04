@@ -29,7 +29,7 @@ const ctx={
   allowGroup:()=>true,
   closeSearch:()=>{}
 };
-vm.createContext(ctx);
+ctx.MisioFlixMarks=require('../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js');vm.createContext(ctx);
 vm.runInContext(crop('  function paw(color) {','  function nativeDetails(id, serverId){'),ctx);
 vm.runInContext(crop('  function imageFor(item){','  function makeCard(item){'),ctx);
 vm.runInContext(crop('  function toHomeCardItem(item){','  // CATALOG LOADS ONLY AFTER'),ctx);

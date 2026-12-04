@@ -31,8 +31,8 @@ const stats=()=>[];
 const genres=()=>[];
 const makeEl=(tag,cls,value)=>new Element(cls,value||'');
 const paw=()=>new Element('paw');
-const attachOverlay=Function('modernMixedRoute','cardKind','cardYear','stats','genres','makeEl','paw',source+';return attachOverlay;')(
-  modernMixedRoute,cardKind,cardYear,stats,genres,makeEl,paw
+const attachOverlay=Function('globalThis','modernMixedRoute','cardKind','cardYear','stats','genres','makeEl','paw',source+';return attachOverlay;')(
+  {MisioFlixMarks:require('../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js')},modernMixedRoute,cardKind,cardYear,stats,genres,makeEl,paw
 );
 function card(kind,year,format){
   const c=new Element('card');c.kind=kind;c.year=year;

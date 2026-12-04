@@ -12,6 +12,7 @@ class LanguageFlags126(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.js=(WEB/'language-flags.js').read_text(encoding='utf8')
+        cls.marks=(WEB/'marks.js').read_text(encoding='utf8')
         cls.css=(WEB/'language-flags.css').read_text(encoding='utf8')
         cls.service=(SERV/'MisioFlixCatalogService.cs').read_text(encoding='utf8')
         cls.controller=CTRL.read_text(encoding='utf8')
@@ -53,12 +54,12 @@ class LanguageFlags126(unittest.TestCase):
         self.assertNotIn('setTimeout(()=>window.location.reload',self.js)
 
     def test_draws_three_distinct_shapes_for_each_flag(self):
-        self.assertIn("mode === 'audio'", self.js)
-        self.assertIn("mode === 'subtitles'",self.js)
-        self.assertIn('clipPath',self.js)
-        self.assertIn("language === 'pl'",self.js)
-        self.assertIn("'#012169'",self.js)
-        self.assertIn("'#dc143c'",self.js)
-        self.assertIn("modeLabel[value]",self.js)
+        self.assertIn("mode === 'audio'", self.marks)
+        self.assertIn("mode === 'subtitles'",self.marks)
+        self.assertIn('clipPath',self.marks)
+        self.assertIn("language === 'pl'",self.marks)
+        self.assertIn("'#012169'",self.marks)
+        self.assertIn("'#dc143c'",self.marks)
+        self.assertIn("Object.hasOwn(modeLabel,value)",self.marks)
 
 if __name__=='__main__': unittest.main()

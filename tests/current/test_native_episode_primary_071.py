@@ -36,7 +36,7 @@ class NativeEpisodePrimary071(unittest.TestCase):
         self.assertIn('NEVER reparent a Jellyfin-owned node',DETAILS)
     def test_svg_paws_have_complete_path(self):
         # Browser verified the previous path ended in an incomplete C command.
-        for provider,source in [('MAL',MAL)]:
+        for provider,source in [('shared',(WEB/'marks.js').read_text(encoding='utf8'))]:
             with self.subTest(provider=provider):
                 self.assertIn('-1.7-2.1-3-4.8-4 0Z',source)
                 self.assertNotIn('-1.7-2.1-3-4.8-4Z',source)

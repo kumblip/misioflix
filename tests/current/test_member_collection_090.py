@@ -21,9 +21,9 @@ class MemberCollection090(unittest.TestCase):
   self.assertIn('tile.memberCollectionCount = details.Count',S)
   self.assertIn('info.memberCollectionCount = details.Count',S)
   self.assertIn("item.type==='Movie'||item.type==='Series'",H)
-  self.assertIn("own('span','mf-home-box-icon','📦')",H)
+  self.assertIn("iconClass:'mf-home-box-icon'",H)
   self.assertIn("mf-native-collection-member",C)
-  self.assertIn("makeEl('span','mf-native-box-icon','📦')",C)
+  self.assertIn("iconClass:'mf-native-box-icon'",C)
  def test_not_based_on_unplayed_indicator_or_text_matching(self):
   self.assertNotIn('UnplayedItemCount',S[S.index('private async Task<Dictionary<Guid, (int Count, string Name)>>'):S.index('public async Task<HomeShelfResponse>')])
   self.assertIn('if(pawStats.length||collectionSize)',C)

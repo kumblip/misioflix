@@ -14,7 +14,7 @@ class WebCompatibility149(unittest.TestCase):
         self.assertEqual(keys,set(re.findall(r'config\.(Web\w+Enabled)',INJ)))
     def test_asset_order_and_single_injection(self):
         assets=re.findall(r'assets/([\w.-]+)\?v=',INJ)
-        self.assertEqual(assets,['theme.css','client.js','diagnostics.js','home.js','appearance.js','details.js','library-scroll.js','next-episode-watch.js','player-back.js','mal.js','mal-archive.css','mal-frames.css','local-watch.js','language-flags.css','language-flags.js'])
+        self.assertEqual(assets,['theme.css','marks.js','client.js','diagnostics.js','home.js','appearance.js','details.js','library-scroll.js','next-episode-watch.js','player-back.js','mal.js','mal-archive.css','mal-frames.css','local-watch.js','language-flags.css','language-flags.js'])
         self.assertIn('!input.Contains(InjectionMarker, StringComparison.Ordinal)',INJ)
         self.assertIn('new StringBuilder(InjectionMarker)',INJ)
     def test_visual_dependencies_and_independent_player_hooks(self):

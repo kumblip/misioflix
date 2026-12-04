@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const web=path.resolve(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web');
 const client=fs.readFileSync(path.join(web,'client.js'),'utf8'),home=fs.readFileSync(path.join(web,'home.js'),'utf8');
-const api=new Function(client.slice(client.indexOf('  function shortNumber('),client.indexOf('  function genres('))+';return stats;')();
+const api=new Function('globalThis',client.slice(client.indexOf('  function shortNumber('),client.indexOf('  function genres('))+';return stats;')({MisioFlixMarks:require('../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js')});
 const card=(rating)=>({getAttribute:key=>({'data-mf-user-rating':rating,'data-mf-seasons':'4','data-mf-episodes':'85'})[key]??null});
 for(const kind of ['film','serial','odcinek']){
  const rows=api(card('9'),kind);assert.deepEqual(rows.at(-1),{value:'9',label:'Moja ocena Jellyfin',cls:'rating',color:'#ee9fc9'});
@@ -20,7 +20,7 @@ class Elem {
 const id='a'.repeat(32),common={id,title:'Batman',type:'Series',hasPrimary:true,seasons:4,episodes:85,genres:[],userRating:9};
 let override;
 const ctx={own:(...a)=>new Elem(...a),set:(el,k,v)=>{el.setAttribute(k,v);return el},append:(el,...children)=>children.forEach(c=>el.appendChild(c)),validId:()=>true,compactId:x=>x,nativeDetails:()=> '#/details',short:v=>v==null?'':String(v),paw:color=>new Elem('svg','paw',color),document:{createElement:tag=>new Elem(tag)},window:{MisioFlixPersonalRatingFor:()=>override}};
-vm.createContext(ctx);vm.runInContext(home.slice(home.indexOf('  function imageFor(item){'),home.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);
+ctx.MisioFlixMarks=require('../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js');vm.createContext(ctx);vm.runInContext(home.slice(home.indexOf('  function imageFor(item){'),home.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);
 const descend=x=>x.children.flatMap(c=>[c,...descend(c)]);
 const ratings=x=>descend(ctx.makePoster(x)).filter(e=>e.attributes.title==='Moja ocena Jellyfin');
 for(const type of ['Movie','Series','Season']){const result=ratings({...common,type});assert.equal(result.length,1);assert.equal(result[0].children[0].textContent,'9');assert.equal(result[0].children[1].textContent,'#ee9fc9');}

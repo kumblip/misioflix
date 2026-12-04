@@ -71,8 +71,6 @@
     ['latest', /(ostatnio dodane|niedawno dodane|recently added|latest media)/i]
   ];
 
-  const svgNS = 'http://www.w3.org/2000/svg';
-  const pawPath = 'M12.2 10.6c-2.2 0-3.5 1.9-5.2 4-.9 1.1-1.8 2.3-1.8 3.6 0 1.6 1.3 2.7 2.8 2.7 1.4 0 2.5-.9 4-.9s2.6.9 4 .9c1.5 0 2.8-1.1 2.8-2.7 0-1.3-.9-2.5-1.8-3.6-1.7-2.1-3-4-4.8-4Z';
 
   const text = el => String(el?.textContent || '').trim();
   function makeEl(tag, name, content) {
@@ -81,24 +79,7 @@
     if (content !== undefined) e.textContent = content;
     return e;
   }
-  function paw(color) {
-    const s = document.createElementNS(svgNS, 'svg');
-    s.setAttribute('viewBox','0 0 24 24');
-    s.setAttribute('aria-hidden','true');
-    s.classList.add('mf-paw');
-    s.style.color=color;
-    const pad=(cx,cy,rx,ry)=> {
-      const p=document.createElementNS(svgNS,'ellipse');
-      p.setAttribute('cx',String(cx));p.setAttribute('cy',String(cy));
-      p.setAttribute('rx',String(rx));p.setAttribute('ry',String(ry));
-      p.setAttribute('fill','currentColor');
-      s.appendChild(p);
-    };
-    pad(4.9,8.9,1.9,2.6);pad(9.3,5.8,1.9,2.6);pad(14.7,5.8,1.9,2.6);pad(19.1,8.9,1.9,2.6);
-    const main=document.createElementNS(svgNS,'path');
-    main.setAttribute('d',pawPath);main.setAttribute('fill','currentColor');s.appendChild(main);
-    return s;
-  }
+  function paw(color) {return globalThis.MisioFlixMarks.paw(document,color,'mf-paw');}
   function closestSection(node) {
     let p = node.parentElement;
     let backup=null;
@@ -173,28 +154,22 @@
     const match=raw.match(/\b(?:19|20)\d{2}\b/);
     return match?match[0]:'';
   }
-  function shortNumber(v, decimal=false){
-    if(v===undefined || v===null || String(v).trim()==='')return '';
-    const n=Number(String(v).trim().replace(',','.'));
-    if(!Number.isFinite(n) || n<0)return '';
-    if(decimal)return n<=10 && n>0?n.toFixed(1):'';
-    return n>99?'99+':String(Math.floor(n));
-  }
+  function shortNumber(v,decimal=false){return globalThis.MisioFlixMarks.countText(v,{decimal,native:true});}
   function stats(card,kind){
     const result=[];
     if(kind==='anime'||kind==='serial'){
       // Values MUST be total seasons/episodes, never Jellyfin's pink UNPLAYED badge.
       const seasons=shortNumber(card.getAttribute('data-mf-seasons'));
       const eps=shortNumber(card.getAttribute('data-mf-episodes'));
-      if(seasons)result.push({value:seasons,label:'Sezony',cls:'season',color:'#f4ad46'});
-      if(eps)result.push({value:eps,label:'Odcinki',cls:'episodes',color:'#65c9eb'});
+      if(seasons)result.push({value:seasons,label:'Sezony',cls:'season',color:globalThis.MisioFlixMarks.colors.season});
+      if(eps)result.push({value:eps,label:'Odcinki',cls:'episodes',color:globalThis.MisioFlixMarks.colors.episodes});
     }
     // Ratings are PERSONAL: do not use CommunityRating or the like button.
     const rawRating=card.getAttribute('data-mf-user-rating');
     const rating=shortNumber(rawRating,!Number.isInteger(Number(rawRating)));
-    if(kind==='anime'&&rating)result.push({value:rating,label:'Moja ocena MAL',cls:'rating',color:'#ee9fc9'});
+    if(kind==='anime'&&rating)result.push({value:rating,label:'Moja ocena MAL',cls:'rating',color:globalThis.MisioFlixMarks.colors.rating});
     else if(['film','serial','odcinek'].includes(kind)&&rating&&Number(rawRating)>=1&&Number(rawRating)<=10)
-      result.push({value:rating,label:'Moja ocena Jellyfin',cls:'rating',color:'#ee9fc9'});
+      result.push({value:rating,label:'Moja ocena Jellyfin',cls:'rating',color:globalThis.MisioFlixMarks.colors.rating});
     return result;
   }
   function genres(card){
@@ -228,30 +203,16 @@
     overlay.setAttribute('data-mf-signature',stamp);
     const top=makeEl('div','mf-native-top');
     const topLeft=makeEl('div','mf-native-top-left');
-    if(kind){
-      const labels={anime:'ANIME',film:'FILM',serial:'SERIAL',odcinek:'ODCINEK'};
-      topLeft.appendChild(makeEl('span','mf-native-kind',labels[kind]));
-    }
-    if(year){
-      topLeft.appendChild(makeEl('span','mf-native-year',year+format));
-    }
+    globalThis.MisioFlixMarks.headerBadges(makeEl,topLeft,{kind,year:year?year+format:'',kindClass:'mf-native-kind',yearClass:'mf-native-year'});
     top.appendChild(topLeft);
     if(pawStats.length||collectionSize){
       const stack=makeEl('div','mf-native-stats');
       for(const s of pawStats){
-        const stat=makeEl('div',`mf-native-stat mf-native-stat-${s.cls}`);
-        stat.setAttribute('title',s.label);
-        stat.appendChild(makeEl('span','mf-native-stat-number',s.value));
-        stat.appendChild(paw(s.color));
+        const stat=globalThis.MisioFlixMarks.statRow(makeEl,{cls:`mf-native-stat mf-native-stat-${s.cls}`,numberClass:'mf-native-stat-number',label:s.label,value:s.value,icon:paw(s.color)});
         stack.appendChild(stat);
       }
       if(collectionSize){
-        const mark=makeEl('div','mf-native-stat mf-native-stat-collection mf-native-collection-member');
-        mark.appendChild(makeEl('span','mf-native-stat-number',collectionSize));
-        const icon=makeEl('span','mf-native-box-icon','📦');
-        icon.setAttribute('aria-hidden','true');
-        mark.appendChild(icon);
-        mark.setAttribute('title',`Kolekcja: ${card.getAttribute('data-mf-member-collection-name')||'bez nazwy'} · ${collectionSize} pozycji`);
+        const mark=globalThis.MisioFlixMarks.collectionRow(makeEl,{cls:'mf-native-stat mf-native-stat-collection mf-native-collection-member',numberClass:'mf-native-stat-number',iconClass:'mf-native-box-icon',value:collectionSize,name:card.getAttribute('data-mf-member-collection-name')});
         stack.appendChild(mark);
       }
       top.appendChild(stack);

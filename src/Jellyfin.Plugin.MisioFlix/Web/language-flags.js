@@ -8,7 +8,6 @@
   window.__MISIOFLIX_LANGUAGE_FLAGS__ = true;
 
   const hexId = /^[0-9a-f]{32}$/;
-  const SVG = 'http://www.w3.org/2000/svg';
   const selector = '.mf-home-card .mf-home-poster, .mf-home-resume-card, .card[data-id], .MuiCard-root[data-id]';
   const cache = new Map();
   const observing = new WeakMap();
@@ -19,7 +18,6 @@
   let serial = 0;
   let owner = '';
   let indexRevision=null;
-  let sequence = 0;
   const normalizeId = x => String(x || '').replace(/-/g,'').toLowerCase();
   function token() {
     const c = window.ApiClient || window.ConnectionManager?.getApiClient?.();
@@ -37,7 +35,7 @@
     io?.disconnect();
     io = null;
     // No user/account metadata survives a Jellyfin account switch.
-    for (const node of document.querySelectorAll('.mf-language-flags')) node.remove();
+    for (const node of document.querySelectorAll('.mf-language-flags:not([data-mf-preview-flags])')) node.remove();
     // Existing cards should be reobserved with the new account.
     observedReset();
   }
@@ -48,70 +46,18 @@
   function adoptRevision(revision){
     if(typeof revision!=='string'||!/^\d+$/.test(revision)||revision===indexRevision)return false;
     indexRevision=revision;serial++;cache.clear();pending.clear();io?.disconnect();io=null;observedReset();
-    for(const node of document.querySelectorAll('.mf-language-flags'))node.remove();
+    for(const node of document.querySelectorAll('.mf-language-flags:not([data-mf-preview-flags])'))node.remove();
     schedule();return true;
   }
-  function node(name, attributes = {}) {
-    const result = document.createElementNS(SVG, name);
-    for (const [key,value] of Object.entries(attributes)) result.setAttribute(key, String(value));
-    return result;
-  }
-  function flagShape(mode) {
-    if (mode === 'audio') return node('circle',{cx:16,cy:16,r:13});
-    if (mode === 'subtitles') return node('path',{d:'M16 1 L31 16 L16 31 L1 16 Z'});
-    return node('path',{d:'M16 1 L30 11 L25 30 L7 30 L2 11 Z'});
-  }
-  function flagSvg(language, mode) {
-    const svg = node('svg',{viewBox:'0 0 32 32','aria-hidden':'true',focusable:'false'});
-    svg.classList.add('mf-language-flag');
-    const id = `mf-flag-clip-${++sequence}`;
-    const defs = node('defs');
-    const clip = node('clipPath',{id});
-    clip.appendChild(flagShape(mode));defs.appendChild(clip);svg.appendChild(defs);
-    const contents = node('g',{'clip-path':`url(#${id})`});
-    if (language === 'pl') {
-      contents.appendChild(node('rect',{x:0,y:0,width:32,height:16,fill:'#fff'}));
-      contents.appendChild(node('rect',{x:0,y:16,width:32,height:16,fill:'#dc143c'}));
-    } else {
-      // Locally drawn Union Jack; no network requests or third-party flag assets.
-      contents.appendChild(node('rect',{x:0,y:0,width:32,height:32,fill:'#012169'}));
-      contents.appendChild(node('path',{d:'M-4 -4 L36 36 M36 -4 L-4 36',stroke:'#fff','stroke-width':8}));
-      contents.appendChild(node('path',{d:'M-4 -4 L36 36 M36 -4 L-4 36',stroke:'#c8102e','stroke-width':3.1}));
-      contents.appendChild(node('path',{d:'M16 -2 V34 M-2 16 H34',stroke:'#fff','stroke-width':9}));
-      contents.appendChild(node('path',{d:'M16 -2 V34 M-2 16 H34',stroke:'#c8102e','stroke-width':5}));
-    }
-    svg.appendChild(contents);
-    const outline=flagShape(mode);
-    outline.setAttribute('fill','none');
-    outline.setAttribute('stroke','#f7eef5');
-    outline.setAttribute('stroke-width','1.4');
-    svg.appendChild(outline);
-    return svg;
-  }
-  window.MisioFlixLegendLanguageFlag=(language,mode)=>['pl','en'].includes(language)&&['audio','subtitles','both'].includes(mode)?flagSvg(language,mode):null;
-  const modeLabel = {audio:'dźwięk',subtitles:'napisy',both:'dźwięk i napisy'};
+  window.MisioFlixLegendLanguageFlag=(language,mode)=>globalThis.MisioFlixMarks.flagSvg(document,language,mode);
   function paint(element, info, itemId) {
     if (!element.isConnected || element.getAttribute('data-mf-flag-id') !== itemId) return;
     element.querySelector(':scope > .mf-language-flags')?.remove();
-    const modes = [['pl',info?.pl],['en',info?.en]].filter(([,value])=>modeLabel[value]);
-    if (!modes.length) return;
-    const row = document.createElement('span');
-    row.className='mf-language-flags';
-    row.setAttribute('aria-hidden','true');
-    for (const [language, mode] of modes) {
-      const mark = document.createElement('span');
-      mark.className = 'mf-language-flags-item';
-      mark.setAttribute('data-language',language);
-      mark.setAttribute('data-mode',mode);
-      mark.title = `${language === 'pl'?'Polski':'Angielski'}: ${modeLabel[mode]}`+
-        (info.partial?' (sprawdzono część odcinków)':'');
-      mark.appendChild(flagSvg(language, mode));
-      if(mode==='both') for(const variant of ['audio','subtitles']){const svg=flagSvg(language,variant);svg.classList.add('mf-ap-flag-alternate','mf-ap-flag-'+variant);mark.appendChild(svg);}
-      row.appendChild(mark);
-    }
-    element.appendChild(row);
+    const row=globalThis.MisioFlixMarks.flagRow(document,info);
+    if(row)element.appendChild(row);
   }
   function cardIdentity(card) {
+    if(card.closest('#mf-appearance-preview'))return null;
     if (card.closest('.mf-home-collection-card') ||
         /^(BoxSet|Collection|Folder)$/i.test(card.getAttribute('data-type') || '')) return null;
     const home = card.matches('.mf-home-poster');
