@@ -3867,3 +3867,84 @@ html.misioflix-skin .mf-ap-group-toggles{display:flex;flex-wrap:wrap;gap:4px;ali
 html.misioflix-skin .mf-ap-footer button[data-mf-exit]{background:rgba(255,255,255,.075);border-color:rgba(245,167,207,.26);font-weight:normal;min-width:0}
 html.misioflix-skin .mf-ap-footer button[data-mf-save]{background:#31553e;border-color:#71bd8b;font-weight:bold}
 @media(max-width:599px){html.misioflix-skin .mf-ap-footer{flex-wrap:wrap;gap:3px;justify-content:flex-end}html.misioflix-skin .mf-ap-footer button{font-size:10px;padding:3px 4px;min-width:0}}
+
+/* 0.4.229 — full-poster frame compositor. Status producers remain read-only.
+   Source precedence: authenticated round > MAL pause > MAL mixed > ordinary
+   personal watch status. Episode edge strips are deliberately separate.
+   The high-specificity adapters neutralize historical outlines and shadows;
+   the shared mask below is the only effective full-poster status painter. */
+html.misioflix-skin {
+  --mf-frame-pink:#f4a5ce;
+  --mf-frame-gold:#e6a23c;
+  --mf-frame-green:#45b879;
+  --mf-frame-gray:#93939d;
+  --mf-frame-red:#e04444;
+  --mf-frame-purple:#d38bff;
+  --mf-frame-rewatch-waiting:linear-gradient(90deg,var(--mf-frame-green) 0 50%,var(--mf-frame-pink) 50% 100%);
+  --mf-frame-rewatching:linear-gradient(90deg,var(--mf-frame-green) 0 50%,var(--mf-frame-gold) 50% 100%);
+  --mf-frame-hold-mixed:linear-gradient(90deg,var(--mf-frame-gray) 0 50%,var(--mf-frame-gold) 50% 100%);
+  --mf-frame-dropped-mixed:linear-gradient(90deg,var(--mf-frame-red) 0 50%,var(--mf-frame-gold) 50% 100%);
+  --mf-frame-mal-mixed:linear-gradient(90deg,var(--mf-frame-gold) 0 50%,var(--mf-frame-green) 50% 100%);
+}
+
+html.misioflix-skin :is(.mf-home-poster,.card,#itemDetailPage,.mf-home-legend-frame){--mf-frame-fill:transparent;--mf-frame-content:none;--mf-frame-pending-style:none}
+html.misioflix-skin :is(.mf-home-poster,.card,#itemDetailPage,.mf-home-legend-frame)[data-mf-watch="unwatched"],
+html.misioflix-skin #itemDetailPage[data-mf-mal-watch="unwatched"]{--mf-frame-fill:var(--mf-frame-pink);--mf-frame-content:""}
+html.misioflix-skin :is(.mf-home-poster,.card,#itemDetailPage,.mf-home-legend-frame)[data-mf-watch="started"],
+html.misioflix-skin #itemDetailPage[data-mf-mal-watch="started"]{--mf-frame-fill:var(--mf-frame-gold);--mf-frame-content:""}
+html.misioflix-skin :is(.mf-home-poster,.card,#itemDetailPage,.mf-home-legend-frame)[data-mf-watch="watched"],
+html.misioflix-skin #itemDetailPage[data-mf-mal-watch="watched"]{--mf-frame-fill:var(--mf-frame-green);--mf-frame-content:""}
+html.misioflix-skin #itemDetailPage[data-mf-local-watch="unwatched"]{--mf-frame-fill:var(--mf-frame-pink);--mf-frame-content:""}
+html.misioflix-skin #itemDetailPage[data-mf-local-watch="started"]{--mf-frame-fill:var(--mf-frame-gold);--mf-frame-content:""}
+html.misioflix-skin #itemDetailPage[data-mf-local-watch="watched"]{--mf-frame-fill:var(--mf-frame-green);--mf-frame-content:""}
+html.misioflix-skin :is(.mf-home-poster,.card,#itemDetailPage,.mf-home-legend-frame)[data-mf-watch="watched"][data-mf-mal-frame="mixed"]:not([data-mf-round-state],[data-mf-mal-pause]),
+html.misioflix-skin #itemDetailPage[data-mf-mal-watch="watched"][data-mf-mal-frame="mixed"]:not([data-mf-local-watch],[data-mf-round-state],[data-mf-mal-pause]){--mf-frame-fill:var(--mf-frame-mal-mixed);--mf-frame-content:""}
+html.misioflix-skin :is(.mf-home-poster,.card,#itemDetailPage,.mf-home-legend-frame)[data-mf-mal-pause="on_hold"]:not([data-mf-round-state]){--mf-frame-fill:var(--mf-frame-hold-mixed);--mf-frame-content:""}
+html.misioflix-skin :is(.mf-home-poster,.card,#itemDetailPage,.mf-home-legend-frame)[data-mf-mal-pause="dropped"]:not([data-mf-round-state]){--mf-frame-fill:var(--mf-frame-dropped-mixed);--mf-frame-content:""}
+html.misioflix-skin :is(.mf-home-poster,.card,#itemDetailPage,.mf-home-legend-frame)[data-mf-round-state="unwatched"]{--mf-frame-fill:var(--mf-frame-pink);--mf-frame-content:""}
+html.misioflix-skin :is(.mf-home-poster,.card,#itemDetailPage,.mf-home-legend-frame)[data-mf-round-state="started"]{--mf-frame-fill:var(--mf-frame-gold);--mf-frame-content:""}
+html.misioflix-skin :is(.mf-home-poster,.card,#itemDetailPage,.mf-home-legend-frame)[data-mf-round-state="watched"]{--mf-frame-fill:var(--mf-frame-green);--mf-frame-content:""}
+html.misioflix-skin :is(.mf-home-poster,.card,#itemDetailPage,.mf-home-legend-frame)[data-mf-round-state="rewatch-waiting"]{--mf-frame-fill:var(--mf-frame-rewatch-waiting);--mf-frame-content:""}
+html.misioflix-skin :is(.mf-home-poster,.card,#itemDetailPage,.mf-home-legend-frame)[data-mf-round-state="rewatching"]{--mf-frame-fill:var(--mf-frame-rewatching);--mf-frame-content:""}
+html.misioflix-skin :is(.mf-home-poster,.card,#itemDetailPage,.mf-home-legend-frame)[data-mf-round-state="on_hold"]{--mf-frame-fill:var(--mf-frame-hold-mixed);--mf-frame-content:""}
+html.misioflix-skin :is(.mf-home-poster,.card,#itemDetailPage,.mf-home-legend-frame)[data-mf-round-state="dropped"]{--mf-frame-fill:var(--mf-frame-dropped-mixed);--mf-frame-content:""}
+html.misioflix-skin :is(.mf-home-poster,.card,#itemDetailPage,.mf-home-legend-frame)[data-mf-round-pending="1"]{--mf-frame-pending-style:solid}
+/* Disable legacy image-container outlines, not generic card-box chrome. */
+html.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin :is(.card:is([data-mf-watch],[data-mf-round-state],[data-mf-mal-pause],[data-mf-round-pending="1"]),#itemDetailPage #similarCollapsible .card:is([data-mf-watch],[data-mf-round-state],[data-mf-mal-pause],[data-mf-round-pending="1"])):not(#itemDetailPage .card[data-mf-round-episode="1"]) .cardImageContainer {outline:0!important;box-shadow:none!important}
+html.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin .mf-home-poster:is([data-mf-watch],[data-mf-round-state],[data-mf-mal-pause],[data-mf-round-pending="1"]),
+html.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin :is(.card:is([data-mf-watch],[data-mf-round-state],[data-mf-mal-pause],[data-mf-round-pending="1"]),#itemDetailPage #similarCollapsible .card:is([data-mf-watch],[data-mf-round-state],[data-mf-mal-pause],[data-mf-round-pending="1"])):not(#itemDetailPage .card[data-mf-round-episode="1"]) .cardScalable,
+html.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin #itemDetailPage.mf-detail-compact:is([data-mf-local-watch],[data-mf-mal-watch],[data-mf-round-state],[data-mf-mal-pause],[data-mf-round-pending="1"]):not([data-mf-round-episode="1"]) :is(.detailPagePrimaryContainer,.mf-detail-poster-rail) > .detailImageContainer,
+html.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin .mf-home-legend-frame[data-mf-round-state] {
+ position:relative!important;isolation:isolate;
+ box-shadow:none!important;
+ outline-style:var(--mf-frame-pending-style)!important;
+ outline-color:var(--mf-frame-purple)!important;
+ outline-width:var(--mf-frame-pending-width,4px)!important;
+ outline-offset:var(--mf-frame-pending-offset,1px)!important;
+}
+/* Main detail poster and legend deliberately retain their larger default frame. */
+html.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin #itemDetailPage.mf-detail-compact:is([data-mf-local-watch],[data-mf-mal-watch],[data-mf-round-state],[data-mf-mal-pause],[data-mf-round-pending="1"]):not([data-mf-round-episode="1"]) :is(.detailPagePrimaryContainer,.mf-detail-poster-rail) > .detailImageContainer,
+html.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin .mf-home-legend-frame[data-mf-round-state]{--mf-frame-width:3px}
+/* One mask, independent of status source or native/Home DOM. */
+html.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin .mf-home-poster:is([data-mf-watch],[data-mf-round-state],[data-mf-mal-pause],[data-mf-round-pending="1"])::before,
+html.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin :is(.card:is([data-mf-watch],[data-mf-round-state],[data-mf-mal-pause],[data-mf-round-pending="1"]),#itemDetailPage #similarCollapsible .card:is([data-mf-watch],[data-mf-round-state],[data-mf-mal-pause],[data-mf-round-pending="1"])):not(#itemDetailPage .card[data-mf-round-episode="1"]) .cardScalable::after,
+html.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin #itemDetailPage.mf-detail-compact:is([data-mf-local-watch],[data-mf-mal-watch],[data-mf-round-state],[data-mf-mal-pause],[data-mf-round-pending="1"]):not([data-mf-round-episode="1"]) :is(.detailPagePrimaryContainer,.mf-detail-poster-rail) > .detailImageContainer::after,
+html.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin .mf-home-legend-frame[data-mf-round-state]::before {
+ content:var(--mf-frame-content)!important;position:absolute;inset:0;z-index:9;
+ pointer-events:none;box-sizing:border-box;border-radius:inherit!important;
+ padding:var(--mf-frame-width,2px)!important;background:var(--mf-frame-fill)!important;
+ border:0!important;outline:0!important;box-shadow:none!important;
+ -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0)!important;
+ -webkit-mask-composite:xor!important;mask-composite:exclude!important;
+}
+
+
+/* Episode artwork is a distinct variant. Do not let a legacy MAL mixed
+   or Similar selector win over the episode-specific edge geometry. */
+html.misioflix-skin.misioflix-skin.misioflix-skin #itemDetailPage :is(.card,#similarCollapsible .card)[data-mf-round-episode="1"][data-mf-round-state] .cardScalable::after,
+html.misioflix-skin.misioflix-skin.misioflix-skin #itemDetailPage.mf-detail-compact[data-mf-round-episode="1"][data-mf-round-state] :is(.detailPagePrimaryContainer,.mf-detail-poster-rail) > .detailImageContainer::after {
+ content:""!important;position:absolute;inset:0;z-index:9;pointer-events:none;box-sizing:border-box;border-radius:inherit;
+ padding:0!important;border:0!important;outline:0!important;box-shadow:none!important;
+ background:linear-gradient(var(--mf-episode-left),var(--mf-episode-left)) left / 4px 100% no-repeat,linear-gradient(var(--mf-episode-bottom),var(--mf-episode-bottom)) bottom / 100% 4px no-repeat!important;
+ -webkit-mask:none!important;mask:none!important;
+}

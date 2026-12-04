@@ -13,8 +13,8 @@ for(const v of ['phonePortrait','phoneLandscape','tablet','desktop']){
   const s=settings(state,v,c),css=cssFor(v,c,s);
   assert(css.includes('-webkit-line-clamp:3!important'));
   assert(css.includes('.mf-home-card-desc:empty{display:none!important}'));
-  assert(css.includes('padding:2.54px!important;background:var(--mf-watch-border'));
-  assert(css.includes('[data-mf-round-state]::before')&&css.includes('padding:2.54px!important'));
+  assert(css.includes('--mf-frame-width:2.54px'));
+  assert(!css.includes('mask-composite:exclude'));
   assert(css.includes('zoom:1.13!important'));
   assert(cssFor(v,c,{...s,showdescription:false}).split('\n').some(rule=>rule.includes('.mf-home-card-desc,')&&rule.endsWith('{display:none!important}')));
  }
