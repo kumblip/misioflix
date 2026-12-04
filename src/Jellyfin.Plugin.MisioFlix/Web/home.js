@@ -658,7 +658,7 @@
     const {prev,next}=shelfArrows(label);append(tools,prev,next);return {tools,buttons,prev,next};
   }
   function standardShelfControls(section,top,heading,{label,scrollLabel=label,history=true,mode,message}){
-    const {tools,buttons,prev,next}=shelfToolbar({label,history,mode});append(top,heading,tools);
+    const {tools,buttons,prev,next}=shelfToolbar({label,history,mode});top.className+=' mf-home-standard-heading';append(top,heading,tools);
     const scroll=nativeItemsContainer('mf-home-shelf-scroll');scroll.setAttribute('aria-label',scrollLabel);
     scroll.appendChild(own('p','mf-home-empty',message));append(section,top,scroll);
     return {section,scroll,...buttons,prev,next,mode};
@@ -1205,7 +1205,7 @@
     append(genreActions,all,clear,refresh);append(left,search,genreActions,choices,groupControls,status);
     const customBody=own('div','mf-home-genre-manager-custom');append(customBody,create,customList,customHost);
     append(right,own('p','mf-home-empty','Przeciągaj uchwyty lub użyj strzałek. Usuń karuzelę gatunkową przyciskiem ×.'),own('p','mf-home-genre-language-help','Języki: wystarczy jedna z zaznaczonych opcji. Ustawienia karuzeli obowiązują tylko przy domyślnych globalnych filtrach Audio i Napisy. Dwa ręczne filtry działają łącznie (AND). Napisy niePL oznaczają EN.'),listHost);
-    const genreSection=section('Wybór karuzel gatunkowych',left,true),customSection=section('Własne karuzele',customBody),orderSection=section('Kolejność karuzel',right);
+    const genreSection=section('Wybór karuzel gatunkowych',left),customSection=section('Własne karuzele',customBody),orderSection=section('Kolejność karuzel',right);
     function sectionCounts(){genreSection.count.textContent=String(order.filter(k=>!k.startsWith('custom:')).length);customSection.count.textContent=String(definitions.length);orderSection.count.textContent=String(order.length);}
     for(const {details} of [genreSection,customSection,orderSection])details.addEventListener('toggle',()=>{if(details.open)for(const other of [genreSection,customSection,orderSection])if(other.details!==details)other.details.open=false;});
     const header=own('div','mf-home-genre-manager-header');append(header,heading,saveStatus);append(buttons,defaults,restore,save,cancel);append(panel,header,content,buttons);
@@ -1263,21 +1263,25 @@
   let watchlistCache=null,watchlistShelf=null;
   let watchlistRemoveArmed=null,watchlistRemoveEvents=false;
   function clearWatchlistRemove(){
-    if(watchlistRemoveArmed){watchlistRemoveArmed.textContent='Usuń';watchlistRemoveArmed.setAttribute('aria-label',watchlistRemoveArmed.dataset.mfRemoveLabel);delete watchlistRemoveArmed.dataset.mfConfirm;watchlistRemoveArmed=null;}
+    if(watchlistRemoveArmed){watchlistRemoveArmed.title='Usuń';watchlistRemoveArmed.setAttribute('aria-label',watchlistRemoveArmed.dataset.mfRemoveLabel);delete watchlistRemoveArmed.dataset.mfConfirm;watchlistRemoveArmed=null;}
   }
   function addWatchlistRemove(card,item){
     if(!validId(item.id))return card;
     const body=card.querySelector('.mf-home-card-body');if(!body)return card;
-    const button=own('button','mf-home-button mf-watchlist-remove','Usuń'),note=own('small','mf-watchlist-remove-note','');button.type='button';note.setAttribute('role','status');
+    const row=body.querySelector('.mf-home-card-title-row');if(!row)return card;
+    const button=own('button','mf-home-card-info-button mf-watchlist-remove'),note=own('small','mf-watchlist-remove-note','');button.type='button';button.title='Usuń';note.setAttribute('role','status');
+    const ns='http://www.w3.org/2000/svg',icon=document.createElementNS(ns,'svg');
+    for(const [key,value] of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.8','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',focusable:'false'}))icon.setAttribute(key,value);
+    const path=document.createElementNS(ns,'path');path.setAttribute('d','M4 7h16M9 7V4h6v3m3 0-1 14H7L6 7m4 4v6m4-6v6');icon.appendChild(path);button.appendChild(icon);
     button.dataset.mfRemoveLabel='Usuń z Do obejrzenia: '+item.title;button.setAttribute('aria-label',button.dataset.mfRemoveLabel);
-    append(body,button,note);
+    row.appendChild(button);body.appendChild(note);
     if(!watchlistRemoveEvents){watchlistRemoveEvents=true;const cancel=e=>{if(watchlistRemoveArmed&&!watchlistRemoveArmed.contains(e.target))clearWatchlistRemove();};for(const event of ['pointerdown','click','focusin','input','change','scroll'])document.addEventListener(event,cancel,true);document.addEventListener('keydown',e=>{if(e.key==='Escape')clearWatchlistRemove();},true);}
     const serial=epoch,token=currentToken();const alive=()=>card.isConnected&&isCurrent(serial)&&token===currentToken();
     button.addEventListener('click',async e=>{e.preventDefault();e.stopPropagation();if(!alive()||button.disabled)return;
-      if(watchlistRemoveArmed!==button){clearWatchlistRemove();watchlistRemoveArmed=button;button.textContent='Na pewno?';button.setAttribute('aria-label','Na pewno? '+button.dataset.mfRemoveLabel);button.dataset.mfConfirm='1';note.textContent='';return;}
-      clearWatchlistRemove();button.disabled=true;button.textContent='Usuwanie…';
+      if(watchlistRemoveArmed!==button){clearWatchlistRemove();watchlistRemoveArmed=button;button.title='Na pewno?';button.setAttribute('aria-label','Na pewno? '+button.dataset.mfRemoveLabel);button.dataset.mfConfirm='1';note.textContent='';return;}
+      clearWatchlistRemove();button.disabled=true;button.title='Usuwanie…';button.setAttribute('aria-label','Usuwanie…');
       try{await changeWatchlist(item.id,false);if(alive())card.remove();}
-      catch{if(alive()){note.textContent='Nie udało się usunąć. Spróbuj ponownie.';button.textContent='Usuń';button.disabled=false;}}
+      catch{if(alive()){note.textContent='Nie udało się usunąć. Spróbuj ponownie.';button.title='Usuń';button.setAttribute('aria-label',button.dataset.mfRemoveLabel);button.disabled=false;}}
     });return card;
   }
   async function loadWatchlist(force=false){

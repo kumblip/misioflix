@@ -21,7 +21,7 @@ class CarouselLanguages201(unittest.TestCase):
   self.assertIn('bool? other_audio = null, bool? other_subtitles = null',C)
   self.assertIn('return flags.other_subtitles;',C)
  def test_responsive_columns_and_local_filter(self):
-  self.assertIn("section('Wybór karuzel gatunkowych',left,true)",H)
+  self.assertIn("section('Wybór karuzel gatunkowych',left)",H)
   self.assertIn("section('Kolejność karuzel',right)",H)
   self.assertIn('mf-home-genre-manager-footer',CSS)
   self.assertIn('overflow:auto;overscroll-behavior:contain',CSS)

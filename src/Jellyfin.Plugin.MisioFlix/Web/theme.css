@@ -3964,7 +3964,16 @@ html.misioflix-skin :is(.mf-home-genre-manager,.mf-home-switches,.mf-home-watchl
 html.misioflix-skin .mf-home-custom-list{display:flex;flex-direction:column;gap:5px;margin-top:6px}
 html.misioflix-skin .mf-home-custom-manager-row{display:flex;gap:4px;align-items:center;flex-wrap:wrap;border:1px solid #795069;border-radius:6px;padding:5px}
 html.misioflix-skin .mf-home-custom-manager-name{flex:1 1 100px;overflow-wrap:anywhere;min-width:0}
-html.misioflix-skin .mf-watchlist-remove{display:block;width:100%;box-sizing:border-box;margin:4px 0 0;padding:4px 6px;min-height:28px;font-size:12px;color:#f6bacd}
+/* 0.4.241: share the existing info-button geometry, but keep removal semantics separate. */
+html.misioflix-skin :is(.mf-home-watchlist-shelf,.mf-home-watchlist-dialog) .mf-home-card-title-row{align-items:center;gap:4px}
+html.misioflix-skin .mf-watchlist-remove{box-sizing:border-box;flex-shrink:0;color:#e5b7d4}
+html.misioflix-skin .mf-watchlist-remove svg{width:63%;height:63%;pointer-events:none}
+html.misioflix-skin :is(.mf-home-watchlist-shelf,.mf-home-watchlist-dialog) .mf-watchlist-remove[data-mf-confirm="1"]{background:#a42739;border-color:#ff8493;color:white}
+html.misioflix-skin .mf-watchlist-remove:disabled{opacity:.5;cursor:wait}
 html.misioflix-skin .mf-watchlist-remove-note{display:block;color:#ffb4bc;font-size:11px;overflow-wrap:anywhere}
 html.misioflix-skin .mf-watchlist-remove-note:empty{display:none}
 @media(max-width:600px){html.misioflix-skin .mf-home-genre-manager{padding:7px;max-height:70dvh}html.misioflix-skin .mf-home-genre-manager-footer .mf-home-button{flex:1 1 20%;padding:5px 4px;font-size:11px}html.misioflix-skin .mf-home-genre-manager .mf-home-layout-row{flex-wrap:wrap}}
+
+/* 0.4.241: lay out the simulated screen in CSS pixels, then fit visually. */
+html.misioflix-skin .mf-ap-preview-sizer{position:relative;flex:0 0 auto;min-width:0;max-width:100%;margin-inline:auto;overflow:hidden}
+html.misioflix-skin .mf-ap-preview-sizer>.mf-ap-preview-stack{position:absolute;inset:0 auto auto 0;transform-origin:top left;margin:0}
