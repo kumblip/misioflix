@@ -2973,12 +2973,14 @@
     const dialog=own('section','mf-home-search-dialog mf-home-recommendation-dialog mf-viewing-dialog');
     dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Aktualizuj MAL-a');
     const header=own('div','mf-home-search-modal-header'),close=own('button','mf-home-button mf-home-search-close','✕ Zamknij');
-    close.type='button';close.addEventListener('click',closeSearch);append(header,own('h2','','Aktualizuj MAL-a'),close);
-    const main=own('div','mf-home-search-modal-main'),refresh=own('button','mf-home-button','Odśwież listę');refresh.type='button';
+    close.type='button';close.addEventListener('click',closeSearch);
+    const actions=own('div','mf-viewing-stats-actions'),refresh=own('button','mf-home-button','Odśwież');refresh.type='button';append(actions,refresh);
+    append(header,own('h2','','Aktualizuj MAL-a'),actions,close);
+    const main=own('div','mf-home-search-modal-main');
     const status=own('p','mf-home-search-status');status.setAttribute('role','status');
     const list=own('div','mf-pending-mal-list');
     const more=own('button','mf-home-button','Wczytaj kolejne');more.type='button';more.hidden=true;
-    append(main,own('p','mf-home-search-helper','Porównanie lokalnego postępu z ostatnimi dostępnymi danymi MAL. Brak danych nie jest rozbieżnością. Nic nie jest zapisywane automatycznie.'),refresh,status,list,more);
+    append(main,own('p','mf-home-search-helper','Porównanie lokalnego postępu z ostatnimi dostępnymi danymi MAL. Brak danych nie jest rozbieżnością. Nic nie jest zapisywane automatycznie.'),status,list,more);
     append(dialog,header,main);overlay.appendChild(dialog);
     const state={kind:'pending-mal',opener,overlay,reload:()=>reload()};let matches=[],shown=0,job=0,unknown=0;
     const alive=()=>activeSearch===state&&isCurrent(serial)&&token===currentToken()&&uid===currentUserId()&&overlay.isConnected;
@@ -2992,7 +2994,7 @@
         const remoteStatus=({completed:'Obejrzane',watching:'Oglądane',on_hold:'Wstrzymane',dropped:'Porzucone',plan_to_watch:'Do obejrzenia',not_in_list:'Nie dodano do MAL'})[r.status]||'Nieznany';
         const local=own('div','mf-pending-mal-data'),remote=own('div','mf-pending-mal-data');
         append(local,own('strong','','MisioFlix'),own('span','',statusText),own('span','',`Odcinki: ${l.watched}/${l.total}`),own('span','',`Pełne obejrzenia: ${l.count}`));
-        append(remote,own('strong','','MyAnimeList'),own('span','',remoteStatus+(r.rewatching?' · Rewatch':'')),own('span','',`Odcinki: ${r.episodes??'Brak danych'}`),own('span','',`Pełne obejrzenia: ${r.count}`));
+        append(remote,own('strong','','MyAnimeList'),own('span','',remoteStatus+(r.rewatching?' · Rewatch':'')),own('span','',`Odcinki: ${r.episodes??'Brak danych'}`),own('span','',`Pełne obejrzenia: ${r.count ?? 'Brak danych'}`));
         append(compare,local,remote);card.appendChild(compare);
         const actions=own('div','mf-pending-mal-actions');
         const details=set(own('a','mf-home-button','Szczegóły'),'href','#/details?id='+encodeURIComponent(compactId(item.scopeId)));
@@ -3035,9 +3037,9 @@
   function openViewingStatistics(){
     if(!homeRoot?.isConnected)return;
     closeSearch();const serial=epoch,token=currentToken(),uid=currentUserId(),opener=document.activeElement;
-    const overlay=own('div','mf-home-search-overlay'),dialog=own('section','mf-home-search-dialog mf-home-recommendation-dialog mf-viewing-dialog');
+    const overlay=own('div','mf-home-search-overlay mf-viewing-stats-overlay'),dialog=own('section','mf-home-search-dialog mf-home-recommendation-dialog mf-viewing-dialog');
     dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Moje statystyki');
-    const header=own('div','mf-home-search-modal-header'),close=own('button','mf-home-button mf-home-search-close','✕ Zamknij');close.type='button';close.addEventListener('click',closeSearch);append(header,own('h2','','Moje statystyki'),close);
+    const header=own('div','mf-home-search-modal-header'),close=own('button','mf-home-button mf-home-search-close','✕ Zamknij');close.type='button';close.addEventListener('click',closeSearch);const actions=own('div','mf-viewing-stats-actions');append(header,own('h2','','Moje statystyki'),actions);
     const main=own('div','mf-home-search-modal-main'),periods=own('div','mf-home-history-filters'),types=own('div','mf-home-history-filters'),status=own('p','mf-home-search-status'),body=own('div','mf-viewing-stats-body');status.setAttribute('role','status');
     let period='all',kind='all',job=0;const controls=[];
     const state={kind:'viewing-statistics',overlay,opener};const alive=()=>activeSearch===state&&isCurrent(serial)&&token===currentToken()&&uid===currentUserId()&&overlay.isConnected;
@@ -3045,11 +3047,22 @@
       host.setAttribute('role','group');host.setAttribute('aria-label',group==='period'?'Okres':'Rodzaj produkcji');
       for(const [key,label] of choices){const btn=own('button','mf-home-button',label);btn.type='button';controls.push({btn,key,group});btn.addEventListener('click',()=>{if(group==='period')period=key;else kind=key;void load();});host.appendChild(btn);}
     }
-    function bars(title,rows){
+    function bars(title,rows,activity=false){
       const section=own('section','mf-viewing-stats-chart');section.appendChild(own('h3','',title));
-      if(!rows.length){section.appendChild(own('p','mf-home-search-helper','Brak danych.'));return section;}
+      if(!rows.some(row=>Number(row.seconds)>0)){section.appendChild(own('p','mf-home-search-helper','Brak danych.'));return section;}
       const max=Math.max(1,...rows.map(x=>Number(x.seconds)||0));
-      for(const row of rows){const line=own('div','mf-viewing-stats-bar-row'),label=own('span','',row.label??row.name),bar=own('progress','mf-viewing-history-bar');bar.max=max;bar.value=Math.max(0,Number(row.seconds)||0);bar.setAttribute('aria-label',label.textContent);append(line,label,bar,own('span','',viewingTime(row.seconds)));section.appendChild(line);}
+      function lineFor(row){
+        const line=own('div','mf-viewing-stats-bar-row'),label=own('span','',row.label??row.name),bar=own('progress','mf-viewing-history-bar');
+        bar.max=max;bar.value=Math.max(0,Number(row.seconds)||0);bar.setAttribute('aria-label',label.textContent);
+        append(line,label,bar,own('span','',viewingTime(row.seconds)));return line;
+      }
+      if(activity){
+        const plot=own('div','mf-viewing-stats-plot'),axis=own('div','mf-viewing-stats-axis');plot.setAttribute('role','img');plot.setAttribute('aria-label',title+'; maksimum '+viewingTime(max)+'. Dokładne wartości w szczegółach.');
+        for(const row of rows){const column=own('span','mf-viewing-stats-column');const value=Math.max(0,Number(row.seconds)||0);column.style.setProperty('--mf-stat-height',`${100*value/max}%`);column.title=`${row.label}: ${viewingTime(value)}`;column.setAttribute('aria-hidden','true');plot.appendChild(column);}
+        append(axis,own('span','',rows[0].label),own('span','','max. '+viewingTime(max)),own('span','',rows[rows.length-1].label));append(section,plot,axis);
+      }else for(const row of rows.slice(0,4))section.appendChild(lineFor(row));
+      const remaining=activity?rows:rows.slice(4);
+      if(remaining.length){const more=own('details','mf-viewing-stats-more');more.appendChild(own('summary','',activity?'Dokładne wartości':'Pozostałe gatunki ('+remaining.length+')'));for(const row of remaining)more.appendChild(lineFor(row));section.appendChild(more);}
       return section;
     }
     async function load(){
@@ -3061,13 +3074,15 @@
         if(!data||typeof data.seconds!=='number')throw Error('Nieprawidłowe dane');
         const start=new Date(data.startedAt);status.textContent='Dane zbierane od '+(Number.isFinite(start.getTime())?start.toLocaleString('pl-PL'):'uruchomienia wersji 0.4.218.0')+'.';
         const grid=own('div','mf-viewing-stats-grid');
-        const metrics=[['Czas oglądania',viewingTime(data.seconds)],['Obejrzane filmy',data.movies],['Obejrzane odcinki',data.episodes],['Ukończone sezony',data.seasons],['Ukończone seriale',data.series],['Ukończone anime (sezony i filmy)',data.anime],['Ponowne obejrzenia',data.rewatches],['Średnia zapisanych ocen',data.average==null?'Brak danych':Number(data.average).toLocaleString('pl-PL',{maximumFractionDigits:2})+'/10'],['Ocenione pozycje',data.rated]];
+        const metrics=[['Czas oglądania',viewingTime(data.seconds)],['Obejrzane filmy',data.movies],['Obejrzane odcinki',data.episodes],['Ukończone sezony',data.seasons],['Ukończone seriale',data.series],['Anime (ukończone sezony i filmy)',data.anime],['Ponowne obejrzenia',data.rewatches],['Średnia zapisanych ocen',data.average==null?'Brak danych':Number(data.average).toLocaleString('pl-PL',{maximumFractionDigits:2})+'/10'],['Ocenione pozycje',data.rated]];
         for(const [label,value] of metrics){const cell=own('div','mf-viewing-stat-cell');append(cell,own('span','',label),own('strong','',value));grid.appendChild(cell);}
-        append(body,grid,own('p','mf-home-search-helper','Czas z obserwowanych przedziałów odtwarzania; bez przerw, przeskoków i importu starej historii. Przy brakujących raportach może być niepełny. Gatunki mogą się nakładać.'),bars(period==='month'?'Aktywność dzienna':'Aktywność miesięczna',data.activity||[]),bars('Najczęściej oglądane gatunki',data.genres||[]));
+        const charts=own('div','mf-viewing-stats-charts'),note=own('details','mf-viewing-stats-note');
+        append(charts,bars(period==='month'?'Aktywność dzienna':'Aktywność miesięczna',data.activity||[],true),bars('Najczęściej oglądane gatunki',data.genres||[]));
+        append(note,own('summary','','Jak liczymy statystyki?'),own('p','mf-home-search-helper','Czas z obserwowanych przedziałów odtwarzania; bez przerw, przeskoków i importu starej historii. Przy brakujących raportach może być niepełny. Gatunki mogą się nakładać.'));append(body,grid,charts,note);
       }catch{if(alive()&&run===job)status.textContent='Nie udało się odczytać statystyk.';}
     }
     const refresh=own('button','mf-home-button','Odśwież');refresh.type='button';refresh.addEventListener('click',()=>void load());
-    append(main,periods,types,refresh,status,body);append(dialog,header,main);overlay.appendChild(dialog);
+    const filters=own('div','mf-viewing-stats-filters');append(filters,periods,types);append(actions,refresh,close);append(main,filters,status,body);append(dialog,header,main);overlay.appendChild(dialog);
     overlay.addEventListener('click',e=>{if(e.target===overlay)closeSearch();});activeSearch=state;searchModal=overlay;document.body.appendChild(overlay);document.body.classList.add('mf-home-search-open');window.dispatchEvent(new Event('misioflix-search-toggle'));close.focus();void load();
   }
   let legendDialog=null;
