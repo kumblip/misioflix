@@ -3862,3 +3862,8 @@ html.misioflix-skin .mf-ap-gap-info{font-size:11px;line-height:1.2;color:#dfbad3
 
 /* 0.4.225 – compact shared size controls, independent visibility. */
 html.misioflix-skin .mf-ap-group-toggles{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+
+/* 0.4.227: compact six-action footer; Save and Exit are independent. */
+html.misioflix-skin .mf-ap-footer button[data-mf-exit]{background:rgba(255,255,255,.075);border-color:rgba(245,167,207,.26);font-weight:normal;min-width:0}
+html.misioflix-skin .mf-ap-footer button[data-mf-save]{background:#31553e;border-color:#71bd8b;font-weight:bold}
+@media(max-width:599px){html.misioflix-skin .mf-ap-footer{flex-wrap:wrap;gap:3px;justify-content:flex-end}html.misioflix-skin .mf-ap-footer button{font-size:10px;padding:3px 4px;min-width:0}}
