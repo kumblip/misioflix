@@ -3900,7 +3900,7 @@
           if(!alive())return;
           for(const item of (Array.isArray(list)?list:[])){
             const card=recentMode?historyCard(item,true):makeCard(item);card.classList.add('mf-home-genre-card');
-            card.querySelector('.mf-home-card-desc')?.remove();
+            // Keep the description in the DOM; profile appearance controls visibility.
             grid.appendChild(card);added++;
           }
         }
@@ -4055,7 +4055,7 @@
           let card=previous?.item===item?previous.node:null;
           if(!card){
             card=row.mode==='recent'?historyCard(item):makeCard(item);card.classList.add('mf-home-genre-card');
-            card.querySelector('.mf-home-card-desc')?.remove();
+            // Keep the description in the DOM; profile appearance controls visibility.
           }
           nextCards.set(id,{item,node:card});nodes.push(card);added++;
         }

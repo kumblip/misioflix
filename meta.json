@@ -1,11 +1,11 @@
 {
   "guid": "97d15b37-b868-492b-83da-eb67b16a0d44",
   "name": "MisioFlix",
-  "description": "MisioFlix 0.4.227: kopiowanie, zapis bez zamykania, przywracanie i wyjście z personalizacji",
+  "description": "MisioFlix 0.4.228: spójne karuzele bibliotek i propozycji po kopiowaniu",
   "overview": "Native Jellyfin 12.4 skin, native cards, NFO anime overlays and personalized ratings",
   "owner": "kumblip",
   "category": "General",
-  "version": "0.4.227.0",
+  "version": "0.4.228.0",
   "targetAbi": "12.4.0.0",
   "status": "Active",
   "autoUpdate": false,

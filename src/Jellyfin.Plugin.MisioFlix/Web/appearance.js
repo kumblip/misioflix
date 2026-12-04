@@ -1,4 +1,4 @@
-/* 0.4.227 – profile appearance fixes and editor preview adjustments. */
+/* 0.4.228 – profile appearance fixes and editor preview adjustments. */
 (() => {
   'use strict';
   const VIEWS={phonePortrait:'Telefon pionowo',phoneLandscape:'Telefon poziomo',tablet:'Tablet',desktop:'Komputer'};
@@ -62,12 +62,16 @@
   // Match the native and Home renderers without replacing DOM or handlers.
   const selectors={kind:'.mf-home-kind,.mf-native-kind',year:'.mf-home-year,.mf-native-year',seasons:'.mf-home-stat[title="Sezony"],.mf-native-stat-season,.mf-home-stat[title^="Season "]',episodes:'.mf-home-stat[title="Odcinki"],.mf-native-stat-episodes',personal:'.mf-home-stat[title="Moja ocena Jellyfin"],.mf-native-stat[title="Moja ocena Jellyfin"]',malRating:'.mf-home-mal-score,.mf-native-stat[title="Moja ocena MAL"]',collection:'.mf-home-member-collection,.mf-native-collection-member,.mf-home-collection-count',flagPl:'.mf-language-flags-item[data-language="pl"]',flagOther:'.mf-language-flags-item[data-language]:not([data-language="pl"])',genres:'.mf-home-genre,.mf-native-genre',play:'.mf-home-native-play,.mf-native-detail-play',info:'.mf-home-card-info-button,.mf-native-info-button',title:'.mf-home-card-title,.cardText-first',description:'.mf-home-card-desc,.mf-native-description',arrows:'.mf-home-nav',sort:'.mf-home-shuffle,.mf-home-latest,.mf-home-recent,.mf-home-finish,.mf-custom-sort',scrollbar:'.mf-home-shelf-scroll'};
   function cssFor(v,c,s,preview=false){const d=dimensions(v,c,s),native=c==='library'&&!preview,rail=c.endsWith('Rail'),popup=c.endsWith('Popup');
-    const root='html.misioflix-skin.misioflix-skin.misioflix-skin.misioflix-skin';
+    // Older desktop library text rules include a long structural selector.
+    const root='html'+'.misioflix-skin'.repeat(8);
     const scope=preview?root+' #mf-appearance-preview':native?root+'.mf-native-library-route.mf-native-library-route '+scopes.library.split(' ').slice(1).join(' '):root+' '+scopes[c];
     const grid=preview?scope+' .mf-ap-preview-grid':native?scope:scope+(rail?' .mf-home-shelf-scroll.mf-native-play-container':' .mf-home-recommendation-grid');
     const card=grid+' > '+(native?'.card':'.mf-home-card.mf-home-card');
     const rules=[];const add=(sel,body)=>rules.push(`${sel}{${body}}`);const inScope=(sel)=>sel.split(',').map(x=>scope+' '+x).join(',');
     const base=defaults(v,c),changed=k=>s[k]!==base[k]||s._explicit?.includes(k);
+    // Both Home rail renderers must obey the same effective text settings,
+    // including defaults that were not stored as explicit overrides.
+    const homeText=!native; const sharedText=k=>homeText&&(k==='description'||rail&&k==='title');
     const gap=d.gap,rowGap=Math.round((d.phone?12:24)*s.rowGap/100);const legacyZoom=((v==='tablet'||v==='desktop')&&!native)?0.85:1;
     // Percentage sizing only for portrait phone; all other widths are intrinsic, never a fixed column count.
     if(native){add(grid,`grid-template-columns:repeat(auto-fill,${d.width})!important;column-gap:${gap}px!important;row-gap:${rowGap}px!important;justify-content:flex-start!important;flex-wrap:wrap!important`);add(card,`flex:0 0 ${d.width}!important;width:100%!important;max-width:100%!important;min-width:0!important;box-sizing:border-box!important;margin:0!important;padding:0!important`);}
@@ -90,12 +94,19 @@
     // Use selectors for individual semantic markers; MAL pending visibility never adjustable.
     for(const k of Object.keys(MARKS)){const sel=inScope(selectors[k]),show=s['show'+k],sizeKey=COUNTS.includes(k)?'sizecounts':NAV.includes(k)?'sizenavigation':'size'+k,size=s[sizeKey];
       if(k==='scrollbar'){if(!show)add(grid,'scrollbar-width:none!important');else if(changed('sizescrollbar')){add(grid,'scrollbar-width:auto!important');add(grid+'::-webkit-scrollbar',`height:${8*size/100}px`);}continue;}
-      if(!show){if(changed('show'+k)||preview)add(sel,'display:none!important');continue;}
-      if(changed('show'+k)||preview)add(sel,`display:${['title','description'].includes(k)?'-webkit-box':k==='play'?'grid':k==='info'?'inline-flex':['genres','kind','year'].includes(k)?'inline-block':'flex'}!important;visibility:visible!important`);
+      if(!show){if(changed('show'+k)||preview||sharedText(k))add(sel,'display:none!important');continue;}
+      if(changed('show'+k)||preview||sharedText(k))add(sel,`display:${['title','description'].includes(k)?'-webkit-box':k==='play'?'grid':k==='info'?'inline-flex':['genres','kind','year'].includes(k)?'inline-block':'flex'}!important;visibility:visible!important`);
       if(changed(sizeKey)&&k!=='play')add(sel,`zoom:${size/100}!important`);if(k==='play'&&changed('sizeplay')){add(inScope('.mf-home-native-play .play_arrow,.mf-native-detail-play .play_arrow'),`border-top-width:${7*size/100}px!important;border-bottom-width:${7*size/100}px!important;border-left-width:${11*size/100}px!important`);}
       if(k==='title'||k==='description'){
-        const lines=s[k+'Lines'];if(changed(k+'Lines')||changed('show'+k)||preview)add(sel,`display:-webkit-box!important;-webkit-box-orient:vertical!important;-webkit-line-clamp:${lines===0?'unset':lines}!important;white-space:normal!important;overflow:hidden!important;min-height:0!important;max-height:none!important;height:auto!important;overflow-wrap:anywhere!important`);
+        const lines=s[k+'Lines'];if(changed(k+'Lines')||changed('show'+k)||preview||sharedText(k))add(sel,`display:-webkit-box!important;-webkit-box-orient:vertical!important;-webkit-line-clamp:${lines===0?'unset':lines}!important;white-space:normal!important;overflow:hidden!important;min-height:0!important;max-height:none!important;height:auto!important;overflow-wrap:anywhere!important`);
       }
+    }
+    if(homeText&&s.showdescription){
+      // Do not reserve space for missing metadata. Match the library rail's
+      // desktop text scale in proposals, including the legacy card zoom.
+      if(rail)add(inScope('.mf-home-card-desc'),`font-size:${v.startsWith('phone')?11:14/legacyZoom}px!important;line-height:1.45!important;margin:0!important`);
+      add(inScope('.mf-home-card-desc:empty'),'display:none!important');
+      if(rail)add(inScope('.mf-home-card-body'),'gap:3px!important');
     }
     // Old badges remain available on details/history outside these five scopes.
     add(inScope('.mf-round-count,.mf-ap-rewatch-count'),'display:none!important');
@@ -112,7 +123,14 @@
     if(s.showplay){add(inScope('.mf-home-play-poster-wrap:has(> .mf-home-native-play) .mf-home-genres'),`right:calc(var(--mf-home-play-size,34px) + var(--mf-home-play-inset,6px) + 5px)!important;min-width:0!important;overflow:hidden!important`);add(inScope('.cardScalable.mf-detail-play-surface .mf-native-genres'),'padding-right:calc(var(--mf-detail-play-size,34px) + var(--mf-detail-play-inset,6px) + 5px)!important;box-sizing:border-box!important');}else{add(inScope('.mf-home-play-poster-wrap .mf-home-genres'),'right:5px!important;max-width:none!important');add(inScope('.cardScalable.mf-detail-play-surface .mf-native-genres'),'padding-right:5px!important');}
     if(v.startsWith('phone'))add(inScope('.mf-language-flags,.mf-language-flags-item'),'flex-direction:column!important;gap:2px!important;align-items:flex-start!important');
     if(!s.showflagPl&&!s.showflagOther)add(inScope('.mf-language-flags'),'display:none!important');
-    if(changed('frame')){add(inScope('.mf-home-poster[data-mf-local-id][data-mf-watch]::before,.card[data-mf-local-media="1"][data-mf-watch] .cardScalable::after'),`padding:${2*s.frame/100}px!important`);add(inScope('.mf-home-poster[data-mf-round-state][data-mf-round-state][data-mf-round-state]::before,.card[data-mf-round-state][data-mf-round-state][data-mf-round-state] .cardScalable::after'),`padding:${3*s.frame/100}px!important`);}
+    if(!native){
+      // Same physical thickness for ordinary, round and mixed Home frames.
+      // Use the same masked geometry for ordinary and round frames.
+      const thickness=2*s.frame/100;
+      add(inScope('.mf-home-poster[data-mf-watch]:not([data-mf-round-state]):not([data-mf-mal-pause]):not([data-mf-mal-frame="mixed"]):not([data-mf-round-pending="1"])'),'outline-width:0!important');
+      add(inScope('.mf-home-poster[data-mf-watch]:not([data-mf-watch="unknown"]):not([data-mf-round-state]):not([data-mf-mal-pause]):not([data-mf-mal-frame="mixed"])::before'),`border:0!important;padding:${thickness}px!important;background:var(--mf-watch-border,#f4a5ce)!important;box-shadow:none!important;-webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);-webkit-mask-composite:xor;mask-composite:exclude`);
+      add(inScope('.mf-home-poster[data-mf-round-state][data-mf-round-state][data-mf-round-state]::before,.mf-home-poster[data-mf-mal-pause]:not([data-mf-round-state])::before,.mf-home-poster[data-mf-mal-id][data-mf-mal-frame="mixed"][data-mf-watch="watched"]::before'),`padding:${thickness}px!important`);
+    }else if(changed('frame')){add(inScope('.card[data-mf-local-media="1"][data-mf-watch] .cardScalable::after'),`padding:${2*s.frame/100}px!important`);add(inScope('.card[data-mf-round-state][data-mf-round-state][data-mf-round-state] .cardScalable::after'),`padding:${3*s.frame/100}px!important`);}
     if(changed('malFrame')||changed('malOffset'))add(inScope('.mf-home-poster[data-mf-round-pending="1"][data-mf-round-state][data-mf-round-state][data-mf-round-state],.card[data-mf-round-pending="1"][data-mf-round-state][data-mf-round-state][data-mf-round-state] .cardScalable'),`outline:${Math.max(2,4*s.malFrame/100)}px solid #d38bff!important;outline-offset:${s.malOffset/100}px!important`);
     return rules.join('\n');
   }
@@ -126,7 +144,7 @@
   let state=fresh(),session='',ready=false,loading=null,editor=null,style=null,lastView='',failedAt=0;
   function styleNode(){if(!style){style=el('style');style.id='mf-appearance-rules';document.head.append(style);}return style;}
   function apply(){const v=currentView();lastView=v;styleNode().textContent=Object.keys(CATS).map(c=>cssFor(v,c,settings(state,v,c))).join('\n');}
-  async function req(a,payload){const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);try{const r=await fetch('/MisioFlix/api/home/preferences',{method:payload?'POST':'GET',cache:'no-store',headers:{Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-appearance", Version="0.4.227", Token="${a.token.replace(/["\r\n]/g,'')}"`,...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{}),signal:controller.signal});if(!r.ok)throw Error('HTTP '+r.status);return await r.json();}finally{clearTimeout(timeout);}}
+  async function req(a,payload){const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);try{const r=await fetch('/MisioFlix/api/home/preferences',{method:payload?'POST':'GET',cache:'no-store',headers:{Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-appearance", Version="0.4.228", Token="${a.token.replace(/["\r\n]/g,'')}"`,...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{}),signal:controller.signal});if(!r.ok)throw Error('HTTP '+r.status);return await r.json();}finally{clearTimeout(timeout);}}
   async function sync(force=false){const a=account(),key=a?.key||'';if(key!==session){editor?.close();session=key;state=fresh();ready=false;loading=null;failedAt=0;apply();}else if(lastView!==currentView())apply();if(!a||ready&&!force)return ready;if(loading)return loading;if(!force&&Date.now()-failedAt<10000)return false;const job=req(a).then(data=>{if(account()?.key!==key)return false;state=normalize(data.appearance);ready=true;apply();return true;}).catch(()=>{failedAt=Date.now();return false;}).finally(()=>{if(loading===job)loading=null;});loading=job;return job;}
   async function save(next){const a=account();if(!a||a.key!==session)throw Error('Zmieniono profil');const payload=normalize(next);const data=await req(a,{action:'appearance',appearance:payload});if(account()?.key!==a.key)throw Error('Zmieniono profil');const verified=normalize(data.appearance);if(canonical(verified)!==canonical(payload))throw Error('Serwer nie potwierdził zapisu');state=verified;ready=true;apply();}
   function exampleCard(i){const sample={title:i?'Przykładowy serial':'Przykładowe anime',type:'Series',anime:!i,year:2024,seasons:2,episodes:24,userRating:8,memberCollectionCount:3,genres:['Akcja','Fantasy','Komedia','Dramat','Magia'],description:'Przykładowy opis produkcji. Zobacz, jak zmienia się tekst, wielkość oznaczeń oraz proporcje plakatu.'};const card=window.MisioFlixAppearanceCard?.(sample)||el('article','mf-home-card',sample.title);const poster=card.querySelector('.mf-home-poster');if(!poster)return card;/* Sample cards must not be hydrated as actual media. */for(const attr of ['data-mf-item-id','data-mf-mal-id','data-mf-local-id','data-mf-language-id','data-mf-flag-id'])poster.removeAttribute(attr);const image=[...document.querySelectorAll('.mf-home-0412 .mf-home-cover')][i];if(image?.src){const art=el('img','mf-home-cover');art.src=image.src;art.alt='';poster.prepend(art);}
