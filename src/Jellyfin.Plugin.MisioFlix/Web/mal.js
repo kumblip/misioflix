@@ -598,6 +598,37 @@
     document.body.append(toast);
     window.setTimeout(()=>toast.remove(),4500);
   }
+  const localMalViews=new Map();
+  function localMalSummaryLabels(summary){
+    if(!summary?.localActivity)return null;
+    const state=summary.state==='watched'?'Obejrzane':summary.state==='started'?(summary.count>0?'Ponowne oglądanie':'Oglądane'):'Nierozpoczęte';
+    const round=Number(summary.cycle||summary.round)||1;
+    return {'Status':state,'Ponowne obejrzenia':round>1?`Runda ${round} · Rewatch ${round-1}`:'Pierwsza runda','Obejrzane odcinki':`${summary.watched}/${summary.total}`};
+  }
+  async function loadLocalMalView(panel,view,ctx){
+    const job=localMalViews.get(panel);if(!job||job.view!==view)return;
+    const run=++job.run,capturedToken=token();
+    const alive=()=>panel.isConnected&&view.isConnected&&localMalViews.get(panel)===job&&job.run===run&&compact(userId())===ctx.userId&&token()===capturedToken&&(ctx.popupCurrent?ctx.popupCurrent():ctx.generation===detailGeneration&&detailId()===ctx.pageId);
+    if(!alive())return;
+    const id=ctx.seasonId||ctx.catalogId;
+    try{
+      const data=await readJson(`/MisioFlix/api/viewing-history/${encodeURIComponent(id)}?summaryOnly=true&malId=${encodeURIComponent(ctx.malId)}`);
+      if(!alive())return;
+      const labels=localMalSummaryLabels(data?.history?.summary);
+      for(const cell of view.querySelectorAll('.mf-mal-readonly-cell')){
+        cell.querySelector('.mf-mal-local-value')?.remove();
+        const key=cell.querySelector('.mf-mal-readonly-label')?.textContent;
+        if(labels?.[key])cell.querySelector('.mf-mal-readonly-value')?.before(el('span','mf-mal-local-value',labels[key]));
+      }
+      const note=panel.querySelector('.mf-mal-local-note');if(note)note.hidden=!labels;
+    }catch{/* A missing local snapshot must never hide or overwrite the official MAL values. */}
+  }
+  let localMalTimer=0;
+  function refreshLocalMalViews(){
+    window.clearTimeout(localMalTimer);localMalTimer=window.setTimeout(()=>{
+      for(const [panel,job] of localMalViews){if(!panel.isConnected||!job.view.isConnected)localMalViews.delete(panel);else void loadLocalMalView(panel,job.view,job.ctx);}
+    },350);
+  }
   function renderEntry(panel,entry,ctx,fromCache=false,editorOpen=false,notice=''){
     if(!panel.isConnected||(ctx.popupCurrent?!ctx.popupCurrent():ctx.generation!==detailGeneration||detailId()!==ctx.pageId))return;
     const main=panel.querySelector('.mf-mal-content');main.replaceChildren();
@@ -621,6 +652,9 @@
       view.append(cell);
     }
     main.append(view);
+    const localNote=el('p','mf-mal-local-note','Fioletowe wartości: aktualne dane MisioFlixa.');localNote.hidden=true;main.append(localNote);
+    for(const node of localMalViews.keys())if(!node.isConnected)localMalViews.delete(node);
+    localMalViews.set(panel,{view,ctx,run:0});void loadLocalMalView(panel,view,ctx);
     // The user's own MAL data are already identified by the panel title.
     // Avoid repeating the data-source sentence in the compact poster rail.
     if(data&&(data.episodesWatched===null||data.timesRewatched===null||
@@ -728,6 +762,7 @@
         const ctx={catalogId,seasonId,malId,userId:uid,sessionKey:`${uid}:${id}`,popupCurrent:current,
           completionOffer:options.completionOffer===true,episodeCount:item.episodeCount,popupOnSaved:options.onSaved};
         if(options.completionOffer===true)renderEntry(panel,data.entry,ctx,false,true);
+        else if(options.editorOpen===true)renderEntry(panel,data.entry,ctx,false,true);
         else renderEntry(panel,data.entry,ctx,false,false);
       }catch(error){if(current()){
         content.textContent=error.message||'Nie można odczytać MAL.';
@@ -910,7 +945,8 @@
     const host=rail||page.querySelector('.mf-detail-main')||page.querySelector('.detailPagePrimaryContent');
     if(!host)return;
     // Rail order is poster → Continue Watching → MAL. Do not move the player.
-    if(rail)rail.append(panel);
+    if(rail?.querySelector('.mf-viewing-history'))rail.insertBefore(panel,rail.querySelector('.mf-viewing-history'));
+    else if(rail)rail.append(panel);
     else{
       const seriesSections=host.querySelector('.mf-detail-series-sections');
       host.insertBefore(panel,seriesSections||null);
@@ -975,6 +1011,9 @@
         schedule();
       },800);
     },true);
+    window.addEventListener('misioflix-local-watch-changed',refreshLocalMalViews);
+    window.addEventListener('pageshow',refreshLocalMalViews);
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshLocalMalViews();});
     window.addEventListener('misioflix-mal-cache-changed',schedule);
     window.addEventListener('misioflix-mal-binding-ready',schedule);
     window.addEventListener('misioflix-mal-updated',()=>{

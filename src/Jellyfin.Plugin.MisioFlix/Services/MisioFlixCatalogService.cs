@@ -26,7 +26,7 @@ namespace Jellyfin.Plugin.MisioFlix.Services;
 /// Only then looks up the matching Jellyfin BaseItem.Path to read anime NFO.
 /// No bulk filesystem listing and no NFO write operation.
 /// </summary>
-public sealed class MisioFlixCatalogService
+public sealed partial class MisioFlixCatalogService
 {
     private readonly HttpClient _client;
     private readonly ILibraryManager _library;
@@ -1036,6 +1036,7 @@ public sealed class MisioFlixCatalogService
             if (local is null) continue;
             var summary=indexed.Summary;
             var remoteSummaries=new List<MisioFlixWatchHistoryService.MalProgress>();
+            var comparedPending=new List<bool?>();
             int expectedMappings=0;
             var anime=AnimeSourceForItem(_library, local).Length != 0;
             if(anime) {
@@ -1074,6 +1075,7 @@ public sealed class MisioFlixCatalogService
                     var remote=_mal.CachedWatchProgress(userId,mid);
                     if(remote is null && archive is not null){ if(archive.Progress.TryGetValue(mid,out var saved))remote=saved;else if(!archive.Entries.ContainsKey(mid))remote=new(0,null,false,"not_in_list"); }
                     if(remote is not null) {
+                        if(summaryOnly)comparedPending.Add(ViewingPending(userGuid,target.Item,remote));
                         if(summaryOnly){remoteSummaries.Add(remote);continue;}
                         // Search may examine thousands of unplayed titles. Do not initialize
                         // empty histories just to classify a title with no remote/local progress.
@@ -1081,6 +1083,7 @@ public sealed class MisioFlixCatalogService
                             (remote.Status is "not_in_list" or "plan_to_watch") &&
                             _history.Read(Guid.Parse(userId),target.Item,false) is null)continue;
                         _history.ImportMal(Guid.Parse(userId),target.Item,remote);
+                        comparedPending.Add(ViewingPending(userGuid,target.Item,remote));
                     }
                 }
             }
@@ -1103,6 +1106,7 @@ public sealed class MisioFlixCatalogService
                     if(state!="watched" && remoteSummaries.Count>0)paused=remoteSummaries.Any(x=>x.Status=="dropped")?"dropped":remoteSummaries.Any(x=>x.Status=="on_hold")?"on_hold":null;
                 }
                 var pending=(summary?.MalPending??false)||(allMapped && count>remoteSummaries.Min(x=>x.Count));
+                pending=ComparedPending(pending,comparedPending,expectedMappings);
                 result.Add(new LocalWatchInfo(id.ToString("N"),type,state,count,summary?.Round??0,malPending:pending,malStatus:paused));
                 continue;
             }
@@ -1110,7 +1114,7 @@ public sealed class MisioFlixCatalogService
             // Until a local round exists, preserve the existing MAL decoration.
             if(anime && history is null && !includeNative)continue;
             result.Add(new LocalWatchInfo(id.ToString("N"), type, history?.State??native,
-                history?.Count??(native=="watched"||Get(Get(item,"UserData"),"Played").ValueKind==JsonValueKind.True?1:0),history?.Round??0,history?.Position??(long)Number(Get(Get(item,"UserData"),"PlaybackPositionTicks")),history?.MalPending??false,history?.MalStatus,history?.NextItem?.ToString("N"),history?.NextPosition??0));
+                history?.Count??(native=="watched"||Get(Get(item,"UserData"),"Played").ValueKind==JsonValueKind.True?1:0),history?.Round??0,history?.Position??(long)Number(Get(Get(item,"UserData"),"PlaybackPositionTicks")),type=="Episode"?(history?.MalPending??false):ComparedPending(history?.MalPending??false,comparedPending,expectedMappings),history?.MalStatus,history?.NextItem?.ToString("N"),history?.NextPosition??0));
         }
         if(summaryOnly)return result;
         // A series/season can have no aggregate resume position while one of
@@ -2262,6 +2266,7 @@ public sealed class MisioFlixCatalogService
         var actual = Get(saved.RootElement, "Rating");
         if (actual.ValueKind != JsonValueKind.Number || Number(actual) != score.Value)
             throw new HttpRequestException("Jellyfin did not confirm the personal rating");
+        _history.RecordStatisticRating(Guid.Parse(userId),itemId,(int)score.Value,false);
         return score.Value;
     }
 

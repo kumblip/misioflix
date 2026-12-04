@@ -24,7 +24,7 @@ public sealed class MisioFlixBackupService : BackgroundService
     private const int Schema = 1;
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     private static readonly XmlSerializer ConfigXml = new(typeof(PluginConfiguration));
-    private static readonly string[] RootFiles = { "watch-history.json", "watchlist.json", "home-preferences.json", "hidden-resume.json", "removed-resume.json", "language-flags-index.json" };
+    private static readonly string[] RootFiles = { "watch-history.json", "viewing-statistics.json", "watchlist.json", "home-preferences.json", "hidden-resume.json", "removed-resume.json", "language-flags-index.json" };
     private static readonly BaseItemKind[] MediaTypes = { BaseItemKind.Movie, BaseItemKind.Series, BaseItemKind.Season, BaseItemKind.Episode };
     private readonly string _dataRoot;
     private readonly string _folder;

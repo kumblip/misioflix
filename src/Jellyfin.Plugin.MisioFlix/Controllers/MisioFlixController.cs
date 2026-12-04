@@ -79,6 +79,44 @@ public sealed class MisioFlixController : ControllerBase
         return File(memory.ToArray(), contentType);
     }
 
+    [HttpGet("api/viewing-history/{id:guid}")]
+    [Authorize]
+    public async Task<IActionResult> ViewingHistory(Guid id,[FromQuery] int? malId,[FromQuery] bool summaryOnly,CancellationToken cancel)
+    {
+        if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
+        Response.Headers.CacheControl="private, no-store";
+        try{return Ok(new {history=await _catalog.ReadViewingHistoryAsync(Request,id,malId,summaryOnly,cancel).ConfigureAwait(false)});}
+        catch(OperationCanceledException) when(HttpContext.RequestAborted.IsCancellationRequested){return new EmptyResult();}
+        catch(UnauthorizedAccessException){return Unauthorized();}
+        catch(HttpRequestException){return StatusCode(502,new {error="Niedostępne dane Jellyfin"});}
+        catch(Exception ex) when(ex is IOException or System.Text.Json.JsonException or InvalidOperationException){return StatusCode(503,new {error="Niedostępna historia oglądania"});}
+    }
+    [HttpGet("api/home/pending-mal")]
+    [Authorize]
+    public async Task<IActionResult> PendingMal([FromQuery] bool countOnly,CancellationToken cancel)
+    {
+        if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
+        Response.Headers.CacheControl="private, no-store";
+        try{return Ok(await _catalog.ReadPendingMalAsync(Request,countOnly,cancel).ConfigureAwait(false));}
+        catch(OperationCanceledException) when(HttpContext.RequestAborted.IsCancellationRequested){return new EmptyResult();}
+        catch(UnauthorizedAccessException){return Unauthorized();}
+        catch(HttpRequestException){return StatusCode(502,new {error="Niedostępne dane Jellyfin"});}
+        catch(Exception ex) when(ex is IOException or System.Text.Json.JsonException or InvalidOperationException){return StatusCode(503,new {error="Niedostępny stan MAL"});}
+    }
+    [HttpGet("api/home/viewing-statistics")]
+    [Authorize]
+    public async Task<IActionResult> ViewingStatistics([FromQuery] string period="all",[FromQuery] string kind="all",CancellationToken cancel=default)
+    {
+        if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
+        Response.Headers.CacheControl="private, no-store";
+        try{return Ok(await _catalog.ReadViewingStatisticsAsync(Request,period,kind,cancel).ConfigureAwait(false));}
+        catch(OperationCanceledException) when(HttpContext.RequestAborted.IsCancellationRequested){return new EmptyResult();}
+        catch(UnauthorizedAccessException){return Unauthorized();}
+        catch(ArgumentException){return BadRequest(new {error="Nieprawidłowy filtr"});}
+        catch(HttpRequestException){return StatusCode(502,new {error="Niedostępne dane Jellyfin"});}
+        catch(Exception ex) when(ex is IOException or System.Text.Json.JsonException or InvalidOperationException){return StatusCode(503,new {error="Niedostępne statystyki"});}
+    }
+
     [HttpGet("api/local-watch")]
     [Authorize]
     public async Task<IActionResult> LocalWatch([FromQuery] string? ids, CancellationToken cancel, [FromQuery] bool includeNative = false, [FromQuery] bool summaryOnly = false)
@@ -813,6 +851,7 @@ public sealed class MisioFlixController : ControllerBase
                 new MalUpdate(input.Status,input.Score,input.EpisodesWatched,input.TimesRewatched),cancel)
                 .ConfigureAwait(false);
             RememberWatchlistStatus(user,account,malId,entry.status);
+            if(input.Score.HasValue && _mal.LinkedMalAccountId(user)==account)_catalog.ObserveViewingMalRating(user,input.SeasonId??input.CatalogId,malId,entry.score);
             // Only AFTER explicit successful edit: GET a complete fresh backup.
             // Never delays or turns a successful MAL edit into an error.
             _malArchive.CheckDue(user, force:true);

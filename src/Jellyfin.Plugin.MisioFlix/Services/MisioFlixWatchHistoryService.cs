@@ -19,7 +19,7 @@ using User = Jellyfin.Database.Implementations.Entities.User;
 namespace Jellyfin.Plugin.MisioFlix.Services;
 
 // Persistent, user-scoped viewing rounds. Jellyfin's native Played flag is not reset.
-public sealed class MisioFlixWatchHistoryService : IHostedService
+public sealed partial class MisioFlixWatchHistoryService : IHostedService
 {
     public sealed class Entry
     {
@@ -429,6 +429,7 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
             if(completed && !at80 && item.State!="watched" && e.Item is Episode known && known.RunTimeTicks is >0) {
                 var scope=FinaleScope(user,known);earlyFinale=scope.LastSeason||scope.LastSeries;
             }
+            var itemWasWatched=item.State=="watched";
             var rootWasCompleted=r.Completed.HasValue;
             var seasonWasCredited=r.CreditedSeasons.Contains(SeasonOf(e.Item));
             var finaleCompleted=false;
@@ -444,11 +445,13 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
             if(finaleCompleted) {
                 QueueRatingOffers(title,r,e.Item,rootWasCompleted,seasonWasCredited,now);
                 Save(title,Root(e.Item));
+                RecordStatisticsCompletion(user.Id,e.Item,title,r,now,itemWasWatched,rootWasCompleted,seasonWasCredited);
             }
             else if(completed && !earlyFinale && item.State!="watched") {
                 Credit(item); Recalculate(title,r); title.Changes.Add(new(now,e.Item.Id,"complete",r.Number));
                 QueueRatingOffers(title,r,e.Item,rootWasCompleted,seasonWasCredited,now);
                 Save(title,Root(e.Item));
+                RecordStatisticsCompletion(user.Id,e.Item,title,r,now,itemWasWatched,rootWasCompleted,seasonWasCredited);
             }
             else if(item.State!="watched" && e.PlaybackPositionTicks is long pos && (stop || Math.Abs(pos-item.Position)>=TimeSpan.TicksPerSecond*15)) { item.Position=Math.Max(0,pos); Save(title,Root(e.Item),false); }
             else if(stop) Save(title,Root(e.Item),false); // accepted playback stop, even if already credited
@@ -462,7 +465,9 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
         Safe(()=> { lock(_gate) {
             if(round is null || !Db.TryGetValue(user.Id,out var titles) || !titles.TryGetValue(Root(item),out var t)) return;
             var r=t.Rounds[^1]; if(r.Number!=round || !r.Items.TryGetValue(item.Id,out var e) || e.State=="watched") return;
-            Credit(e);Recalculate(t,r);t.Changes.Add(new(DateTimeOffset.UtcNow,item.Id,"next",r.Number));Save(t,Root(item));
+            var rootWasCompleted=r.Completed.HasValue;var seasonWasCredited=r.CreditedSeasons.Contains(SeasonOf(item));
+            var at=DateTimeOffset.UtcNow;Credit(e);Recalculate(t,r);t.Changes.Add(new(at,item.Id,"next",r.Number));Save(t,Root(item));
+            RecordStatisticsCompletion(user.Id,item,t,r,at,false,rootWasCompleted,seasonWasCredited);
         }});
     }
     private static bool Pending(Title t,Guid root,Guid id,Entry entry,bool? oneSeason=null)
@@ -700,9 +705,9 @@ public sealed class MisioFlixWatchHistoryService : IHostedService
         }
     });
     private void Safe(Action a){try{a();}catch(Exception ex){_log.LogWarning(ex,"MisioFlix watch history operation failed");}}
-    private void Start(object? s,PlaybackProgressEventArgs e)=>Safe(()=>Playback(e,true,false,false));
-    private void Progress(object? s,PlaybackProgressEventArgs e)=>Safe(()=>Playback(e,false,false,false));
-    private void Stop(object? s,PlaybackStopEventArgs e)=>Safe(()=>Playback(e,false,true,e.PlayedToCompletion));
-    public Task StartAsync(CancellationToken c){_sessions.PlaybackStart+=Start;_sessions.PlaybackProgress+=Progress;_sessions.PlaybackStopped+=Stop;_data.UserDataSaved+=Manual;return Task.CompletedTask;}
-    public Task StopAsync(CancellationToken c){_sessions.PlaybackStart-=Start;_sessions.PlaybackProgress-=Progress;_sessions.PlaybackStopped-=Stop;_data.UserDataSaved-=Manual;return Task.CompletedTask;}
+    private void Start(object? s,PlaybackProgressEventArgs e){Safe(()=>ObserveStatistics(e,true,false));Safe(()=>Playback(e,true,false,false));}
+    private void Progress(object? s,PlaybackProgressEventArgs e){Safe(()=>ObserveStatistics(e,false,false));Safe(()=>Playback(e,false,false,false));}
+    private void Stop(object? s,PlaybackStopEventArgs e){Safe(()=>ObserveStatistics(e,false,true));Safe(()=>Playback(e,false,true,e.PlayedToCompletion));}
+    public Task StartAsync(CancellationToken c){Safe(()=>{lock(_gate){_ = Statistics;FlushStatistics();}});_sessions.PlaybackStart+=Start;_sessions.PlaybackProgress+=Progress;_sessions.PlaybackStopped+=Stop;_data.UserDataSaved+=Manual;return Task.CompletedTask;}
+    public Task StopAsync(CancellationToken c){_sessions.PlaybackStart-=Start;_sessions.PlaybackProgress-=Progress;_sessions.PlaybackStopped-=Stop;_data.UserDataSaved-=Manual;Safe(()=>{lock(_gate){FlushStatistics();_statActive.Clear();}});return Task.CompletedTask;}
 }

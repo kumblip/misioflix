@@ -3575,3 +3575,41 @@ html.misioflix-skin .mf-menu-editing .mf-menu-second-level::before{
 /* 0.4.215: watchlist category controls, no changes to card geometry. */
 html.misioflix-skin .mf-home-watchlist-dialog .mf-home-watchlist-filters{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 html.misioflix-skin .mf-home-watchlist-dialog .mf-home-watchlist-filters [aria-pressed="true"]{border-color:#e88bae;background:rgba(244,165,206,.2)}
+
+
+/* 0.4.218 — independent local viewing history and statistics */
+html.misioflix-skin .mf-viewing-history{box-sizing:border-box;width:100%;margin:0 0 12px;padding:9px 10px;border:1px solid rgba(244,165,206,.45);border-radius:11px;background:rgba(43,16,42,.66);color:#fbedf7;overflow-wrap:anywhere;font-size:13px}
+html.misioflix-skin .mf-viewing-history summary{cursor:pointer;font-weight:700;color:#fbedf7}
+html.misioflix-skin .mf-viewing-history-head{font-size:15px;line-height:1.35}
+html.misioflix-skin .mf-viewing-history-mini{display:block;font-size:12px;color:#dec2d4;font-weight:400;margin:4px 0 0}
+html.misioflix-skin .mf-viewing-history-progress{margin:8px 0 4px;color:#ebc77e}
+html.misioflix-skin .mf-viewing-history-bar{display:block;box-sizing:border-box;width:100%;height:7px;accent-color:#db9bc9;overflow:hidden;border:0;border-radius:20px;background:#493044}
+html.misioflix-skin .mf-viewing-history-note{font-size:11px;line-height:1.45;color:#d9bdd0;margin:6px 0}
+html.misioflix-skin .mf-viewing-round{padding:7px;margin:6px 0;border:1px solid rgba(244,165,206,.24);border-radius:8px}
+html.misioflix-skin .mf-viewing-episode{display:grid;gap:3px;padding:6px 0;border-top:1px solid rgba(244,165,206,.12);font-size:11px;color:#d9bdd0}
+html.misioflix-skin .mf-viewing-episode[data-state=watched] strong{color:#8bd5a7}
+html.misioflix-skin .mf-viewing-episode[data-state=started] strong{color:#eac67b}
+html.misioflix-skin .mf-mal-local-value{display:block;color:#d38bff;font-weight:600;font-size:.94em;line-height:1.35}
+html.misioflix-skin .mf-mal-local-note{margin:4px 0 8px;font-size:11px;color:#d38bff}
+html.misioflix-skin .mf-mal-local-note[hidden],html.misioflix-skin .mf-pending-mal-editor[hidden]{display:none!important}
+html.misioflix-skin .mf-home-pending-mal-launch[data-mf-pending-count]::after{content:attr(data-mf-pending-count);display:inline-flex;align-items:center;justify-content:center;min-width:1.3em;padding:2px 6px;margin-left:6px;border-radius:100px;background:#80549d;color:#fff;font-size:.85em;font-weight:700}
+html.misioflix-skin .mf-home-viewing-stats-launch{order:6}
+html.misioflix-skin .mf-viewing-dialog{max-width:980px}
+html.misioflix-skin .mf-pending-mal-list{display:grid;gap:12px;margin:12px 0}
+html.misioflix-skin .mf-pending-mal-row{padding:12px;border:2px solid #d38bff;border-radius:12px;background:rgba(43,16,42,.45)}
+html.misioflix-skin .mf-pending-mal-row h3{margin:0;font-size:18px;overflow-wrap:anywhere}
+html.misioflix-skin .mf-pending-mal-reason{color:#d38bff;margin:6px 0;font-size:14px}
+html.misioflix-skin .mf-pending-mal-compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}
+html.misioflix-skin .mf-pending-mal-data{display:grid;gap:4px;padding:9px;border:1px solid rgba(244,165,206,.26);border-radius:8px;overflow-wrap:anywhere}
+html.misioflix-skin .mf-pending-mal-data:first-child{color:#e5b7ff}
+html.misioflix-skin .mf-pending-mal-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+html.misioflix-skin .mf-pending-mal-editor{margin-top:8px}
+html.misioflix-skin .mf-viewing-dialog .mf-home-history-filters{margin-bottom:8px}
+html.misioflix-skin .mf-viewing-dialog .mf-home-history-filters button[aria-pressed=true]{border-color:#e4a6ce;background:#603452}
+html.misioflix-skin .mf-viewing-stats-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+html.misioflix-skin .mf-viewing-stat-cell{display:grid;gap:5px;padding:12px;border:1px solid rgba(244,165,206,.3);border-radius:10px;background:rgba(43,16,42,.4);overflow-wrap:anywhere}
+html.misioflix-skin .mf-viewing-stat-cell span{font-size:13px;color:#dec2d4}
+html.misioflix-skin .mf-viewing-stat-cell strong{font-size:21px;color:#edbfdc}
+html.misioflix-skin .mf-viewing-stats-chart{margin:14px 0}
+html.misioflix-skin .mf-viewing-stats-bar-row{display:grid;grid-template-columns:minmax(65px,1fr) minmax(0,2fr) minmax(75px,auto);align-items:center;gap:7px;margin:5px 0;font-size:12px;color:#dec2d4}
+@media(max-width:680px){html.misioflix-skin .mf-viewing-stat-cell{padding:8px}html.misioflix-skin .mf-viewing-stat-cell strong{font-size:17px}html.misioflix-skin .mf-viewing-history{margin-top:8px}}

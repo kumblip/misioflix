@@ -2743,7 +2743,7 @@
     const key=node=>node.classList.contains('mf-home-mal-button')?'mal':node.tagName==='A'? 'link:'+node.getAttribute('href'): 'button:'+node.textContent;
     const buttons=()=>Array.from(box.querySelectorAll('.mf-home-folder-button'));
     const level=node=>saved.second.includes(key(node))?2:1;
-    const defaults=node=>node.classList.contains('mf-home-search-launch')?1:node.classList.contains('mf-home-mal-button')?2:node.classList.contains('mf-home-history-launch')?3:node.classList.contains('mf-home-watchlist-launch')?4:node.classList.contains('mf-home-pending-mal-launch')?5:0;
+    const defaults=node=>node.classList.contains('mf-home-search-launch')?1:node.classList.contains('mf-home-mal-button')?2:node.classList.contains('mf-home-history-launch')?3:node.classList.contains('mf-home-watchlist-launch')?4:node.classList.contains('mf-home-pending-mal-launch')?5:node.classList.contains('mf-home-viewing-stats-launch')?6:0;
     function ordered(){return buttons().sort((a,b)=>{const ia=saved.order.indexOf(key(a)),ib=saved.order.indexOf(key(b));return (ia<0?10000+defaults(a):ia)-(ib<0?10000+defaults(b):ib);});}
     function apply(){
       const legendHidden=saved.hidden.includes(legendKey);legendChoice.hidden=!editing;legendChoice.classList.toggle('mf-menu-hidden',!editing);legendChoice.classList.toggle('mf-menu-hidden-choice',legendHidden&&editing);legendChoice.setAttribute('aria-pressed',String(!legendHidden));legendChoice.title=legendHidden?'Pokaż legendę':'Ukryj legendę';
@@ -2944,62 +2944,131 @@
     }
     void initialize();
   }
-  // Use the same authorized summary flag as the local purple outline.
-  function pendingMalItems(items, summaries){
-    const candidates=new Map(items.filter(item=>item.anime===true&&validId(item.id)&&['Movie','Series','Season'].includes(item.type))
-      .map(item=>[compactId(item.id),item]));
-    const pending=[...candidates.values()].filter(item=>summaries.get(compactId(item.id))?.malPending===true);
-    const parents=new Set(pending.filter(item=>item.type==='Season'&&validId(item.parent_series_id)).map(item=>compactId(item.parent_series_id)));
-    return sortCatalog(pending.filter(item=>item.type!=='Series'||!parents.has(compactId(item.id))));
+  // Positive local history, verified cached MAL entries, no full catalogue scans.
+  let pendingMalCountTimer=0,pendingMalCountRun=0;
+  function schedulePendingMalCount(){
+    window.clearTimeout(pendingMalCountTimer);
+    pendingMalCountTimer=window.setTimeout(async()=>{
+      const button=discoveryRefs?.folderButtons?.querySelector('.mf-home-pending-mal-launch');
+      if(!button?.isConnected||!isCurrent(epoch))return;
+      const serial=epoch,uid=currentUserId(),run=++pendingMalCountRun;
+      try{
+        const data=await request('/home/pending-mal?countOnly=true','GET',undefined,60000);
+        if(!isCurrent(serial)||run!==pendingMalCountRun||uid!==currentUserId()||!button.isConnected)return;
+        updatePendingMalBadge(data);
+      }catch{if(isCurrent(serial)&&button.isConnected)button.removeAttribute('data-mf-pending-count');}
+    },500);
+  }
+  function updatePendingMalBadge(report){
+    const button=discoveryRefs?.folderButtons?.querySelector('.mf-home-pending-mal-launch');if(!button)return;
+    if(report?.connected&&Number.isSafeInteger(report.count)){
+      button.dataset.mfPendingCount=String(report.count);button.setAttribute('aria-label',`Aktualizuj MAL-a (${report.count})`);
+      button.title=report.unknown?`Niezweryfikowane dane MAL: ${report.unknown}`:'Pozycje wymagające aktualizacji';
+    }else{button.removeAttribute('data-mf-pending-count');button.setAttribute('aria-label','Aktualizuj MAL-a');}
   }
   function openPendingMal(){
     if(!homeRoot?.isConnected)return;
     closeSearch();
-    const serial=epoch,token=currentToken(),opener=document.activeElement,overlay=own('div','mf-home-search-overlay');
-    const dialog=own('section','mf-home-search-dialog mf-home-recommendation-dialog');
+    const serial=epoch,token=currentToken(),uid=currentUserId(),opener=document.activeElement,overlay=own('div','mf-home-search-overlay');
+    const dialog=own('section','mf-home-search-dialog mf-home-recommendation-dialog mf-viewing-dialog');
     dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Aktualizuj MAL-a');
     const header=own('div','mf-home-search-modal-header'),close=own('button','mf-home-button mf-home-search-close','✕ Zamknij');
     close.type='button';close.addEventListener('click',closeSearch);append(header,own('h2','','Aktualizuj MAL-a'),close);
     const main=own('div','mf-home-search-modal-main'),refresh=own('button','mf-home-button','Odśwież listę');refresh.type='button';
     const status=own('p','mf-home-search-status');status.setAttribute('role','status');
-    const grid=nativeItemsContainer('mf-home-search-grid mf-home-recommendation-grid');
+    const list=own('div','mf-pending-mal-list');
     const more=own('button','mf-home-button','Wczytaj kolejne');more.type='button';more.hidden=true;
-    append(main,own('p','mf-home-search-helper','Anime, których lokalny postęp wymaga uzgodnienia z MAL. Otwórz informacje (i), aby edytować wpis.'),refresh,status,grid,more);
+    append(main,own('p','mf-home-search-helper','Porównanie lokalnego postępu z ostatnimi dostępnymi danymi MAL. Brak danych nie jest rozbieżnością. Nic nie jest zapisywane automatycznie.'),refresh,status,list,more);
     append(dialog,header,main);overlay.appendChild(dialog);
-    const state={kind:'pending-mal',opener,overlay,reload:()=>reload(false)};let items=[],matches=[],shown=0,busy=false;
-    const alive=()=>activeSearch===state&&isCurrent(serial)&&token===currentToken()&&overlay.isConnected;
+    const state={kind:'pending-mal',opener,overlay,reload:()=>reload()};let matches=[],shown=0,job=0,unknown=0;
+    const alive=()=>activeSearch===state&&isCurrent(serial)&&token===currentToken()&&uid===currentUserId()&&overlay.isConnected;
     function next(){
       if(!alive())return;
       for(const item of matches.slice(shown,shown+24)){
-        const tile=toHomeCardItem(item);if(item.type==='Season')tile.seasons=null;
-        const card=makeCard(tile);card.classList.add('mf-home-genre-card');card.querySelector('.mf-home-card-desc')?.remove();grid.appendChild(card);
+        const card=own('article','mf-pending-mal-row');
+        append(card,own('h3','',item.title),own('p','mf-pending-mal-reason',(item.reasons||[]).join(' · ')));
+        const l=item.local,r=item.remote,compare=own('div','mf-pending-mal-compare');
+        const statusText=l.state==='watched'?'Obejrzane':l.state==='started'?(l.count>0?'Ponowne oglądanie':'Oglądane'):'Nierozpoczęte';
+        const remoteStatus=({completed:'Obejrzane',watching:'Oglądane',on_hold:'Wstrzymane',dropped:'Porzucone',plan_to_watch:'Do obejrzenia',not_in_list:'Nie dodano do MAL'})[r.status]||'Nieznany';
+        const local=own('div','mf-pending-mal-data'),remote=own('div','mf-pending-mal-data');
+        append(local,own('strong','','MisioFlix'),own('span','',statusText),own('span','',`Odcinki: ${l.watched}/${l.total}`),own('span','',`Pełne obejrzenia: ${l.count}`));
+        append(remote,own('strong','','MyAnimeList'),own('span','',remoteStatus+(r.rewatching?' · Rewatch':'')),own('span','',`Odcinki: ${r.episodes??'Brak danych'}`),own('span','',`Pełne obejrzenia: ${r.count}`));
+        append(compare,local,remote);card.appendChild(compare);
+        const actions=own('div','mf-pending-mal-actions');
+        const details=set(own('a','mf-home-button','Szczegóły'),'href','#/details?id='+encodeURIComponent(compactId(item.scopeId)));
+        details.addEventListener('click',closeSearch);
+        const edit=own('button','mf-home-button','Edytuj MAL');edit.type='button';const editor=own('div','mf-pending-mal-editor');editor.hidden=true;
+        edit.addEventListener('click',()=>{
+          if(!alive())return;
+          if(!editor.hidden){editor.hidden=true;edit.textContent='Edytuj MAL';return;}
+          editor.hidden=false;edit.textContent='Zwiń edytor';
+          if(editor.children.length)return;
+          if(typeof window.MisioFlixMountPopupMal!=='function'){editor.textContent='Edytor MAL niedostępny.';return;}
+          void window.MisioFlixMountPopupMal(editor,{id:compactId(item.id),type:item.type},()=>alive()&&card.isConnected,{editorOpen:true,onSaved:()=>void reload()}).catch(()=>{if(alive())editor.textContent='Nie można otworzyć edytora.';});
+        });
+        append(actions,details,edit);append(card,actions,editor);list.appendChild(card);
       }
       shown=Math.min(shown+24,matches.length);more.hidden=shown>=matches.length;
-      status.textContent=matches.length?'Do aktualizacji: '+matches.length+' · pokazano '+shown:'Brak anime wymagających aktualizacji.';
+      status.textContent=(matches.length?`Do aktualizacji: ${matches.length} · pokazano ${shown}`:'Brak potwierdzonych rozbieżności.')+(unknown?` · Brak aktualnych danych MAL: ${unknown}`:'');
     }
-    async function reload(force=false){
-      if(!alive()||busy)return;busy=true;refresh.disabled=true;more.hidden=true;
-      grid.replaceChildren();shown=0;matches=[];status.textContent='Odczyt katalogu anime…';
+    async function reload(){
+      if(!alive())return;const run=++job;refresh.disabled=true;more.hidden=true;
+      list.replaceChildren();shown=0;matches=[];status.textContent='Sprawdzanie lokalnego postępu…';
       try{
-        if(force||!items.length){const data=await getCatalogForSearch('',true);if(!alive())return;items=data.items;}
-        const ids=[...new Set(items.filter(item=>item.anime===true&&['Movie','Series','Season'].includes(item.type)&&validId(item.id)).map(item=>compactId(item.id)))];
-        const summaries=new Map();
-        for(let offset=0;offset<ids.length;offset+=80){
-          if(!alive())return;const batch=ids.slice(offset,offset+80),allowed=new Set(batch);
-          status.textContent='Sprawdzanie lokalnego postępu: '+Math.min(offset+batch.length,ids.length)+' / '+ids.length;
-          const rows=await request('/local-watch?includeNative=true&summaryOnly=true&ids='+encodeURIComponent(batch.join(',')),'GET',undefined,60000);
-          if(!alive())return;if(!Array.isArray(rows))throw Error('Nieprawidłowa historia');
-          for(const row of rows){const id=compactId(row?.id);if(allowed.has(id))summaries.set(id,row);}
-        }
-        matches=pendingMalItems(items,summaries);next();
-      }catch{if(alive())status.textContent='Nie udało się sprawdzić pełnej listy. Użyj „Odśwież listę”.';}
-      finally{busy=false;if(alive())refresh.disabled=false;}
+        const report=await request('/home/pending-mal','GET',undefined,60000);if(!alive()||run!==job)return;
+        updatePendingMalBadge(report);
+        if(!report?.connected){status.textContent='Połącz konto MyAnimeList.';return;}
+        if(!Array.isArray(report.items))throw Error('Nieprawidłowy raport');
+        matches=report.items.filter(x=>validId(x.id)&&validId(x.scopeId)&&x.local&&x.remote);unknown=Number(report.unknown)||0;next();
+      }catch{if(alive()&&run===job)status.textContent='Nie udało się odczytać listy. Użyj „Odśwież listę”.';}
+      finally{if(alive()&&run===job)refresh.disabled=false;}
     }
-    refresh.addEventListener('click',()=>void reload(true));more.addEventListener('click',next);
+    refresh.addEventListener('click',()=>void reload());more.addEventListener('click',next);
     overlay.addEventListener('click',e=>{if(e.target===overlay)closeSearch();});
-    grid.addEventListener('click',e=>{if(e.target.closest?.('a[href^="#/details?"]'))closeSearch();});
     activeSearch=state;searchModal=overlay;document.body.appendChild(overlay);document.body.classList.add('mf-home-search-open');
-    window.dispatchEvent(new Event('misioflix-search-toggle'));close.focus();void reload(true);
+    window.dispatchEvent(new Event('misioflix-search-toggle'));close.focus();void reload();
+  }
+  function viewingTime(seconds){
+    const n=Math.max(0,Math.floor(Number(seconds)||0)),hours=Math.floor(n/3600),minutes=Math.floor(n%3600/60);
+    return hours?`${hours} h ${minutes} min`:minutes?`${minutes} min ${n%60} s`:`${n} s`;
+  }
+  function openViewingStatistics(){
+    if(!homeRoot?.isConnected)return;
+    closeSearch();const serial=epoch,token=currentToken(),uid=currentUserId(),opener=document.activeElement;
+    const overlay=own('div','mf-home-search-overlay'),dialog=own('section','mf-home-search-dialog mf-home-recommendation-dialog mf-viewing-dialog');
+    dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Moje statystyki');
+    const header=own('div','mf-home-search-modal-header'),close=own('button','mf-home-button mf-home-search-close','✕ Zamknij');close.type='button';close.addEventListener('click',closeSearch);append(header,own('h2','','Moje statystyki'),close);
+    const main=own('div','mf-home-search-modal-main'),periods=own('div','mf-home-history-filters'),types=own('div','mf-home-history-filters'),status=own('p','mf-home-search-status'),body=own('div','mf-viewing-stats-body');status.setAttribute('role','status');
+    let period='all',kind='all',job=0;const controls=[];
+    const state={kind:'viewing-statistics',overlay,opener};const alive=()=>activeSearch===state&&isCurrent(serial)&&token===currentToken()&&uid===currentUserId()&&overlay.isConnected;
+    for(const [host,choices,group] of [[periods,[['month','Miesiąc'],['year','Rok'],['all','Całość']],'period'],[types,[['all','Wszystkie'],['movie','Filmy'],['series','Seriale'],['anime','Anime']],'kind']]){
+      host.setAttribute('role','group');host.setAttribute('aria-label',group==='period'?'Okres':'Rodzaj produkcji');
+      for(const [key,label] of choices){const btn=own('button','mf-home-button',label);btn.type='button';controls.push({btn,key,group});btn.addEventListener('click',()=>{if(group==='period')period=key;else kind=key;void load();});host.appendChild(btn);}
+    }
+    function bars(title,rows){
+      const section=own('section','mf-viewing-stats-chart');section.appendChild(own('h3','',title));
+      if(!rows.length){section.appendChild(own('p','mf-home-search-helper','Brak danych.'));return section;}
+      const max=Math.max(1,...rows.map(x=>Number(x.seconds)||0));
+      for(const row of rows){const line=own('div','mf-viewing-stats-bar-row'),label=own('span','',row.label??row.name),bar=own('progress','mf-viewing-history-bar');bar.max=max;bar.value=Math.max(0,Number(row.seconds)||0);bar.setAttribute('aria-label',label.textContent);append(line,label,bar,own('span','',viewingTime(row.seconds)));section.appendChild(line);}
+      return section;
+    }
+    async function load(){
+      if(!alive())return;const run=++job;
+      for(const c of controls)c.btn.setAttribute('aria-pressed',String((c.group==='period'?period:kind)===c.key));
+      body.replaceChildren();status.textContent='Wczytywanie statystyk…';
+      try{
+        const data=await request(`/home/viewing-statistics?period=${period}&kind=${kind}`,'GET',undefined,60000);if(!alive()||run!==job)return;
+        if(!data||typeof data.seconds!=='number')throw Error('Nieprawidłowe dane');
+        const start=new Date(data.startedAt);status.textContent='Dane zbierane od '+(Number.isFinite(start.getTime())?start.toLocaleString('pl-PL'):'uruchomienia wersji 0.4.218.0')+'.';
+        const grid=own('div','mf-viewing-stats-grid');
+        const metrics=[['Czas oglądania',viewingTime(data.seconds)],['Obejrzane filmy',data.movies],['Obejrzane odcinki',data.episodes],['Ukończone sezony',data.seasons],['Ukończone seriale',data.series],['Ukończone anime (sezony i filmy)',data.anime],['Ponowne obejrzenia',data.rewatches],['Średnia zapisanych ocen',data.average==null?'Brak danych':Number(data.average).toLocaleString('pl-PL',{maximumFractionDigits:2})+'/10'],['Ocenione pozycje',data.rated]];
+        for(const [label,value] of metrics){const cell=own('div','mf-viewing-stat-cell');append(cell,own('span','',label),own('strong','',value));grid.appendChild(cell);}
+        append(body,grid,own('p','mf-home-search-helper','Czas z obserwowanych przedziałów odtwarzania; bez przerw, przeskoków i importu starej historii. Przy brakujących raportach może być niepełny. Gatunki mogą się nakładać.'),bars(period==='month'?'Aktywność dzienna':'Aktywność miesięczna',data.activity||[]),bars('Najczęściej oglądane gatunki',data.genres||[]));
+      }catch{if(alive()&&run===job)status.textContent='Nie udało się odczytać statystyk.';}
+    }
+    const refresh=own('button','mf-home-button','Odśwież');refresh.type='button';refresh.addEventListener('click',()=>void load());
+    append(main,periods,types,refresh,status,body);append(dialog,header,main);overlay.appendChild(dialog);
+    overlay.addEventListener('click',e=>{if(e.target===overlay)closeSearch();});activeSearch=state;searchModal=overlay;document.body.appendChild(overlay);document.body.classList.add('mf-home-search-open');window.dispatchEvent(new Event('misioflix-search-toggle'));close.focus();void load();
   }
   let legendDialog=null;
   function closeLegend(){
@@ -3081,6 +3150,8 @@
     history.type='button';history.setAttribute('aria-haspopup','dialog');history.addEventListener('click',openHistory);box.appendChild(history);
     const planned=own('button','mf-home-folder-button mf-home-watchlist-launch','Do obejrzenia');planned.type='button';planned.setAttribute('aria-haspopup','dialog');planned.addEventListener('click',openWatchlist);box.appendChild(planned);
     const pendingMal=own('button','mf-home-folder-button mf-home-pending-mal-launch','Aktualizuj MAL-a');pendingMal.type='button';pendingMal.setAttribute('aria-haspopup','dialog');pendingMal.addEventListener('click',openPendingMal);box.appendChild(pendingMal);
+    const statistics=own('button','mf-home-folder-button mf-home-viewing-stats-launch','Moje statystyki');statistics.type='button';statistics.setAttribute('aria-haspopup','dialog');statistics.addEventListener('click',openViewingStatistics);box.appendChild(statistics);
+    schedulePendingMalCount();
   }
   function createCollectionsPage(){
     const section=own('section','mf-collections-page');
@@ -4296,6 +4367,7 @@
   document.addEventListener('visibilitychange',()=>{
     if(!document.hidden){
       void checkHomeLanguageRevision(true);
+      schedulePendingMalCount();
       clearRecommendationCardCache();
       watchlistCache=null;
       if(homeRoot?.isConnected&&isCurrent(epoch))void paintWatchlistShelf(true);
@@ -4308,10 +4380,12 @@
   // must use fresh personalized user state, not a previously hydrated tile.
   window.addEventListener('misioflix-mal-cache-changed',()=>{
     clearRecommendationCardCache();
+    schedulePendingMalCount();
     if(homeRoot?.isConnected&&isCurrent(epoch)&&recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();
       if(homeRoot?.isConnected&&isCurrent(epoch))refreshLibraryWatchFilter();
   });
   window.addEventListener('misioflix-watchlist-mal-changed',()=>{
+    schedulePendingMalCount();
     watchlistCache=null;
     if(homeRoot?.isConnected&&isCurrent(epoch))void paintWatchlistShelf(true);
     if(activeSearch?.kind==='watchlist')activeSearch.reload?.(true);
@@ -4321,6 +4395,7 @@
   // made ordinary rendering evict the cache and discard other rails' requests.
   // Actual MAL data changes still invalidate above via mal-cache-changed.
   window.addEventListener('misioflix-local-watch-changed',event=>{
+    schedulePendingMalCount();
     // Update an existing history row, without creating a playback event.
     if(historyCacheCurrent()&&Array.isArray(event.detail?.rows)){
       for(const row of event.detail.rows){

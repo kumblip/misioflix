@@ -1,0 +1,174 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Net.Http;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Jellyfin.Data.Enums;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Library;
+using Microsoft.AspNetCore.Http;
+
+namespace Jellyfin.Plugin.MisioFlix.Services;
+
+public sealed partial class MisioFlixCatalogService
+{
+    // The same authenticated Items API used by the rest of MisioFlix. Only IDs
+    // already present in this user's history/ledger (or one requested item) are read.
+    private async Task<Dictionary<Guid,JsonElement>> AuthorizedViewingRows(Uri origin,string auth,string userId,IEnumerable<Guid> ids,CancellationToken cancel)
+    {
+        var output=new Dictionary<Guid,JsonElement>();
+        foreach(var batch in ids.Where(x=>x!=Guid.Empty).Distinct().Chunk(80)){
+            cancel.ThrowIfCancellationRequested();
+            var wanted=batch.ToHashSet();
+            using var doc=await GetJsonAsync(origin,$"Items?UserId={Uri.EscapeDataString(userId)}&Ids={Uri.EscapeDataString(string.Join(',',batch.Select(x=>x.ToString("N"))))}&Recursive=true&IncludeItemTypes=Movie,Series,Season,Episode&CollapseBoxSetItems=false&EnableImages=false&EnableUserData=false&EnableTotalRecordCount=false&Fields=Genres&Limit={batch.Length}",auth,cancel).ConfigureAwait(false);
+            var rows=Get(doc.RootElement,"Items");
+            if(rows.ValueKind!=JsonValueKind.Array)throw new HttpRequestException("Invalid viewing items response");
+            foreach(var row in rows.EnumerateArray())if(Guid.TryParse(Text(Get(row,"Id")),out var id)&&wanted.Contains(id))output[id]=row.Clone();
+        }
+        return output;
+    }
+    private bool? ViewingPending(Guid user,BaseItem target,MisioFlixWatchHistoryService.MalProgress remote)=>
+        _history.ReadViewingReconciliation(user,target,remote)?.reasons.Length is int n?n>0:null;
+    private static bool ComparedPending(bool previous,List<bool?> comparisons,int expected)
+    {
+        if(comparisons.Any(x=>x==true))return true;
+        return expected>0 && comparisons.Count==expected && comparisons.All(x=>x.HasValue)?false:previous;
+    }
+    private Season[] ViewingSeasons(string uid,Guid series)
+    {
+        var user=_users.GetUserById(Guid.Parse(uid));
+        return user is null?Array.Empty<Season>():_library.GetItemList(new InternalItemsQuery(user){ParentId=series,Recursive=false,IncludeItemTypes=new[]{BaseItemKind.Season},EnableTotalRecordCount=false}).OfType<Season>().Where(x=>x.SeriesId==series).ToArray();
+    }
+    private async Task<BaseItem?> ExactMalViewingScope(Uri origin,string auth,string uid,BaseItem local,int malId,CancellationToken cancel)
+    {
+        if(AnimeSourceForItem(_library,local).Length==0)return null;
+        if(local is Movie)return ReadNfo(local.Path,"Movie",true)?.MalId==malId?local:null;
+        if(local is Season season){
+            var mapped=ReadNfo(season.Path,"Season",true)?.MalId;
+            if(mapped is >0)return mapped==malId?season:null;
+            if(ViewingSeasons(uid,season.SeriesId).Length!=1)return null;
+            var parentRows=await AuthorizedViewingRows(origin,auth,uid,new[]{season.SeriesId},cancel).ConfigureAwait(false);
+            return parentRows.ContainsKey(season.SeriesId) && _library.GetItemById(season.SeriesId) is Series parent && ReadNfo(parent.Path,"Series",true)?.MalId==malId?season:null;
+        }
+        if(local is not Series)return null;
+        var seasons=ViewingSeasons(uid,local.Id);
+        var exact=seasons.Where(s=>ReadNfo(s.Path,"Season",true)?.MalId==malId).ToArray();
+        if(exact.Length==0 && seasons.Length==1 && ReadNfo(local.Path,"Series",true)?.MalId==malId && ReadNfo(seasons[0].Path,"Season",true)?.MalId is not >0)exact=seasons;
+        if(exact.Length!=1)return null; // never display a multi-season root total as a single MAL anime
+        var allowed=await AuthorizedViewingRows(origin,auth,uid,new[]{exact[0].Id},cancel).ConfigureAwait(false);
+        return allowed.ContainsKey(exact[0].Id)?exact[0]:null;
+    }
+    public async Task<MisioFlixWatchHistoryService.ViewingHistory?> ReadViewingHistoryAsync(HttpRequest caller,Guid id,int? malId,bool summaryOnly,CancellationToken cancel)
+    {
+        var (origin,auth,uid)=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);
+        var allowed=await AuthorizedViewingRows(origin,auth,uid,new[]{id},cancel).ConfigureAwait(false);
+        if(!allowed.ContainsKey(id)||_library.GetItemById(id) is not BaseItem item)throw new UnauthorizedAccessException();
+        if(malId.HasValue){
+            if(malId.Value<=0)return null;
+            var scope=await ExactMalViewingScope(origin,auth,uid,item,malId.Value,cancel).ConfigureAwait(false);
+            if(scope is null)return null;
+            item=scope;
+        }
+        if(item is not (Movie or Series or Season or Episode))return null;
+        return _history.ReadViewingHistory(Guid.Parse(uid),item,!summaryOnly);
+    }
+    public void ObserveViewingMalRating(string uid,Guid item,int malId,int score)=>_history.RecordStatisticRating(Guid.Parse(uid),item,score,true,malId);
+
+    public sealed record PendingMalRow(Guid id,Guid scopeId,string type,string title,int malId,MisioFlixWatchHistoryService.ViewingSummary local,MisioFlixWatchHistoryService.MalProgress remote,string[] reasons);
+    public sealed record PendingMalReport(PendingMalRow[] items,int count,int unknown,bool connected);
+    public async Task<PendingMalReport> ReadPendingMalAsync(HttpRequest caller,bool countOnly,CancellationToken cancel)
+    {
+        var (origin,auth,uid)=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);
+        var user=Guid.Parse(uid);var linked=_mal.LinkedMalAccountId(uid);
+        if(linked<=0)return new(Array.Empty<PendingMalRow>(),0,0,false);
+        var ids=_history.ReadViewingCandidates(user);
+        if(ids.Length==0)return new(Array.Empty<PendingMalRow>(),0,0,true);
+        var allowed=await AuthorizedViewingRows(origin,auth,uid,ids,cancel).ConfigureAwait(false);
+        var result=new List<PendingMalRow>();var unknown=0;
+        var seasonsByRoot=new Dictionary<Guid,Season[]>();
+        var archive=_malArchive.ReadWatchStatuses(uid);
+        // Only local positive history and exact NFO mappings. No full catalogue or MAL network calls.
+        foreach(var (id,row) in allowed){
+            cancel.ThrowIfCancellationRequested();
+            if(_library.GetItemById(id) is not BaseItem item || AnimeSourceForItem(_library,item).Length==0)continue;
+            if(item is not (Movie or Season))continue;
+            var type=item is Movie?"Movie":"Season";
+            var mid=ReadNfo(item.Path,type,true)?.MalId;
+            var editorId=id;var editorType=type;
+            var title=Text(Get(row,"Name"));
+            if(item is Season season){
+                if(!allowed.TryGetValue(season.SeriesId,out var parentRow))continue;
+                title=Text(Get(parentRow,"Name"))+" — "+title;
+                if(!seasonsByRoot.TryGetValue(season.SeriesId,out var siblings))seasonsByRoot[season.SeriesId]=siblings=ViewingSeasons(uid,season.SeriesId);
+                if(mid is >0 && siblings.Count(x=>ReadNfo(x.Path,"Season",true)?.MalId==mid)>1){unknown++;continue;}
+                if(mid is not >0 && _library.GetItemById(season.SeriesId) is Series parent && siblings.Length==1){
+                    mid=ReadNfo(parent.Path,"Series",true)?.MalId;editorId=parent.Id;editorType="Series";
+                }
+            }
+            if(mid is not >0)continue;
+            var local=_history.ReadViewingHistory(user,item,false)?.summary;
+            if(local is null||!local.localActivity)continue;
+            var remote=_mal.CachedWatchProgress(uid,mid.Value);
+            if(remote is null && archive?.MalUserId==linked){
+                if(archive.Progress.TryGetValue(mid.Value,out var cached))remote=cached;
+                else if(!archive.Entries.ContainsKey(mid.Value))remote=new(0,null,false,"not_in_list");
+            }
+            if(remote is null){unknown++;continue;}
+            var comparison=_history.ReadViewingReconciliation(user,item,remote);
+            if(comparison is null||comparison.reasons.Length==0)continue;
+            result.Add(new(editorId,id,editorType,title,mid.Value,comparison.local,remote,comparison.reasons));
+        }
+        if(_mal.LinkedMalAccountId(uid)!=linked)throw new InvalidOperationException("MAL account changed");
+        var ordered=result.OrderBy(x=>x.title,StringComparer.CurrentCultureIgnoreCase).ThenBy(x=>x.scopeId).ToArray();
+        return new(countOnly?Array.Empty<PendingMalRow>():ordered,ordered.Length,unknown,true);
+    }
+
+    public sealed record ViewingStatisticActivity(string label,double seconds);
+    public sealed record ViewingStatisticGenre(string name,double seconds);
+    public sealed record ViewingStatisticReport(DateTimeOffset startedAt,double seconds,int movies,int episodes,int seasons,int series,int anime,int rewatches,int rated,double? average,ViewingStatisticActivity[] activity,ViewingStatisticGenre[] genres);
+    public async Task<ViewingStatisticReport> ReadViewingStatisticsAsync(HttpRequest caller,string period,string kind,CancellationToken cancel)
+    {
+        if(period is not ("month" or "year" or "all") || kind is not ("all" or "movie" or "series" or "anime"))throw new ArgumentException("Invalid statistics filter");
+        var (origin,auth,uid)=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);
+        var snapshot=_history.ReadStatistics(Guid.Parse(uid));var today=DateTimeOffset.Now.Date;
+        var since=period=="month"?new DateTime(today.Year,today.Month,1):period=="year"?new DateTime(today.Year,1,1):DateTime.MinValue;
+        bool InPeriod(DateTimeOffset at)=>at.ToLocalTime().Date>=since && at>=snapshot.StartedAt;
+        var durations=snapshot.Durations.Where(x=>DateTime.TryParseExact(x.Day,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var day)&&day>=since).ToArray();
+        var completions=snapshot.Completions.Where(x=>InPeriod(x.At)).ToArray();
+        var ratings=snapshot.Ratings.Where(x=>InPeriod(x.At)).ToArray();
+        var ids=durations.Select(x=>x.Item).Concat(completions.Select(x=>x.Item)).Concat(ratings.Select(x=>x.Item));
+        var allowed=await AuthorizedViewingRows(origin,auth,uid,ids,cancel).ConfigureAwait(false);
+        var metadata=new Dictionary<Guid,(bool Anime,bool Movie,string[] Genres)>();
+        var rootClassification=new Dictionary<Guid,bool>();
+        foreach(var (id,row) in allowed){
+            cancel.ThrowIfCancellationRequested();
+            if(_library.GetItemById(id) is not BaseItem item)continue;
+            var rootId=item switch{Episode ep=>ep.SeriesId,Season s=>s.SeriesId,_=>id};
+            var root=rootId==id?item:_library.GetItemById(rootId)??item;
+            if(!rootClassification.TryGetValue(rootId,out var isAnime))rootClassification[rootId]=isAnime=AnimeSourceForItem(_library,root).Length!=0;
+            var genres=Get(row,"Genres");
+            metadata[id]=(isAnime,item is Movie,genres.ValueKind==JsonValueKind.Array?genres.EnumerateArray().Select(Text).Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray():Array.Empty<string>());
+        }
+        bool Matches(Guid id)=>metadata.TryGetValue(id,out var m)&&(kind=="all" || (kind=="anime"?m.Anime:!m.Anime && (kind=="movie"?m.Movie:!m.Movie)));
+        var times=durations.Where(x=>Matches(x.Item)).ToArray();var done=completions.Where(x=>Matches(x.Item)).ToArray();
+        // Each rating is an explicit confirmed save since activation; use latest
+        // value per local item or MAL ID within the chosen period, never old imports.
+        var scores=ratings.Where(x=>Matches(x.Item)).GroupBy(x=>x.Mal&&x.MalId.HasValue?"mal:"+x.MalId.Value:"item:"+x.Item.ToString("N")).Select(g=>g.OrderByDescending(x=>x.At).First().Score).Where(x=>x>0).ToArray();
+        string Bucket(string day)=>period=="month"?day:day[..7];
+        var activity=times.GroupBy(x=>Bucket(x.Day)).ToDictionary(g=>g.Key,g=>g.Sum(x=>x.Seconds));
+        // Include zero-activity dates in the current month/year so the graph does not compress gaps.
+        if(period=="month")for(var day=since;day<=today;day=day.AddDays(1))activity.TryAdd(day.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture),0);
+        if(period=="year")for(var day=since;day<=today;day=day.AddMonths(1))activity.TryAdd(day.ToString("yyyy-MM",CultureInfo.InvariantCulture),0);
+        var genresByTime=times.SelectMany(x=>metadata[x.Item].Genres.Select(g=>(Name:g,x.Seconds))).GroupBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).Select(g=>new ViewingStatisticGenre(g.Key,g.Sum(x=>x.Seconds))).OrderByDescending(x=>x.seconds).ThenBy(x=>x.name).Take(12).ToArray();
+        int Count(string type)=>done.Count(x=>x.Kind==type);
+        // Anime = credited anime seasons or anime films; do not count a series and its final season twice.
+        var anime=done.Count(x=>metadata[x.Item].Anime && (x.Kind is "movie" or "season"));
+        var rewatch=done.Count(x=>x.Rewatch&&(x.Kind=="movie" || (metadata[x.Item].Anime?x.Kind=="season":x.Kind=="series")));
+        return new(snapshot.StartedAt,times.Sum(x=>x.Seconds),Count("movie"),Count("episode"),Count("season"),done.Count(x=>x.Kind=="series"&&!metadata[x.Item].Anime),anime,rewatch,scores.Length,scores.Length>0?scores.Average():null,activity.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>new ViewingStatisticActivity(x.Key,x.Value)).ToArray(),genresByTime);
+    }
+}

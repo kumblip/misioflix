@@ -28,6 +28,12 @@ try {
      Eq(aggregate.State,x.State,"search summary state");Eq(aggregate.Count,x.Count,"search summary count");Eq(aggregate.Round,x.Round,"search summary round");Eq(aggregate.MalStatus,x.MalStatus,"search summary MAL pause");Eq(aggregate.MalPending,x.MalPending,"search summary pending");Eq(lib.ReadCalls,calls,"search does not inspect library rows");
    }
  }
+ // 218: no old time imports, monotonic observed duration and no seeks/pauses.
+ Eq(service.ReadStatistics(user.Id).Durations.Length,0,"new ledger empty");
+ Eq(MisioFlixWatchHistoryService.ObservedSeconds(0,TimeSpan.TicksPerSecond*10,10,false),10d,"observed ten seconds");
+ Eq(MisioFlixWatchHistoryService.ObservedSeconds(0,TimeSpan.TicksPerMinute*4,10,false),0d,"seek excluded");
+ Eq(MisioFlixWatchHistoryService.ObservedSeconds(0,TimeSpan.TicksPerSecond*10,10,true),0d,"pause excluded");
+ Eq(MisioFlixWatchHistoryService.ObservedSeconds(0,TimeSpan.TicksPerSecond*100,100,false),0d,"gap excluded");
  sessions.Start(user,e1,"a");State(series,"started",1,2);State(e1,"started",1,2);State(e2,"unwatched",1,2);State(s2,"unwatched",1,2);
  sessions.Start(user,e1,"b");State(series,"started",1,2);
  sessions.Stop(user,e1,"a",true);sessions.Stop(user,e1,"b",true);sessions.Stop(user,e1,"b",true);State(e1,"watched",2,2);
@@ -45,6 +51,13 @@ try {
  sessions.Start(other,e1,"g");Eq(service.Read(other.Id,e1)!.Count,0,"other user");State(e1,"unwatched",6,3);
  var movie=new Movie();lib.Items.Add(movie);sessions.Start(user,movie,"m");sessions.Stop(user,movie,"m",true);State(movie,"watched",1,1);
  sessions.Start(user,movie,"m2");State(movie,"started",1,2);sessions.Stop(user,movie,"m2",true);State(movie,"watched",2,2);
+ // Local history retains stored rounds and is user-scoped.
+ var movieHistory=service.ReadViewingHistory(user.Id,movie)!;
+ Eq(movieHistory.summary.count,2,"history total completions");Eq(movieHistory.rounds.Length,2,"stored rounds");
+ Eq(service.ReadViewingHistory(user.Id,movie,false)!.rounds.Length,0,"summary only");
+ Eq(service.ReadViewingHistory(other.Id,movie) is null,true,"history user isolation");
+ Eq(service.ReadStatistics(user.Id).Completions.Count(x=>x.Item==movie.Id),2,"real movie completions");
+ Eq(service.ReadStatistics(other.Id).Completions.Count(x=>x.Item==movie.Id),0,"statistics user isolation");
  // 176: an out-of-order finale at 80% closes only its season, or the whole title.
  var title176=new Series();var seasonA=new Season{SeriesId=title176.Id};var seasonB=new Season{SeriesId=title176.Id};
  var first=new Episode{SeriesId=title176.Id,SeasonId=seasonA.Id,ParentIndexNumber=1,IndexNumber=1,RunTimeTicks=TimeSpan.TicksPerMinute*50};

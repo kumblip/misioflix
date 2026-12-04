@@ -907,6 +907,64 @@
       else card.removeAttribute('aria-hidden');
     }
   }
+  let viewingHistoryRequest=0,viewingHistoryTimer=0;
+  function viewingDate(value){if(!value)return 'Brak zapisanej daty';const date=new Date(value);return Number.isFinite(date.getTime())?date.toLocaleString('pl-PL'):'Brak zapisanej daty';}
+  function viewingStatus(summary){return summary.state==='watched'?'Ukończono':summary.state==='started'?(summary.count>0?'Ponowne oglądanie':'Oglądane'):'Nierozpoczęte';}
+  async function loadViewingHistory(page,id,serial){
+    const requestId=++viewingHistoryRequest,who=ratingOwner(),rail=page?.querySelector('.mf-detail-poster-rail');
+    if(!rail||!valid(id)||!token())return;
+    const alive=()=>requestId===viewingHistoryRequest&&serial===generation&&page.isConnected&&rail.isConnected&&itemRoute()===id&&ratingOwner()===who;
+    const expandedAtRequest=rail.querySelector('.mf-viewing-history')?.open===true;
+    const abort=new AbortController(),timeout=window.setTimeout(()=>abort.abort(),20000);
+    try{
+      const answer=await fetch(API+'/viewing-history/'+encodeURIComponent(id)+'?summaryOnly='+String(!expandedAtRequest),{headers:headers(),cache:'no-store',signal:abort.signal});
+      if(!answer.ok||!alive())return;const payload=await answer.json();if(!alive())return;
+      const history=payload?.history;const previous=rail.querySelector('.mf-viewing-history');
+      if(!history?.summary?.localActivity||!Array.isArray(history.rounds)){previous?.remove();return;}
+      // Preserve the expanded round when the local progress changes.
+      const expanded=previous?.open===true,openRounds=new Set([...previous?.querySelectorAll('details[open][data-round]')||[]].map(n=>n.dataset.round));
+      const panel=create('details','mf-viewing-history');panel.open=expanded;
+      const s=history.summary;
+      const head=create('summary','mf-viewing-history-head','Moja historia oglądania');
+      const compactSummary=create('span','mf-viewing-history-mini',`Pełne obejrzenia: ${s.count} · Runda ${s.round}`);
+      head.append(compactSummary,create('span','mf-viewing-history-mini',`${viewingStatus(s)} · ${s.watched}/${s.total}`));
+      const bar=create('progress','mf-viewing-history-bar');bar.max=Math.max(1,Number(s.total)||1);bar.value=Math.max(0,Number(s.watched)||0);bar.setAttribute('aria-label','Postęp aktualnej rundy');head.append(bar);panel.append(head);
+      if(!expandedAtRequest){
+        panel.addEventListener('toggle',()=>{if(panel.open&&panel.isConnected)void loadViewingHistory(page,id,serial);});
+        panel.append(create('p','mf-viewing-history-note','Wczytywanie szczegółów po rozwinięciu…'));
+        if(previous)previous.replaceWith(panel);else rail.append(panel);
+        if(expanded)void loadViewingHistory(page,id,serial);
+        return;
+      }
+      const dates=history.rounds.map(r=>r.completed).filter(Boolean).sort();
+      if(dates.length)panel.append(create('p','mf-viewing-history-note','Pierwsze zapisane ukończenie: '+viewingDate(dates[0])),create('p','mf-viewing-history-note','Ostatnie zapisane ukończenie: '+viewingDate(dates.at(-1))));
+      const info=create('p','mf-viewing-history-note','Historia zapisanych rund. Daty bez dowodu rzeczywistego oglądania pozostają nieznane.');
+      panel.append(info);
+      if(history.incompleteHistory)panel.append(create('p','mf-viewing-history-note','Starsze lub zaimportowane ukończenia mogą nie mieć szczegółowej historii.'));
+      for(const row of history.rounds){
+        const detail=create('details','mf-viewing-round');detail.dataset.round=String(row.number);detail.open=openRounds.has(detail.dataset.round);
+        const label=create('summary','',`Runda ${row.number} · ${row.watched}/${row.total}`);detail.append(label);
+        detail.append(create('div','mf-viewing-history-note','Rozpoczęcie: '+viewingDate(row.started)),create('div','mf-viewing-history-note','Ukończenie: '+viewingDate(row.completed)));
+        const episodes=create('div','mf-viewing-episodes');
+        for(const ep of row.episodes||[]){
+          const title=page.dataset.mfDetailType==='Movie'?'Film':`${ep.seasonNumber==null?'':`S${ep.seasonNumber}:`}E${ep.number||'?'}`;
+          const line=create('div','mf-viewing-episode');line.dataset.state=ep.state;
+          const state=ep.state==='watched'?(ep.inferred?'Zaliczone regułą finału':'Obejrzany'):ep.state==='started'?'W trakcie':'Nieobejrzany';
+          line.append(create('strong','',title+' · '+state));
+          if(ep.started)line.append(create('span','',`Start: ${viewingDate(ep.started)}`));
+          if(ep.completed)line.append(create('span','',`Ukończono: ${viewingDate(ep.completed)}`));
+          episodes.append(line);
+        }
+        detail.append(episodes);panel.append(detail);
+      }
+      if(previous)previous.replaceWith(panel);else rail.append(panel);
+    }catch{/* Historical report unavailable: never change playback or the native page. */}
+    finally{window.clearTimeout(timeout);}
+  }
+  function refreshViewingHistory(){
+    window.clearTimeout(viewingHistoryTimer);
+    viewingHistoryTimer=window.setTimeout(()=>{if(lastPage?.isConnected&&itemRoute()===lastItem)void loadViewingHistory(lastPage,lastItem,generation);},350);
+  }
   function update() {
     // Do not move React/Jellyfin-owned detail nodes while its native editor
     // asynchronously creates and owns a modal dialog.
@@ -938,6 +996,8 @@
     page.removeAttribute('data-mf-detail-season-id');
     clearAnimeSeasonControls(page);
     page.querySelector('.mf-detail-quick-slot')?.replaceChildren();
+    page.querySelector('.mf-viewing-history')?.remove();
+    void loadViewingHistory(page,id,serial);
     const panel=page.querySelector('.mf-detail-cast-panel');
     if(panel)panel.hidden=true;
     page.classList.remove('mf-detail-cast-expanded');
@@ -1132,6 +1192,9 @@
       schedule();
     });
     document.addEventListener('viewshow',schedule);
+    window.addEventListener('misioflix-local-watch-changed',refreshViewingHistory);
+    window.addEventListener('pageshow',refreshViewingHistory);
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshViewingHistory();});
     let malQuickTimer=0;
     window.addEventListener('misioflix-mal-cache-changed',()=>{
       clearTimeout(malQuickTimer);
