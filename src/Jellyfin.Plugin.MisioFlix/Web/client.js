@@ -398,34 +398,55 @@
   let io=null;
   let overlayQueue=new Map();
   let hydrationBusy=false;
+  let hydrationInFlight=new Map();
+  let hydrationGeneration=0;
   let hydrationTimer=null;
   let overlayDisabled=false;
   let ownerToken='';
   const metadataCache=new Map();
   // Keep cache hits out of the synchronous infinite-scroll append operation.
+  // One bounded task per turn; read the mixed-list geometry once, BEFORE writes.
   const metadataPaintQueue=new Map();
   let metadataPaintTimer=null;
-  function scheduleMetadataPaint(){
+  let metadataMountRetries=0;
+  function scheduleMetadataPaint(delay=0){
     if(metadataPaintTimer!==null || !metadataPaintQueue.size)return;
-    metadataPaintTimer=window.setTimeout(drainMetadataPaint,0);
+    metadataPaintTimer=window.setTimeout(drainMetadataPaint,delay);
   }
-  function drainMetadataPaint(){
+  function drainMetadataPaint(){const end=globalThis.window?.MisioFlixDiagnosticSession?.start?.('client.drainMetadataPaint');try{
     metadataPaintTimer=null;
     accountGuard();
-    const start=performance.now();
+    if(!metadataPaintQueue.size)return;
+    // Never mutate React-owned cards before its original mount guard allows it.
+    // Keep jobs while the list settles, rather than silently dropping metadata.
+    if(!mixedDecorationsAllowed()){
+      const expired=++metadataMountRetries>=40;
+      for(const [card] of metadataPaintQueue)if(!card.isConnected || expired){
+        metadataPaintQueue.delete(card);seenCards.delete(card);
+      }
+      if(expired){metadataMountRetries=0;schedule();}
+      else scheduleMetadataPaint(50);
+      return;
+    }
+    metadataMountRetries=0;
+    const token=apiToken(), start=performance.now();
+    const mixed=modernMixedRoute(), root=mixedActiveList;
     let count=0;
     for(const [card,job] of metadataPaintQueue){
       metadataPaintQueue.delete(card);
-      if(job.token===apiToken() && card.isConnected &&
+      if(job.token===token && card.isConnected &&
         String(card.getAttribute('data-id')||'').toLowerCase().replace(/-/g,'')===job.id){
-        const data=metadataCache.get(job.id);
-        if(data)useMetadata(card,data);
-        else queueMetadata(card);
+        // A stale native tree may remain mounted during SPA navigation.
+        if(!mixed || root?.contains(card) || card.matches?.('.mf-library-extra-deck .card[data-mf-library-infinite-card="1"]')){
+          const data=metadataCache.get(job.id);
+          if(data)useMetadata(card,data,true);
+          else queueMetadata(card);
+        }else seenCards.delete(card);
       }
       if(++count>=8 || performance.now()-start>=6)break;
     }
     scheduleMetadataPaint();
-  }
+  }finally{end?.();}}
   function enqueueMetadataPaint(card,id){
     metadataPaintQueue.set(card,{id,token:apiToken()});
     scheduleMetadataPaint();
@@ -474,6 +495,8 @@
       io?.unobserve(card);
       seenCards.delete(card);
       for(const cards of overlayQueue.values())cards.delete(card);
+      for(const cards of hydrationInFlight.values())cards.delete(card);
+      metadataPaintQueue.delete(card);
       for(const attr of ['data-mf-year','data-mf-format','data-mf-genres',
         'data-mf-seasons','data-mf-episodes','data-mf-member-collection-count',
         'data-mf-member-collection-name','data-mf-user-rating','data-mf-anime',
@@ -491,9 +514,9 @@
     }
     if(prev!==id)card.setAttribute('data-mf-item-id',id);
   }
-  function useMetadata(card,data){
+  function useMetadata(card,data,mountChecked=false){
     if(!data||typeof data!=='object')return;
-    if(modernMixedRoute()){
+    if(!mountChecked && modernMixedRoute()){
       // React's native cards must belong to the stable mounted list, but the
       // infinite-scroll cards deliberately live in a sibling deck. Both are
       // valid on AnimePL; allowing ONLY mixedActiveList dropped all NFO/MAL
@@ -551,8 +574,10 @@
     if(!token)return;
     const picked=[...overlayQueue.entries()].slice(0,18);
     for(const [id] of picked)overlayQueue.delete(id);
-    const requested=token;
+    const requested=token, generation=hydrationGeneration;
     hydrationBusy=true;
+    const inFlight=new Map(picked);
+    hydrationInFlight=inFlight;
     try{
       const headers={Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-theme", Version="0.4.19", Token="'+token.replace(/["\r\n]/g,'')+'"'};
       const q=picked.map(([id])=>id).join(',');
@@ -564,17 +589,18 @@
           headers,cache:'no-store',signal:controller.signal
         });
       }finally{clearTimeout(timeout);}
+      if(apiToken()!==requested || hydrationGeneration!==generation)return;
       if(!response.ok){
         if(response.status===404||response.status===401||response.status===403) overlayDisabled=true;
         return;
       }
       const entries=await response.json();
-      if(apiToken()!==requested)return; // user switched account during request
+      if(apiToken()!==requested || hydrationGeneration!==generation)return; // user switched account during request
       for(const entry of Array.isArray(entries)?entries:[]){
         const key=String(entry.id||'').toLowerCase().replace(/-/g,'');
         if(key)metadataCache.set(key,entry);
       }
-      for(const [id,cards] of picked){
+      for(const [id,cards] of inFlight){
         const data=metadataCache.get(id);
         if(data)for(const card of cards){
           if(card.isConnected && String(card.getAttribute('data-id')||'').toLowerCase().replace(/-/g,'')===id)
@@ -589,7 +615,8 @@
       }
     }finally{
       hydrationBusy=false;
-      if(overlayQueue.size&&!overlayDisabled)hydrationTimer=window.setTimeout(flushMetadata,350);
+      if(hydrationInFlight===inFlight)hydrationInFlight=new Map();
+      if(overlayQueue.size&&!overlayDisabled)hydrationTimer=window.setTimeout(flushMetadata,50);
     }
   }finally{mfPerfEnd243?.();}}
   function queueMetadata(card){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('client.queueMetadata');try{
@@ -597,9 +624,10 @@
     if(!/^[0-9a-f]{32}$/.test(id))return;
     accountGuard();
     if(metadataCache.has(id)){enqueueMetadataPaint(card,id);return;}
+    if(hydrationInFlight.has(id)){hydrationInFlight.get(id).add(card);return;}
     if(!overlayQueue.has(id))overlayQueue.set(id,new Set());
     overlayQueue.get(id).add(card);
-    if(!hydrationTimer&&!hydrationBusy) hydrationTimer=window.setTimeout(flushMetadata,750);
+    if(!hydrationTimer&&!hydrationBusy) hydrationTimer=window.setTimeout(flushMetadata,50);
   }finally{mfPerfEnd243?.();}}
   function observeVisible(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('client.observeVisible');try{
     if(overlayDisabled||!apiToken()||typeof IntersectionObserver!=='function')return;
@@ -634,7 +662,9 @@
     if(t===ownerToken)return;
     ownerToken=t;
     personalRatingFor(''); // discard scores from the previous authenticated account
-    overlayQueue.clear();metadataCache.clear();metadataPaintQueue.clear();
+    hydrationGeneration++;metadataMountRetries=0;
+    overlayQueue.clear();hydrationInFlight=new Map();metadataCache.clear();metadataPaintQueue.clear();
+    if(hydrationTimer!==null){clearTimeout(hydrationTimer);hydrationTimer=null;}
     if(metadataPaintTimer!==null){clearTimeout(metadataPaintTimer);metadataPaintTimer=null;}
     if(io){io.disconnect();io=null;}
     seenCards=new WeakSet();overlayDisabled=false;

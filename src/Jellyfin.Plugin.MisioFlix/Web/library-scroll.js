@@ -384,7 +384,8 @@
       let appended=0;
       const appendedCards=[];
       const batch=document.createDocumentFragment();
-      for(const item of items){
+      const endBuild=window.MisioFlixDiagnosticSession?.start?.('library-scroll.buildCards');
+      try{for(const item of items){
         const iid=id(item);
         if(!iid || s.itemIds.has(iid))continue;
         const node=makeCard(item,s);
@@ -402,18 +403,20 @@
           event.preventDefault();location.hash=target;
         });
         batch.appendChild(node);appendedCards.push(node);appended++;
-      }
+      }}finally{endBuild?.();}
       if(items.length && !appended){
         console.warn(LOG,'API zwróciło stronę bez poprawnych nowych kart; zachowuję oryginalną paginację.',{offset:s.next,returned:items.length});
         s.complete=true;
         return;
       }
-      s.pane.appendChild(batch);
+      const endAppend=window.MisioFlixDiagnosticSession?.start?.('library-scroll.appendCards');
+      try{s.pane.appendChild(batch);}finally{endAppend?.();}
       // The original MisioFlix decorator has a visibility-gated metadata queue.
       // Loaded cards may arrive below its IntersectionObserver root; explicitly
       // hand their actual DOM nodes to that SAME queue for NFO/MAL/Simkl data.
       // This does not create a second overlay engine or modify React cards.
-      if(appendedCards.length)window.dispatchEvent(new CustomEvent('misioflix-library-cards-added',{detail:{cards:appendedCards}}));
+      const endQueue=window.MisioFlixDiagnosticSession?.start?.('library-scroll.queueAdded');
+      try{if(appendedCards.length)window.dispatchEvent(new CustomEvent('misioflix-library-cards-added',{detail:{cards:appendedCards}}));}finally{endQueue?.();}
       s.next+=items.length;
       window.MisioFlixDiagnosticSession?.library?.('append',s.next,items.length,appended);
       if(appended)console.info(LOG,'Doładowano',appended,'kart (offset',s.next,')');
