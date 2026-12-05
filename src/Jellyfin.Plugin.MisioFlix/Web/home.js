@@ -197,11 +197,13 @@
   let collectionsLoad = {busy:false,loaded:false,offset:0,hasMore:true,requestId:0};
   const isCurrent = serial => homeRoot?.isConnected && epoch === serial && homeRoute() && !ownLibraryRoute() && currentToken() === owner;
   const authHeader = () => ({Authorization: `MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-home", Version="0.4.29", Token="${owner.replace(/["\r\n]/g, '')}"`});
-  async function request(path, method='GET', payload, timeoutMs=18000) {
+  async function request(path, method='GET', payload, timeoutMs=18000, signal=null) {
     const diagOwner = owner;
     const diagEnd = path.split('?')[0]==='/catalog' ? globalThis.window?.MisioFlixDiagnosticSession?.start('catalog','unknown') : null;
     const control = new AbortController();
     const timeout = window.setTimeout(() => control.abort(), timeoutMs);
+    const cancel=()=>control.abort();
+    if(signal?.aborted)cancel();else signal?.addEventListener('abort',cancel,{once:true});
     try {
       const result = await fetch(API + path, {
         method, cache:'no-store', signal:control.signal,
@@ -213,9 +215,9 @@
       if(diagOwner===owner && diagOwner===currentToken())diagEnd?.();
       return data;
     } catch(error) {
-      if(diagOwner===owner && diagOwner===currentToken())globalThis.window?.MisioFlixDiagnosticSession?.apiError();
+      if(!signal?.aborted&&diagOwner===owner && diagOwner===currentToken())globalThis.window?.MisioFlixDiagnosticSession?.apiError();
       throw error;
-    } finally { window.clearTimeout(timeout); }
+    } finally { window.clearTimeout(timeout);signal?.removeEventListener('abort',cancel); }
   }
   function paw(color) {return globalThis.MisioFlixMarks.paw(document,color,'mf-home-paw');}
   const short = (v,rating=false) => globalThis.MisioFlixMarks.countText(v,{decimal:rating});
@@ -4435,7 +4437,7 @@
           const lib=byId.get(ownPage.spec.id);
           if(!lib||!ownLibraryKinds.has(lib.category))ownPage.deny('Biblioteka została usunięta lub nie jest już dostępna.');
           else if(ownPage.library&&ownPage.library.category!==lib.category)ownPage.deny('Zmieniono rodzaj biblioteki. Otwórz ją ponownie.');
-          else ownPage.rename(lib);
+          else {const changed=ownPage.library&&ownPage.library.catalogRevision!==lib.catalogRevision;ownPage.rename(lib);if(changed)ownPage.reloadForRevision();}
           ownPage.refreshLinks();
         }
       }
@@ -4513,6 +4515,7 @@
     const identity=registryIdentity();
     if(registryPending&&registryPending.identity!==identity)registryPending=null;
     if(registry&&registry.identity!==identity){registry=null;reconcileOwnMenuLinks();}
+    if(ownPositionOwner&&ownPositionOwner!==identity){ownPositionOwner='';ownLibraryPositions.clear();}
     if(ownPage&&ownPage.identity!==identity){closeOwnLibraryPage();schedule();}
     if(!identity||owner!==currentToken()||document.hidden||registryTimer||(!homeRoute()&&!ownLibrariesEnabled()))return;
     registryTimer=setTimeout(async()=>{
@@ -4526,23 +4529,172 @@
   // fetched the permitted library catalogue. Sorting/filtering does not read
   // the catalogue again during this visit; card hydration is independently scoped.
   function ownLibraryOrder(items,spec,watch){
-    const seen=new Set(),rows=[];
+    const seen=new Set(),rows=[],searchText=normalized(spec.search);
     for(const item of items){
       if(!validId(item?.id)||!['Movie','Series'].includes(item.type)||seen.has(compactId(item.id)))continue;
       seen.add(compactId(item.id));
       if(!libraryCandidateMatches(item,spec.filters,watch))continue;
       if(spec.genre&&!(item.genres||[]).includes(spec.genre))continue;
-      if(spec.search&&!normalized([item.title,...(item.search_titles||[])].join(' ')).includes(normalized(spec.search)))continue;
+      if(searchText&&!normalized([item.title,...(item.search_titles||[])].join(' ')).includes(searchText))continue;
       if(spec.sort==='recent'&&!item.last_played)continue;
       if(spec.sort==='finish'&&!globalThis.MisioFlixCatalogRules.shelfWatchMatches(watch?.get(compactId(item.id)),'started'))continue;
       rows.push(item);
     }
-    const name=(a,b)=>String(a.title||'').localeCompare(String(b.title||''),'pl',{sensitivity:'base',numeric:true})||String(a.id).localeCompare(String(b.id));
+    const collator=new Intl.Collator('pl',{sensitivity:'base',numeric:true});
+    const name=(a,b)=>collator.compare(String(a.title||''),String(b.title||''))||String(a.id).localeCompare(String(b.id));
     const date=(a,b,k)=>String(a[k]||'').localeCompare(String(b[k]||''));
     const year=x=>Number(String(x.year||'').match(/\d{4}/)?.[0]||0);
     if(spec.sort==='random')return randomizeRecommendations(rows);
-    return rows.sort((a,b)=>({title:()=>name(a,b),'title-desc':()=>name(b,a),latest:()=>date(b,a,'date_added'),oldest:()=>date(a,b,'date_added'),recent:()=>date(b,a,'last_played'),finish:()=>date(b,a,'last_played'),'year-desc':()=>year(b)-year(a),'year-asc':()=>year(a)-year(b)}[spec.sort]?.()||name(a,b)));
+    const compare={title:name,'title-desc':(a,b)=>name(b,a),latest:(a,b)=>date(b,a,'date_added'),oldest:(a,b)=>date(a,b,'date_added'),recent:(a,b)=>date(b,a,'last_played'),finish:(a,b)=>date(b,a,'last_played'),'year-desc':(a,b)=>year(b)-year(a),'year-asc':(a,b)=>year(a)-year(b)}[spec.sort]||name;
+    return rows.sort((a,b)=>compare(a,b)||name(a,b));
   }
+  // 0.4.250: bounded DOM, variable-height virtual rows. Only the authenticated
+  // page adapter supplies card DTOs; the catalogue is never used as permission
+  // to paint a card. Keep the existing renderer and native playback controls.
+  function ownLibraryWindow(grid,more,status,alive,fetchBatch,onDenied){
+    const BATCH=24,MAX_BATCHES=48,BUFFER=1.25,MAX_AGE=120000;
+    let rows=[],generation=0,dead=false,raf=0,layout=null,heights=new Map(),prefix=[0],range=[0,0],busy=null,failed=false;
+    let cached=new Map(),mounted=new Map(),prefetchTimer=0,scrollAt=0,dirty=true,measure=true,restore=null,layoutDirty=false,lastPosition=null,prefetchRetryAt=0;
+    const top=own('div','mf-own-library-spacer'),bottom=own('div','mf-own-library-spacer');
+    top.setAttribute('aria-hidden','true');bottom.setAttribute('aria-hidden','true');
+    const resize=typeof ResizeObserver==='function'?new ResizeObserver(()=>{measure=true;queue();}):null;
+    function viewport(){
+      for(let node=grid.parentElement;node&&node!==document.body&&node!==document.documentElement;node=node.parentElement){
+        if(/^(auto|scroll|overlay)$/.test(getComputedStyle(node).overflowY)&&node.clientHeight>0){const r=node.getBoundingClientRect(),t=Math.max(0,r.top+node.clientTop);return {node,top:t,bottom:Math.min(innerHeight,r.top+node.clientTop+node.clientHeight)};}
+      }
+      return {node:window,top:0,bottom:innerHeight};
+    }
+    function adjust(v,dy){if(Math.abs(dy)<.5)return;if(v.node===window)window.scrollBy(0,dy);else v.node.scrollTop+=dy;}
+    function geometry(){
+      const s=getComputedStyle(grid),tracks=s.gridTemplateColumns.trim().split(/\s+/).map(x=>/^\d+(?:\.\d+)?px$/.test(x)?parseFloat(x):0).filter(x=>x>0);
+      if(!tracks.length||!grid.clientWidth)return null;
+      const gap=parseFloat(s.rowGap)||0,padding=parseFloat(s.paddingTop)||0,width=tracks[0];
+      return {cols:tracks.length,width,gap,padding,key:[tracks.length,width,gap,padding].join('|'),estimate:Math.max(32,width*1.5+70)};
+    }
+    function rebuild(){
+      const n=Math.ceil(rows.length/layout.cols);prefix=new Array(n+1);prefix[0]=0;
+      for(let i=0;i<n;i++)prefix[i+1]=prefix[i]+(heights.get(i)??layout.estimate)+layout.gap;
+    }
+    function rowAt(y){let lo=0,hi=Math.max(0,prefix.length-1);while(lo<hi){const mid=(lo+hi+1)>>1;if(prefix[mid]<=y)lo=mid;else hi=mid-1;}return Math.min(lo,Math.max(0,prefix.length-2));}
+    function queue(){if(!dead&&!raf)raf=requestAnimationFrame(()=>{raf=0;paint();});}
+    function scroll(){scrollAt=Date.now();queue();}
+    function invalidateLayout(){layoutDirty=true;dirty=true;measure=true;queue();}
+    function clearMounted(){for(const node of mounted.values())resize?.unobserve(node);mounted.clear();grid.replaceChildren();}
+    function reset(items,position=null,preserve=false){
+      generation++;rows=items||[];if(!preserve)cached.clear();busy?.control.abort();busy=null;clearMounted();failed=false;clearTimeout(prefetchTimer);layout=null;heights.clear();prefix=[0];range=[0,0];restore=position;dirty=true;measure=true;layoutDirty=false;lastPosition=null;prefetchRetryAt=0;
+      more.hidden=true;more.disabled=false;more.textContent='Spróbuj ponownie';grid.dataset.mfOwnLibraryTotal=String(rows.length);grid.dataset.mfOwnLibraryCached=String(cached.size);
+      if(rows.length){top.hidden=true;bottom.hidden=true;grid.append(top,bottom);resize?.observe(grid);if(!position){const v=viewport(),y=v.top-grid.getBoundingClientRect().top;if(y>0)adjust(v,-y);}queue();}else{resize?.unobserve(grid);status.textContent='Brak pozycji pasujących do filtrów.';}
+    }
+    function remember(){return lastPosition;}
+    const itemKey=i=>compactId(rows[i]?.id);
+    function need(i){const value=cached.get(itemKey(i));return !value||Date.now()-value.at>=MAX_AGE;}
+    function missingInPage(key){for(let i=key*BATCH;i<Math.min(rows.length,(key+1)*BATCH);i++)if(need(i))return true;return false;}
+    function trim(){
+      const a=range[0]*(layout?.cols||1),b=Math.min(rows.length,range[1]*(layout?.cols||1));
+      const protectedIds=new Set(rows.slice(a,b).map(x=>compactId(x.id)));
+      for(const id of cached.keys()){if(cached.size<=MAX_BATCHES*BATCH)break;if(!protectedIds.has(id))cached.delete(id);}
+      const count=String(cached.size);if(grid.dataset.mfOwnLibraryCached!==count)grid.dataset.mfOwnLibraryCached=count;
+    }
+    function requestPage(key,speculative=false){
+      if(dead||!alive()||busy||failed||document.hidden||key<0||key*BATCH>=rows.length)return;
+      const job=generation,ids=[];
+      for(let i=key*BATCH;i<Math.min(rows.length,(key+1)*BATCH);i++)if(need(i))ids.push(itemKey(i));
+      if(!ids.length)return;
+      const pending={key,job,speculative,control:new AbortController()};busy=pending;
+      const finish=globalThis.window?.MisioFlixDiagnosticSession?.start?.('own-library.fetchBatch');
+      void Promise.resolve().then(()=>fetchBatch(ids,pending.control.signal)).then(list=>{
+        if(dead||!alive()||job!==generation||busy!==pending)return;
+        if(!Array.isArray(list))throw Error('Nieprawidłowe karty');
+        const allowed=new Set(ids),items=new Map(list.filter(x=>validId(x?.id)&&allowed.has(compactId(x.id))).map(x=>[compactId(x.id),x]));
+        for(const id of ids){const old=cached.get(id),dto=items.get(id)||null;const stable=old&&JSON.stringify(old.dto)===JSON.stringify(dto)?old.dto:dto;cached.delete(id);cached.set(id,{at:Date.now(),dto:stable});}
+        trim();dirty=true;
+      }).catch(error=>{
+        if(dead||!alive()||job!==generation||busy!==pending||pending.control.signal.aborted)return;
+        if(/^HTTP (401|403)$/.test(error.message)){onDenied();return;}
+        if(speculative){prefetchRetryAt=Date.now()+15000;return;}
+        failed=true;more.hidden=false;status.textContent='Nie udało się pobrać kart. Spróbuj ponownie.';
+      }).finally(()=>{finish?.();if(busy===pending){busy=null;queue();}});
+    }
+    function scheduleData(v,start,end){
+      if(failed||document.hidden)return;
+      const origin=grid.getBoundingClientRect().top+layout.padding;
+      const first=Math.max(start,rowAt(Math.max(0,v.top-origin))),last=Math.min(end,rowAt(Math.max(0,v.bottom-origin))+1);
+      // Actual viewport first, then overscan; fetch by page, never per card.
+      for(const [a,b] of [[first,last],[start,end]])for(let i=a*layout.cols;i<Math.min(rows.length,b*layout.cols);i=(Math.floor(i/BATCH)+1)*BATCH){
+        const key=Math.floor(i/BATCH);if(!missingInPage(key))continue;
+        if(busy&&busy.key!==key&&(busy.speculative||busy.key*BATCH>=end*layout.cols||(busy.key+1)*BATCH<=start*layout.cols)){busy.control.abort();busy=null;}
+        if(!busy)requestPage(key);return;
+      }
+      if(busy)return;
+      clearTimeout(prefetchTimer);
+      const job=generation,nextKey=Math.floor((end*layout.cols-1)/BATCH)+1;
+      if(Date.now()>=prefetchRetryAt&&nextKey*BATCH<rows.length&&missingInPage(nextKey))prefetchTimer=setTimeout(()=>{if(job===generation&&Date.now()-scrollAt>=350&&!busy&&!failed&&!document.hidden)requestPage(nextKey,true);},400);
+    }
+    function paint(){
+      if(dead||!alive()||!rows.length||document.hidden)return;
+      const finish=globalThis.window?.MisioFlixDiagnosticSession?.start?.('own-library.renderWindow');
+      try{
+        const v=viewport(),g=geometry();if(!g||v.bottom<=v.top)return;
+        let origin=grid.getBoundingClientRect().top+g.padding;
+        const old=layout,oldY=v.top-origin,oldRow=old?rowAt(Math.max(0,oldY)):0;
+        const anchor=old&&oldY>0?{index:oldRow*old.cols,offset:oldY-prefix[oldRow]}:null;
+        let targetY=null;
+        const geometryChanged=!old||old.key!==g.key||layoutDirty;
+        if(geometryChanged){layout=g;layoutDirty=false;heights.clear();rebuild();dirty=true;measure=true;if(anchor){const row=Math.floor(anchor.index/g.cols);targetY=prefix[row]+Math.min(anchor.offset,g.estimate);}}
+        if(restore){const i=rows.findIndex(x=>compactId(x.id)===restore.id);if(i>=0)targetY=prefix[Math.floor(i/layout.cols)]+Math.min(restore.offset,layout.estimate);restore=null;}
+        const y=v.top-origin,height=v.bottom-v.top;
+        if(measure&&!geometryChanged){
+          measure=false;let changed=false;const anchorRow=rowAt(Math.max(0,y)),before=prefix[anchorRow];
+          for(let r=range[0];r<range[1];r++){
+            let h=0,complete=true;
+            for(let i=r*layout.cols;i<Math.min(rows.length,(r+1)*layout.cols);i++){const node=mounted.get(i);if(!node?.dataset.mfOwnLibraryItem){complete=false;break;}h=Math.max(h,node.getBoundingClientRect().height);}
+            if(complete&&h>0&&Math.abs((heights.get(r)??layout.estimate)-h)>.5){heights.set(r,h);changed=true;}
+          }
+          if(changed){rebuild();if(y>0)targetY=y+prefix[anchorRow]-before;dirty=true;}
+        }
+        const localTop=targetY??(v.top-origin),buffer=Math.max(150,height*BUFFER),n=prefix.length-1;
+        let start=rowAt(Math.max(0,localTop-buffer)),end=Math.min(n,rowAt(Math.max(0,localTop+height+buffer))+1);
+        if(end<=start)end=Math.min(n,start+1);
+        // Keep the focused row until the user actually scrolls it out of range.
+        const focused=document.activeElement?.closest?.('[data-mf-own-library-index]');
+        if(focused&&grid.contains(focused)){const r=Math.floor(Number(focused.dataset.mfOwnLibraryIndex)/layout.cols);if(r>=start-1&&r<=end){start=Math.min(start,r);end=Math.min(n,Math.max(end,r+1));}}
+        if(dirty||range[0]!==start||range[1]!==end){
+          dirty=false;range=[start,end];const a=start*layout.cols,b=Math.min(rows.length,end*layout.cols);
+          for(const [i,node] of mounted)if(i<a||i>=b){resize?.unobserve(node);node.remove();mounted.delete(i);}
+          const topHeight=Math.max(0,prefix[start]-layout.gap),bottomHeight=Math.max(0,prefix[n]-prefix[end]-layout.gap);
+          top.hidden=start===0;bottom.hidden=end===n;top.style.height=topHeight+'px';bottom.style.height=bottomHeight+'px';
+          let cursor=bottom;
+          // Reverse insertion avoids replacing retained cards, preserving handlers and focus.
+          for(let i=b-1;i>=a;i--){
+            const id=itemKey(i),entry=cached.get(id);let node=mounted.get(i);
+            const known=entry&&(Date.now()-entry.at<MAX_AGE||node?.dataset.mfOwnLibraryItem),dto=known?entry.dto:null;
+            if(entry){cached.delete(id);cached.set(id,entry);}
+            if(!node||dto&&node._mfOwnDto!==dto||!dto&&!node.classList.contains('mf-own-library-placeholder')){
+              if(node){resize?.unobserve(node);node.remove();}
+              if(dto){node=makeCard(dto);node._mfOwnDto=dto;node.dataset.mfOwnLibraryItem=id;resize?.observe(node);}
+              else{node=own('div','mf-own-library-placeholder');node.setAttribute('aria-hidden','true');}
+              node.dataset.mfOwnLibraryIndex=String(i);mounted.set(i,node);measure=true;
+            }
+            if(!dto){const h=(heights.get(Math.floor(i/layout.cols))??layout.estimate)+'px',label=known?'Pozycja niedostępna':'';if(node.style.height!==h)node.style.height=h;if(node.textContent!==label)node.textContent=label;}
+            if(node.nextSibling!==cursor)grid.insertBefore(node,cursor);cursor=node;
+          }
+          if(!failed){const label='Pozycje '+(a+1)+'–'+b+' z '+rows.length;if(status.textContent!==label)status.textContent=label;}
+          trim();if(measure)queue();
+        }
+        if(targetY!==null){adjust(v,grid.getBoundingClientRect().top+g.padding+targetY-v.top);queue();}
+        const actualY=v.top-grid.getBoundingClientRect().top-g.padding,firstRow=rowAt(Math.max(0,actualY)),i=firstRow*layout.cols;
+        lastPosition={id:itemKey(i),offset:Math.max(0,actualY-prefix[firstRow])};
+        scheduleData(v,start,end);
+      }finally{finish?.();}
+    }
+    function retry(){failed=false;more.hidden=true;queue();}
+    function onVisibility(){if(!document.hidden){dirty=true;measure=true;queue();}}
+    window.addEventListener('scroll',scroll,{capture:true,passive:true});window.addEventListener('resize',invalidateLayout);window.addEventListener('misioflix-appearance-changed',invalidateLayout);document.addEventListener('visibilitychange',onVisibility);more.addEventListener('click',retry);
+    return {reset,remember,dispose(){dead=true;generation++;busy?.control.abort();clearTimeout(prefetchTimer);if(raf)cancelAnimationFrame(raf);resize?.disconnect();window.removeEventListener('scroll',scroll,true);window.removeEventListener('resize',invalidateLayout);window.removeEventListener('misioflix-appearance-changed',invalidateLayout);document.removeEventListener('visibilitychange',onVisibility);more.removeEventListener('click',retry);cached.clear();mounted.clear();}};
+  }
+  const ownLibraryPositions=new Map();let ownPositionOwner='';
+  function ownPositionKey(identity,hash){if(identity!==ownPositionOwner){ownLibraryPositions.clear();ownPositionOwner=identity;}return hash;}
+  function saveOwnPosition(identity,hash,position){if(!position||identity!==registryIdentity())return;const key=ownPositionKey(identity,hash);ownLibraryPositions.delete(key);ownLibraryPositions.set(key,position);while(ownLibraryPositions.size>20)ownLibraryPositions.delete(ownLibraryPositions.keys().next().value);}
   function closeOwnLibraryPage(){
     if(!ownPage)return;
     const old=ownPage;ownPage=null;old.dispose();closeCardInfo();
@@ -4555,14 +4707,15 @@
     const header=own('header','mf-collections-page-header'),heading=own('h1','','Biblioteka'),back=set(own('a','mf-collections-page-back','← Strona główna'),'href','#/home');
     const compatibility=own('button','mf-home-button','Otwórz w Jellyfinie');compatibility.type='button';compatibility.hidden=true;
     const toolbar=own('div','mf-own-library-tools'),nav=own('nav','mf-own-library-nav'),status=own('p','mf-home-search-status','Sprawdzanie dostępu do biblioteki…');status.setAttribute('role','status');
-    const grid=nativeItemsContainer('mf-own-library-grid');const more=own('button','mf-home-button','Wczytaj kolejne');more.type='button';more.hidden=true;
+    const grid=nativeItemsContainer('mf-own-library-grid');const more=own('button','mf-home-button mf-own-library-retry','Spróbuj ponownie');more.type='button';more.hidden=true;
     const refresh=own('button','mf-home-button','Odśwież');refresh.type='button';refresh.hidden=true;
     append(header,back,heading,refresh,compatibility);append(root,header,nav,toolbar,status,grid,more);host.classList.add('mf-own-library-host');host.prepend(root);
     document.documentElement.classList.add('mf-own-library-active');
-    let generation=0,disposed=false,loading=false,offset=0,ordered=[],catalog=null,watch=null,observer=null,failed=false,seenCards=new Set();
-    const page={identity,host,root,spec,hash:window.location.hash,library:null,updateSpec,rename(lib){page.library=lib;heading.textContent=lib.name;},refreshLinks,deny,dispose(){disposed=true;generation++;observer?.disconnect();root.remove();host.classList.remove('mf-own-library-host');}};
+    let generation=0,disposed=false,ordered=[],catalog=null,watch=null,pendingPosition=ownLibraryPositions.get(ownPositionKey(identity,window.location.hash))||null;
+    const page={identity,host,root,spec,hash:window.location.hash,library:null,updateSpec,rename(lib){page.library=lib;heading.textContent=lib.name;},refreshLinks,deny,reloadForRevision(){if(catalog){pendingPosition=virtual.remember();void load();}},dispose(){saveOwnPosition(identity,page.hash,virtual.remember());disposed=true;generation++;virtual.dispose();root.remove();host.classList.remove('mf-own-library-host');}};
     ownPage=page;
     const alive=()=>!disposed&&ownPage===page&&root.isConnected&&identity===registryIdentity()&&owner===currentToken()&&page.hash===window.location.hash&&Boolean(ownLibraryRoute())&&(page.spec.invalid?ownLibraryRoute()?.invalid:ownLibraryRoute()?.id===page.spec.id&&ownLibraryRoute()?.server===page.spec.server);
+    const virtual=ownLibraryWindow(grid,more,status,alive,(ids,signal)=>request('/home/library-cards?libraryId='+encodeURIComponent(spec.id)+'&ids='+encodeURIComponent(ids.join(',')),'GET',undefined,18000,signal),()=>deny('Biblioteka nie istnieje lub nie masz do niej dostępu.'));
     function current(job){return alive()&&job===generation;}
     function refreshLinks(){
       if(!alive())return;
@@ -4570,7 +4723,7 @@
       for(const lib of registry?.rows||[]){if(!ownLibraryKinds.has(lib.category))continue;const a=set(own('a','mf-home-folder-button',lib.name),'href',ownLibraryHref(lib.id));if(lib.id===spec.id)a.setAttribute('aria-current','page');nav.append(a);}
     }
     function deny(message){
-      generation++;loading=false;ordered=[];catalog=null;watch=null;observer?.disconnect();observer=null;grid.replaceChildren();toolbar.hidden=true;more.hidden=true;more.disabled=false;refresh.hidden=false;compatibility.hidden=true;page.library=null;heading.textContent='Biblioteka niedostępna';status.textContent=message;
+      generation++;ordered=[];catalog=null;watch=null;pendingPosition=null;ownLibraryPositions.delete(ownPositionKey(identity,page.hash));virtual.reset([]);toolbar.hidden=true;more.hidden=true;more.disabled=false;refresh.hidden=false;compatibility.hidden=true;page.library=null;heading.textContent='Biblioteka niedostępna';status.textContent=message;
       closeCardInfo();
     }
     function applyOptions(){
@@ -4587,38 +4740,18 @@
     const genre=select('Gatunek',[['','Wszystkie']],spec.genre||'');
     const search=own('input','mf-home-button');search.type='search';search.maxLength=200;search.value=spec.search||'';search.addEventListener('change',applyOptions);field('Tytuł',search);
     toolbar.hidden=true;
-    async function next(){
-      if(!alive()||loading||!catalog||offset>=ordered.length)return;
-      loading=true;more.disabled=true;failed=false;const job=generation;
-      const batch=ordered.slice(offset,offset+24),ids=batch.map(item=>compactId(item.id));
-      try{
-        const list=await request('/home/library-cards?libraryId='+encodeURIComponent(spec.id)+'&ids='+encodeURIComponent(ids.join(',')));
-        if(!current(job))return;if(!Array.isArray(list))throw Error('Nieprawidłowe karty');
-        const permitted=new Set(ids),items=new Map(list.filter(item=>validId(item?.id)&&permitted.has(compactId(item.id))).map(item=>[compactId(item.id),item]));
-        // Construct complete cards off the live tree; append one fragment per batch.
-        const fragment=document.createDocumentFragment();let added=0;
-        for(const id of ids){const item=items.get(id);if(!item||seenCards.has(id))continue;const card=makeCard(item);card.dataset.mfOwnLibraryItem=id;fragment.append(card);seenCards.add(id);added++;}
-        grid.append(fragment);offset+=ids.length;
-        status.textContent='Wyświetlono '+seenCards.size+' z '+ordered.length+' pozycji'+(offset>=ordered.length?' · koniec listy':'');
-        more.hidden=offset>=ordered.length;more.textContent='Wczytaj kolejne';if(more.hidden){observer?.disconnect();observer=null;}
-      }catch(error){if(current(job)){if(/^HTTP (401|403)$/.test(error.message)){deny('Biblioteka nie istnieje lub nie masz do niej dostępu.');return;}failed=true;status.textContent='Nie udało się pobrać kart. Spróbuj ponownie.';more.hidden=false;more.textContent='Spróbuj ponownie';}}
-      finally{if(current(job)){loading=false;more.disabled=false;if(!failed&&!more.hidden)setTimeout(auto,0);}}
-    }
-    function auto(){if(!alive()||failed||more.hidden||loading||document.hidden)return;const r=more.getBoundingClientRect();if(r.top<=window.innerHeight+500&&r.bottom>=0)void next();}
-    more.addEventListener('click',()=>void next());
     function renderOrdered(){
-      generation++;loading=false;failed=false;offset=0;seenCards.clear();observer?.disconnect();observer=null;grid.replaceChildren();more.disabled=false;
-      ordered=ownLibraryOrder(catalog,page.spec,watch);toolbar.hidden=false;status.textContent=ordered.length+' pozycji';more.hidden=!ordered.length;
-      if(!ordered.length){status.textContent='Brak pozycji pasujących do filtrów.';return;}
-      observer=window.MisioFlixMarks.observeFeed(more,auto,{root:null,rootMargin:'500px 0px'});void next();
+      generation++;
+      ordered=ownLibraryOrder(catalog,page.spec,watch);toolbar.hidden=false;status.textContent=ordered.length+' pozycji';
+      virtual.reset(ordered,pendingPosition,true);pendingPosition=null;
     }
     function updateSpec(nextSpec){
-      page.spec=nextSpec;page.hash=window.location.hash;
+      saveOwnPosition(identity,page.hash,virtual.remember());page.spec=nextSpec;page.hash=window.location.hash;pendingPosition=null;
       sort.value=nextSpec.sort;audio.value=nextSpec.filters.audio;subtitles.value=nextSpec.filters.subtitles;watchFilter.value=nextSpec.filters.watch;
       if(nextSpec.genre&&![...genre.options].some(o=>o.value===nextSpec.genre))genre.append(optionNode(nextSpec.genre,nextSpec.genre));genre.value=nextSpec.genre;search.value=nextSpec.search;
       if(!catalog){void load();return;}
       if((nextSpec.filters.watch!=='all'||nextSpec.sort==='finish')&&!watch){
-        const job=++generation;loading=false;observer?.disconnect();observer=null;grid.replaceChildren();more.hidden=true;toolbar.hidden=true;status.textContent='Pobieranie statusów oglądania…';
+        const job=++generation;virtual.reset([]);more.hidden=true;toolbar.hidden=true;status.textContent='Pobieranie statusów oglądania…';
         void request('/home/recommendation-watch-status','GET',undefined,90000).then(statuses=>{if(!current(job))return;watch=makeWatchMap(statuses);renderOrdered();}).catch(()=>{if(current(job)){status.textContent='Nie udało się odczytać statusów. Odśwież bibliotekę.';refresh.hidden=false;}});
       }else renderOrdered();
     }
@@ -4627,7 +4760,7 @@
       const map=new Map(),malFrame=window.MisioFlixMalProposalFrames?.();for(const [id,value] of Object.entries(statuses))if(validId(id))map.set(compactId(id),normalizeRecommendationWatchStatus(recommendationFrameStatus(id,value,malFrame)));return map;
     }
     async function load(){
-      const job=++generation;loading=false;failed=false;offset=0;ordered=[];catalog=null;watch=null;seenCards.clear();more.disabled=false;observer?.disconnect();observer=null;grid.replaceChildren();toolbar.hidden=true;more.hidden=true;status.textContent='Sprawdzanie dostępu do biblioteki…';refresh.disabled=true;
+      const job=++generation;ordered=[];catalog=null;watch=null;virtual.reset([]);toolbar.hidden=true;more.hidden=true;status.textContent='Sprawdzanie dostępu do biblioteki…';refresh.disabled=true;
       try{
         if(spec.invalid||!identity||spec.server!==JSON.parse(identity)[0]){deny('Nieprawidłowy adres biblioteki lub inny serwer.');return;}
         const libs=await readLibraryRegistry(true);if(!current(job))return;
@@ -4641,10 +4774,10 @@
         const names=[...new Set(catalog.filter(x=>['Movie','Series'].includes(x.type)).flatMap(x=>Array.isArray(x.genres)?x.genres:[]).filter(x=>typeof x==='string'&&x.trim()))].sort((a,b)=>a.localeCompare(b,'pl'));
         genre.replaceChildren(optionNode('','Wszystkie'),...names.map(name=>optionNode(name,name)));if(page.spec.genre&&!names.includes(page.spec.genre))genre.append(optionNode(page.spec.genre,page.spec.genre));genre.value=page.spec.genre;
         renderOrdered();
-      }catch(error){if(current(job)){if(/^HTTP (401|403)$/.test(error.message)){deny('Biblioteka nie istnieje lub nie masz do niej dostępu.');return;}grid.replaceChildren();status.textContent='Nie udało się otworzyć biblioteki. Odśwież lub użyj trybu Jellyfin.';refresh.hidden=false;}}
+      }catch(error){if(current(job)){if(/^HTTP (401|403)$/.test(error.message)){deny('Biblioteka nie istnieje lub nie masz do niej dostępu.');return;}virtual.reset([]);status.textContent='Nie udało się otworzyć biblioteki. Odśwież lub użyj trybu Jellyfin.';refresh.hidden=false;}}
       finally{if(alive())refresh.disabled=false;}
     }
-    refresh.addEventListener('click',()=>void load());
+    refresh.addEventListener('click',()=>{pendingPosition=virtual.remember();void load();});
     compatibility.addEventListener('click',()=>{
       if(!alive()||!page.library)return;
       const href=page.library.href;

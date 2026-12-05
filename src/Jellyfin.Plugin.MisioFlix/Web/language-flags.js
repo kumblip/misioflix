@@ -12,6 +12,9 @@
   const cache = new Map();
   const observing = new WeakMap();
   const pending = new Map();
+  const inflight = new Map();
+  let flushTimer=0;
+  const MAX_FLAGS_CACHE=4096;
   let io = null;
   let scheduled = false;
   let busy = false;
@@ -31,7 +34,7 @@
     indexRevision=null;
     serial++;
     cache.clear();
-    pending.clear();
+    pending.clear();inflight.clear();clearTimeout(flushTimer);flushTimer=0;
     io?.disconnect();
     io = null;
     // No user/account metadata survives a Jellyfin account switch.
@@ -45,7 +48,7 @@
 
   function adoptRevision(revision){
     if(typeof revision!=='string'||!/^\d+$/.test(revision)||revision===indexRevision)return false;
-    indexRevision=revision;serial++;cache.clear();pending.clear();io?.disconnect();io=null;observedReset();
+    indexRevision=revision;serial++;cache.clear();pending.clear();inflight.clear();clearTimeout(flushTimer);flushTimer=0;io?.disconnect();io=null;observedReset();
     for(const node of document.querySelectorAll('.mf-language-flags:not([data-mf-preview-flags])'))node.remove();
     schedule();return true;
   }
@@ -74,17 +77,22 @@
     return hexId.test(id) ? {id,target} : null;
   }
   function enqueue(id,target) {
-    if (!owner) return;
+    if (!owner||!target.isConnected) return;
     if (cache.has(id)) {paint(target,cache.get(id),id);return;}
+    if(inflight.has(id)){inflight.get(id).add(target);return;}
     if (!pending.has(id)) pending.set(id,new Set());
     pending.get(id).add(target);
-    void flush();
+    scheduleFlush();
   }
+  function scheduleFlush(delay=0){if(flushTimer||busy||!pending.size)return;flushTimer=setTimeout(()=>{flushTimer=0;void flush();},delay);}
   async function flush() {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('language-flags.flush');try{
     if (busy || !owner || !pending.size) return;
+    // A virtual row may have left the viewport before its flag job starts.
+    for(const [id,targets] of pending){for(const node of targets)if(!node.isConnected)targets.delete(node);if(!targets.size)pending.delete(id);}
+    if(!pending.size)return;
     busy = true;
     const picked=[...pending.entries()].slice(0,6);
-    for (const [key] of picked) pending.delete(key);
+    for (const [key,targets] of picked){pending.delete(key);inflight.set(key,targets);}
     const requestOwner = owner, requestSerial = serial;
     const control = new AbortController();
     const timeout = setTimeout(()=>control.abort(),30000);
@@ -101,8 +109,9 @@
       if(adoptRevision(revision))window.dispatchEvent(new CustomEvent('misioflix-language-index-observed',{detail:{revision}}));
       for (const result of Array.isArray(values)?values:[]) {
         const id=normalizeId(result.id);
-        if (hexId.test(id)) cache.set(id,result);
+        if (hexId.test(id)&&picked.some(([key])=>key===id)){cache.delete(id);cache.set(id,result);}
       }
+      while(cache.size>MAX_FLAGS_CACHE)cache.delete(cache.keys().next().value);
       for (const [id,targets] of picked) {
         const info=cache.get(id);
         // Absence is valid (permissions or media metadata missing); don't invent flags.
@@ -113,8 +122,9 @@
       // Read-only decoration: network failure does not affect playback or navigation.
     } finally {
       clearTimeout(timeout);
+      for(const [key,targets] of picked)if(inflight.get(key)===targets)inflight.delete(key);
       busy = false;
-      if (pending.size) setTimeout(()=>void flush(),300);
+      scheduleFlush(300);
     }
   }finally{mfPerfEnd243?.();}}
   function scan() {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('language-flags.scan');try{
@@ -122,10 +132,12 @@
     tokenGuard();
     if (!owner) return;
     if (!io && 'IntersectionObserver' in window) {
-      io = new IntersectionObserver(entries => {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('language-flags.IntersectionObserver.1',entries);try{
+      io = new IntersectionObserver((entries,observer) => {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('language-flags.IntersectionObserver.1',entries);try{
+        if(observer!==io)return;
         for (const entry of entries) {
+          if(!entry.target.isConnected){observer.unobserve(entry.target);observing.delete(entry.target);continue;}
           if (!entry.isIntersecting) continue;
-          io.unobserve(entry.target);
+          observer.unobserve(entry.target);
           const id=entry.target.getAttribute('data-mf-flag-id');
           if (hexId.test(id||'')) enqueue(id,entry.target);
         }
@@ -133,7 +145,7 @@
     }
     // A listing already owns its own scroll surface. Leave covered native
     // cards alone until it closes; flags are still hydrated in the listing.
-    const scope=document.querySelector?.('.mf-home-recommendation-dialog')||document;
+    const scope=document.querySelector?.('.mf-home-recommendation-dialog')||document.querySelector?.('.mf-home-search-dialog')||document.querySelector?.('.mf-own-library-root')||document;
     for (const card of scope.querySelectorAll(selector)) {
       const result=cardIdentity(card);
       if (!result) continue;
@@ -154,6 +166,14 @@
     (window.requestAnimationFrame || (fn=>setTimeout(fn,40)))(scan);
   }
   const observer = new MutationObserver(records => {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('language-flags.MutationObserver.2',records);try{
+    // IntersectionObserver owns strong references until unobserve/disconnect.
+    // Explicitly release removed virtual cards instead of retaining thousands
+    // of detached posters which never intersect again.
+    for(const record of records)for(const removed of record.removedNodes||[]){
+      if(removed.nodeType!==1||removed.isConnected)continue;
+      const targets=[...(removed.hasAttribute('data-mf-flag-id')?[removed]:[]),...removed.querySelectorAll('[data-mf-flag-id]')];
+      for(const target of targets){io?.unobserve(target);observing.delete(target);const id=target.getAttribute('data-mf-flag-id');for(const map of [pending,inflight]){const set=map.get(id);if(set){set.delete(target);if(!set.size&&map===pending)map.delete(id);}}}
+    }
     if (records.some(record => record.type === 'attributes' || record.addedNodes.length || record.removedNodes.length)) schedule();
   }finally{mfPerfEnd243?.();}});
   function start() {

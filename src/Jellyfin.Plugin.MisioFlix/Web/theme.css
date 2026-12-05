@@ -4009,3 +4009,9 @@ html.misioflix-skin .mf-own-library-root > button{align-self:center}
    Home sections while the independent directory is active. */
 html.misioflix-skin .mf-own-library-host > :not(.mf-own-library-root):not(.skinHeader):not(header){display:none!important}
 @media(max-width:600px){html.misioflix-skin .mf-own-library-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}html.misioflix-skin .mf-own-library-root{gap:12px}}
+/* 0.4.250: virtual rows retain native grid tracks and all card selectors. */
+html.misioflix-skin .mf-own-library-grid{overflow-anchor:none}
+html.misioflix-skin .mf-own-library-grid > .mf-own-library-spacer{grid-column:1/-1;min-width:0;pointer-events:none;visibility:hidden}
+html.misioflix-skin .mf-own-library-grid > .mf-own-library-spacer[hidden]{display:none!important}
+html.misioflix-skin .mf-own-library-grid > .mf-own-library-placeholder{min-width:0;box-sizing:border-box;border-radius:12px;background:rgba(255,255,255,.035);pointer-events:none;color:inherit;font-size:12px}
+html.misioflix-skin .mf-own-library-root > .mf-own-library-retry:not([hidden]){position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:1100;box-shadow:0 3px 14px #0008}
