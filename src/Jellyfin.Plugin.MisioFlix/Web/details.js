@@ -230,7 +230,7 @@
   }
   // Season navigation works for anime AND ordinary TV series. The breadcrumb
   // ANIME > Season remains anime-only. No native DOM reparenting.
-  async function syncAnimeDetailsControls(page,item,id,serial) {
+  async function syncAnimeDetailsControls(page,item,id,serial) {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('details.syncAnimeDetailsControls');try{
     const type=String(item?.Type||'');
     const rawSeriesId=valid(item?.SeriesId)?item.SeriesId
       :type==='Season' && valid(item?.ParentId)?item.ParentId:'';
@@ -316,7 +316,7 @@
       crumb.append(parent,separator,name);
       info.prepend(crumb);
     }
-  }
+  }finally{mfPerfEnd243?.();}}
   function nativePlayButton(page, resume = true) {
     const candidates = resume ? ['.btnResume:not(.hide)', '.btnPlay:not(.hide)', '.btnReplay:not(.hide)'] : ['.btnPlay:not(.hide)', '.btnResume:not(.hide)', '.btnReplay:not(.hide)'];
     for (const selector of candidates) {
@@ -666,7 +666,7 @@
     }else slot.replaceChildren(card);
   }
   let quickRequest=0;
-  async function loadQuick(page, itemId, rail, serial) {
+  async function loadQuick(page, itemId, rail, serial) {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('details.loadQuick');try{
     const requestId=++quickRequest;
     const slot=rail.querySelector('.mf-detail-quick-slot');
     if (!slot || serial!==generation) return;
@@ -743,7 +743,7 @@
       }
     } catch(error) {console.warn('[MisioFlix] Could not load first episode',error);}
     slot.replaceChildren();
-  }
+  }finally{mfPerfEnd243?.();}}
 
   // The primary details and the native sections have independent heights.
   // A single CSS grid row cannot keep the left rail immediately below the
@@ -792,7 +792,7 @@
     railResizeObserver?.disconnect();railResizeObserver=null;
     trackedRailPage=page;trackedRailImage=image;trackedRailElement=rail;
     if (typeof ResizeObserver==='function') {
-      railResizeObserver=new ResizeObserver(()=>queueRailPosition(page));
+      railResizeObserver=new ResizeObserver(entries=>{const end=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('details.ResizeObserver.3',entries);try{queueRailPosition(page);}finally{end?.();}});
       railResizeObserver.observe(image);
       railResizeObserver.observe(rail);
     }
@@ -910,7 +910,7 @@
   let viewingHistoryRequest=0,viewingHistoryTimer=0;
   function viewingDate(value){if(!value)return 'Brak zapisanej daty';const date=new Date(value);return Number.isFinite(date.getTime())?date.toLocaleString('pl-PL'):'Brak zapisanej daty';}
   function viewingStatus(summary){return summary.state==='watched'?'Ukończono':summary.state==='started'?(summary.count>0?'Ponowne oglądanie':'Oglądane'):'Nierozpoczęte';}
-  async function loadViewingHistory(page,id,serial){
+  async function loadViewingHistory(page,id,serial){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('details.loadViewingHistory');try{
     const requestId=++viewingHistoryRequest,who=ratingOwner(),rail=page?.querySelector('.mf-detail-poster-rail');
     if(!rail||!valid(id)||!token())return;
     const alive=()=>requestId===viewingHistoryRequest&&serial===generation&&page.isConnected&&rail.isConnected&&itemRoute()===id&&ratingOwner()===who;
@@ -960,12 +960,12 @@
       if(previous)previous.replaceWith(panel);else rail.append(panel);
     }catch{/* Historical report unavailable: never change playback or the native page. */}
     finally{window.clearTimeout(timeout);}
-  }
+  }finally{mfPerfEnd243?.();}}
   function refreshViewingHistory(){
     window.clearTimeout(viewingHistoryTimer);
     viewingHistoryTimer=window.setTimeout(()=>{if(lastPage?.isConnected&&itemRoute()===lastItem)void loadViewingHistory(lastPage,lastItem,generation);},350);
   }
-  function update() {
+  function update() {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('details.update');try{
     // Do not move React/Jellyfin-owned detail nodes while its native editor
     // asynchronously creates and owns a modal dialog.
     if(nativeEditSuspended) return;
@@ -1003,7 +1003,7 @@
     page.classList.remove('mf-detail-cast-expanded');
     page.querySelector('.mf-detail-cast-button')?.setAttribute('aria-expanded','false');
     void loadQuick(page,id,grid.querySelector('.mf-detail-poster-rail'),serial);
-  }
+  }finally{mfPerfEnd243?.();}}
   // v0.4.67: the native editor must open WITHOUT a second disconnection
   // of Jellyfin's own DOM. Nothing to restore: the layout is now CSS-only.
   // Only temporarily suspend our observers while the dialog is in use.
@@ -1037,12 +1037,12 @@
     nativeEditItem=id;
     nativeEditDialogSeen=nativeMetadataDialogVisible();
     const initialHash=window.location.hash;
-    nativeEditObserver=new MutationObserver(()=>{
+    nativeEditObserver=new MutationObserver(records=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('details.MutationObserver.1',records);try{
       if(!nativeEditSuspended)return;
       if(itemRoute()!==nativeEditItem){finishNativeMetadataEdit();return;}
       if(nativeMetadataDialogVisible())nativeEditDialogSeen=true;
       if(nativeEditDialogSeen && !nativeMetadataDialogExists())finishNativeMetadataEdit();
-    });
+    }finally{mfPerfEnd243?.();}});
     nativeEditObserver.observe(document.body,{childList:true,subtree:true});
     window.setTimeout(()=>{
       if(!nativeEditSuspended)return;
@@ -1169,10 +1169,10 @@
   function init() {
     schedule();
     initRatingOffers();
-    observer=new MutationObserver(changes=>{
+    observer=new MutationObserver(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('details.MutationObserver.2',changes);try{
       // Ignore image/style/class changes to avoid observer-triggered re-layout.
       if(changes.some(change=>change.type==='childList'))schedule();
-    });
+    }finally{mfPerfEnd243?.();}});
     observer.observe(document.body,{childList:true,subtree:true});
     // Remove only our own layout elements before another route appears.
     // All native nodes are already in their original parent containers.

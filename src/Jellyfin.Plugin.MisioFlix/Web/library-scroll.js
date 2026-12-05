@@ -140,7 +140,7 @@
   function requestUrl(client,user,params){
     return client.getUrl('Users/'+encodeURIComponent(user)+'/Items', params);
   }
-  async function verifyNativeQuery(s,client,user){
+  async function verifyNativeQuery(s,client,user){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('library-scroll.verifyNativeQuery');try{
     // A React library just returned from playback can expose stale native
     // cards while its new query is mounting. A one-time mismatch is NOT a
     // permanent failure: the caller retries after React settles.
@@ -151,6 +151,7 @@
     if(!shown.length)return null;
     for(const attempt of attempts){
       const probe=pageParams(attempt.params,(s.range?.first||1)-1,PAGE_SIZE);
+      window.MisioFlixDiagnosticSession?.library?.('verify');
       const result=await client.getJSON(requestUrl(client,user,probe));
       if(state!==s || s.abort || identity()!==s.identity || route()?.key!==s.route.key)return null;
       const sample=Array.isArray(result?.Items)?result.Items.map(item=>id(item)):[];
@@ -160,7 +161,7 @@
     }
     if(s.verifyAttempts===0)console.info(LOG,'Oczekiwanie na stabilną siatkę React / aktualne filtry biblioteki. Ponowię weryfikację.');
     return null;
-  }
+  }finally{mfPerfEnd243?.();}}
   function removeMisioFlixAttrs(root){
     for(const el of [root,...root.querySelectorAll('*')]){
       for(const attr of [...el.attributes]) if(attr.name.startsWith('data-mf-'))el.removeAttribute(attr.name);
@@ -278,15 +279,16 @@
     if(item.Type==='Folder'||item.Type==='CollectionFolder')return '#/list?parentId='+encodeURIComponent(itemId)+'&serverId='+encodeURIComponent(sid);
     return '#/details?id='+encodeURIComponent(itemId)+'&serverId='+encodeURIComponent(sid);
   }
-  function reset(){
+  function reset(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('library-scroll.reset');try{
     if(!state)return;
+    window.MisioFlixDiagnosticSession?.library?.('reset');
     state.abort=true;
     state.io?.disconnect();
     state.pane?.remove();
     state.sentinel?.remove();
     state=null;
-  }
-  function configure(r,container){
+  }finally{mfPerfEnd243?.();}}
+  function configure(r,container){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('library-scroll.configure');try{
     const native=cards(container);
     if(!native.length)return;
     const range=currentRange();
@@ -312,10 +314,11 @@
     pane.insertAdjacentElement('afterend',sentinel);
     s.pane=pane;s.sentinel=sentinel;
     state=s;
+    window.MisioFlixDiagnosticSession?.library?.('configure');
     s.io=window.MisioFlixMarks.observeFeed(sentinel,()=>loadMore(s),{root:null,rootMargin:'600px 0px'});
     if(nearBottom())loadMore(s);
-  }
-  async function loadMore(s){
+  }finally{mfPerfEnd243?.();}}
+  async function loadMore(s){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('library-scroll.loadMore');try{
     if(!s || state!==s || s.loading || s.complete || s.abort || !visible(s.container))return;
     const client=api();
     const user=client?.getCurrentUserId?.();
@@ -346,6 +349,7 @@
       }
       if(s.total!==null && s.next>=s.total){s.complete=true;return;}
       const params=pageParams(s.query,s.next,PAGE_SIZE);
+      window.MisioFlixDiagnosticSession?.library?.('request',s.next);
       const data=await client.getJSON(requestUrl(client,user,params));
       if(state!==s || s.abort || identity()!==s.identity || route()?.key!==s.route.key)return;
       const items=Array.isArray(data?.Items)?data.Items:[];
@@ -393,6 +397,7 @@
       // This does not create a second overlay engine or modify React cards.
       if(appendedCards.length)window.dispatchEvent(new CustomEvent('misioflix-library-cards-added',{detail:{cards:appendedCards}}));
       s.next+=items.length;
+      window.MisioFlixDiagnosticSession?.library?.('append',s.next,items.length,appended);
       if(appended)console.info(LOG,'Doładowano',appended,'kart (offset',s.next,')');
       s.failures=0;
       s.complete=items.length===0 || (s.total!==null && s.next>=s.total);
@@ -401,6 +406,7 @@
       if(appended || s.complete)s.pane.setAttribute('data-mf-library-scroll-active','1');
       s.sentinel.title=String(s.next)+' z '+String(s.total??'?');
     }catch(error){
+      window.MisioFlixDiagnosticSession?.library?.('failure');
       console.warn(LOG,'Nie udało się pobrać kolejnej partii; oryginalna paginacja Jellyfina pozostaje dostępna.',error);
       s.failures+=1;
       if(s.failures>=3)s.complete=true;
@@ -410,8 +416,8 @@
       if(s.complete){s.io?.disconnect();s.sentinel.textContent='';s.sentinel.setAttribute('aria-hidden','true');}
       else {s.sentinel.textContent='';s.sentinel.setAttribute('aria-hidden','true');}
     }
-  }
-  function reconcile(){
+  }finally{mfPerfEnd243?.();}}
+  function reconcile(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('library-scroll.reconcile');try{
     scanTimer=0;
     const r=route();
     const container=findContainer(r);
@@ -421,7 +427,7 @@
        (state.queryIdentity && q && state.queryIdentity!==q) ||
        (!state.query && firstSignature(container)!==state.nativeSignature)))reset();
     if(!state)configure(r,container);
-  }
+  }finally{mfPerfEnd243?.();}}
   function schedule(){if(!scanTimer)scanTimer=setTimeout(reconcile,190);}
   function startup(){
     schedule();
@@ -439,10 +445,10 @@
       if(!scrollDebounce)scrollDebounce=setTimeout(()=>{scrollDebounce=0;if(state && nearBottom())loadMore(state);},120);
     },{capture:true,passive:true});
     window.addEventListener('scroll',()=>{if(state&&nearBottom())loadMore(state);},{passive:true});
-    observer=new MutationObserver(changes=>{
+    observer=new MutationObserver(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('library-scroll.MutationObserver.1',changes);try{
       // React-managed library cards change via childList on navigation/paging.
       if(changes.some(x=>x.addedNodes.length||x.removedNodes.length))schedule();
-    });
+    }finally{mfPerfEnd243?.();}});
     observer.observe(document.body,{subtree:true,childList:true});
     // The native React page can mount after MisioFlix's deferred scripts.
     setInterval(()=>{if(route())schedule();else if(state)reset();},1600);

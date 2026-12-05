@@ -204,7 +204,7 @@
     if(resumed)return watched?'mixed':'started';
     return watched?'watched':'unwatched';
   }
-  function decorateMalEpisodeFrames(){
+  function decorateMalEpisodeFrames(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('mal.decorateMalEpisodeFrames');try{
     const session=detailSessions.get(`${currentUser}:${currentDetail}`);
     if(!session||session.userId!==currentUser||session.animeVerified!==true||
        session.phase!=='ready'||!valid(session.catalogId))return;
@@ -246,7 +246,7 @@
         row.append(frame);
       }
     }
-  }
+  }finally{mfPerfEnd243?.();}}
   function saveIndexEntry(uid,malId,entry){
     const state=indexState(uid),data=state.entries;if(entry)data[malId]=entry;else delete data[malId];storeIndex(uid,data,state.full);
     window.dispatchEvent(new Event('misioflix-mal-cache-changed'));
@@ -281,7 +281,7 @@
       return globalThis.MisioFlixCatalogRules.malFrameState(state,malId,resuming);
     };
   };
-  function decorateMalCards(){
+  function decorateMalCards(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('mal.decorateMalCards');try{
     const uid=currentUser;if(!valid(uid))return;
     const snapshot=indexState(uid),bindings=loadBindings(uid);
     let overlayChanged=false;
@@ -312,18 +312,18 @@
       }
     }
     if(overlayChanged)window.dispatchEvent(new Event('misioflix-mal-cards-updated'));
-  }
+  }finally{mfPerfEnd243?.();}}
 
   const clearCache=uid=>{
     try{for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i);if((k?.startsWith(`misioflix-mal-v3:${compact(uid)}:`)||k?.startsWith(`misioflix-mal-v2:${compact(uid)}:`)||k?.startsWith(`misioflix-mal-v1:${compact(uid)}:`))||k===indexKey(uid)||k===mappingKey(uid))localStorage.removeItem(k);}}catch{}
     window.dispatchEvent(new Event('misioflix-mal-cache-changed'));
   };
-  async function request(path,method='GET',body){
+  async function request(path,method='GET',body){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('mal.request');try{
     const r=await fetch(API+path,{method,cache:'no-store',credentials:'same-origin',headers:{...headers(),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{})});
     const data=await r.json().catch(()=>({}));
     if(!r.ok)throw new Error(data.error||`Błąd MAL: HTTP ${r.status}`);
     return data;
-  }
+  }finally{mfPerfEnd243?.();}}
   function value(o,...keys){for(const key of keys){if(o&&o[key]!==undefined&&o[key]!==null)return o[key];}return undefined;}
   // MAL's read API uses num_episodes_watched, while its write API uses
   // num_watched_episodes. Older service DTOs may use PascalCase. Crucially,
@@ -411,7 +411,7 @@
     archivePulseUser=uid;lastArchivePulse=Date.now();
     try{await request('/archive/status');}catch{ /* Offline MAL must not block Jellyfin */ }
   }
-  async function renderArchive(container){
+  async function renderArchive(container){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('mal.renderArchive');try{
     const section=el('section','mf-mal-archive');
     section.append(el('h3','mf-mal-archive-title','Lokalne kopie MyAnimeList'));
     section.append(el('p','mf-mal-archive-description',
@@ -458,7 +458,7 @@
       finally{download.disabled=false;}
     });
     await load();
-  }
+  }finally{mfPerfEnd243?.();}}
   function closeDialog(){dialog?.remove();dialog=null;}
   async function openDialog(){
     if(dialog)return;
@@ -606,7 +606,7 @@
       for(const [panel,job] of localMalViews){if(!panel.isConnected||!job.view.isConnected)localMalViews.delete(panel);else void loadLocalMalView(panel,job.view,job.ctx);}
     },350);
   }
-  function renderEntry(panel,entry,ctx,fromCache=false,editorOpen=false,notice=''){
+  function renderEntry(panel,entry,ctx,fromCache=false,editorOpen=false,notice=''){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('mal.renderEntry');try{
     if(!panel.isConnected||(ctx.popupCurrent?!ctx.popupCurrent():ctx.generation!==detailGeneration||detailId()!==ctx.pageId))return;
     const main=panel.querySelector('.mf-mal-content');main.replaceChildren();
     const data=entry?entryFields(entry):null;
@@ -709,7 +709,7 @@
       }catch(e){liveMessage.textContent=e.message;}
       finally{refresh.disabled=false;save.disabled=false;}
     });
-  }
+  }finally{mfPerfEnd243?.();}}
   // Read only the selected anime when its preview opens. The existing item
   // endpoint shares its server-side cache with Details; no per-card MAL reads.
   window.MisioFlixMountPopupMal=async(host,item,alive,options={})=>{
@@ -942,7 +942,7 @@
       p.querySelector('.mf-detail-mal-badge')?.remove();
     });
   }
-  function syncDetails(){
+  function syncDetails(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('mal.syncDetails');try{
     const id=detailId();const page=id?detailPage(id):null;
     if(!id||!page){
       if(currentDetail){clearMalEpisodeFrames();detailGeneration++;currentDetail='';currentDetailKey='';detailPanel=null;clearHeaderForPreviousDetail();}
@@ -953,8 +953,8 @@
     if(detailPanel?.isConnected)detailPanel.remove();
     clearHeaderForPreviousDetail();
     mountDetails(page,id);
-  }
-  function tick(){
+  }finally{mfPerfEnd243?.();}}
+  function tick(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('mal.tick');try{
     timer=0;onUserSwitch();
     mountHomeButton();
     syncDetails();
@@ -962,15 +962,15 @@
     decorateMalEpisodeFrames();
     void refreshMalResume(); // Display-only Jellyfin read; does not touch MAL.
     void archivePulse();
-  }
+  }finally{mfPerfEnd243?.();}}
   function schedule(){if(timer)return;timer=window.setTimeout(tick,180);}
   function init(){
     if(observing)return;observing=true;
-    const mo=new MutationObserver(changes=>{
+    const mo=new MutationObserver(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('mal.MutationObserver.1',changes);try{
       // Own modal/form updates are not Jellyfin navigation.
       if(changes.some(c=>c.type==='childList' &&
         !(c.target?.nodeType===1 && c.target.closest('.mf-mal-detail-panel, .mf-mal-modal-overlay'))))schedule();
-    });
+    }finally{mfPerfEnd243?.();}});
     mo.observe(document.body,{childList:true,subtree:true});
     ['hashchange','pageshow','popstate'].forEach(e=>window.addEventListener(e,()=>{
       // Recheck when returning from playback, including before the 60s TTL.

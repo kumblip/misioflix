@@ -84,6 +84,7 @@ public sealed class MisioFlixController : ControllerBase
 
     [HttpGet("api/viewing-history/{id:guid}")]
     [Authorize]
+    [MisioFlixMeasure("viewingHistory")]
     public async Task<IActionResult> ViewingHistory(Guid id,[FromQuery] int? malId,[FromQuery] bool summaryOnly,CancellationToken cancel)
     {
         if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
@@ -96,6 +97,7 @@ public sealed class MisioFlixController : ControllerBase
     }
     [HttpGet("api/home/pending-mal")]
     [Authorize]
+    [MisioFlixMeasure("pendingMal")]
     public async Task<IActionResult> PendingMal([FromQuery] bool countOnly,CancellationToken cancel)
     {
         if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
@@ -108,6 +110,7 @@ public sealed class MisioFlixController : ControllerBase
     }
     [HttpGet("api/home/carousel-facts")]
     [Authorize]
+    [MisioFlixMeasure("carouselFacts")]
     public async Task<IActionResult> CarouselFacts(CancellationToken cancel)
     {
         if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
@@ -120,6 +123,7 @@ public sealed class MisioFlixController : ControllerBase
 
     [HttpGet("api/home/viewing-statistics")]
     [Authorize]
+    [MisioFlixMeasure("viewingStatistics")]
     public async Task<IActionResult> ViewingStatistics([FromQuery] string period="all",[FromQuery] string kind="all",CancellationToken cancel=default)
     {
         if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
@@ -134,6 +138,7 @@ public sealed class MisioFlixController : ControllerBase
 
     [HttpGet("api/local-watch")]
     [Authorize]
+    [MisioFlixMeasure("localWatch")]
     public async Task<IActionResult> LocalWatch([FromQuery] string? ids, CancellationToken cancel, [FromQuery] bool includeNative = false, [FromQuery] bool summaryOnly = false)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
@@ -151,6 +156,7 @@ public sealed class MisioFlixController : ControllerBase
 
     [HttpGet("api/overlays")]
     [Authorize]
+    [MisioFlixMeasure("overlays")]
     public async Task<IActionResult> Overlays([FromQuery] string? ids, CancellationToken cancel)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
@@ -166,6 +172,7 @@ public sealed class MisioFlixController : ControllerBase
 
     [HttpGet("api/language-flags")]
     [Authorize]
+    [MisioFlixMeasure("languageFlags")]
     public async Task<IActionResult> LanguageFlags([FromQuery] string? ids, CancellationToken cancel)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
@@ -187,6 +194,7 @@ public sealed class MisioFlixController : ControllerBase
     // Tiny authenticated generation check; no item queries, no paths and no scanning.
     [HttpGet("api/language-flags/revision")]
     [Authorize]
+    [MisioFlixMeasure("languageRevision")]
     public async Task<IActionResult> LanguageFlagsRevision(CancellationToken cancel)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
@@ -231,6 +239,7 @@ public sealed class MisioFlixController : ControllerBase
     // Safe layout only: no credentials or private admin configuration are exposed.
     [HttpGet("api/home/carousel-layout")]
     [Authorize]
+    [MisioFlixMeasure("carouselLayout")]
     public IActionResult HomeCarouselLayout()
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
@@ -246,6 +255,7 @@ public sealed class MisioFlixController : ControllerBase
 
     [HttpGet("api/home/preferences")]
     [Authorize]
+    [MisioFlixMeasure("preferences")]
     public Task<IActionResult> ReadHomePreferences(CancellationToken cancel) => HomePreferencesResult(null, cancel);
 
     [HttpPost("api/home/preferences")]
@@ -273,6 +283,7 @@ public sealed class MisioFlixController : ControllerBase
 
     [HttpGet("api/home/watchlist")]
     [Authorize]
+    [MisioFlixMeasure("watchlist")]
     public async Task<IActionResult> HomeWatchlist(CancellationToken cancel)
     {
         if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
@@ -298,6 +309,7 @@ public sealed class MisioFlixController : ControllerBase
 
     [HttpGet("api/rating-offers")]
     [Authorize]
+    [MisioFlixMeasure("ratingOffers")]
     public async Task<IActionResult> RatingOffers(CancellationToken cancel)
     {
         if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
@@ -322,6 +334,7 @@ public sealed class MisioFlixController : ControllerBase
 
     [HttpGet("api/home/history-index")]
     [Authorize]
+    [MisioFlixMeasure("historyIndex")]
     public async Task<IActionResult> HomeHistoryIndex(CancellationToken cancel)
     {
         if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
@@ -410,6 +423,7 @@ public sealed class MisioFlixController : ControllerBase
     // The costly full NFO scan is deliberately NOT run by Home recommendation rows.
     [HttpGet("api/home/recommendation-options")]
     [Authorize]
+    [MisioFlixMeasure("recommendationOptions")]
     public async Task<IActionResult> HomeRecommendationOptions(CancellationToken cancel)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
@@ -444,6 +458,7 @@ public sealed class MisioFlixController : ControllerBase
 
     [HttpGet("api/home/recommendation-watch-status")]
     [Authorize]
+    [MisioFlixMeasure("recommendationWatchStatus")]
     public async Task<IActionResult> HomeRecommendationWatchStatus(CancellationToken cancel)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
@@ -510,6 +525,7 @@ public sealed class MisioFlixController : ControllerBase
 
     [HttpGet("api/resume")]
     [Authorize]
+    [MisioFlixMeasure("nativeResume")]
     public async Task<IActionResult> Resume(CancellationToken cancellationToken, [FromQuery] bool includeRemoved=false)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
@@ -577,6 +593,7 @@ public sealed class MisioFlixController : ControllerBase
     public sealed record RatingRequest(double? Rating,Guid? SeasonId);
     [HttpGet("api/item/{id:guid}/rating")]
     [Authorize]
+    [MisioFlixMeasure("itemRating")]
     public async Task<IActionResult> ReadRating(Guid id,CancellationToken cancel)
     {
         if(Plugin.Instance?.Configuration.Enabled != true)return NotFound();
@@ -606,6 +623,7 @@ public sealed class MisioFlixController : ControllerBase
 
     [HttpGet("api/mal/status")]
     [Authorize]
+    [MisioFlixMeasure("malStatus")]
     public async Task<IActionResult> MalStatus([FromQuery] bool refresh,CancellationToken cancel)
     {
         try
@@ -701,6 +719,7 @@ public sealed class MisioFlixController : ControllerBase
     // Fast user-scoped NFO lookup; does not load a whole Jellyfin catalogue or MAL list.
     [HttpGet("api/mal/resolve")]
     [Authorize]
+    [MisioFlixMeasure("malResolve")]
     public async Task<IActionResult> MalResolve([FromQuery] Guid catalogId,
         [FromQuery] Guid? seasonId, CancellationToken cancel)
     {
@@ -725,6 +744,7 @@ public sealed class MisioFlixController : ControllerBase
     // explicit Refresh action may force a network refresh of MAL data.
     [HttpGet("api/mal/item")]
     [Authorize]
+    [MisioFlixMeasure("malItem")]
     public async Task<IActionResult> MalItem([FromQuery] Guid catalogId,
         [FromQuery] Guid? seasonId, [FromQuery] bool refresh=false,
         CancellationToken cancel=default)
@@ -880,6 +900,7 @@ public sealed class MisioFlixController : ControllerBase
 
     [HttpGet("api/item/{id:guid}")]
     [Authorize]
+    [MisioFlixMeasure("itemDetails")]
     public async Task<IActionResult> Item(Guid id, CancellationToken cancellationToken)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();

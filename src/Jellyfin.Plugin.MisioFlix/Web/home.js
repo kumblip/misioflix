@@ -310,7 +310,7 @@
   }
   function ensureHomeCollectionPreviewObserver(){
     if(homeCollectionPreviewObserver || typeof IntersectionObserver!=='function')return;
-    homeCollectionPreviewObserver=new IntersectionObserver(entries=>{
+    homeCollectionPreviewObserver=new IntersectionObserver(entries=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('home.IntersectionObserver.1',entries);try{
       for(const entry of entries){
         if(!entry.isIntersecting)continue;
         homeCollectionPreviewObserver.unobserve(entry.target);
@@ -318,7 +318,7 @@
         const id=link?.dataset?.mfCollectionPreviewId||'';
         if(validId(id))enqueueHomeCollectionPreview(link,id);
       }
-    },{rootMargin:'180px 0px',threshold:0.01});
+    }finally{mfPerfEnd243?.();}},{rootMargin:'180px 0px',threshold:0.01});
   }
   function collectionPreviewKey(id){
     const uid=currentUserId();
@@ -602,7 +602,7 @@
     return wrap;
   }
   function makeCard(item){return renderCard(item,false);}
-  function renderCard(item,preview=false){
+  function renderCard(item,preview=false){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.renderCard');try{
     const nonAnimeMedia=!item.anime&&['Movie','Series','Season'].includes(item.type);
     const identity=!preview&&['Movie','Series','Season'].includes(item.type)?nativePlayIdentity(item,item.id,item.type,item.positionTicks):null;
     const card=own(identity?'div':'article','mf-home-card'+(item.type==='BoxSet'?' mf-home-collection-card':'')+(nonAnimeMedia?' mf-local-media-card':''));
@@ -617,7 +617,7 @@
       alias:item.matchedAlias?{cls:'mf-home-card-search-alias',text:`Dopasowano: ${item.matchedAlias}`}:null,
       description:{cls:'mf-home-card-desc'+(nonAnimeMedia?' mf-local-media-desc':''),value:item.description}
     });
-  }
+  }finally{mfPerfEnd243?.();}}
   function makeWatchlistCard(item){
     const card=makeCard(item);
     card.querySelector('.mf-home-card-desc')?.remove();
@@ -1366,7 +1366,7 @@
   function hideEmptyWatchlist(row){
     setWatchlistExpanded(row,false);row.scroll.replaceChildren();row.section.hidden=true;
   }
-  async function paintWatchlistShelf(force=false){
+  async function paintWatchlistShelf(force=false){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.paintWatchlistShelf');try{
     const row=watchlistShelf;if(!row?.section.isConnected)return;
     const serial=epoch,job=++row.job;row.refresh.disabled=true;
     const alive=()=>isCurrent(serial)&&watchlistShelf===row&&row.section.isConnected&&job===row.job;
@@ -1384,7 +1384,7 @@
       row.scroll.replaceChildren(...page.items.map(makeWatchlistCard));
     }catch{if(alive()&&row.expanded)row.scroll.replaceChildren(own('p','mf-home-empty','Lista niedostępna – odśwież.'));}
     finally{if(job===row.job)row.refresh.disabled=false;}
-  }
+  }finally{mfPerfEnd243?.();}}
   function openWatchlist(){
     if(!homeRoot?.isConnected)return;closeSearch();
     const serial=epoch,opener=document.activeElement;
@@ -1510,7 +1510,7 @@
       if(row.section.isConnected&&isCurrent(serial))void loadShelf(row,'latest',true);
   }
 
-  async function loadShelf(row,mode,reset){
+  async function loadShelf(row,mode,reset){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.loadShelf');try{
     if(row.busy || !homeRoot?.isConnected || !row.section.isConnected)return;
     const serial=epoch;
     row.busy=true;
@@ -1568,7 +1568,7 @@
       row.busy=false;setShelfSortBusy(row,false);
       if(mode==='recent')globalThis.window?.MisioFlixPaintSearchHistory?.();
     }
-  }
+  }finally{mfPerfEnd243?.();}}
   // Details remain available through the ordinary poster/title links.
   function showNativePlaybackWarning(){
     const warning=own('div','mf-home-play-warning',
@@ -2423,7 +2423,7 @@
       if(event.target.closest?.('a[href^="#/details?"]'))closeSearch();
     });
   }
-  function paintSearchResults(state,preserveShown=false){
+  function paintSearchResults(state,preserveShown=false){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.paintSearchResults');try{
     if(state.advanced)syncAdvancedSearch(state);
     if(state.watchSnapshot)void loadWatchStatusSnapshot(state);
     state.matches=state.pool.filter(item=>fitsSearch(item,state));
@@ -2439,7 +2439,7 @@
     suggestSearch(state);
     globalThis.window?.MisioFlixPaintSearchHistory?.();
     queueSearchAutoLoad(state);
-  }
+  }finally{mfPerfEnd243?.();}}
   function queueSearchAutoLoad(state){
     if(!state||state.loadQueued||state.feed.hidden||state.shown>=state.matches.length)return;
     if(typeof requestAnimationFrame!=='function')return;
@@ -2453,7 +2453,7 @@
       }
     });
   }
-  function appendMoreResults(state){
+  function appendMoreResults(state){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.appendMoreResults');try{
     const more=state.matches.slice(state.shown,state.shown+30);
     more.forEach(item=>state.grid.appendChild(makeCard(searchTile(item,state))));
     state.shown+=more.length;
@@ -2462,7 +2462,7 @@
     const source=watchSearchSource(state);
     state.status.textContent=`Wyniki: ${state.matches.length} · pokazano ${state.shown} · lista źródłowa: ${state.pool.length}${source}`;
     queueSearchAutoLoad(state);
-  }
+  }finally{mfPerfEnd243?.();}}
   // The server reads <tag>Typ: ...</tag> from each season.nfo. A Jellyfin
   // Season is a container, NOT necessarily an anime TV season or a Special.
   function animeSeasonFormat(item){
@@ -2561,12 +2561,12 @@
       'Liczba wyników z tym gatunkiem, po zastosowaniu wszystkich filtrów.')+
       ' Kliknij: neutralny → wymagaj → wyklucz → neutralny';
   }
-  function refreshGenreCounts(state){
+  function refreshGenreCounts(state){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.refreshGenreCounts');try{
     state.genreCounts=globalThis.MisioFlixCatalogRules.genreCountsForMatches(
       state.matches,item=>termsForFilter(item,state),state.genreStates,state.genreNames.keys());
     for(const [term,button] of state.genreButtons)paintGenreButton(state,term,button);
     updateGenreSummary(state);
-  }
+  }finally{mfPerfEnd243?.();}}
   function drawGenreButtons(state){
     state.genres.replaceChildren();
     state.genreButtons=new Map();
@@ -2841,7 +2841,7 @@
     }
     if(state.unmatchedGenre)state.status.textContent='Nie znaleziono gatunku „'+state.unmatchedGenre+'” w tej wyszukiwarce.';
   }
-  async function loadSearch(state,force=false){
+  async function loadSearch(state,force=false){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.loadSearch');try{
     const job=++state.requestId;
     state.status.textContent=force?'Odświeżanie katalogu z Jellyfina…':'Odczytywanie katalogu — bez przeładowania strony Jellyfin…';
     state.refresh.disabled=true;
@@ -2869,7 +2869,7 @@
         if(!state.pool.length)state.grid.replaceChildren();
       }
     }finally{if(job===state.requestId)state.refresh.disabled=false;}
-  }
+  }finally{mfPerfEnd243?.();}}
   function openSearch(kind,initialGenre=''){
     if(!homeRoot?.isConnected)return;
     closeSearch();
@@ -2957,7 +2957,7 @@
     });
     function finish(e){if(!drag||drag.id!==e.pointerId)return;suppress=drag.moved;drag=null;}
     box.addEventListener('pointerup',finish);box.addEventListener('pointercancel',finish);box.addEventListener('lostpointercapture',e=>{if(e.target===box)finish(e);});
-    new MutationObserver(apply).observe(box,{childList:true,subtree:true});apply();
+    new MutationObserver(records=>{const end=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('home.MutationObserver.5',records);try{apply();}finally{end?.();}}).observe(box,{childList:true,subtree:true});apply();
   }
   function discoverySection(){
     const section=own('nav','mf-home-discovery');
@@ -3760,7 +3760,7 @@
       }
     });
   }
-  async function fetchRecommendationCardBatch(jobs,generation){
+  async function fetchRecommendationCardBatch(jobs,generation){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.fetchRecommendationCardBatch');try{
     const missing=jobs.map(job=>job.id);
     try{
       const list=await request('/home/recommendation-cards?ids='+encodeURIComponent(missing.join(',')));
@@ -3784,7 +3784,7 @@
       recommendationCardActive--;
       scheduleRecommendationCardFlush();
     }
-  }
+  }finally{mfPerfEnd243?.();}}
   function queueRecommendationCard(id,generation,alive=null){
     const existing=recommendationCardInFlight.get(id);
     if(existing){existing.mfConsumers?.push(alive);return existing;}
@@ -3930,7 +3930,7 @@
     row.mfSwap=swap;connectShelfSort(row,swap);
     return row;
   }
-  async function loadRecommendationPage(row,reset){
+  async function loadRecommendationPage(row,reset){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.loadRecommendationPage');try{
     if(row.busy||!homeRoot?.isConnected||!row.section.isConnected)return;
     reset=reset||row.needsLoad===true;
     row.busy=true;
@@ -4026,7 +4026,7 @@
         if(row.mode==='recent')globalThis.window?.MisioFlixPaintSearchHistory?.();
       }
     }
-  }
+  }finally{mfPerfEnd243?.();}}
   // Home's own role-based library list is authoritative, including after
   // rename/move. Also guards against a stale authorized catalog snapshot.
   function recommendationIsAnime(item){
@@ -4034,7 +4034,7 @@
   }
   // Filter the existing authorized catalog for each independently configured
   // AND/OR proposal. Status snapshot is fetched separately; no library/search cache changes.
-  function paintRecommendationSets(){
+  function paintRecommendationSets(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.paintRecommendationSets');try{
     const area=homeRoot?.querySelector('#mf-home-recommendations');
     if(!area||!recommendationInitialized)return;
     recommendationObserver?.disconnect();recommendationObserver=null;
@@ -4147,7 +4147,7 @@
     }
     // Hydrate only new/changed rows. Old queued callbacks cannot load a new row.
     if(typeof IntersectionObserver==='function'){
-      const observer=new IntersectionObserver(entries=>{
+      const observer=new IntersectionObserver(entries=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('home.IntersectionObserver.2',entries);try{
         if(recommendationObserver!==observer)return;
         for(const entry of entries){
           if(!entry.isIntersecting)continue;
@@ -4155,11 +4155,11 @@
           const row=recommendationRows.get(entry.target.dataset.mfGenreKey);
           if(row?.section===entry.target&&row.needsLoad&&!row.busy)void loadRecommendationPage(row,true);
         }
-      },{rootMargin:'400px 0px'});
+      }finally{mfPerfEnd243?.();}},{rootMargin:'400px 0px'});
       recommendationObserver=observer;
       for(const row of recommendationRows.values())if(row.needsLoad&&!row.busy)observer.observe(row.section);
     }else for(const row of recommendationRows.values())if(row.needsLoad&&!row.busy)void loadRecommendationPage(row,true);
-  }
+  }finally{mfPerfEnd243?.();}}
   function updateRecommendationRow(row,matching){
     // An unchanged candidate set needs no re-render unless its authorization
     // cache has expired or been explicitly invalidated (e.g. MAL update).
@@ -4289,7 +4289,7 @@
     languageRevisionCheck=work;
     try{await work;}finally{if(languageRevisionCheck===work)languageRevisionCheck=null;}
   }
-  function renderLibraryRows(reuse=false){
+  function renderLibraryRows(reuse=false){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.renderLibraryRows');try{
     if(!homePreferencesReady)return;
     const container=homeRoot?.querySelector('#mf-home-rows');if(!container)return;
     libraryObserver?.disconnect();libraryObserver=null;
@@ -4306,14 +4306,14 @@
     sections.forEach((section,i)=>{const current=container.children[i];if(current!==section)container.insertBefore(section,current||null);});
     if(!rows.size){container.appendChild(own('p','mf-home-empty','Nie wybrano bibliotek. Użyj przycisku 🎞️ Karuzele.'));return;}
     if(typeof IntersectionObserver==='function'){
-      const observer=new IntersectionObserver(entries=>{
+      const observer=new IntersectionObserver(entries=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('home.IntersectionObserver.3',entries);try{
         if(libraryObserver!==observer)return;const ready=[];
         for(const entry of entries){if(!entry.isIntersecting)continue;const row=rows.get(entry.target.getAttribute('data-mf-library'));if(!row||row.section!==entry.target||row.loaded||row.busy)continue;observer.unobserve(entry.target);ready.push(row);}
         const latest=ready.filter(row=>row.mode==='latest');for(let i=0;i<latest.length;i+=12)void loadInitialShelfRowsBatch(latest.slice(i,i+12));
         for(const row of ready.filter(row=>row.mode!=='latest'))void loadShelf(row,row.mode,true);
-      },{rootMargin:'600px 0px'});libraryObserver=observer;for(const row of rows.values())if(!row.loaded&&!row.busy)observer.observe(row.section);
+      }finally{mfPerfEnd243?.();}},{rootMargin:'600px 0px'});libraryObserver=observer;for(const row of rows.values())if(!row.loaded&&!row.busy)observer.observe(row.section);
     }else if(!container.hidden)for(const row of rows.values())if(!row.loaded&&!row.busy)void loadShelf(row,row.mode,true);
-  }
+  }finally{mfPerfEnd243?.();}}
   async function loadLibraries(serial){
     const container=homeRoot?.querySelector('.mf-home-rows');
     if(!container)return;
@@ -4356,7 +4356,7 @@
       container.replaceChildren(own('p','mf-home-empty','Nie udało się pobrać bibliotek. Odśwież stronę lub sprawdź wtyczkę.'));
     }
   }
-  function mount(host){
+  function mount(host){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.mount');try{
     if(mounting)return;
     mounting=true;
     try{
@@ -4412,7 +4412,7 @@
         if(isCurrent(serial)&&homePreferencesReady)scheduleCatalogWarmup(serial);
       });
     }finally{mounting=false;}
-  }
+  }finally{mfPerfEnd243?.();}}
   function unmountHome(){
     clearWatchlistRemove();closeLegend();
     closeGenrePicker();
@@ -4431,7 +4431,7 @@
     }
     document.documentElement.classList.remove('mf-home-custom-active');
   }
-  function reconcile(){
+  function reconcile(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.reconcile');try{
     const token=currentToken();
     const visible=homeRoute() && Boolean(token);
     const host=visible ? (document.querySelector('#indexPage') || document.querySelector('.homePage') || document.querySelector('main')) : null;
@@ -4458,7 +4458,7 @@
     homeRoot?.remove();
     window.MisioFlixDiagnosticSession?.homeMounted?.('0.4.143.0');
     mount(host);
-  }
+  }finally{mfPerfEnd243?.();}}
   let queued=false;
   function schedule(){
     if(queued)return;
@@ -4599,7 +4599,7 @@
     });
     window.addEventListener('pageshow',schedule);
     document.addEventListener('viewshow',schedule);
-    const observer=new MutationObserver(mutations=>{
+    const observer=new MutationObserver(mutations=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('home.MutationObserver.4',mutations);try{
       // The native error boundary is outside MisioFlix's home route. Only
       // inspect it on /mixed; do not alter a functioning scroll component.
       if(mixedRoute())checkMixedScrollerError();
@@ -4607,7 +4607,7 @@
       // Do not rescan due to MisioFlix card insertion or image load.
       if(mutations.some(m=>[...m.addedNodes].some(n=>n.nodeType===1 && !n.closest?.('#mf-home-0412'))))schedule();
       if(homeRoot && !homeRoot.isConnected)schedule();
-    });
+    }finally{mfPerfEnd243?.();}});
     observer.observe(document.body,{childList:true,subtree:true});
     checkMixedScrollerError();
   }

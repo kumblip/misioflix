@@ -98,7 +98,7 @@
     }
     return rows;
   }
-  function paint(rows,source=cache){
+  function paint(rows,source=cache){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('local-watch.paint');try{
     for(const {node,id,kind,search} of rows){
       const item=source.get(id);
       if(kind==='native'&&compact(node.getAttribute('data-id'))!==id)continue;
@@ -152,18 +152,18 @@
       else if(kind==='episode')set(node,'data-mf-local-episode-watch',item.type==='Episode'||item.type==='Season'?state:null);
       else {set(node,'data-mf-watch',state);set(node,'data-mf-local-painted',state?id:null);}
     }
-  }
+  }finally{mfPerfEnd243?.();}}
   function normalizedRow(row){
     return {state:states.has(row?.watchStatus)?row.watchStatus:null,type:row?.type||null,count:Math.max(0,Number(row?.count)||0),round:Number(row?.round)||0,pending:row?.malPending===true,pendingStatus:['on_hold','dropped'].includes(row?.malStatus)?row.malStatus:null,at:Date.now()};
   }
-  function paintSearchRows(rows){
+  function paintSearchRows(rows){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('local-watch.paintSearchRows');try{
     const source=new Map();
     for(const {id,history} of rows){const row=history?window.MisioFlixHistoryWatchRow?.(id):window.MisioFlixSearchWatchRow?.(id);if(row)source.set(id,normalizedRow(row));}
     paint(rows,source);
-  }
+  }finally{mfPerfEnd243?.();}}
   window.MisioFlixPaintSearchHistory=()=>{if(checkOwner())paintSearchRows(collect().filter(row=>row.search));};
   function schedule(delay=500){if(timer)return;timer=window.setTimeout(()=>{timer=0;void refresh();},delay);}
-  async function refresh(){
+  async function refresh(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('local-watch.refresh');try{
     const who=checkOwner();
     if(!who||document.hidden||/^#\/video(?:\?|$)/i.test(location.hash||''))return;
     const allRows=collect();paintSearchRows(allRows.filter(r=>r.search));
@@ -199,7 +199,7 @@
       if(changed){const event=new Event('misioflix-local-watch-changed');event.detail={rows:changedRows};window.dispatchEvent(event);}
     }catch{if(same(who,identity()))retryAt=Date.now()+15000;}
     finally{clearTimeout(timeout);busy=false;schedule(400);}
-  }
+  }finally{mfPerfEnd243?.();}}
   function invalidate(){for(const item of cache.values())item.at=0;schedule(700);}
   // Native Jellyfin manual playstate, never playback reporting or a MAL write.
   // The existing TogglePlayed history listener retains all historic counts.
@@ -272,7 +272,7 @@
     });
   };
   function init(){
-    const observer=new MutationObserver(()=>schedule());observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-id','data-mf-overlay-ready','data-mf-detail-id','data-played']});
+    const observer=new MutationObserver(records=>{const end=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('local-watch.MutationObserver.1',records);try{schedule();}finally{end?.();}});observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-id','data-mf-overlay-ready','data-mf-detail-id','data-played']});
     window.addEventListener('hashchange',()=>{
       for(const node of document.querySelectorAll('[data-mf-local-watch],[data-mf-local-episode-watch]')){
         node.removeAttribute('data-mf-local-watch');node.removeAttribute('data-mf-local-episode-watch');

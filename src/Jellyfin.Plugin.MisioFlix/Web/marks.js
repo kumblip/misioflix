@@ -144,7 +144,7 @@
   // One composite poster component. Host adapters provide already resolved
   // metadata and existing CSS classes; Jellyfin retains its own DOM and events.
   // The optional top wrapper preserves the native card layout, without a second renderer.
-  function posterContent(make,host,{header,topClass,statsClass,stats=[],collection,collectionTotal,genres}){
+  function posterContent(make,host,{header,topClass,statsClass,stats=[],collection,collectionTotal,genres}){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('marks.posterContent');try{
     const top=topClass?make('div',topClass):host;
     const left=make('div',header.cls);
     headerBadges(make,left,header);
@@ -165,15 +165,15 @@
     const tags=genreChips(make,genres);
     if(tags.children.length)host.appendChild(tags);
     return host;
-  }
-  function nativePosterContent(make,pawIcon,overlay,{kind,year,stats,collectionSize,collectionName,genres}){
+  }finally{mfPerfEnd243?.();}}
+  function nativePosterContent(make,pawIcon,overlay,{kind,year,stats,collectionSize,collectionName,genres}){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('marks.nativePosterContent');try{
     return posterContent(make,overlay,{
       topClass:'mf-native-top',header:{cls:'mf-native-top-left',kind,year,kindClass:'mf-native-kind',yearClass:'mf-native-year'},statsClass:'mf-native-stats',
       stats:stats.map(s=>({cls:`mf-native-stat mf-native-stat-${s.cls}`,numberClass:'mf-native-stat-number',label:s.label,value:s.value,icon:pawIcon(s.color)})),
       collection:collectionSize?{cls:'mf-native-stat mf-native-stat-collection mf-native-collection-member',numberClass:'mf-native-stat-number',iconClass:'mf-native-box-icon',value:collectionSize,name:collectionName}:null,
       genres:{cls:'mf-native-genres',chipClass:'mf-native-genre',values:genres}
     });
-  }
+  }finally{mfPerfEnd243?.();}}
   function cardDescription(make,{tag='p',cls,value,mode='card'}){
     return make(tag,cls,descriptionText(value,mode));
   }
@@ -194,9 +194,9 @@
   }
   function observeFeed(target,load,{root=null,rootMargin='360px 0px'}={}){
     if(typeof IntersectionObserver!=='function')return null;
-    const observer=new IntersectionObserver(entries=>{
+    const observer=new IntersectionObserver(entries=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('marks.IntersectionObserver.1',entries);try{
       if(entries.some(entry=>entry.isIntersecting))load();
-    },{root,rootMargin});
+    }finally{mfPerfEnd243?.();}},{root,rootMargin});
     observer.observe(target);return observer;
   }
   const api=Object.freeze({colors,kindLabel,headerBadges,countText,paw,statRow,fillRow,collectionRow,flagSvg,flagRow,titleText,descriptionText,genreNames,genreChips,infoControl,playGlyph,playControl,posterContent,nativePosterContent,cardDescription,cardContent,nearFeedEnd,observeFeed});

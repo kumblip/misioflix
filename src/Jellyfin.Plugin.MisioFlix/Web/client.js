@@ -95,7 +95,7 @@
     }
     return backup;
   }
-  function markSections(){
+  function markSections(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('client.markSections');try{
     if(modernMixedRoute())return; // Preserve the native Jellyfin virtual list unchanged.
     const headings=[...document.body.querySelectorAll(TITLE)].slice(0,110);
     for(const h of headings){
@@ -120,7 +120,7 @@
     // Hide redundant desktop library buttons only if original header already gives access.
     const libraryLinks=[...(document.querySelectorAll?.('header a[href*="topParentId"], .skinHeader a[href*="topParentId"], .MuiAppBar-root a[href*="topParentId"], .headerTabs a[href*="topParentId"]') || document.body.querySelectorAll('a[href*="topParentId"]'))];
     document.documentElement.classList.toggle('mf-has-native-lib-links',libraryLinks.length>=2);
-  }
+  }finally{mfPerfEnd243?.();}}
   function watchState(card){
     // The original play-state button is authoritative for single media items.
     const progress=card.querySelector(PROGRESS);
@@ -338,7 +338,7 @@
     });
     surface.appendChild(button);
   }
-  function markCards(){
+  function markCards(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('client.markCards');try{
     document.documentElement.classList.toggle('mf-modern-mixed-route',modernMixedRoute());
     document.documentElement.classList.toggle('mf-native-library-route',mfLibraryRoute());
     if(!mixedDecorationsAllowed())return;
@@ -383,7 +383,7 @@
       decorateDetailPlay(card);
       if(mfLibraryRoute())makeNativeLibraryInfo(card);
     }
-  }
+  }finally{mfPerfEnd243?.();}}
   // Nonblocking, permission-filtered metadata for VISIBLE original cards only.
   // Never downloads /api/catalog or enumerates the user's whole library.
   // If the overlay endpoint is missing, the native card continues working.
@@ -415,7 +415,7 @@
   // Correct ONLY a real landscape Thumb/Backdrop and only if Jellyfin confirms
   // that the item has a Primary poster. We do not create another card or URL
   // router, and never alter Episode images or film images.
-  function syncPrimaryPoster(card,data){
+  function syncPrimaryPoster(card,data){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('client.syncPrimaryPoster');try{
     if(!data?.hasPrimary || !cardIsAnimePoster(card))return;
     const image=card.querySelector('.cardImageContainer');
     if(!image)return;
@@ -430,7 +430,7 @@
     const url=`/Items/${id}/Images/Primary?maxHeight=460&quality=86`;
     image.style.backgroundImage=`url(\"${url}\")`;
     card.setAttribute('data-mf-primary-image','1');
-  }
+  }finally{mfPerfEnd243?.();}}
   function resetCardIfReused(card){
     const id=String(card.getAttribute('data-id')||'').toLowerCase().replace(/-/g,'');
     if(!id)return;
@@ -510,7 +510,7 @@
       window.dispatchEvent(new Event('misioflix-mal-binding-ready'));
   }
 
-  async function flushMetadata(){
+  async function flushMetadata(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('client.flushMetadata');try{
     hydrationTimer=null;
     if(hydrationBusy||overlayDisabled||!overlayQueue.size)return;
     const token=apiToken();
@@ -557,26 +557,26 @@
       hydrationBusy=false;
       if(overlayQueue.size&&!overlayDisabled)hydrationTimer=window.setTimeout(flushMetadata,350);
     }
-  }
-  function queueMetadata(card){
+  }finally{mfPerfEnd243?.();}}
+  function queueMetadata(card){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('client.queueMetadata');try{
     const id=String(card.getAttribute('data-id')||'').toLowerCase().replace(/-/g,'');
     if(!/^[0-9a-f]{32}$/.test(id))return;
     if(metadataCache.has(id)){useMetadata(card,metadataCache.get(id));return;}
     if(!overlayQueue.has(id))overlayQueue.set(id,new Set());
     overlayQueue.get(id).add(card);
     if(!hydrationTimer&&!hydrationBusy) hydrationTimer=window.setTimeout(flushMetadata,750);
-  }
-  function observeVisible(){
+  }finally{mfPerfEnd243?.();}}
+  function observeVisible(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('client.observeVisible');try{
     if(overlayDisabled||!apiToken()||typeof IntersectionObserver!=='function')return;
     if(!mixedDecorationsAllowed())return;
     if(!io){
-      io=new IntersectionObserver(entries=>{
+      io=new IntersectionObserver(entries=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('client.IntersectionObserver.1',entries);try{
         for(const entry of entries){
           if(!entry.isIntersecting)continue;
           io.unobserve(entry.target);
           queueMetadata(entry.target);
         }
-      },{rootMargin:'160px 0px',threshold:0.01});
+      }finally{mfPerfEnd243?.();}},{rootMargin:'160px 0px',threshold:0.01});
     }
     const scope=modernMixedRoute()?mixedActiveList:document.body;
     if(!scope)return;
@@ -592,7 +592,7 @@
       seenCards.add(card);
       io.observe(card);
     }
-  }
+  }finally{mfPerfEnd243?.();}}
   function accountGuard(){
     const t=apiToken();
     if(t===ownerToken)return;
@@ -734,7 +734,7 @@
     // Float at the lower edge (theme.css), outside native React-owned toolbar and card grid.
     document.body.insertAdjacentElement('beforeend',button); // Outside Jellyfin's React-managed subtree.
   }
-  function mfDecorateFolders(){
+  function mfDecorateFolders(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('client.mfDecorateFolders');try{
     // Modern /mixed (AnimePL) is already working: do not alter its React cards.
     if(!/^#\/list\?/i.test(window.location?.hash||''))return;
     const api=mfApi();
@@ -758,17 +758,17 @@
       // Keep all native Jellyfin buttons, links, progress and item data intact.
       if(!uid||!mfValid(uid)||!surface||folderPreviewCache.get(uid+':'+mfFolderId(card))==='no-image')continue;
       if(!folderIO && typeof IntersectionObserver==='function'){
-        folderIO=new IntersectionObserver(entries=>{
+        folderIO=new IntersectionObserver(entries=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('client.IntersectionObserver.2',entries);try{
           for(const entry of entries){
             if(entry.isIntersecting){folderIO.unobserve(entry.target);void mfLoadFolderPreview(entry.target);}
           }
-        },{rootMargin:'130px 0px',threshold:0.01});
+        }finally{mfPerfEnd243?.();}},{rootMargin:'130px 0px',threshold:0.01});
       }
       if(folderIO && card.dataset.mfFolderObserved!==mfFolderId(card)){
         card.dataset.mfFolderObserved=mfFolderId(card);folderIO.observe(card);
       }
     }
-  }
+  }finally{mfPerfEnd243?.();}}
   async function mfLoadFolderPreview(card){
     const api=mfApi(),uid=typeof api?.getCurrentUserId==='function'?mfCompact(api.getCurrentUserId()):'';
     const id=mfFolderId(card),type=mfFolderType(card),key=uid+':'+id;
@@ -837,7 +837,7 @@
   function syncPlayerSkin(){
     document.documentElement.classList.toggle('misioflix-skin',!playerIsVisible());
   }
-  function decorate(){
+  function decorate(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('client.decorate');try{
     pending=false;
     if(!document.body)return;
     syncPlayerSkin();
@@ -848,7 +848,7 @@
     mfBackButton();
     mfDecorateFolders();
     observeVisible();
-  }
+  }finally{mfPerfEnd243?.();}}
   function schedule(){
     if(pending)return;
     pending=true;
@@ -925,7 +925,7 @@
     document.addEventListener('viewshow',scheduleRefresh);
     // The modal is attached to body; this tracks only its open/close and avoids
     // a subtree observer that would scan a huge virtualized Jellyfin library.
-    new MutationObserver(scheduleRefresh).observe(document.body,{attributes:true,attributeFilter:['class'],childList:true});
+    new MutationObserver(records=>{const end=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('client.MutationObserver.4',records);try{scheduleRefresh();}finally{end?.();}}).observe(document.body,{attributes:true,attributeFilter:['class'],childList:true});
     control.addEventListener('click',()=>{
       const modal=modalScroll();
       const active=modal && visible(modal)?[modal]:targets();
@@ -968,7 +968,7 @@
     // Jellyfin re-renders and lazy-loads images after SPA navigation without
     // firing DOMContentLoaded. Observe those inline image changes, but do not
     // re-scan the entire catalogue for each thumbnail or our own inline fix.
-    observer=new MutationObserver(changes=>{
+    observer=new MutationObserver(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('client.MutationObserver.3',changes);try{
       let needsScan=false;
       for(const change of changes){
         if(change.type==='attributes' && change.attributeName==='style'){
@@ -984,7 +984,7 @@
         }
       }
       if(needsScan)schedule();
-    });
+    }finally{mfPerfEnd243?.();}});
     observer.observe(document.body,{childList:true,subtree:true,attributes:true,
       attributeFilter:['data-played','aria-valuenow','data-id','style']});
     document.addEventListener('click',onMfLibraryPosterClick,true);

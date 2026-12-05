@@ -50,12 +50,12 @@
     schedule();return true;
   }
   window.MisioFlixLegendLanguageFlag=(language,mode)=>globalThis.MisioFlixMarks.flagSvg(document,language,mode);
-  function paint(element, info, itemId) {
+  function paint(element, info, itemId) {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('language-flags.paint');try{
     if (!element.isConnected || element.getAttribute('data-mf-flag-id') !== itemId) return;
     element.querySelector(':scope > .mf-language-flags')?.remove();
     const row=globalThis.MisioFlixMarks.flagRow(document,info);
     if(row)element.appendChild(row);
-  }
+  }finally{mfPerfEnd243?.();}}
   function cardIdentity(card) {
     if(card.closest('#mf-appearance-preview'))return null;
     if (card.closest('.mf-home-collection-card') ||
@@ -80,7 +80,7 @@
     pending.get(id).add(target);
     void flush();
   }
-  async function flush() {
+  async function flush() {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('language-flags.flush');try{
     if (busy || !owner || !pending.size) return;
     busy = true;
     const picked=[...pending.entries()].slice(0,6);
@@ -116,20 +116,20 @@
       busy = false;
       if (pending.size) setTimeout(()=>void flush(),300);
     }
-  }
-  function scan() {
+  }finally{mfPerfEnd243?.();}}
+  function scan() {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('language-flags.scan');try{
     scheduled = false;
     tokenGuard();
     if (!owner) return;
     if (!io && 'IntersectionObserver' in window) {
-      io = new IntersectionObserver(entries => {
+      io = new IntersectionObserver(entries => {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('language-flags.IntersectionObserver.1',entries);try{
         for (const entry of entries) {
           if (!entry.isIntersecting) continue;
           io.unobserve(entry.target);
           const id=entry.target.getAttribute('data-mf-flag-id');
           if (hexId.test(id||'')) enqueue(id,entry.target);
         }
-      },{rootMargin:'200px 0px',threshold:0.01});
+      }finally{mfPerfEnd243?.();}},{rootMargin:'200px 0px',threshold:0.01});
     }
     for (const card of document.querySelectorAll(selector)) {
       const result=cardIdentity(card);
@@ -144,15 +144,15 @@
       else if (io) io.observe(target);
       else enqueue(id,target);
     }
-  }
+  }finally{mfPerfEnd243?.();}}
   function schedule() {
     if (scheduled) return;
     scheduled=true;
     (window.requestAnimationFrame || (fn=>setTimeout(fn,40)))(scan);
   }
-  const observer = new MutationObserver(records => {
+  const observer = new MutationObserver(records => {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('language-flags.MutationObserver.2',records);try{
     if (records.some(record => record.type === 'attributes' || record.addedNodes.length || record.removedNodes.length)) schedule();
-  });
+  }finally{mfPerfEnd243?.();}});
   function start() {
     observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-id','data-mf-language-id','href']});
     window.addEventListener('hashchange',schedule,{passive:true});
