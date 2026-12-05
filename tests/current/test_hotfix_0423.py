@@ -13,7 +13,7 @@ class Hotfix0423(unittest.TestCase):
         self.assertIn("'#/list?parentId='",H)
         self.assertIn('safeLibraryHref(lib.href,lib.id)',H)
         self.assertIn('LIBRARY_ROUTE.test(href)',H)
-        self.assertIn("document.addEventListener('click',interceptLibraryNavigation,true)",H)
+        self.assertIn("window.addEventListener('click',interceptLibraryNavigation,true)",H)
         self.assertIn('normalizeLibraryRoute()',H)
     def test_single_resume_path_guards_exact_media_id(self):
         self.assertNotIn('const nativePlay=window.MisioFlixPlayItem;',H)

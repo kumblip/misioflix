@@ -29,7 +29,7 @@ const ctx={homeRoot:root,epoch:1,isCurrent:n=>n===serial,homePreferences:default
     }
     if(delay)await delay;return JSON.parse(JSON.stringify({Pins:current.pins,Genres:current.genres,Libraries:current.libraries,GenreOrder:current.genreOrder}));}
 };
-vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  // Preferences contain no item data'),source.indexOf('  let historyIndexCache=null;'))+source.slice(source.indexOf('  function renderLibraryRows(reuse=false){'),source.indexOf('  async function loadLibraries(serial){')),ctx);
+vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  // Preferences contain no item data'),source.indexOf('  let historyIndexCache=null;'))+source.slice(source.indexOf('  function renderLibraryRows(reuse=false){'),source.indexOf('  async function loadLibraries(serial,background=false){')),ctx);
 (async()=>{
   await ctx.loadHomePreferences(1);assert.equal(ctx.homePreferencesReady,true);
   assert.equal(ctx.personalGenrePresets(null).length,0);

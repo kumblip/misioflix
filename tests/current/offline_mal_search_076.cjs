@@ -18,7 +18,7 @@ const state={kind:'anime',watchSnapshot:new Map(),watchLoaded:new Set(),watchMod
  assert.equal(state.watchLoaded.size,3);assert.equal(state.watchError,undefined);
  assert.deepEqual(requests,['/local-watch?includeNative=true&summaryOnly=true&ids='+encodeURIComponent([a,b,c].join(','))]);
  await ctx.loadWatchStatusSnapshot(state);assert.equal(requests.length,1,'no duplicate calls on the same snapshot');
- assert(!source.slice(0,source.indexOf('  function installShortcutEditor(')).includes('localStorage.setItem('));assert(!source.slice(source.indexOf('  function discoverySection(')).includes('localStorage.setItem('));assert(source.includes('.slice(0,18);'));
+ assert(!source.slice(0,source.indexOf('  function installShortcutEditor(')).includes('localStorage.setItem('));assert(!source.slice(source.indexOf('  function discoverySection('),source.indexOf('  // 0.4.249: independent media-library directory.')).includes('localStorage.setItem('));assert(source.includes('.slice(0,18);'));
  assert(css.includes('max-height:min(55dvh,540px)'));assert(css.includes('overflow-wrap:anywhere!important'));
  console.log('PASS 076/179: offline MAL cache fallback through authenticated merged history, no stale/unknown guesses');
 })().catch(e=>{console.error(e);process.exitCode=1});

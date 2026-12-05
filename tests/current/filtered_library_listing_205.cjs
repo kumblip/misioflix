@@ -14,7 +14,7 @@ const id=n=>n.toString(16).padStart(32,'0'),lib={id:id(1000),name:'Seriale Animo
 const pool=Array.from({length:42},(_,i)=>({id:id(i+1),type:'Series',library_ids:[lib.id],date_added:String(i+1).padStart(3,'0'),pl_audio:i%3!==0,en_subtitles:i<35,pl_subtitles:i>=35}));
 pool.push({id:id(100),type:'Movie',library_ids:[other],pl_audio:true,en_subtitles:true});
 const body=new El('body'),homeRoot=new El('main'),calls=[];let catalogReads=0;
-const ctx={homeRoot,document:{body,activeElement:null},window:{dispatchEvent(){},MisioFlixMarks:require("../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js")},Event:class{},epoch:1,isCurrent:x=>x===ctx.epoch,searchModal:null,activeSearch:null,
+const ctx={ownLibrariesEnabled:()=>false,homeRoot,document:{body,activeElement:null},window:{dispatchEvent(){},MisioFlixMarks:require("../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js")},Event:class{},epoch:1,isCurrent:x=>x===ctx.epoch,searchModal:null,activeSearch:null,
   closeCardInfo(){},libraryFilters:{audio:'default',subtitles:'other',watch:'all'},libraryFilterIndex:null,validId:x=>/^[0-9a-f]{32}$/.test(x),compactId:x=>x,
   own:(...args)=>new El(...args),append:(p,...v)=>{v.forEach(x=>p.appendChild(x));return p;},set:(e,k,v)=>{e.setAttribute(k,v);return e;},nativeItemsContainer:c=>new El('div',c),
   setShelfKey(){},libraryPinKey:l=>l.id,enableShelfDrag(){},safeLibraryHref:(_,id)=>'#/list?parentId='+id,COLLECTIONS_URL:'#/collections',

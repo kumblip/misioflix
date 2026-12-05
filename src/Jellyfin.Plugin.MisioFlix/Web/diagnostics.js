@@ -44,6 +44,7 @@
   // Session-only browser sampler. No global interception, identifiers or raw URLs.
   function routeKind(hash) {
     const path=String(hash||'').split('?')[0].toLowerCase();
+    if(path==='#/home'&&new URLSearchParams(String(hash||'').split('?')[1]||'').has('mfLibrary'))return 'library';
     if (/^#\/?home(?:\/|$)/.test(path))return 'home';
     if (/^#\/?(?:list|movies|tv|music|boxsets|mixed|library)(?:\/|$)/.test(path))return 'library';
     if (/^#\/?details(?:\/|$)/.test(path))return 'details';
@@ -52,7 +53,7 @@
     if (/^#\/?(?:dashboard|configurationpage|settings|plugins)(?:\/|$)/.test(path))return 'admin';
     return 'other';
   }
-  const mfEndpoints=['catalog','overlays','local-watch','language-flags','rating-offers','viewing-history','item','resume','home/libraries','home/shelf','home/shelves','home/carousel-facts','home/recommendation-cards','home/recommendation-genres','home/recommendation-options','home/recommendation-watch-status','home/resume','home/history-index','home/watchlist','home/preferences','home/carousel-layout','home/collections','home/viewing-statistics','home/pending-mal','mal/item','mal/status','mal/resolve','mal/connection','mal/update','mal/archive/status','mal/archive/watch-status','diagnostics'];
+  const mfEndpoints=['catalog','overlays','local-watch','language-flags','rating-offers','viewing-history','item','resume','home/libraries','home/shelf','home/shelves','home/carousel-facts','home/recommendation-cards','home/library-cards','home/recommendation-genres','home/recommendation-options','home/recommendation-watch-status','home/resume','home/history-index','home/watchlist','home/preferences','home/carousel-layout','home/collections','home/viewing-statistics','home/pending-mal','mal/item','mal/status','mal/resolve','mal/connection','mal/update','mal/archive/status','mal/archive/watch-status','diagnostics'];
   function resourceKind(name,base,initiator) {
     let url;try{url=new URL(name,base);}catch{return 'other';}
     try{if(url.origin!==new URL(base).origin)return 'external';}catch{return 'other';}
@@ -72,7 +73,7 @@
   }
   function createBrowserSampler(win,{valid=()=>true,onLimit=()=>{},capacity=720,interval=5000,onSample=()=>{}}={}) {
     const perf=win.performance, doc=win.document;
-    const version=String(doc?.currentScript?.src||'').match(/[?&]v=(\d+\.\d+\.\d+\.\d+)(?:&|$)/)?.[1]||'0.4.247.0';
+    const version=String(doc?.currentScript?.src||'').match(/[?&]v=(\d+\.\d+\.\d+\.\d+)(?:&|$)/)?.[1]||'0.4.249.0';
     let active=false, started=0, stopped=0, timer=0, raf=0, lastFrame=0, observers=[], listeners=[], current='other', generation=0, routeSerial=0;
     let observerFailures=[], incidents=[], timeline=[], markers=[], network=new Map(), work=new Map(), intervalWork=new Map(), intervalNetwork=new Map(), errorKinds=new Map(), support=[], pages=new Map(), lastOffsets=new Set(), frame=null, windowStats=null;
     const clock=()=>perf?.now?.()||0, round=n=>Math.round(n*10)/10, finite=n=>Number.isFinite(n)&&n>=0;
@@ -251,7 +252,7 @@ if (typeof window !== 'undefined' && window.MisioFlixDiagnostics && !window.Misi
       if((saved.state==='recording'||saved.state==='waiting-identity')&&Date.now()<deadline){while(segments.length>=MAX_SEGMENTS){segments.shift();droppedSegments++;}launch();}else{state=saved.state==='finished'?'finished':'paused';d.setEnabled(true);persist();}
     }
     function download(data,name){const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=window.document.createElement('a');a.href=url;a.download=name;a.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);}
-    async function serverQuery(path='',method='GET'){const api=apiClient(),token=typeof api?.accessToken==='function'?api.accessToken():api?.accessToken;if(!token||!api?.getUrl)throw Error('api-unavailable');const controller=new AbortController(),timeout=window.setTimeout(()=>controller.abort(),12000);try{const r=await fetch(api.getUrl('MisioFlix/api/diagnostics'+path),{method,signal:controller.signal,cache:'no-store',headers:{Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-diagnostics", Version="0.4.246", Token="'+String(token).replace(/["\r\n]/g,'')+'"'}});if(!r.ok)throw Error('http-'+r.status);const data=await r.json();if(typeof data?.enabled!=='boolean'||!Array.isArray(data.metrics))throw Error('invalid-response');return data;}finally{window.clearTimeout(timeout);}}
+    async function serverQuery(path='',method='GET'){const api=apiClient(),token=typeof api?.accessToken==='function'?api.accessToken():api?.accessToken;if(!token||!api?.getUrl)throw Error('api-unavailable');const controller=new AbortController(),timeout=window.setTimeout(()=>controller.abort(),12000);try{const r=await fetch(api.getUrl('MisioFlix/api/diagnostics'+path),{method,signal:controller.signal,cache:'no-store',headers:{Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-diagnostics", Version="0.4.249", Token="'+String(token).replace(/["\r\n]/g,'')+'"'}});if(!r.ok)throw Error('http-'+r.status);const data=await r.json();if(typeof data?.enabled!=='boolean'||!Array.isArray(data.metrics))throw Error('invalid-response');return data;}finally{window.clearTimeout(timeout);}}
     async function finish(){
       if(finishing||!owner)return;finishing=true;const original=owner;
       if(state!=='finished')pause();if(group){send('finish');await new Promise(resolve=>window.setTimeout(resolve,1100));}if(scope()!==original){finishing=false;return;}let serverError=null,serverStopConfirmed=!!capturedServer;

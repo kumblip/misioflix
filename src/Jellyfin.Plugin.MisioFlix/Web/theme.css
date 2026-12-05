@@ -3991,3 +3991,21 @@ html.misioflix-skin .mf-home-recommendation-dialog .mf-home-search-modal-main > 
 html.misioflix-skin .mf-home-recommendation-dialog .mf-home-recommendation-grid > .mf-home-card > :is(.mf-home-play-poster-wrap,.mf-home-poster,.mf-home-card-body){
   flex-shrink:0;
 }
+
+
+/* 0.4.249 — own library page, not a modal or a Jellyfin itemsContainer. */
+html.misioflix-skin [data-mf-own-library-removed="1"]{display:none!important}
+html.misioflix-skin .mf-own-library-root{gap:16px;min-width:0}
+html.misioflix-skin .mf-own-library-nav,html.misioflix-skin .mf-own-library-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:end;min-width:0}
+html.misioflix-skin .mf-own-library-nav [aria-current="page"]{border-color:#eaa6ca;color:#fff;background:#65364f}
+html.misioflix-skin .mf-own-library-field{display:flex;flex-direction:column;gap:4px;min-width:0;color:#e3cadd;font-size:12px}
+html.misioflix-skin .mf-own-library-field :is(select,input){max-width:100%;min-width:0;min-height:32px}
+html.misioflix-skin .mf-own-library-field select option{background:#291b2e;color:#ffeef8}
+html.misioflix-skin .mf-own-library-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,195px),1fr));gap:16px;align-items:start;min-width:0}
+html.misioflix-skin .mf-own-library-grid > .mf-home-card{width:100%;max-width:100%;min-width:0;flex:none;margin:0}
+html.misioflix-skin .mf-own-library-grid .mf-home-card-desc{overflow-wrap:anywhere;white-space:normal}
+html.misioflix-skin .mf-own-library-root > button{align-self:center}
+/* Preserve the native home shell/header, but do not display its unrelated
+   Home sections while the independent directory is active. */
+html.misioflix-skin .mf-own-library-host > :not(.mf-own-library-root):not(.skinHeader):not(header){display:none!important}
+@media(max-width:600px){html.misioflix-skin .mf-own-library-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}html.misioflix-skin .mf-own-library-root{gap:12px}}

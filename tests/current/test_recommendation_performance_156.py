@@ -6,7 +6,7 @@ S=(ROOT/'Services/MisioFlixCatalogService.cs').read_text()
 H=(ROOT/'Web/home.js').read_text()
 class RecommendationPerformance156(unittest.TestCase):
  def test_authorized_items_and_shared_library_membership(self):
-  b=S.split('public async Task<List<HomeTile>> ReadHomeRecommendationCardsAsync(',1)[1].split('public async Task<Dictionary<string, RecommendationFrameInput>>',1)[0]
+  b=S.split('public async Task<List<HomeTile>> ReadHomeRecommendationCardsAsync(',1)[1].split('public async Task<List<HomeTile>> ReadOwnLibraryCardsAsync(',1)[0]
   self.assertIn('AuthenticatedUserAsync(caller, cancel)',b)
   self.assertIn('EnableUserData=true&EnableTotalRecordCount=false',b)
   self.assertLess(b.index('!allowed.Contains(id)'),b.index('_library.GetItemById(id)'))

@@ -19,7 +19,7 @@ class Diagnostics141(unittest.TestCase):
         code=(ROOT/'Services/ScriptInjection.cs').read_text()
         self.assertLess(code.index('assets/diagnostics.js'),code.index('assets/home.js'))
         code=(ROOT/'Controllers/MisioFlixController.cs').read_text()
-        self.assertEqual(code.count('[MisioFlixMeasure('),29)
+        self.assertEqual(code.count('[MisioFlixMeasure('),30)
         self.assertIn('"diagnostics.js" => ("Web.diagnostics.js"',code)
     def test_panel_export_and_default_no_activation(self):
         code=(ROOT/'Web/configPage.html').read_text()

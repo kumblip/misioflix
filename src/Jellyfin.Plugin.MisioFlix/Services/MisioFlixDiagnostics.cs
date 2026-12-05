@@ -28,7 +28,7 @@ public static class MisioFlixDiagnostics
     private static double _cpuStartMs;
     private static int[] _gcStart = new int[3];
     private static readonly HashSet<string> Allowed = new(StringComparer.Ordinal)
-        { "catalog", "shelf", "shelves", "recommendationCards", "recommendationGenres", "resume", "libraries", "collections", "viewingHistory", "pendingMal", "carouselFacts", "viewingStatistics", "localWatch", "overlays", "languageFlags", "languageRevision", "carouselLayout", "preferences", "watchlist", "ratingOffers", "historyIndex", "recommendationOptions", "recommendationWatchStatus", "nativeResume", "itemRating", "malStatus", "malResolve", "malItem", "itemDetails" };
+        { "catalog", "shelf", "shelves", "recommendationCards", "libraryCards", "recommendationGenres", "resume", "libraries", "collections", "viewingHistory", "pendingMal", "carouselFacts", "viewingStatistics", "localWatch", "overlays", "languageFlags", "languageRevision", "carouselLayout", "preferences", "watchlist", "ratingOffers", "historyIndex", "recommendationOptions", "recommendationWatchStatus", "nativeResume", "itemRating", "malStatus", "malResolve", "malItem", "itemDetails" };
 
     public static void SetEnabled(bool enabled)
     {

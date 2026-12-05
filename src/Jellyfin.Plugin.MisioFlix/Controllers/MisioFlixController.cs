@@ -456,6 +456,23 @@ public sealed class MisioFlixController : ControllerBase
         catch (InvalidOperationException) { return StatusCode(503, new { error = "Niedostępne dane" }); }
     }
 
+    [HttpGet("api/home/library-cards")]
+    [MisioFlixMeasure("libraryCards")]
+    [Authorize]
+    public async Task<IActionResult> HomeLibraryCards([FromQuery] Guid libraryId,
+        [FromQuery] string? ids, CancellationToken cancel)
+    {
+        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
+        if (libraryId == Guid.Empty || string.IsNullOrWhiteSpace(ids) || ids.Length > 1024 ||
+            ids.Split(',', StringSplitOptions.RemoveEmptyEntries).Length > 25)
+            return BadRequest(new { error = "Nieprawidłowe identyfikatory biblioteki lub kart" });
+        Response.Headers.CacheControl = "private, no-store";
+        try { return Ok(await _catalog.ReadOwnLibraryCardsAsync(Request, libraryId, ids, cancel).ConfigureAwait(false)); }
+        catch (UnauthorizedAccessException) { return Forbid(); }
+        catch (HttpRequestException) { return StatusCode(502, new { error = "Nie można odczytać kart biblioteki" }); }
+        catch (InvalidOperationException) { return StatusCode(503, new { error = "Niedostępne dane" }); }
+    }
+
     [HttpGet("api/home/recommendation-watch-status")]
     [Authorize]
     [MisioFlixMeasure("recommendationWatchStatus")]

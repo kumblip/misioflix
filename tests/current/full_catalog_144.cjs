@@ -30,7 +30,7 @@ test('real Home initialization retains candidates beyond 16000 and inherits anim
     applyPersonalGenres:()=>{ctx.recommendationPresets=ctx.defaultRecommendationPresets;}});
   vm.createContext(Object.assign(ctx,{MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js")}));
   vm.runInContext(extract('  function recommendationIsAnime(item){','  // Filter the existing authorized catalog'),ctx);
-  vm.runInContext(extract('  async function initializeRecommendations(serial){','  async function loadLibraries(serial){'),ctx);
+  vm.runInContext(extract('  async function initializeRecommendations(serial){','  async function loadLibraries(serial,background=false){'),ctx);
   await ctx.initializeRecommendations(1);
   assert.equal(paints,1);assert.equal(ctx.recommendationCandidates.length,17002);
   assert.ok(ctx.recommendationCandidates.some(x=>x.id===id(17000)));

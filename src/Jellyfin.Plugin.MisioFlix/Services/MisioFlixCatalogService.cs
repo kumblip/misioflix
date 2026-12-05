@@ -477,7 +477,8 @@ public sealed partial class MisioFlixCatalogService
         using var doc = await GetJsonAsync(origin, $"Users/{Uri.EscapeDataString(userId)}/Views", auth, cancel).ConfigureAwait(false);
         var views = Get(doc.RootElement, "Items");
         var result = new List<HomeLibrary>();
-        if (views.ValueKind != JsonValueKind.Array) return result;
+        if (views.ValueKind != JsonValueKind.Array)
+            throw new HttpRequestException("Jellyfin returned an invalid library registry.");
         foreach (var view in views.EnumerateArray())
         {
             var id = Text(Get(view, "Id"));
@@ -986,6 +987,55 @@ public sealed partial class MisioFlixCatalogService
             var libraryIds = CollectionLibraryIds(_library, media).ToArray();
             var category = AnimeSourceForLibraryMembership(libraryIds, media.Path).Length != 0 ? "anime" : "movies";
             var tile = MakeHomeTile(item, category, media, libraryIds);
+            if (tile is not null) found[id] = tile;
+        }
+        if (found.Count != 0)
+        {
+            var membership = await ReadCollectionMembershipAsync(origin, auth, userId, found.Keys, cancel)
+                .ConfigureAwait(false);
+            foreach (var (id, info) in membership)
+                if (found.TryGetValue(id, out var tile))
+                { tile.memberCollectionCount = info.Count; tile.memberCollectionName = info.Name; }
+        }
+        return requested.Where(found.ContainsKey).Select(id => found[id]).ToList();
+    }
+
+    // Independent library pages: hydrate only IDs from the current authorized
+    // parent scope, including the NFO-backed folders used by mixed anime libraries.
+    // Never use a cached permission result or fall back to an unscoped ID query.
+    public async Task<List<HomeTile>> ReadOwnLibraryCardsAsync(HttpRequest caller, Guid libraryId,
+        string? ids, CancellationToken cancel)
+    {
+        var requested = (ids ?? string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(x => Guid.TryParse(x, out _)).Select(Guid.Parse).Distinct().Take(25).ToArray();
+        var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
+        var views = await GetHomeLibrariesAsync(origin, auth, userId, cancel).ConfigureAwait(false);
+        var view = views.FirstOrDefault(x => x.id.Equals(libraryId.ToString("N"), StringComparison.OrdinalIgnoreCase));
+        if (view is null || view.category is not ("anime" or "movies" or "series" or "mixed"))
+            throw new UnauthorizedAccessException("Requested library is not accessible");
+        if (requested.Length == 0) return new List<HomeTile>();
+        var path = $"Items?UserId={Uri.EscapeDataString(userId)}&ParentId={libraryId:N}" +
+            $"&Ids={Uri.EscapeDataString(string.Join(",", requested.Select(x => x.ToString("N"))))}" +
+            "&IncludeItemTypes=Movie,Series,Folder&Recursive=true&CollapseBoxSetItems=false" +
+            "&EnableUserData=true&EnableTotalRecordCount=false&Fields=Genres,Overview,Tags,ChildCount,RecursiveItemCount,ParentId" +
+            $"&Limit={requested.Length}";
+        using var doc = await GetJsonAsync(origin, path, auth, cancel).ConfigureAwait(false);
+        var rows = Get(doc.RootElement, "Items");
+        if (rows.ValueKind != JsonValueKind.Array)
+            throw new HttpRequestException("Jellyfin returned an invalid library card page.");
+        var allowed = requested.ToHashSet();
+        var found = new Dictionary<Guid, HomeTile>();
+        foreach (var item in rows.EnumerateArray())
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (!Guid.TryParse(Text(Get(item, "Id")), out var id) || !allowed.Contains(id) || found.ContainsKey(id)) continue;
+            if (_library.GetItemById(id) is not BaseItem media) continue;
+            var memberships = CollectionLibraryIds(_library, media).ToArray();
+            // Enforce the parent membership independently of the query string.
+            if (!memberships.Contains(libraryId.ToString("N"), StringComparer.OrdinalIgnoreCase)) continue;
+            var tile = MakeHomeTile(item, view.category, media, memberships)
+                ?? MakeLibraryFolderTile(item, view.category);
             if (tile is not null) found[id] = tile;
         }
         if (found.Count != 0)
