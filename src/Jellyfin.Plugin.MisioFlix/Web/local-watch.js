@@ -79,6 +79,11 @@
       for(const node of searchDialog.querySelectorAll('.mf-home-poster[data-mf-local-id],.mf-home-poster[data-mf-item-id]'))add(node,node.dataset.mfLocalId||node.dataset.mfItemId,'poster',true);
       return rows;
     }
+    const listing=document.querySelector?.('.mf-home-recommendation-dialog');
+    if(listing){
+      for(const node of listing.querySelectorAll('.mf-home-poster[data-mf-local-id],.mf-home-poster[data-mf-item-id]'))add(node,node.dataset.mfLocalId||node.dataset.mfItemId,'poster');
+      return rows;
+    }
     for(const node of document.querySelectorAll('.mf-home-poster[data-mf-local-id],.mf-home-poster[data-mf-item-id]'))add(node,node.dataset.mfLocalId||node.dataset.mfItemId,'poster');
     for(const node of document.querySelectorAll('.card[data-mf-card="1"][data-mf-overlay-ready="1"]:is([data-mf-local-media="1"],[data-mf-anime="1"])')){
       if(node.classList.contains('mf-collection-card'))continue;
@@ -280,6 +285,7 @@
       }
       invalidate();schedule();
     });
+    window.addEventListener('misioflix-search-toggle',()=>schedule());
     window.addEventListener('pageshow',invalidate);
     window.addEventListener('misioflix-mal-cache-changed',invalidate);
     window.addEventListener('misioflix-mal-updated',invalidate);

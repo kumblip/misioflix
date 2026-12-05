@@ -15,7 +15,7 @@ class MixedUi0437(unittest.TestCase):
         for marker in ('mf-native-overlay','mf-native-stats','mf-native-stat','mf-native-genres','mf-native-description'):
             self.assertIn(marker,CSS)
             self.assertIn(marker,JS+(WEB/'marks.js').read_text())
-        self.assertIn("card.setAttribute('data-mf-anime','1')",JS)
+        self.assertIn("set('data-mf-anime',data.anime?'1':null)",JS)
         self.assertIn('mf-modern-mixed-route',CSS)
         self.assertIn("classList.toggle('mf-modern-mixed-route',modernMixedRoute())",JS)
         self.assertIn('data-mf-watch="watched"',CSS)

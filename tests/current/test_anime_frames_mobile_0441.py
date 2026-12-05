@@ -26,7 +26,7 @@ class AnimeFramesMobile0441(unittest.TestCase):
         self.assertIn('resetCardIfReused(card)',CLIENT)
         self.assertIn('if(modernMixedRoute() && (!card.closest(',CLIENT)
     def test_personal_mal_only_unchanged_for_movies_and_series(self):
-        self.assertIn("if(cardKind(card)==='anime')card.dataset.mfWatch='unknown'",CLIENT)
+        self.assertIn("if(cardKind(card)==='anime') {if(card.dataset.mfWatch!=='unknown')card.dataset.mfWatch='unknown';}",CLIENT)
         self.assertIn("const state=entry?statusState(entry):(malId>0&&snapshot.full?'unwatched':'unknown');",MAL)
         self.assertIn("card.setAttribute('data-mf-watch',state)",MAL)
         self.assertIn("if(overlayChanged)window.dispatchEvent(new Event('misioflix-mal-cards-updated'))",MAL)

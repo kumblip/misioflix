@@ -42,7 +42,7 @@ class LanguageFlags127(unittest.TestCase):
   self.assertIn("view.addEventListener('pageshow'",CFG)
  def test_no_reload_or_playback_mutation(self):
   self.assertIn('IntersectionObserver',JS)
-  self.assertIn('document.querySelectorAll(selector)',JS)
+  self.assertIn('scope.querySelectorAll(selector)',JS)
   self.assertNotIn('.click()',JS)
   self.assertNotIn('location.reload',JS)
 

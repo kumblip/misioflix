@@ -42,7 +42,7 @@ class LanguageFlags126(unittest.TestCase):
         for filename in ('language-flags.js','language-flags.css'):
             self.assertIn(filename,self.controller)
             self.assertIn(filename,self.injection)
-        self.assertIn('document.querySelectorAll(selector)',self.js)
+        self.assertIn('scope.querySelectorAll(selector)',self.js)
         self.assertIn('IntersectionObserver',self.js)
         self.assertIn('tokenGuard()',self.js)
         self.assertIn('.mf-home-card .mf-home-poster',self.js)

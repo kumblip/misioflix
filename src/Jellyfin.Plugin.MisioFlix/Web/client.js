@@ -231,7 +231,7 @@
     const a=title.getBoundingClientRect(),b=box.getBoundingClientRect();
     if(!a.height||!b.height)return;
     const top=Math.max(0,a.top-b.top+2);
-    if(button.style.top!==top+'px')button.style.top=top+'px';
+    return top+'px';
   }
   function makeNativeLibraryInfo(card){
     if(!mfLibraryRoute()||mfFolderType(card)||!mfValid(card.getAttribute('data-id')))return;
@@ -260,7 +260,7 @@
     }
     const label='Informacje: '+text(title);
     if(button.getAttribute('aria-label')!==label)button.setAttribute('aria-label',label);
-    nativeLibraryInfoPosition(card,button);
+    return button;
   }
   // v0.4.29 library presentation, including in #/mixed. Only previously
   // existing Jellyfin cards are decorated, never copied or recreated.
@@ -342,6 +342,7 @@
     document.documentElement.classList.toggle('mf-modern-mixed-route',modernMixedRoute());
     document.documentElement.classList.toggle('mf-native-library-route',mfLibraryRoute());
     if(!mixedDecorationsAllowed())return;
+    if(document.querySelector('.mf-home-search-overlay'))return;
     // Never change hidden, React-cached cards of another view while /mixed
     // mounts or virtualizes its own list.
     const scope=modernMixedRoute()?mixedActiveList:document.body;
@@ -355,6 +356,8 @@
       if(extra)candidates.push(...extra.querySelectorAll(CARD));
     }
     let n=0;
+    const infoPositions=[];
+    const library=mfLibraryRoute();
     for(const card of candidates){
       if(card.closest('.dialog,#dashboardPage,[role="dialog"],.mf-native-play-container'))continue;
       // Virtualized #/mixed slots can be reused for a DIFFERENT anime.
@@ -362,27 +365,31 @@
       if(!card.querySelector(IMAGE))continue;
       if(modernMixedRoute() && (!card.closest('.itemsContainer') || !card.getAttribute('data-id')))continue;
       clearMixedCard(card); // Remove v0.4.37 pseudo data attributes, if any.
-      card.dataset.mfCard='1';
+      if(card.dataset.mfCard!=='1')card.dataset.mfCard='1';
       const kind=cardKind(card);
-      if(kind)card.dataset.mfKind=kind;
+      if(kind){if(card.dataset.mfKind!==kind)card.dataset.mfKind=kind;}
       else card.removeAttribute('data-mf-kind');
-      if(cardIsAnimePoster(card))card.setAttribute('data-mf-anime-poster','1');
+      if(cardIsAnimePoster(card)){if(card.getAttribute('data-mf-anime-poster')!=='1')card.setAttribute('data-mf-anime-poster','1');}
       else card.removeAttribute('data-mf-anime-poster');
       const secondary=card.querySelector('.cardText-secondary');
       const year=cardYear(card);
-      if(year && /^\s*(?:19|20)\d{2}\s*$/.test(text(secondary)))card.setAttribute('data-mf-redundant-year','1');
+      if(year && /^\s*(?:19|20)\d{2}\s*$/.test(text(secondary))){if(card.getAttribute('data-mf-redundant-year')!=='1')card.setAttribute('data-mf-redundant-year','1');}
       else card.removeAttribute('data-mf-redundant-year');
       if(card.getAttribute('data-mf-overlay-ready')!=='1'){
         const state=watchState(card);
-        if(cardKind(card)==='anime')card.dataset.mfWatch='unknown';
-        else if(state)card.dataset.mfWatch=state;
+        if(cardKind(card)==='anime') {if(card.dataset.mfWatch!=='unknown')card.dataset.mfWatch='unknown';}
+        else if(state){if(card.dataset.mfWatch!==state)card.dataset.mfWatch=state;}
         else card.removeAttribute('data-mf-watch');
       }
       // v0.4.29's exact paw/genre/year badge DOM, pointer-events:none.
       if(n++<220 || card.hasAttribute('data-mf-library-infinite-card'))attachOverlay(card);
       decorateDetailPlay(card);
-      if(mfLibraryRoute())makeNativeLibraryInfo(card);
+      if(library){const button=makeNativeLibraryInfo(card);if(button)infoPositions.push([card,button]);}
     }
+    // All layout reads precede all position writes. Interleaving these for
+    // hundreds of cards forced synchronous layout of the entire grid per card.
+    const measured=infoPositions.map(([card,button])=>[button,nativeLibraryInfoPosition(card,button)]);
+    for(const [button,top] of measured)if(top!==undefined&&button.style.top!==top)button.style.top=top;
   }finally{mfPerfEnd243?.();}}
   // Nonblocking, permission-filtered metadata for VISIBLE original cards only.
   // Never downloads /api/catalog or enumerates the user's whole library.
@@ -454,7 +461,7 @@
       card.removeAttribute('data-mf-collection-type');
       card.removeAttribute('data-mf-folder-observed');
     }
-    card.setAttribute('data-mf-item-id',id);
+    if(prev!==id)card.setAttribute('data-mf-item-id',id);
   }
   function useMetadata(card,data){
     if(!data||typeof data!=='object')return;
@@ -470,14 +477,13 @@
     // restore the proven v0.4.29 overlay instead of the pseudo-content imitation.
     const before=card.getAttribute('data-mf-mal-id')||'';
     const set=(name,v)=>{
-      if(v===undefined||v===null||v==='')card.removeAttribute(name);
-      else card.setAttribute(name,String(v));
+      if(v===undefined||v===null||v===''){if(card.hasAttribute(name))card.removeAttribute(name);}
+      else if(card.getAttribute(name)!==String(v))card.setAttribute(name,String(v));
     };
-    if(data.anime)card.setAttribute('data-mf-anime','1');
-    else card.removeAttribute('data-mf-anime');
+    set('data-mf-anime',data.anime?'1':null);
     set('data-mf-local-media',!data.anime&&['Movie','Series','Season','Episode'].includes(data.type)?'1':null);
     if(data.anime)card.removeAttribute('data-mf-local-painted');
-    card.setAttribute('data-mf-overlay-ready','1');
+    set('data-mf-overlay-ready','1');
     set('data-mf-year',data.year);
     set('data-mf-format',data.format);
     set('data-mf-seasons',data.seasons);
@@ -569,6 +575,7 @@
   function observeVisible(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('client.observeVisible');try{
     if(overlayDisabled||!apiToken()||typeof IntersectionObserver!=='function')return;
     if(!mixedDecorationsAllowed())return;
+    if(document.querySelector('.mf-home-search-overlay'))return;
     if(!io){
       io=new IntersectionObserver(entries=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('client.IntersectionObserver.1',entries);try{
         for(const entry of entries){
@@ -1037,6 +1044,7 @@
         queueMetadata(card);
       }
     });
+    window.addEventListener('misioflix-search-toggle',schedule);
     window.addEventListener('pageshow',schedule);
     window.addEventListener('hashchange',schedule);
     document.addEventListener('viewshow',schedule);

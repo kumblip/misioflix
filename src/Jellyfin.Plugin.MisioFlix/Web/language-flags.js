@@ -131,7 +131,10 @@
         }
       }finally{mfPerfEnd243?.();}},{rootMargin:'200px 0px',threshold:0.01});
     }
-    for (const card of document.querySelectorAll(selector)) {
+    // A listing already owns its own scroll surface. Leave covered native
+    // cards alone until it closes; flags are still hydrated in the listing.
+    const scope=document.querySelector?.('.mf-home-recommendation-dialog')||document;
+    for (const card of scope.querySelectorAll(selector)) {
       const result=cardIdentity(card);
       if (!result) continue;
       const {id,target}=result;
@@ -156,6 +159,7 @@
   function start() {
     observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-id','data-mf-language-id','href']});
     window.addEventListener('hashchange',schedule,{passive:true});
+    window.addEventListener('misioflix-search-toggle',schedule);
     window.addEventListener('misioflix-language-index-revision',event=>{tokenGuard();adoptRevision(event.detail?.revision);});
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedule();});
     // Account changes sometimes do not replace existing Jellyfin DOM.

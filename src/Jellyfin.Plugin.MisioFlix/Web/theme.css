@@ -3979,3 +3979,12 @@ html.misioflix-skin .mf-watchlist-remove-note:empty{display:none}
 /* 0.4.241: lay out the simulated screen in CSS pixels, then fit visually. */
 html.misioflix-skin .mf-ap-preview-sizer{position:relative;flex:0 0 auto;min-width:0;max-width:100%;margin-inline:auto;overflow:hidden}
 html.misioflix-skin .mf-ap-preview-sizer>.mf-ap-preview-stack{position:absolute;inset:0 auto auto 0;transform-origin:top left;margin:0}
+
+/* 0.4.246: modal is a scrolling flex column; the result grid must keep
+   intrinsic row heights instead of shrinking into the viewport. Only listings. */
+html.misioflix-skin .mf-home-recommendation-dialog .mf-home-search-modal-main > .mf-home-recommendation-grid{
+  flex:0 0 auto!important;grid-auto-rows:max-content;align-content:start;
+}
+html.misioflix-skin .mf-home-recommendation-dialog .mf-home-recommendation-grid > .mf-home-card > :is(.mf-home-play-poster-wrap,.mf-home-poster,.mf-home-card-body){
+  flex-shrink:0;
+}
