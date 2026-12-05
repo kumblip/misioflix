@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {cacheKey,hitTest,visibleRange,BitmapCache,compose} from './card-engine.mjs';
+const model={id:'a',revision:1},layout={revision:'v1',width:200,height:300};
+assert.notEqual(cacheKey('user1',model,layout,1),cacheKey('user2',model,layout,1));
+assert.notEqual(cacheKey('user1',model,layout,1),cacheKey('user1',{...model,revision:2},layout,1));
+assert.notEqual(cacheKey('user1',model,layout,1),cacheKey('user1',model,layout,2));
+assert.throws(()=>cacheKey('',model,layout,1));
+assert.equal(hitTest([{x:0,y:0,width:20,height:20,action:'a'},{x:10,y:10,width:10,height:10,action:'b'}],15,15).action,'b');
+assert.equal(hitTest([],0,0),null);
+assert.deepEqual(visibleRange({count:10000,columns:5,rowHeight:100,scrollTop:1000,height:300}),{start:40,end:75,height:200000});
+assert.deepEqual(visibleRange({count:7,columns:5,rowHeight:100,scrollTop:500,height:300}),{start:7,end:7,height:200});
+const c=new BitmapCache(5);c.put('a',new Blob(['abc']));c.put('b',new Blob(['de']));c.get('a');c.put('c',new Blob(['fg']));assert.equal(c.get('b'),null);assert.equal(c.bytes,5);c.clear();assert.equal(c.bytes,0);
+const calls=[];globalThis.OffscreenCanvas=class {getContext(){return {scale(){},save(){},restore(){},fillRect(...a){calls.push(a);},fillText(){},drawImage(){}};}async convertToBlob(){return new Blob(['png']);}};
+assert.equal((await compose(layout,[{kind:'rect',x:0,y:0,width:200,height:300,color:'#fff'}])).size,3);assert.equal(calls.length,1);
+await assert.rejects(compose({...layout,width:100000},[]));
+console.log('PASS: cache identity, hit zones, virtual ranges, bounded cache, compositor dispatch (mock canvas)');

@@ -402,6 +402,34 @@
   let overlayDisabled=false;
   let ownerToken='';
   const metadataCache=new Map();
+  // Keep cache hits out of the synchronous infinite-scroll append operation.
+  const metadataPaintQueue=new Map();
+  let metadataPaintTimer=null;
+  function scheduleMetadataPaint(){
+    if(metadataPaintTimer!==null || !metadataPaintQueue.size)return;
+    metadataPaintTimer=window.setTimeout(drainMetadataPaint,0);
+  }
+  function drainMetadataPaint(){
+    metadataPaintTimer=null;
+    accountGuard();
+    const start=performance.now();
+    let count=0;
+    for(const [card,job] of metadataPaintQueue){
+      metadataPaintQueue.delete(card);
+      if(job.token===apiToken() && card.isConnected &&
+        String(card.getAttribute('data-id')||'').toLowerCase().replace(/-/g,'')===job.id){
+        const data=metadataCache.get(job.id);
+        if(data)useMetadata(card,data);
+        else queueMetadata(card);
+      }
+      if(++count>=8 || performance.now()-start>=6)break;
+    }
+    scheduleMetadataPaint();
+  }
+  function enqueueMetadataPaint(card,id){
+    metadataPaintQueue.set(card,{id,token:apiToken()});
+    scheduleMetadataPaint();
+  }
   // Confirmed scores bridge already-loaded cards and cached catalog DTOs.
   const personalRatingOverrides=new Map();
   let personalRatingToken="";
@@ -550,7 +578,7 @@
         const data=metadataCache.get(id);
         if(data)for(const card of cards){
           if(card.isConnected && String(card.getAttribute('data-id')||'').toLowerCase().replace(/-/g,'')===id)
-            useMetadata(card,data);
+            enqueueMetadataPaint(card,id);
         }
       }
     }catch(e){
@@ -567,7 +595,8 @@
   function queueMetadata(card){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('client.queueMetadata');try{
     const id=String(card.getAttribute('data-id')||'').toLowerCase().replace(/-/g,'');
     if(!/^[0-9a-f]{32}$/.test(id))return;
-    if(metadataCache.has(id)){useMetadata(card,metadataCache.get(id));return;}
+    accountGuard();
+    if(metadataCache.has(id)){enqueueMetadataPaint(card,id);return;}
     if(!overlayQueue.has(id))overlayQueue.set(id,new Set());
     overlayQueue.get(id).add(card);
     if(!hydrationTimer&&!hydrationBusy) hydrationTimer=window.setTimeout(flushMetadata,750);
@@ -605,7 +634,8 @@
     if(t===ownerToken)return;
     ownerToken=t;
     personalRatingFor(''); // discard scores from the previous authenticated account
-    overlayQueue.clear();metadataCache.clear();
+    overlayQueue.clear();metadataCache.clear();metadataPaintQueue.clear();
+    if(metadataPaintTimer!==null){clearTimeout(metadataPaintTimer);metadataPaintTimer=null;}
     if(io){io.disconnect();io=null;}
     seenCards=new WeakSet();overlayDisabled=false;
     for(const card of document.body.querySelectorAll('[data-mf-card="1"]:not([data-mf-preview-card])')){
