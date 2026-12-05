@@ -1,0 +1,22 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const vm=require('node:vm');
+const path=require('node:path');
+const src=fs.readFileSync(path.join(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web/library-scroll.js'),'utf8');
+let now=0,calls=0,token='a',rejectNext=false,resolveSlow;
+const client={accessToken:()=>token,serverId:()=> 'server',getJSON:async url=>{calls++;if(rejectNext){rejectNext=false;throw Error('network');}if(url.includes('slow'))return new Promise(r=>resolveSlow=r);return {Items:[{Id:url}]};}};
+const ctx={client,Date:{now:()=>now},window:{},requestUrl:(_,user,params)=>user+'/'+JSON.stringify(params)};
+vm.createContext(ctx);
+vm.runInContext(src.slice(src.indexOf('  const pageCache='),src.indexOf('  function prefetch(')),ctx);
+const get=(user='u',params={StartIndex:'100',Limit:'100'})=>vm.runInContext(`pageData(client,${JSON.stringify(user)},${JSON.stringify(params)})`,ctx);
+(async()=>{
+ const p=get(),q=get('u',{Limit:'100',StartIndex:'100'});assert.equal(p,q);await p;assert.equal(calls,1);
+ now=14999;await get();assert.equal(calls,1);now=15001;await get();assert.equal(calls,2);
+ await get('v');assert.equal(calls,3);token='b';await get('v');assert.equal(calls,4);
+ rejectNext=true;await assert.rejects(get('v',{StartIndex:'200'}));await get('v',{StartIndex:'200'});assert.equal(calls,6);
+ const slow=get('v',{slow:'1'});await Promise.resolve();now+=30000;assert.equal(get('v',{slow:'1'}),slow);resolveSlow({Items:[]});await slow;await get('v',{slow:'1'});assert.equal(calls,7);
+ for(let i=0;i<30;i++)await get('v',{StartIndex:String(i)});
+ assert.equal(vm.runInContext('pageCache.size',ctx),24);
+ token='';await get();await get();assert.equal(vm.runInContext('pageCache.size',ctx),0);
+ console.log('PASS 245: in-flight deduplication, TTL, scope isolation, retry, bounded LRU, no unauthenticated cache');
+})().catch(e=>{console.error(e);process.exitCode=1;});

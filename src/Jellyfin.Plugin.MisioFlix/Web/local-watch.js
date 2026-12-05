@@ -15,7 +15,7 @@
     return valid(uid)&&typeof token==='string'&&token?{uid,token,server:String(server||'')}:null;
   };
   const same=(a,b)=>a?.uid===b?.uid&&a?.token===b?.token&&a?.server===b?.server;
-  const cache=new Map();let owner=null,busy=false,timer=0,revision=0,retryAt=0;
+  const cache=new Map();let owner=null,busy=false,timer=0,revision=0,retryAt=0,scrollUntil=0;
   const set=(node,attr,value)=>{if(value){if(node.getAttribute(attr)!==value)node.setAttribute(attr,value);}else if(node.hasAttribute(attr))node.removeAttribute(attr);};
   // Badge ownership matters when the page itself has no badge (e.g. 1×)
   // but nested episode cards have 2× or more.
@@ -166,6 +166,7 @@
   async function refresh(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('local-watch.refresh');try{
     const who=checkOwner();
     if(!who||document.hidden||/^#\/video(?:\?|$)/i.test(location.hash||''))return;
+    if(Date.now()<scrollUntil){schedule(Math.max(100,scrollUntil-Date.now()));return;}
     const allRows=collect();paintSearchRows(allRows.filter(r=>r.search));
     if(busy||Date.now()<retryAt)return;
     const rows=allRows.filter(r=>!r.search);paint(rows);
@@ -282,7 +283,7 @@
     window.addEventListener('pageshow',invalidate);
     window.addEventListener('misioflix-mal-cache-changed',invalidate);
     window.addEventListener('misioflix-mal-updated',invalidate);
-    window.addEventListener('scroll',()=>schedule(),{passive:true,capture:true});
+    window.addEventListener('scroll',()=>{scrollUntil=Date.now()+180;schedule(200);},{passive:true,capture:true});
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)invalidate();});
     document.addEventListener('viewshow',()=>schedule());
     document.addEventListener('click',event=>{if(event.target?.closest?.('.btnPlaystate,[data-action="markplayed"],[data-action="markunplayed"]'))window.setTimeout(invalidate,900);},{passive:true});

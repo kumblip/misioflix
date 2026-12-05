@@ -15,6 +15,22 @@
   let scanTimer = 0;
   let observer = null;
   let scrollDebounce = 0;
+  const pageCache=new Map(), PAGE_CACHE_TTL=15000, PAGE_CACHE_LIMIT=24;
+  let cacheOwner=null, lastInteraction=0;
+  function cacheScope(client,user){const token=typeof client?.accessToken==='function'?client.accessToken():client?.accessToken;const server=typeof client?.serverId==='function'?client.serverId():client?.serverId;return token&&user&&server?JSON.stringify([server,user,token]):null;}
+  function pageData(client,user,params){
+    const who=cacheScope(client,user),url=requestUrl(client,user,params);
+    if(who!==cacheOwner){pageCache.clear();cacheOwner=who;}
+    if(!who)return client.getJSON(url);
+    const key=JSON.stringify(Object.entries(params).sort(([a],[b])=>a.localeCompare(b)));
+    const old=pageCache.get(key),now=Date.now();
+    if(old&&(old.pending||now-old.at<PAGE_CACHE_TTL)){pageCache.delete(key);pageCache.set(key,old);window.MisioFlixDiagnosticSession?.cacheResult?.(true);return old.promise;}
+    window.MisioFlixDiagnosticSession?.cacheResult?.(false);
+    const entry={at:now,pending:true,promise:null};entry.promise=Promise.resolve().then(()=>client.getJSON(url)).then(data=>{entry.pending=false;entry.at=Date.now();return data;}).catch(error=>{if(pageCache.get(key)===entry)pageCache.delete(key);throw error;});
+    pageCache.delete(key);pageCache.set(key,entry);while(pageCache.size>PAGE_CACHE_LIMIT)pageCache.delete(pageCache.keys().next().value);return entry.promise;
+  }
+  function prefetch(s){if(s.prefetchTimer||s.complete||s.abort)return;s.prefetchTimer=setTimeout(()=>{s.prefetchTimer=0;if(state!==s||s.abort||s.complete||!s.query||document.hidden||route()?.key!==s.route.key||identity()!==s.identity)return;if(Date.now()-lastInteraction<500){prefetch(s);return;}const client=api(),user=client?.getCurrentUserId?.();if(user&&cacheScope(client,user))void pageData(client,user,pageParams(s.query,s.next,PAGE_SIZE)).catch(()=>{});},700);}
+
   const guid = value => String(value || '').replace(/-/g, '').toLowerCase();
   const route = () => {
     const match = /^#\/([^?&#]+)(?:\?([^#]*))?/i.exec(location.hash || '');
@@ -282,7 +298,7 @@
   function reset(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('library-scroll.reset');try{
     if(!state)return;
     window.MisioFlixDiagnosticSession?.library?.('reset');
-    state.abort=true;
+    state.abort=true;clearTimeout(state.prefetchTimer);
     state.io?.disconnect();
     state.pane?.remove();
     state.sentinel?.remove();
@@ -323,6 +339,7 @@
     const client=api();
     const user=client?.getCurrentUserId?.();
     if(!user || typeof client.getJSON!=='function' || typeof client.getUrl!=='function')return;
+    const requestOwner=cacheScope(client,user);
     s.loading=true;
     s.sentinel.textContent='Ładowanie kolejnych pozycji…';
     s.sentinel.setAttribute('aria-hidden','false');
@@ -330,6 +347,7 @@
       if(!s.query){
         if(firstSignature(s.container)!==s.nativeSignature){reset();schedule();return;}
         s.query=await verifyNativeQuery(s,client,user);
+        if(state!==s||s.abort||cacheScope(api(),api()?.getCurrentUserId?.())!==requestOwner)return;
         if(!s.query){
           if(state!==s || s.abort)return;
           s.verifyAttempts++;
@@ -350,8 +368,8 @@
       if(s.total!==null && s.next>=s.total){s.complete=true;return;}
       const params=pageParams(s.query,s.next,PAGE_SIZE);
       window.MisioFlixDiagnosticSession?.library?.('request',s.next);
-      const data=await client.getJSON(requestUrl(client,user,params));
-      if(state!==s || s.abort || identity()!==s.identity || route()?.key!==s.route.key)return;
+      const data=await pageData(client,user,params);
+      if(state!==s || s.abort || identity()!==s.identity || route()?.key!==s.route.key || cacheScope(api(),api()?.getCurrentUserId?.())!==requestOwner)return;
       const items=Array.isArray(data?.Items)?data.Items:[];
       const total=Number(data?.TotalRecordCount);
       if(Number.isFinite(total) && total>=0)s.total=total;
@@ -404,6 +422,7 @@
       // Hide native page arrows only once incremental loading is confirmed.
       // The original pagination is deliberately left available if loading fails.
       if(appended || s.complete)s.pane.setAttribute('data-mf-library-scroll-active','1');
+      prefetch(s);
       s.sentinel.title=String(s.next)+' z '+String(s.total??'?');
     }catch(error){
       window.MisioFlixDiagnosticSession?.library?.('failure');
@@ -441,10 +460,13 @@
       const button=event.target?.closest?.('header.MuiAppBar-root button,.libraryPage .paging button,.alphaPickerButton,.alphaPicker-fixed-right button');
       if(button){reset();setTimeout(schedule,450);}
     },true);
+    document.addEventListener('pointerdown',()=>{lastInteraction=Date.now();},{capture:true,passive:true});
     document.addEventListener('scroll',()=>{
-      if(!scrollDebounce)scrollDebounce=setTimeout(()=>{scrollDebounce=0;if(state && nearBottom())loadMore(state);},120);
+      lastInteraction=Date.now();
+      if(!scrollDebounce)scrollDebounce=setTimeout(()=>{scrollDebounce=0;if(state && !state.complete && !state.loading && nearBottom())loadMore(state);},120);
     },{capture:true,passive:true});
-    window.addEventListener('scroll',()=>{if(state&&nearBottom())loadMore(state);},{passive:true});
+    window.addEventListener('scroll',()=>{lastInteraction=Date.now();if(!scrollDebounce)scrollDebounce=setTimeout(()=>{scrollDebounce=0;if(state&&!state.complete&&!state.loading&&nearBottom())loadMore(state);},120);},{passive:true});
+    for(const event of ['misioflix-local-watch-changed','misioflix-mal-cache-changed','misioflix-mal-updated','misioflix-language-index-revision'])window.addEventListener(event,()=>pageCache.clear());
     observer=new MutationObserver(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('library-scroll.MutationObserver.1',changes);try{
       // React-managed library cards change via childList on navigation/paging.
       if(changes.some(x=>x.addedNodes.length||x.removedNodes.length))schedule();

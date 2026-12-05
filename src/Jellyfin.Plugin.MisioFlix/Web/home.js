@@ -2027,6 +2027,7 @@
       const pending=(async()=>{
         const stored=await readCatalogSnapshot(fullKey);
         if(capturedToken!==currentToken()||fullKey!==catalogFullKey(libraryId))throw Error('Zmieniono użytkownika Jellyfin');
+        globalThis.window?.MisioFlixDiagnosticSession?.cacheResult?.(!!stored&&(languageIndexRevision===null||stored.data.languageRevision===languageIndexRevision));
         if(stored&&(languageIndexRevision===null||stored.data.languageRevision===languageIndexRevision)){
           catalogFetchedAt.set(fullKey,stored.savedAt);
           return stored.data;
@@ -2039,6 +2040,7 @@
       });
       catalogCache.set(fullKey,guarded);
     }
+    else globalThis.window?.MisioFlixDiagnosticSession?.cacheResult?.(true);
     return catalogCache.get(fullKey);
   }
   function getRecommendationCatalog(){
@@ -2050,7 +2052,9 @@
       catch(error){if(token!==currentToken()||key!==catalogFullKey('proposals'))throw error;return data;}
     });
   }
-  let catalogWarmupSerial=-1;
+  let catalogWarmupSerial=-1, catalogInteractionUntil=0;
+  window.addEventListener?.('scroll',()=>{catalogInteractionUntil=Date.now()+400;},{capture:true,passive:true});
+  window.addEventListener?.('pointerdown',()=>{catalogInteractionUntil=Date.now()+400;},{capture:true,passive:true});
   function scheduleCatalogWarmup(serial){
     if(catalogWarmupSerial===serial)return;
     const scope=catalogScope(),token=currentToken();
@@ -2063,7 +2067,7 @@
     // One speculative scope at a time; explicit search shares the existing promise.
     const advance=async()=>{
       if(!alive()||next>=ids.length)return;
-      if(document.hidden||activeSearch||Date.now()<nativePlayUntil||recommendationCardInFlight.size||recommendationWatchPending||
+      if(document.hidden||activeSearch||Date.now()<catalogInteractionUntil||Date.now()<nativePlayUntil||recommendationCardInFlight.size||recommendationWatchPending||
          (typeof recommendationInitialized!=='undefined'&&recommendationInitialized&&!recommendationCatalogReady)||
          (typeof rows!=='undefined'&&[...rows.values()].some(row=>row.busy))||
          (typeof recommendationRows!=='undefined'&&[...recommendationRows.values()].some(row=>row.busy))||

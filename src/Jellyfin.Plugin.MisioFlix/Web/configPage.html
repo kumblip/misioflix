@@ -365,7 +365,7 @@
     if(!token)throw Error('Brak aktywnej sesji administratora. Zaloguj się ponownie.');
     if(typeof api?.getUrl!=='function')throw Error('Klient Jellyfin nie jest jeszcze gotowy. Spróbuj ponownie.');
     const url=api.getUrl('MisioFlix/api/diagnostics'+path);
-    const headers={Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-diagnostics", Version="0.4.244", Token="'+String(token).replace(/["\r\n]/g,'')+'"'};
+    const headers={Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-diagnostics", Version="0.4.245", Token="'+String(token).replace(/["\r\n]/g,'')+'"'};
     const response=await fetch(url,{method,cache:'no-store',headers,signal});
     if(!response.ok)throw Error('HTTP '+response.status+(response.status===401||response.status===403?' — wymagane uprawnienia administratora':response.status===404?' — sprawdź wersję wtyczki i restart serwera':''));
     const result=await response.json();
@@ -377,7 +377,7 @@
     if(window.MisioFlixDiagnosticSession)return window.MisioFlixDiagnosticSession;
     const api=getApi();if(typeof api?.getPluginConfiguration!=='function'){startupIssue='browser-module-missing';return null;}
     try{const config=await api.getPluginConfiguration(pluginId);if(config.WebDiagnosticsEnabled===false){startupIssue='browser-module-disabled';return null;}
-      await new Promise((resolve,reject)=>{const script=document.createElement('script');const timer=setTimeout(()=>{script.remove();reject(Error('timeout'));},5000);script.onload=()=>{clearTimeout(timer);resolve();};script.onerror=()=>{clearTimeout(timer);script.remove();reject(Error('load'));};script.src=api.getUrl('MisioFlix/assets/diagnostics.js')+'?v=0.4.244.0';document.head.appendChild(script);});
+      await new Promise((resolve,reject)=>{const script=document.createElement('script');const timer=setTimeout(()=>{script.remove();reject(Error('timeout'));},5000);script.onload=()=>{clearTimeout(timer);resolve();};script.onerror=()=>{clearTimeout(timer);script.remove();reject(Error('load'));};script.src=api.getUrl('MisioFlix/assets/diagnostics.js')+'?v=0.4.245.0';document.head.appendChild(script);});
     }catch{startupIssue='browser-module-load-failed';return null;}
     if(!window.MisioFlixDiagnosticSession)startupIssue='browser-module-missing';
     return window.MisioFlixDiagnosticSession||null;
@@ -391,6 +391,7 @@
     if(runtime && browser.enabled && !runtime.active)status.textContent='Serwer: '+(server.enabled?'włączona':'wyłączona')+' · ta karta: zatrzymana';
     if(runtime && browser.enabled)status.textContent+=' · '+(runtime.active?'Nagrywanie':'Zatrzymano')+' · próbki: '+runtime.timeline.length+' · czas: '+Math.round(runtime.elapsedMs/1000)+' s';
     if(browser?.session){const b=browser.session,segments=b.previousSegments||[];status.textContent+=' · stan: '+({recording:'nagrywanie',paused:'zatrzymano',finished:'zakończono',failed:'błąd startu','waiting-identity':'oczekiwanie na sesję',idle:'gotowy'}[b.state]||b.state)+' · zapis: '+(b.storageStatus==='available'?'aktywny':b.storageStatus==='unknown'?'jeszcze nie sprawdzono':'niedostępny')+' · segmenty: '+segments.length+' · automatyczne zdarzenia: '+((runtime?.incidents?.length||0)+segments.reduce((n,x)=>n+(x.performance?.incidents?.length||0),0));if(b.lifecycle?.length)status.textContent+=' · ostatnie zdarzenie: '+(issueNames[b.lifecycle.at(-1).code]||b.lifecycle.at(-1).code);if(b.storageTruncated)status.textContent+=' · zapis ograniczony limitem';}
+    const tabs=window.MisioFlixDiagnosticSession?.tabStatus?.();if(tabs)status.textContent+=' · karty z pomiarami: '+(1+tabs.peers.length)+(tabs.transport==='unavailable'?' (brak obsługi komunikacji między kartami)':'');
     if(startupIssue)status.textContent+=' · '+(issueNames[startupIssue]||startupIssue);
     if(server.stopReason)status.textContent+=' · serwer zatrzymany: '+server.stopReason;
     tbody.replaceChildren();

@@ -72,7 +72,7 @@
   }
   function createBrowserSampler(win,{valid=()=>true,onLimit=()=>{},capacity=720,interval=5000,onSample=()=>{}}={}) {
     const perf=win.performance, doc=win.document;
-    const version=String(doc?.currentScript?.src||'').match(/[?&]v=(\d+\.\d+\.\d+\.\d+)(?:&|$)/)?.[1]||'0.4.244.0';
+    const version=String(doc?.currentScript?.src||'').match(/[?&]v=(\d+\.\d+\.\d+\.\d+)(?:&|$)/)?.[1]||'0.4.245.0';
     let active=false, started=0, stopped=0, timer=0, raf=0, lastFrame=0, observers=[], listeners=[], current='other', generation=0, routeSerial=0;
     let observerFailures=[], incidents=[], timeline=[], markers=[], network=new Map(), work=new Map(), intervalWork=new Map(), intervalNetwork=new Map(), errorKinds=new Map(), support=[], pages=new Map(), lastOffsets=new Set(), frame=null, windowStats=null;
     const clock=()=>perf?.now?.()||0, round=n=>Math.round(n*10)/10, finite=n=>Number.isFinite(n)&&n>=0;
@@ -156,8 +156,30 @@ if (typeof window !== 'undefined' && window.MisioFlixDiagnostics && !window.Misi
     const d = window.MisioFlixDiagnostics.createDiagnostics(), noop=()=>{};
     const STORAGE='mf-diagnostics-v3', LIMIT=3600000, MAX_SEGMENTS=8;
     let owner='', provider=null, deadline=0, segments=[], lifecycle=[], state='idle', storageStatus='unknown', toolbar=null, expiry=0, missingSince=0, finishing=false, monitor=0, capturedServer=null, droppedSegments=0, storageTruncated=false, startedUtc=null;
+    // Same-origin, same-account opt-in session coordination; no reports sent to server.
+    const tabId=window.crypto?.randomUUID?.()||Math.random().toString(36).slice(2);
+    let channel=null, group=null, peers=new Map(), expected=new Set(), lastPublish=0;
+    try{if(typeof window.BroadcastChannel==='function')channel=new window.BroadcastChannel('mf-diagnostics-tabs-v1');}catch{}
+    function send(kind,extra={}){if(!channel||!group)return;try{channel.postMessage({kind,group,tabId,scope:scopeFingerprint(owner),...extra});}catch{}}
+    function publish(force=false){if(!channel||!group||!owner||scope()!==owner)return;if(!force&&Date.now()-lastPublish<4500)return;lastPublish=Date.now();send('checkpoint',{report:report(),visible:!window.document?.hidden});}
+    function announce(){send('start',{deadline,startedUtc});}
+    function hello(){const key=scope();if(!channel||!key)return;try{channel.postMessage({kind:'hello',tabId,scope:scopeFingerprint(key)});}catch{}}
+    if(channel)channel.onmessage=({data:m})=>{
+      const key=scope();if(!key||!m||m.tabId===tabId||m.scope!==scopeFingerprint(key))return;
+      if(m.kind==='hello'){if(state==='recording'&&group&&Date.now()<deadline)announce();return;}
+      if(m.kind==='start'&&typeof m.group==='string'&&Number.isFinite(m.deadline)&&m.deadline>Date.now()&&m.deadline<=Date.now()+LIMIT+1000){
+        if(group===m.group&&owner===key)return;
+        clear();lifecycle=[];owner=key;group=m.group;deadline=m.deadline;startedUtc=m.startedUtc;note('joined-tab-session');launch();publish(true);return;
+      }
+      if(!group||group!==m.group||owner!==key)return;
+      if(m.kind==='checkpoint'&&m.report?.performance&&(peers.size<32||peers.has(m.tabId))){
+        expected.add(m.tabId);peers.set(m.tabId,{tabId:m.tabId,receivedUtc:new Date().toISOString(),visible:!!m.visible,browser:m.report,final:!!m.final});
+      }else if(m.kind==='finish'){pause();state='finished';persist();send('checkpoint',{report:report(),final:true,visible:!window.document?.hidden});}
+      else if(m.kind==='off'){clear();}
+      else if(m.kind==='reset'&&Number.isFinite(m.deadline)&&m.deadline>Date.now()&&m.deadline<=Date.now()+LIMIT+1000){segments=[];lifecycle=[];peers.clear();expected.clear();capturedServer=null;droppedSegments=0;storageTruncated=false;deadline=m.deadline;startedUtc=m.startedUtc;launch();publish(true);}
+    };
     const note=(code)=>{lifecycle.push({code,atUtc:new Date().toISOString()});if(lifecycle.length>64)lifecycle.shift();};
-    const sampler=window.MisioFlixDiagnostics.createBrowserSampler(window,{valid:()=>Boolean(owner&&state==='recording'),onLimit:()=>pause('limit'),onSample:reason=>{if(reason==='interval')persist();}});
+    const sampler=window.MisioFlixDiagnostics.createBrowserSampler(window,{valid:()=>Boolean(owner&&state==='recording'),onLimit:()=>pause('limit'),onSample:reason=>{if(reason==='interval'){persist();publish();}}});
     function apiClient(){for(const getter of [()=>provider?.(),()=>window.ApiClient,()=>window.ConnectionManager?.getApiClient?.(),()=>typeof ApiClient!=='undefined'?ApiClient:null]){try{const api=getter();if(api)return api;}catch{}}return null;}
     function identity(){
       try{const api=apiClient(),uid=api?.getCurrentUserId?.(),sid=(typeof api?.serverId==='function'?api.serverId():api?.serverId)||window.ConnectionManager?.getCurrentServer?.()?.Id||(typeof api?.serverAddress==='function'?api.serverAddress():api?.serverAddress)||api?.getUrl?.('');
@@ -185,6 +207,7 @@ if (typeof window !== 'undefined' && window.MisioFlixDiagnostics && !window.Misi
       button('Zakończ i pobierz raport',()=>void finish());
       toolbar=bar;window.document.body.append(bar);
     }
+    function tabStatus(){return {transport:channel?'broadcast-channel':'unavailable',localTabId:tabId,peers:[...peers.values()].map(p=>({tabId:p.tabId,receivedUtc:p.receivedUtc,visible:p.visible,final:p.final,pages:(p.browser?.performance?.pages||[]).map(x=>x.route)}))};}
     function report(){
       const current=segment(), all=[...segments,current], incidents=all.flatMap((x,index)=>(x.performance.incidents||[]).map(e=>({...e,segment:index+1})));
       const summary={samples:all.reduce((n,x)=>n+x.performance.timeline.length,0),elapsedMs:all.reduce((n,x)=>n+x.performance.elapsedMs,0),incidentCounts:{longTasks:incidents.filter(x=>x.kind==='long-task').length,frameGaps:incidents.filter(x=>x.kind==='frame-gap').length,slowOperations:incidents.filter(x=>x.kind==='operation').length},worstIncidents:incidents.sort((a,b)=>b.durationMs-a.durationMs).slice(0,10)};
@@ -196,7 +219,7 @@ if (typeof window !== 'undefined' && window.MisioFlixDiagnostics && !window.Misi
       if(!owner)return;
       try{
         const saved=[...segments];const current=segment();if(current.performance.timeline.length||current.metrics.length)saved.push(current);
-        const data={scopeKey:scopeFingerprint(owner),deadline,state,lifecycle,segments:saved,startedUtc,capturedServer,droppedSegments,storageTruncated};
+        const data={scopeKey:scopeFingerprint(owner),group,deadline,state,lifecycle,segments:saved,startedUtc,capturedServer,droppedSegments,storageTruncated};
         let encoded=JSON.stringify(data);
         // Bound synchronous storage work and preserve recent samples if quota is small.
         while(encoded.length>1500000&&data.segments.length>1){data.segments.shift();data.droppedSegments++;data.storageTruncated=true;encoded=JSON.stringify(data);}
@@ -208,7 +231,7 @@ if (typeof window !== 'undefined' && window.MisioFlixDiagnostics && !window.Misi
     function stopMonitor(){if(monitor)window.clearInterval?.(monitor);monitor=0;}
     function watch(){if(monitor||!window.setInterval)return;monitor=window.setInterval(()=>{guard();if(!owner)restore();if(state==='recording')showToolbar();if(!owner&&!hasSaved())stopMonitor();},2000);}
     function hasSaved(){try{return !!window.sessionStorage.getItem(STORAGE);}catch{return false;}}
-    function clear(){window.clearTimeout?.(expiry);stopMonitor();d.setEnabled(false);sampler.clear();removeToolbar();owner='';deadline=0;segments=[];missingSince=0;state='idle';capturedServer=null;droppedSegments=0;storageTruncated=false;startedUtc=null;erase();}
+    function clear(){window.clearTimeout?.(expiry);stopMonitor();d.setEnabled(false);sampler.clear();removeToolbar();owner='';group=null;peers.clear();expected.clear();deadline=0;segments=[];missingSince=0;state='idle';capturedServer=null;droppedSegments=0;storageTruncated=false;startedUtc=null;erase();}
     function guard(){
       if(!owner)return;const info=identity(),next=info.key;
       if(info.loggedOut||(next&&next!==owner)){clear();lifecycle=[];note(info.loggedOut?'logged-out':'account-changed');return;}
@@ -224,23 +247,24 @@ if (typeof window !== 'undefined' && window.MisioFlixDiagnostics && !window.Misi
     function restore(){
       if(owner)return;let saved;try{saved=JSON.parse(window.sessionStorage.getItem(STORAGE)||'null');}catch{storageStatus='unavailable-or-full';return;}if(!saved)return;
       const info=identity();if(info.loggedOut){erase();return;}const key=info.key;if(!key){watch();return;}if(scopeFingerprint(key)!==saved.scopeKey||!Number.isFinite(saved.deadline)){erase();return;}
-      owner=key;deadline=saved.deadline;segments=(saved.segments||[]).slice(-MAX_SEGMENTS);lifecycle=(saved.lifecycle||[]).slice(-60);startedUtc=saved.startedUtc;capturedServer=saved.capturedServer||null;droppedSegments=saved.droppedSegments||0;storageTruncated=!!saved.storageTruncated;note('page-restored');watch();
+      owner=key;group=saved.group||null;deadline=saved.deadline;segments=(saved.segments||[]).slice(-MAX_SEGMENTS);lifecycle=(saved.lifecycle||[]).slice(-60);startedUtc=saved.startedUtc;capturedServer=saved.capturedServer||null;droppedSegments=saved.droppedSegments||0;storageTruncated=!!saved.storageTruncated;note('page-restored');watch();
       if((saved.state==='recording'||saved.state==='waiting-identity')&&Date.now()<deadline){while(segments.length>=MAX_SEGMENTS){segments.shift();droppedSegments++;}launch();}else{state=saved.state==='finished'?'finished':'paused';d.setEnabled(true);persist();}
     }
     function download(data,name){const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=window.document.createElement('a');a.href=url;a.download=name;a.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);}
-    async function serverQuery(path='',method='GET'){const api=apiClient(),token=typeof api?.accessToken==='function'?api.accessToken():api?.accessToken;if(!token||!api?.getUrl)throw Error('api-unavailable');const controller=new AbortController(),timeout=window.setTimeout(()=>controller.abort(),12000);try{const r=await fetch(api.getUrl('MisioFlix/api/diagnostics'+path),{method,signal:controller.signal,cache:'no-store',headers:{Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-diagnostics", Version="0.4.244", Token="'+String(token).replace(/["\r\n]/g,'')+'"'}});if(!r.ok)throw Error('http-'+r.status);const data=await r.json();if(typeof data?.enabled!=='boolean'||!Array.isArray(data.metrics))throw Error('invalid-response');return data;}finally{window.clearTimeout(timeout);}}
+    async function serverQuery(path='',method='GET'){const api=apiClient(),token=typeof api?.accessToken==='function'?api.accessToken():api?.accessToken;if(!token||!api?.getUrl)throw Error('api-unavailable');const controller=new AbortController(),timeout=window.setTimeout(()=>controller.abort(),12000);try{const r=await fetch(api.getUrl('MisioFlix/api/diagnostics'+path),{method,signal:controller.signal,cache:'no-store',headers:{Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-diagnostics", Version="0.4.245", Token="'+String(token).replace(/["\r\n]/g,'')+'"'}});if(!r.ok)throw Error('http-'+r.status);const data=await r.json();if(typeof data?.enabled!=='boolean'||!Array.isArray(data.metrics))throw Error('invalid-response');return data;}finally{window.clearTimeout(timeout);}}
     async function finish(){
       if(finishing||!owner)return;finishing=true;const original=owner;
-      if(state!=='finished')pause();let serverError=null,serverStopConfirmed=!!capturedServer;
+      if(state!=='finished')pause();if(group){send('finish');await new Promise(resolve=>window.setTimeout(resolve,1100));}if(scope()!==original){finishing=false;return;}let serverError=null,serverStopConfirmed=!!capturedServer;
       try{if(!capturedServer){const server=await serverQuery('/enable?enabled=false&capture=true','POST');if(scope()!==original)return;capturedServer=server;serverStopConfirmed=!server.enabled;if(!serverStopConfirmed)serverError='server-stop-not-confirmed';}}catch{serverError='server-report-unavailable';}
       finally{finishing=false;}
       if(scope()!==original)return;if(serverStopConfirmed)state='finished';note(serverError||'report-complete');persist();
-      download({schemaVersion:3,server:capturedServer,serverError,serverStopConfirmed,browser:report()},'MisioFlix-diagnostics.json');return {server:capturedServer,serverError,serverStopConfirmed};
+      download({schemaVersion:3,server:capturedServer,serverError,serverStopConfirmed,browser:report(),tabs:{transport:channel?'broadcast-channel':'unavailable',localTabId:tabId,otherTabs:[...peers.values()],missingFinal:[...expected].filter(id=>!peers.get(id)?.final),coverage:peers.size?'multiple-tabs':'local-tab-only'}},'MisioFlix-diagnostics.json');return {server:capturedServer,serverError,serverStopConfirmed};
     }
     window.MisioFlixDiagnosticSession = Object.freeze({
-      bindApi(getter){if(typeof getter==='function')provider=getter;restore();},
-      setEnabled(value,getter){if(typeof getter==='function')provider=getter;guard();if(!value){clear();lifecycle=[];return false;}const info=identity();if(!info.key){state='failed';note(info.reason);return false;}if(owner===info.key&&sampler.isActive()){showToolbar();return true;}if(owner!==info.key||Date.now()>=deadline||state==='finished'){clear();lifecycle=[];owner=info.key;deadline=Date.now()+LIMIT;startedUtc=new Date().toISOString();note('session-start');}else if(owner&&['paused','failed','waiting-identity'].includes(state)){addSegment();}return launch();},
-      reset(){guard();if(owner){segments=[];lifecycle=[];capturedServer=null;droppedSegments=0;storageTruncated=false;deadline=Date.now()+LIMIT;startedUtc=new Date().toISOString();launch();}},
+      tabStatus(){guard();return tabStatus();},
+      bindApi(getter){if(typeof getter==='function')provider=getter;restore();hello();},
+      setEnabled(value,getter){if(typeof getter==='function')provider=getter;guard();if(!value){send('off');clear();lifecycle=[];return false;}const info=identity();if(!info.key){state='failed';note(info.reason);return false;}if(owner===info.key&&sampler.isActive()){showToolbar();return true;}if(owner!==info.key||Date.now()>=deadline||state==='finished'){clear();lifecycle=[];owner=info.key;deadline=Date.now()+LIMIT;startedUtc=new Date().toISOString();group=window.crypto?.randomUUID?.()||tabId+'-'+Date.now();note('session-start');}else if(owner&&['paused','failed','waiting-identity'].includes(state)){addSegment();}const ok=launch();if(ok){announce();publish(true);}return ok;},
+      reset(){guard();if(owner){segments=[];lifecycle=[];capturedServer=null;droppedSegments=0;storageTruncated=false;deadline=Date.now()+LIMIT;startedUtc=new Date().toISOString();peers.clear();expected.clear();send('reset',{deadline,startedUtc});launch();}},
       snapshot(){guard();restore();if(owner&&!scope())return {schemaVersion:3,enabled:false,metrics:[],performance:{active:false,timeline:[]},session:{state:'waiting-identity',lifecycle:[...lifecycle]}};if(owner&&sampler.isActive())sampler.sample('export');return report();},
       isEnabled(){guard();return Boolean(owner&&state!=='waiting-identity');},
       start(operation, cache) { if(!owner)return noop; guard(); if(!owner||!sampler.isActive())return noop; const end=d.start(operation,cache), at=window.performance.now(), gen=sampler.generation(); let done=false;return ()=>{if(done)return;done=true;guard(); if(gen!==sampler.generation())return; end(); sampler.observeWork(operation,window.performance.now()-at);}; },
@@ -255,7 +279,7 @@ if (typeof window !== 'undefined' && window.MisioFlixDiagnostics && !window.Misi
       apiError() { guard(); if(sampler.isActive())d.apiError(); }
     });
     window.addEventListener('hashchange',()=>{guard();restore();if(state==='recording')showToolbar();});
-    window.addEventListener('pagehide',()=>{if(owner){if(sampler.isActive())sampler.sample('pagehide');persist();}});
-    restore();
+    window.addEventListener('pagehide',()=>{if(owner){if(sampler.isActive())sampler.sample('pagehide');persist();publish(true);}});
+    restore();hello();if(channel){let discoveryAttempts=0;const discovery=window.setInterval?.(()=>{hello();if(scope()||++discoveryAttempts>=30)window.clearInterval?.(discovery);},1000);window.addEventListener('focus',hello);window.document?.addEventListener?.('visibilitychange',()=>{if(!window.document?.hidden)hello();});}
   })();
 }
