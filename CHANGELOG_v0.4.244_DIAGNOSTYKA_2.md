@@ -1,0 +1,17 @@
+# MisioFlix 0.4.244.0 — diagnostyka 2.0
+
+Baza: pełne źródła 0.4.243.0 (porównanie mechanizmu z 0.4.242.0).
+
+- Panel przekazuje rejestratorowi aktualny getter API klienta Jellyfin. Włączenie sprawdza realny start samplera, powstanie pierwszej próbki i pasek. Błąd identyfikacji/uruchomienia ma kod i opis, a przy braku skryptu panel podejmuje próbę załadowania go, o ile moduł nie został wyłączony w kompatybilności. Ponowienie startu bez automatycznego zerowania serwera.
+- Rejestrator zachowuje ograniczone punkty kontrolne w `sessionStorage` co 5 sekund i przy `pagehide`, odtwarza je w tej samej karcie po rozpoznaniu tej samej sesji; poprzednie dokumenty są osobnymi segmentami. Zmiana użytkownika/serwera lub wylogowanie usuwa lokalną sesję. Brak lub limit miejsca jest jawnie raportowany. Maks. 8 segmentów, 720 próbek na segment, zapis przycięty do ok. 1,5 mln znaków, z oznaczeniem przycięcia. Odtworzenie zależy od dostępności magazynu i klienta API. Zamknięcie karty nie gwarantuje zachowania danych. Lokalny odcisk zakresu nie jest mechanizmem uwierzytelniania; tokenów i surowych identyfikatorów/adresów nie zapisujemy w raporcie ani w tym magazynie.
+- Automatyczne zdarzenia: długie zadania (jeśli obsługiwane przez przeglądarkę), odstępy klatek >100 ms na widocznej stronie, instrumentowane operacje >=100 ms (czas ścienny, niekoniecznie CPU), z trasą, czasem i podsumowaniem. Raport zachowuje metryki DOM, sieci, pamięci (jeśli dostępna), pracy modułów, playback i błędów z 0.4.243. Lista obsługiwanych/nieudanych obserwatorów. Zdarzenia mogą się nakładać; nie należy ich sumować jako czasu zacięcia.
+- „Zakończ i pobierz raport” na pasku i w panelu. Nowy wariant istniejącego administracyjnego POST `/enable?enabled=false&capture=true` zatrzymuje globalny agregat serwera bez kasowania danych i zwraca zamrożony snapshot. W razie błędu transportu eksport zawiera dane przeglądarki i kod braku serwera; można ponowić. Ponowny pełny eksport w tej samej sesji zachowuje zebrany snapshot.
+- Oba rejestratory mają godzinny limit; serwer zachowuje końcowe wyniki do restartu, nowego uruchomienia lub jawnego wyczyszczenia. Serwer zbiera globalnie, a nie per karta; jeśli był już aktywny, jego wcześniejsze próbki pozostają do czasu resetu. Zatrzymanie pełnego raportu zatrzymuje globalny pomiar. „Wyłącz i wyczyść” celowo kasuje dane.
+- Bez zmian w funkcjonalności bibliotek, ramek, karuzel, personalizacji, MAL i odtwarzania poza diagnostyką. Nie dodano instrumentacji osobnych zapytań do bazy ani pomiaru czasu pierwszej klatki po kliknięciu; istniejące `playHandoff` mierzy przekazanie do natywnego odtwarzania. Metryki procesu są zagregowane dla procesu Jellyfin, a nie tylko MisioFlixa.
+
+## Weryfikacja
+
+- `python tools/run_tests.py` — utrzymywany zestaw testów.
+- `python tools/test_diagnostics_243_browser.py` — Chromium 390×844 i 1440×900, 1500 kart, długie zadania, mutacje, duplikaty, prywatność.
+- `python tools/test_diagnostics_244_browser.py` — Chromium, symulowana pamięć karty i API: brak globalnego klienta, powód nieudanego startu, odtwarzanie segmentu, zdarzenia, eksport, zmiana konta.
+- Brak SDK .NET 10 i instancji Jellyfin w środowisku przygotowania; kompilacja DLL i weryfikacja rzeczywistego endpointu muszą przejść w istniejącym GitHub Actions / na docelowej instancji. ZIP zawiera źródła, nie gotową DLL. Manifest publikacyjny pozostawiono bez fikcyjnej sumy kontrolnej nowego wydania; istniejący workflow wygeneruje ją po kompilacji.

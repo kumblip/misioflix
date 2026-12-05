@@ -1,7 +1,7 @@
 /* MisioFlix: opt-in, bounded diagnostics; no request payloads or credentials. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.MisioFlixDiagnostics = factory();
+  else if(!root.MisioFlixDiagnostics) root.MisioFlixDiagnostics = factory();
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
   const operations = Object.freeze(['catalog', 'recommendations', 'carouselRender', 'filterChange', 'playHandoff', 'recommendationCards', 'client.markSections', 'client.markCards', 'client.syncPrimaryPoster', 'client.flushMetadata', 'client.queueMetadata', 'client.observeVisible', 'client.IntersectionObserver.1', 'client.mfDecorateFolders', 'client.IntersectionObserver.2', 'client.decorate', 'client.MutationObserver.3', 'library-scroll.verifyNativeQuery', 'library-scroll.reset', 'library-scroll.configure', 'library-scroll.loadMore', 'library-scroll.reconcile', 'library-scroll.MutationObserver.1', 'local-watch.paint', 'local-watch.paintSearchRows', 'local-watch.refresh', 'language-flags.paint', 'language-flags.flush', 'language-flags.scan', 'language-flags.IntersectionObserver.1', 'language-flags.MutationObserver.2', 'mal.decorateMalEpisodeFrames', 'mal.decorateMalCards', 'mal.request', 'mal.renderArchive', 'mal.renderEntry', 'mal.syncDetails', 'mal.tick', 'mal.MutationObserver.1', 'details.syncAnimeDetailsControls', 'details.loadQuick', 'details.loadViewingHistory', 'details.update', 'details.MutationObserver.1', 'details.MutationObserver.2', 'home.IntersectionObserver.1', 'home.renderCard', 'home.paintWatchlistShelf', 'home.loadShelf', 'home.paintSearchResults', 'home.appendMoreResults', 'home.refreshGenreCounts', 'home.loadSearch', 'home.fetchRecommendationCardBatch', 'home.loadRecommendationPage', 'home.paintRecommendationSets', 'home.IntersectionObserver.2', 'home.renderLibraryRows', 'home.IntersectionObserver.3', 'home.mount', 'home.reconcile', 'home.MutationObserver.4', 'appearance.apply', 'appearance.refreshPreview', 'appearance.ResizeObserver.1', 'marks.posterContent', 'marks.nativePosterContent', 'marks.IntersectionObserver.1', 'local-watch.MutationObserver.1', 'client.MutationObserver.4', 'home.MutationObserver.5', 'details.ResizeObserver.3']);
@@ -58,7 +58,7 @@
     try{if(url.origin!==new URL(base).origin)return 'external';}catch{return 'other';}
     const p=url.pathname.toLowerCase();
     const m=p.match(/\/misioflix\/api\/([^?#]+)/);
-    if(m){const endpoint=mfEndpoints.find(x=>m[1]===x||m[1].startsWith(x+'/'));return endpoint?'mf:'+endpoint:'mf:other';}
+    if(m){const endpoint=mfEndpoints.filter(x=>m[1]===x||m[1].startsWith(x+'/')).sort((a,b)=>b.length-a.length)[0];return endpoint?'mf:'+endpoint:'mf:other';}
     if(/\/items\/[^/]+\/images\//.test(p))return 'jf:image';
     if(/\/(?:videos|audio)\//.test(p)||/\.(?:m3u8|ts|m4s)$/.test(p))return 'jf:media';
     if(/\/(?:users\/[^/]+\/)?items(?:\/|$)/.test(p))return 'jf:items';
@@ -70,18 +70,19 @@
     if(['script','link','css','font'].includes(initiator))return 'web:asset';
     return 'other';
   }
-  function createBrowserSampler(win,{valid=()=>true,onLimit=()=>{},capacity=720,interval=5000}={}) {
+  function createBrowserSampler(win,{valid=()=>true,onLimit=()=>{},capacity=720,interval=5000,onSample=()=>{}}={}) {
     const perf=win.performance, doc=win.document;
-    const version=String(doc?.currentScript?.src||'').match(/[?&]v=(\d+\.\d+\.\d+\.\d+)(?:&|$)/)?.[1]||'0.4.243.0';
+    const version=String(doc?.currentScript?.src||'').match(/[?&]v=(\d+\.\d+\.\d+\.\d+)(?:&|$)/)?.[1]||'0.4.244.0';
     let active=false, started=0, stopped=0, timer=0, raf=0, lastFrame=0, observers=[], listeners=[], current='other', generation=0, routeSerial=0;
-    let timeline=[], markers=[], network=new Map(), work=new Map(), intervalWork=new Map(), intervalNetwork=new Map(), errorKinds=new Map(), support=[], pages=new Map(), lastOffsets=new Set(), frame=null, windowStats=null;
+    let observerFailures=[], incidents=[], timeline=[], markers=[], network=new Map(), work=new Map(), intervalWork=new Map(), intervalNetwork=new Map(), errorKinds=new Map(), support=[], pages=new Map(), lastOffsets=new Set(), frame=null, windowStats=null;
     const clock=()=>perf?.now?.()||0, round=n=>Math.round(n*10)/10, finite=n=>Number.isFinite(n)&&n>=0;
     const freshFrame=()=>({count:0,sumMs:0,maxMs:0,over25:0,over50:0,over100:0});
     const freshWindow=()=>({scrollEvents:0,clicks:0,keys:0,longTasks:0,longTaskMs:0,maxLongTaskMs:0,layoutShifts:0,layoutShiftScore:0,errors:0,rejections:0,mediaWaiting:0,mediaStalled:0,mediaPlaying:0,mediaSeeking:0,mediaErrors:0});
     const keep=(list,item,limit=capacity)=>{if(list.length>=limit)list.shift();list.push(item);};
+    function incident(kind,ms,operation,at=clock()){keep(incidents,{atMs:round(Math.max(0,at-started)),route:current,visit:routeSerial,kind,durationMs:round(ms),...(operation?{operation}:{})},256);}
     function page(){let p=pages.get(current);if(!p){p={visits:0,samples:0,peakDom:0,peakCards:0,peakExtra:0,scrollEvents:0,longTasks:0,longTaskMs:0,frameCount:0,slowFrames:0};pages.set(current,p);}return p;}
     function stat(map,key){let s=map.get(key);if(!s){s={count:0,totalMs:0,maxMs:0};map.set(key,s);}return s;}
-    function observeWork(op,duration,records,added,removed){if(!active||!operations.includes(op)||!finite(duration))return;for(const map of [work,intervalWork]){const s=stat(map,current+'|'+op);s.count++;s.totalMs+=duration;s.maxMs=Math.max(s.maxMs,duration);if(finite(records)){s.records=(s.records||0)+records;s.added=(s.added||0)+added;s.removed=(s.removed||0)+removed;}}}
+    function observeWork(op,duration,records,added,removed){if(!active||!operations.includes(op)||!finite(duration))return;if(duration>=100)incident('operation',duration,op);for(const map of [work,intervalWork]){const s=stat(map,current+'|'+op);s.count++;s.totalMs+=duration;s.maxMs=Math.max(s.maxMs,duration);if(finite(records)){s.records=(s.records||0)+records;s.added=(s.added||0)+added;s.removed=(s.removed||0)+removed;}}}
     const summary=(map,n)=>[...map].sort((a,b)=>b[1].totalMs-a[1].totalMs).slice(0,n).map(([key,v])=>({key,...v}));
     function library(event,offset,returned,appended){
       if(!active||!['reset','configure','request','append','failure','verify'].includes(event))return;
@@ -109,7 +110,7 @@
       const surface=doc?.querySelector?.('.mf-ap-overlay')?'appearance':doc?.querySelector?.('.mf-home-search-overlay')?'popout-or-search':current;
       const p=page();p.samples++;p.peakDom=Math.max(p.peakDom,dom.elements);p.peakCards=Math.max(p.peakCards,dom.nativeCards+dom.extraCards+dom.homeCards);p.peakExtra=Math.max(p.peakExtra,dom.extraCards);p.scrollEvents+=windowStats.scrollEvents;p.longTasks+=windowStats.longTasks;p.longTaskMs+=windowStats.longTaskMs;p.frameCount+=frame.count;p.slowFrames+=frame.over50;
       keep(timeline,{atMs:round(t-started),route:current,visit:routeSerial,reason,surface,visible:!doc?.hidden,viewport:{width:win.innerWidth??null,height:win.innerHeight??null},dom,heap:mem,playback,hotWork:summary(intervalWork,12),network:summary(intervalNetwork,12),frames:{...frame,meanMs:frame.count?round(frame.sumMs/frame.count):null},activity:{...windowStats},samplerMs:round(clock()-t)});
-      frame=freshFrame();windowStats=freshWindow();intervalWork.clear();intervalNetwork.clear();return timeline[timeline.length-1];
+      frame=freshFrame();windowStats=freshWindow();intervalWork.clear();intervalNetwork.clear();try{onSample(reason);}catch{}return timeline[timeline.length-1];
     }
     function mark(label='checkpoint'){if(!active||!valid())return;const event=['checkpoint','scroll-start','lag','scroll-end','home','library','search','details','playback'].includes(label)?label:'checkpoint';keep(markers,{atMs:round(clock()-started),route:current,visit:routeSerial,event},128);sample(event);}
     function transition(){if(!active||!valid())return;sample('route-end');current=routeKind(win.location?.hash);routeSerial++;page().visits++;lastOffsets.clear();lastFrame=0;keep(markers,{atMs:round(clock()-started),route:current,visit:routeSerial,event:'route'},128);}
@@ -119,7 +120,7 @@
       const key=current+'|'+(rejection?'rejection':'error')+'|'+source+'|'+type;errorKinds.set(key,(errorKinds.get(key)||0)+1);
     }
     function on(target,name,fn,options){if(!target?.addEventListener)return;target.addEventListener(name,fn,options);listeners.push(()=>target.removeEventListener?.(name,fn,options));}
-    function frameTick(t){if(!active)return;if(!doc?.hidden&&lastFrame){const dt=t-lastFrame;if(dt>0){frame.count++;frame.sumMs+=dt;frame.maxMs=Math.max(frame.maxMs,dt);if(dt>25)frame.over25++;if(dt>50)frame.over50++;if(dt>100)frame.over100++;}}lastFrame=doc?.hidden?0:t;raf=win.requestAnimationFrame?.(frameTick)||0;}
+    function frameTick(t){if(!active)return;if(!doc?.hidden&&lastFrame){const dt=t-lastFrame;if(dt>0){frame.count++;frame.sumMs+=dt;frame.maxMs=Math.max(frame.maxMs,dt);if(dt>25)frame.over25++;if(dt>50)frame.over50++;if(dt>100){frame.over100++;incident('frame-gap',dt);}}}lastFrame=doc?.hidden?0:t;raf=win.requestAnimationFrame?.(frameTick)||0;}
     function start(){
       if(active)return;active=true;generation++;started=clock();stopped=0;current=routeKind(win.location?.hash);routeSerial=1;frame=freshFrame();windowStats=freshWindow();page().visits++;
       for(const type of ['resource','longtask','layout-shift','event','long-animation-frame','paint','largest-contentful-paint']){
@@ -127,10 +128,10 @@
         try{const observer=new win.PerformanceObserver(list=>{if(!active||!valid())return;for(const e of list.getEntries()){
           if(e.startTime<started)continue;
           if(type==='resource')resource(e);
-          else if(type==='longtask'){windowStats.longTasks++;windowStats.longTaskMs+=e.duration;windowStats.maxLongTaskMs=Math.max(windowStats.maxLongTaskMs,e.duration);}
+          else if(type==='longtask'){windowStats.longTasks++;windowStats.longTaskMs+=e.duration;windowStats.maxLongTaskMs=Math.max(windowStats.maxLongTaskMs,e.duration);incident('long-task',e.duration,undefined,e.startTime);}
           else if(type==='layout-shift'){if(!e.hadRecentInput){windowStats.layoutShifts++;windowStats.layoutShiftScore+=e.value;}}
           else {const s=stat(work,current+'|browser.'+type);s.count++;s.totalMs+=e.duration||0;s.maxMs=Math.max(s.maxMs,e.duration||0);if(type==='event'&&finite(e.processingStart-e.startTime))s.inputDelayMs=(s.inputDelayMs||0)+e.processingStart-e.startTime;if(type==='long-animation-frame'&&finite(e.blockingDuration))s.blockingMs=(s.blockingMs||0)+e.blockingDuration;}
-        }});observer.observe({type,...(type==='event'?{durationThreshold:16}:{})});observers.push(observer);support.push(type);}catch{}
+        }});observer.observe({type,...(type==='event'?{durationThreshold:16}:{})});observers.push(observer);support.push(type);}catch{observerFailures.push(type);}
       }
       on(win,'hashchange',transition);on(doc,'scroll',()=>{windowStats.scrollEvents++;},{capture:true,passive:true});on(doc,'click',()=>{windowStats.clicks++;},{capture:true,passive:true});on(doc,'keydown',()=>{windowStats.keys++;},{capture:true,passive:true});on(win,'error',e=>{windowStats.errors++;recordError(e,false);},true);on(win,'unhandledrejection',e=>{windowStats.rejections++;recordError(e,true);});for(const [event,key] of [['waiting','mediaWaiting'],['stalled','mediaStalled'],['playing','mediaPlaying'],['seeking','mediaSeeking'],['error','mediaErrors']])on(doc,event,e=>{if(e.target?.tagName==='VIDEO')windowStats[key]++;},true);on(doc,'visibilitychange',()=>{lastFrame=0;sample('visibility');});
       if(win.requestAnimationFrame)raf=win.requestAnimationFrame(frameTick);
@@ -138,62 +139,123 @@
       sample('start');
     }
     function stop(){if(active)stopped=clock();active=false;generation++;if(timer)win.clearInterval?.(timer);if(raf)win.cancelAnimationFrame?.(raf);timer=raf=0;lastFrame=0;for(const o of observers)o.disconnect();for(const remove of listeners)remove();observers=[];listeners=[];}
-    function clear(){stop();started=stopped=0;timeline=[];markers=[];network=new Map();work=new Map();intervalWork=new Map();intervalNetwork=new Map();errorKinds=new Map();pages=new Map();lastOffsets=new Set();support=[];}
+    function clear(){stop();started=stopped=0;timeline=[];markers=[];network=new Map();work=new Map();intervalWork=new Map();intervalNetwork=new Map();errorKinds=new Map();pages=new Map();lastOffsets=new Set();support=[];observerFailures=[];incidents=[];}
     function snapshot(){
       const nav=perf?.getEntriesByType?.('navigation')?.[0];
       const navigation=nav?Object.fromEntries(['duration','domInteractive','domContentLoadedEventEnd','loadEventEnd','responseStart','responseEnd','transferSize'].filter(k=>finite(nav[k])).map(k=>[k,nav[k]])):null;
-      return {schemaVersion:2,pluginVersion:version,active,elapsedMs:routeSerial&&timeline.length?round(Math.max(0,(active?clock():stopped)-started)):0,sampleIntervalMs:interval,timelineCapacity:capacity,supportedEntryTypes:[...support],device:{width:win.innerWidth??null,height:win.innerHeight??null,dpr:win.devicePixelRatio??null,logicalCores:win.navigator?.hardwareConcurrency??null,deviceMemoryGiB:win.navigator?.deviceMemory??null},navigation,pages:[...pages].map(([route,v])=>({route,...v})),network:[...network].map(([key,v])=>({key,...v})),errors:[...errorKinds].map(([key,count])=>({key,count})),work:[...work].map(([key,v])=>({key,...v})),timeline:timeline.map(v=>JSON.parse(JSON.stringify(v))),markers:markers.map(v=>({...v}))};
+      return {schemaVersion:2,pluginVersion:version,active,elapsedMs:routeSerial&&timeline.length?round(Math.max(0,(active?clock():stopped)-started)):0,sampleIntervalMs:interval,timelineCapacity:capacity,supportedEntryTypes:[...support],observerFailures:[...observerFailures],incidents:[...incidents],device:{width:win.innerWidth??null,height:win.innerHeight??null,dpr:win.devicePixelRatio??null,logicalCores:win.navigator?.hardwareConcurrency??null,deviceMemoryGiB:win.navigator?.deviceMemory??null},navigation,pages:[...pages].map(([route,v])=>({route,...v})),network:[...network].map(([key,v])=>({key,...v})),errors:[...errorKinds].map(([key,count])=>({key,count})),work:[...work].map(([key,v])=>({key,...v})),timeline:timeline.map(v=>JSON.parse(JSON.stringify(v))),markers:markers.map(v=>({...v}))};
     }
     return Object.freeze({start,stop,clear,sample,mark,snapshot,observeWork,library,isActive:()=>active,generation:()=>generation});
   }
   return Object.freeze({ createDiagnostics, createBrowserSampler, routeKind, resourceKind });
 });
 
-// Browser-only session: opt-in on the admin page, never persisted or sent.
+// Browser session: explicit opt-in, bounded same-tab checkpoints, no automatic upload.
 if (typeof window !== 'undefined' && window.MisioFlixDiagnostics && !window.MisioFlixDiagnosticSession) {
   (() => {
     const d = window.MisioFlixDiagnostics.createDiagnostics(), noop=()=>{};
-    let owner = '';
-    const sampler=window.MisioFlixDiagnostics.createBrowserSampler(window,{valid:()=>{guard();return Boolean(owner);},onLimit:()=>removeToolbar()});
-    function scope() {
-      try {
-        const api = typeof ApiClient !== 'undefined' && ApiClient ? ApiClient : window.ApiClient || window.ConnectionManager?.getApiClient?.();
-        const uid = api?.getCurrentUserId?.();
-        const sid = (typeof api?.serverId === 'function' ? api.serverId() : api?.serverId) || window.ConnectionManager?.getCurrentServer?.()?.Id || (typeof api?.serverAddress === 'function' ? api.serverAddress() : api?.serverAddress);
-        const token = typeof api?.accessToken === 'function' ? api.accessToken() : api?.accessToken;
-        return uid && sid && token ? JSON.stringify([sid, uid]) : '';
-      } catch { return ''; }
+    const STORAGE='mf-diagnostics-v3', LIMIT=3600000, MAX_SEGMENTS=8;
+    let owner='', provider=null, deadline=0, segments=[], lifecycle=[], state='idle', storageStatus='unknown', toolbar=null, expiry=0, missingSince=0, finishing=false, monitor=0, capturedServer=null, droppedSegments=0, storageTruncated=false, startedUtc=null;
+    const note=(code)=>{lifecycle.push({code,atUtc:new Date().toISOString()});if(lifecycle.length>64)lifecycle.shift();};
+    const sampler=window.MisioFlixDiagnostics.createBrowserSampler(window,{valid:()=>Boolean(owner&&state==='recording'),onLimit:()=>pause('limit'),onSample:reason=>{if(reason==='interval')persist();}});
+    function apiClient(){for(const getter of [()=>provider?.(),()=>window.ApiClient,()=>window.ConnectionManager?.getApiClient?.(),()=>typeof ApiClient!=='undefined'?ApiClient:null]){try{const api=getter();if(api)return api;}catch{}}return null;}
+    function identity(){
+      try{const api=apiClient(),uid=api?.getCurrentUserId?.(),sid=(typeof api?.serverId==='function'?api.serverId():api?.serverId)||window.ConnectionManager?.getCurrentServer?.()?.Id||(typeof api?.serverAddress==='function'?api.serverAddress():api?.serverAddress)||api?.getUrl?.('');
+        const token=typeof api?.accessToken==='function'?api.accessToken():api?.accessToken;
+        if(!api)return {reason:'api-client-unavailable'};if(!token)return {reason:'authentication-unavailable',loggedOut:true};if(!uid)return {reason:'user-id-unavailable'};if(!sid)return {reason:'server-id-unavailable'};
+        return {key:JSON.stringify([String(sid).split(/[?#]/)[0],String(uid)])};
+      }catch{return {reason:'identity-check-failed'};}
     }
-    let toolbar=null;
+    function scope(){return identity().key||'';}
+    // Local, non-cryptographic scope fingerprint only prevents accidental mixing
+    // of accounts across reloads. Authorization always uses the live Jellyfin API.
+    function scopeFingerprint(value){return [2166136261,2246822507,3266489909,668265263].map((seed,i)=>{let h=seed;for(let n=0;n<value.length;n++){h=Math.imul(h^value.charCodeAt(n),[16777619,1597334677,3812015801,2654435761][i]);h^=h>>>13;}return (h>>>0).toString(16).padStart(8,'0');}).join('');}
+
     function removeToolbar(){toolbar?.remove();toolbar=null;}
     function showToolbar(){
-      if(!window.document?.body||toolbar?.isConnected)return;
+      if(!owner||!window.document?.body||toolbar?.isConnected)return;
       const bar=window.document.createElement('div');bar.id='mf-diagnostics-recorder';
       bar.setAttribute('role','group');bar.setAttribute('aria-label','Diagnostyka wydajności');
-      bar.style.cssText='position:fixed;left:8px;bottom:8px;z-index:2147482000;display:flex;gap:4px;flex-wrap:wrap;max-width:calc(100vw - 16px);padding:4px;background:#231323;border:1px solid #795069;border-radius:8px;color:#fff;font:12px sans-serif';
+      bar.style.cssText='position:fixed;left:8px;bottom:8px;z-index:2147482000;display:flex;align-items:center;gap:4px;flex-wrap:wrap;max-width:calc(100vw - 16px);padding:4px;background:#231323;border:1px solid #795069;border-radius:8px;color:#fff;font:12px sans-serif';
+      const label=window.document.createElement('span');label.textContent='● '+(state==='recording'?'Nagrywanie':'Zatrzymano');bar.append(label);
       function button(label,action){const b=window.document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='padding:5px 8px;border:1px solid #795069;border-radius:5px;background:#352133;color:#fff;font:inherit';b.addEventListener('click',action);bar.append(b);}
-      button('Zacięcie',()=>window.MisioFlixDiagnosticSession.mark('lag'));
-      button('Znacznik',()=>window.MisioFlixDiagnosticSession.mark('checkpoint'));
+      if(state==='recording'){button('Zacięcie',()=>window.MisioFlixDiagnosticSession.mark('lag'));button('Znacznik',()=>window.MisioFlixDiagnosticSession.mark('checkpoint'));}
       button('JSON',()=>window.MisioFlixDiagnosticSession.export());
-      button('Stop',()=>window.MisioFlixDiagnosticSession.pause());
+      if(state==='recording')button('Stop',()=>window.MisioFlixDiagnosticSession.pause());
+      button('Zakończ i pobierz raport',()=>void finish());
       toolbar=bar;window.document.body.append(bar);
     }
-    function guard() { if (owner && owner !== scope()) { d.setEnabled(false); sampler.clear(); removeToolbar(); owner = ''; } }
+    function report(){
+      const current=segment(), all=[...segments,current], incidents=all.flatMap((x,index)=>(x.performance.incidents||[]).map(e=>({...e,segment:index+1})));
+      const summary={samples:all.reduce((n,x)=>n+x.performance.timeline.length,0),elapsedMs:all.reduce((n,x)=>n+x.performance.elapsedMs,0),incidentCounts:{longTasks:incidents.filter(x=>x.kind==='long-task').length,frameGaps:incidents.filter(x=>x.kind==='frame-gap').length,slowOperations:incidents.filter(x=>x.kind==='operation').length},worstIncidents:incidents.sort((a,b)=>b.durationMs-a.durationMs).slice(0,10)};
+      return {...current,session:{state,storageStatus,lifecycle:[...lifecycle],startedUtc,remainingMs:Math.max(0,deadline-Date.now()),droppedSegments,storageTruncated,previousSegments:[...segments],serverCaptureAvailable:!!capturedServer,toolbarPresent:!!toolbar?.isConnected,summary}};
+    }
+    function segment(){return {...d.snapshot(),performance:sampler.snapshot()};}
+    function addSegment(){const value=segment();if(!value.performance.timeline.length&&!value.metrics.length)return;segments.push(value);while(segments.length>=MAX_SEGMENTS){segments.shift();droppedSegments++;}}
+    function persist(){
+      if(!owner)return;
+      try{
+        const saved=[...segments];const current=segment();if(current.performance.timeline.length||current.metrics.length)saved.push(current);
+        const data={scopeKey:scopeFingerprint(owner),deadline,state,lifecycle,segments:saved,startedUtc,capturedServer,droppedSegments,storageTruncated};
+        let encoded=JSON.stringify(data);
+        // Bound synchronous storage work and preserve recent samples if quota is small.
+        while(encoded.length>1500000&&data.segments.length>1){data.segments.shift();data.droppedSegments++;data.storageTruncated=true;encoded=JSON.stringify(data);}
+        if(encoded.length>1500000){const last=data.segments.at(-1);if(last){last.performance.timeline=last.performance.timeline.slice(-120);data.storageTruncated=true;encoded=JSON.stringify(data);}}
+        window.sessionStorage.setItem(STORAGE,encoded);storageStatus='available';storageTruncated=data.storageTruncated;
+      }catch{storageStatus='unavailable-or-full';}
+    }
+    function erase(){try{window.sessionStorage.removeItem(STORAGE);}catch{}}
+    function stopMonitor(){if(monitor)window.clearInterval?.(monitor);monitor=0;}
+    function watch(){if(monitor||!window.setInterval)return;monitor=window.setInterval(()=>{guard();if(!owner)restore();if(state==='recording')showToolbar();if(!owner&&!hasSaved())stopMonitor();},2000);}
+    function hasSaved(){try{return !!window.sessionStorage.getItem(STORAGE);}catch{return false;}}
+    function clear(){window.clearTimeout?.(expiry);stopMonitor();d.setEnabled(false);sampler.clear();removeToolbar();owner='';deadline=0;segments=[];missingSince=0;state='idle';capturedServer=null;droppedSegments=0;storageTruncated=false;startedUtc=null;erase();}
+    function guard(){
+      if(!owner)return;const info=identity(),next=info.key;
+      if(info.loggedOut||(next&&next!==owner)){clear();lifecycle=[];note(info.loggedOut?'logged-out':'account-changed');return;}
+      if(!next){if(!missingSince){missingSince=Date.now();note('identity-temporarily-unavailable');}if(state==='recording'){sampler.stop();state='waiting-identity';removeToolbar();persist();}if(Date.now()-missingSince>30000){clear();lifecycle=[];note('identity-lost');}}
+      else{missingSince=0;if(state==='waiting-identity'){addSegment();launch();}}
+    }
+    function launch(){
+      if(!owner)return false;if(Date.now()>=deadline){pause('limit');return false;}
+      try{d.setEnabled(true);d.reset();sampler.clear();state='recording';sampler.start();if(!sampler.isActive()||!sampler.snapshot().timeline.length)throw Error('start');note('browser-started');showToolbar();window.clearTimeout?.(expiry);expiry=window.setTimeout?.(()=>pause('limit'),Math.max(0,deadline-Date.now()))||0;watch();persist();return true;}
+      catch{sampler.stop();state='failed';note('browser-start-failed');watch();persist();return false;}
+    }
+    function pause(reason='user'){if(!owner)return;if(sampler.isActive())sampler.sample('pause');sampler.stop();window.clearTimeout?.(expiry);state='paused';note(reason==='limit'?'time-limit':'browser-paused');removeToolbar();persist();}
+    function restore(){
+      if(owner)return;let saved;try{saved=JSON.parse(window.sessionStorage.getItem(STORAGE)||'null');}catch{storageStatus='unavailable-or-full';return;}if(!saved)return;
+      const info=identity();if(info.loggedOut){erase();return;}const key=info.key;if(!key){watch();return;}if(scopeFingerprint(key)!==saved.scopeKey||!Number.isFinite(saved.deadline)){erase();return;}
+      owner=key;deadline=saved.deadline;segments=(saved.segments||[]).slice(-MAX_SEGMENTS);lifecycle=(saved.lifecycle||[]).slice(-60);startedUtc=saved.startedUtc;capturedServer=saved.capturedServer||null;droppedSegments=saved.droppedSegments||0;storageTruncated=!!saved.storageTruncated;note('page-restored');watch();
+      if((saved.state==='recording'||saved.state==='waiting-identity')&&Date.now()<deadline){while(segments.length>=MAX_SEGMENTS){segments.shift();droppedSegments++;}launch();}else{state=saved.state==='finished'?'finished':'paused';d.setEnabled(true);persist();}
+    }
+    function download(data,name){const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=window.document.createElement('a');a.href=url;a.download=name;a.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);}
+    async function serverQuery(path='',method='GET'){const api=apiClient(),token=typeof api?.accessToken==='function'?api.accessToken():api?.accessToken;if(!token||!api?.getUrl)throw Error('api-unavailable');const controller=new AbortController(),timeout=window.setTimeout(()=>controller.abort(),12000);try{const r=await fetch(api.getUrl('MisioFlix/api/diagnostics'+path),{method,signal:controller.signal,cache:'no-store',headers:{Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-diagnostics", Version="0.4.244", Token="'+String(token).replace(/["\r\n]/g,'')+'"'}});if(!r.ok)throw Error('http-'+r.status);const data=await r.json();if(typeof data?.enabled!=='boolean'||!Array.isArray(data.metrics))throw Error('invalid-response');return data;}finally{window.clearTimeout(timeout);}}
+    async function finish(){
+      if(finishing||!owner)return;finishing=true;const original=owner;
+      if(state!=='finished')pause();let serverError=null,serverStopConfirmed=!!capturedServer;
+      try{if(!capturedServer){const server=await serverQuery('/enable?enabled=false&capture=true','POST');if(scope()!==original)return;capturedServer=server;serverStopConfirmed=!server.enabled;if(!serverStopConfirmed)serverError='server-stop-not-confirmed';}}catch{serverError='server-report-unavailable';}
+      finally{finishing=false;}
+      if(scope()!==original)return;if(serverStopConfirmed)state='finished';note(serverError||'report-complete');persist();
+      download({schemaVersion:3,server:capturedServer,serverError,serverStopConfirmed,browser:report()},'MisioFlix-diagnostics.json');return {server:capturedServer,serverError,serverStopConfirmed};
+    }
     window.MisioFlixDiagnosticSession = Object.freeze({
-      setEnabled(value) { guard(); const next=value?scope():''; if(next===owner){if(next&&!sampler.isActive()){d.reset();sampler.clear();sampler.start();showToolbar();}return;} owner=next; d.setEnabled(Boolean(owner)); if(owner){sampler.clear();sampler.start();showToolbar();}else{sampler.clear();removeToolbar();} },
-      reset() { guard(); d.reset(); sampler.clear(); if(owner){sampler.start();showToolbar();} },
-      snapshot() { guard(); if(owner&&sampler.isActive())sampler.sample('export'); return {...d.snapshot(),performance:sampler.snapshot()}; },
-      isEnabled() { guard(); return Boolean(owner); },
+      bindApi(getter){if(typeof getter==='function')provider=getter;restore();},
+      setEnabled(value,getter){if(typeof getter==='function')provider=getter;guard();if(!value){clear();lifecycle=[];return false;}const info=identity();if(!info.key){state='failed';note(info.reason);return false;}if(owner===info.key&&sampler.isActive()){showToolbar();return true;}if(owner!==info.key||Date.now()>=deadline||state==='finished'){clear();lifecycle=[];owner=info.key;deadline=Date.now()+LIMIT;startedUtc=new Date().toISOString();note('session-start');}else if(owner&&['paused','failed','waiting-identity'].includes(state)){addSegment();}return launch();},
+      reset(){guard();if(owner){segments=[];lifecycle=[];capturedServer=null;droppedSegments=0;storageTruncated=false;deadline=Date.now()+LIMIT;startedUtc=new Date().toISOString();launch();}},
+      snapshot(){guard();restore();if(owner&&!scope())return {schemaVersion:3,enabled:false,metrics:[],performance:{active:false,timeline:[]},session:{state:'waiting-identity',lifecycle:[...lifecycle]}};if(owner&&sampler.isActive())sampler.sample('export');return report();},
+      isEnabled(){guard();return Boolean(owner&&state!=='waiting-identity');},
       start(operation, cache) { if(!owner)return noop; guard(); if(!owner||!sampler.isActive())return noop; const end=d.start(operation,cache), at=window.performance.now(), gen=sampler.generation(); let done=false;return ()=>{if(done)return;done=true;guard(); if(gen!==sampler.generation())return; end(); sampler.observeWork(operation,window.performance.now()-at);}; },
       observerStart(operation, entries) { if(!owner)return;guard();if(!owner||!sampler.isActive())return;const end=d.start(operation),at=window.performance.now(),gen=sampler.generation();let count=0,added=0,removed=0,done=false;for(const entry of entries||[]){count++;added+=entry.addedNodes?.length||0;removed+=entry.removedNodes?.length||0;}return ()=>{if(done)return;done=true;guard();if(gen!==sampler.generation())return;end();sampler.observeWork(operation,window.performance.now()-at,count,added,removed);}; },
       library(event,offset,returned,appended){if(owner){guard();sampler.library(event,offset,returned,appended);}},
       mark(label){guard();sampler.mark(label);},
-      pause(){guard();if(owner){sampler.sample('pause');sampler.stop();removeToolbar();}},
-      resume(){guard();if(owner&&!sampler.isActive()){d.reset();sampler.clear();sampler.start();showToolbar();}},
-      export(){const report=this.snapshot();if(!owner||!window.document)return;const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=window.document.createElement('a');a.href=url;a.download='MisioFlix-browser-diagnostics.json';a.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);},
+      pause(){guard();if(scope()===owner)pause();},
+      resume(){guard();if(owner&&!sampler.isActive())this.setEnabled(true);},
+      export(){guard();if(owner&&scope()===owner)download(this.snapshot(),'MisioFlix-browser-diagnostics.json');},
+      finish(){guard();if(owner&&scope()===owner)return finish();},
       cacheResult(hit) { guard(); if(sampler.isActive())d.cacheResult(hit); },
       apiError() { guard(); if(sampler.isActive())d.apiError(); }
     });
-    window.addEventListener('hashchange', guard);
+    window.addEventListener('hashchange',()=>{guard();restore();if(state==='recording')showToolbar();});
+    window.addEventListener('pagehide',()=>{if(owner){if(sampler.isActive())sampler.sample('pagehide');persist();}});
+    restore();
   })();
 }

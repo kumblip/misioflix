@@ -20,6 +20,11 @@ public static class MisioFlixDiagnostics
     private static bool _enabled;
     private static long _generation, _errors;
     private static long _started;
+    private static System.Threading.Timer? _expiry;
+    private static DateTimeOffset? _startedUtc, _stoppedUtc;
+    private static string? _stopReason;
+    private static object? _finalProcess;
+    private static readonly TimeSpan Limit = TimeSpan.FromHours(1);
     private static double _cpuStartMs;
     private static int[] _gcStart = new int[3];
     private static readonly HashSet<string> Allowed = new(StringComparer.Ordinal)
@@ -27,11 +32,32 @@ public static class MisioFlixDiagnostics
 
     public static void SetEnabled(bool enabled)
     {
-        lock (Gate) { if (_enabled != enabled) { _enabled = enabled; ResetLocked(); } }
+        lock (Gate)
+        {
+            ExpireLocked();
+            // Explicit disable-and-clear also discards a previously captured report.
+            if (!enabled || !_enabled) { _enabled = enabled; ResetLocked(); }
+        }
     }
-    public static void Reset() { lock (Gate) ResetLocked(); }
+    public static void Reset() { lock (Gate) { ExpireLocked(); ResetLocked(); } }
+    public static object StopAndSnapshot()
+    {
+        lock (Gate) { ExpireLocked(); StopLocked("user"); return SnapshotLocked(); }
+    }
+    private static void ExpireLocked()
+    {
+        if (_enabled && Stopwatch.GetElapsedTime(_started) >= Limit) StopLocked("time-limit");
+    }
+    private static void StopLocked(string reason)
+    {
+        if (!_enabled) return;
+        _finalProcess = ProcessSnapshot();
+        _enabled = false; _generation++; _stoppedUtc = DateTimeOffset.UtcNow; _stopReason = reason;
+        _expiry?.Dispose(); _expiry = null;
+    }
     private static void ResetLocked()
     {
+        _expiry?.Dispose(); _expiry = null; _finalProcess = null; _startedUtc = _stoppedUtc = null; _stopReason = null;
         _generation++; _errors = 0; Samples.Clear(); Counts.Clear(); Errors.Clear(); Canceled.Clear(); TotalMs.Clear();
         _started = _enabled ? Stopwatch.GetTimestamp() : 0;
         if (_enabled)
@@ -39,6 +65,9 @@ public static class MisioFlixDiagnostics
             _cpuStartMs = -1;
             try { using var process = Process.GetCurrentProcess(); _cpuStartMs = process.TotalProcessorTime.TotalMilliseconds; } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
             _gcStart = Enumerable.Range(0, 3).Select(GC.CollectionCount).ToArray();
+            _startedUtc = DateTimeOffset.UtcNow;
+            var generation = _generation;
+            _expiry = new System.Threading.Timer(_ => { lock (Gate) { if (_enabled && generation == _generation) StopLocked("time-limit"); } }, null, Limit, System.Threading.Timeout.InfiniteTimeSpan);
         }
     }
     private static object? ProcessSnapshot()
@@ -63,12 +92,13 @@ public static class MisioFlixDiagnostics
     }
     public static long? Begin(string operation)
     {
-        lock (Gate) return _enabled && Allowed.Contains(operation) ? _generation : null;
+        lock (Gate) { ExpireLocked(); return _enabled && Allowed.Contains(operation) ? _generation : null; }
     }
     public static void Complete(string operation, long generation, double ms, bool error)
     {
         lock (Gate)
         {
+            ExpireLocked();
             if (!_enabled || generation != _generation || !Allowed.Contains(operation)) return;
             if (error) { _errors++; Errors[operation] = Errors.GetValueOrDefault(operation) + 1; return; }
             if (!double.IsFinite(ms) || ms < 0) return;
@@ -81,12 +111,20 @@ public static class MisioFlixDiagnostics
     }
     public static void Cancel(string operation, long generation)
     {
-        lock (Gate) if (_enabled && generation == _generation && Allowed.Contains(operation))
-            Canceled[operation] = Canceled.GetValueOrDefault(operation) + 1;
+        lock (Gate)
+        {
+            ExpireLocked();
+            if (_enabled && generation == _generation && Allowed.Contains(operation))
+                Canceled[operation] = Canceled.GetValueOrDefault(operation) + 1;
+        }
     }
     public static object Snapshot()
     {
-        lock (Gate) return new { enabled = _enabled, sampleCapacityPerMetric = Capacity, apiErrors = _errors, process = ProcessSnapshot(),
+        lock (Gate) { ExpireLocked(); return SnapshotLocked(); }
+    }
+    private static object SnapshotLocked()
+    {
+        return new { enabled = _enabled, startedUtc = _startedUtc, stoppedUtc = _stoppedUtc, stopReason = _stopReason, sampleCapacityPerMetric = Capacity, apiErrors = _errors, process = _enabled ? ProcessSnapshot() : _finalProcess,
             operations = Allowed.OrderBy(x => x).Select(operation => new { operation, success = Counts.GetValueOrDefault(operation), errors = Errors.GetValueOrDefault(operation), canceled = Canceled.GetValueOrDefault(operation), totalSuccessMs = TotalMs.GetValueOrDefault(operation) }).ToArray(),
             metrics = Samples.OrderBy(pair => pair.Key).Select(pair => {
                 var values = pair.Value.OrderBy(v => v).ToArray();

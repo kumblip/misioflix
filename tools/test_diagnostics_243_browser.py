@@ -2,7 +2,9 @@
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 import json,os
-W=Path(__file__).resolve().parents[1]/'src/Jellyfin.Plugin.MisioFlix/Web'
+ROOT=Path(__file__).resolve().parents[1]
+W=ROOT/'src/Jellyfin.Plugin.MisioFlix/Web'
+VERSION=json.loads((ROOT/'meta.json').read_text())['version']
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.environ.get('CHROMIUM','/usr/bin/chromium'),args=['--no-sandbox'])
     for width,height in [(390,844),(1440,900)]:
@@ -18,7 +20,7 @@ with sync_playwright() as p:
         assert any(x['key'].endswith('library.event.request') and x.get('repeatedOffsets')==1 for x in perf['work']);assert any(x['key'].endswith('client.MutationObserver.3') and x.get('records',0)>0 for x in perf['work']);assert any(x['event']=='lag' for x in perf['markers']);assert any(x['activity']['longTasks']>0 for x in perf['timeline'])
         assert 'PRIVATE-' not in json.dumps(r);assert 'misioflix-test.invalid' not in json.dumps(r)
         with page.expect_download() as download:page.get_by_role('button',name='JSON',exact=True).click()
-        with open(download.value.path()) as f:assert json.load(f)['performance']['pluginVersion']=='0.4.243.0'
+        with open(download.value.path()) as f:assert json.load(f)['performance']['pluginVersion']==VERSION
         page.get_by_role('button',name='Stop',exact=True).click();assert page.locator('#mf-diagnostics-recorder').count()==0
         assert page.evaluate('MisioFlixDiagnosticSession.snapshot().performance.active')==False
         page.evaluate('MisioFlixDiagnosticSession.reset()');assert page.locator('#mf-diagnostics-recorder').count()==1

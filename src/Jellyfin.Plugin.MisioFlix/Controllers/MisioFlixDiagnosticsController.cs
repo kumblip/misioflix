@@ -39,8 +39,13 @@ public sealed class MisioFlixDiagnosticsController : ControllerBase
     [HttpGet]
     public IActionResult Read() { Response.Headers.CacheControl = "private, no-store"; return Ok(MisioFlixDiagnostics.Snapshot()); }
     [HttpPost("enable")]
-    public IActionResult Enable([FromQuery] bool enabled)
+    public IActionResult Enable([FromQuery] bool enabled, [FromQuery] bool capture = false)
     {
+        if (!enabled && capture)
+        {
+            Response.Headers.CacheControl = "private, no-store";
+            return Ok(MisioFlixDiagnostics.StopAndSnapshot());
+        }
         MisioFlixDiagnostics.SetEnabled(enabled);
         return Read();
     }

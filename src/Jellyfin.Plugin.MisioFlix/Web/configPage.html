@@ -259,14 +259,15 @@
  </details>
  <details class="mf-config-collapse" id="mf-diagnostics-panel">
   <summary>Diagnostyka wydajności</summary>
-  <p>Domyślnie wyłączona. Dane zbiorcze serwera do restartu; dane przeglądarki tylko w tej karcie, maksymalnie godzina aktywnego pomiaru. Pełne przeładowanie strony usuwa pomiary przeglądarki. Bez zapisu tytułów, tokenów ani adresów. Pomiary ostatnich 256 próbek na metrykę oraz próbki DOM i klatek co 5 sekund.</p>
-  <p>Włącz, przejdź na Home i do bibliotek bez odświeżania strony. Pasek „Zacięcie / Znacznik / JSON / Stop” pozwala oznaczyć problem i pobrać raport przeglądarki. Stop zatrzymuje tylko pomiar przeglądarki; wróć tutaj, pobierz pełny Eksport JSON (serwer + przeglądarka), następnie wyłącz i wyczyść. Wyzeruj rozpoczyna nową sesję.</p>
+  <p>Rozpocznij diagnostykę, korzystaj normalnie z MisioFlixa, a następnie wybierz „Zakończ i pobierz raport”. Automatycznie wykrywane są zacięcia, długie operacje i błędy. Limit: godzina. Dane przeglądarki pozostają w tej karcie również po przeładowaniu, jeżeli dostępny jest zapis sesji. Raport nie zawiera tytułów, tokenów ani adresów.</p>
+  <p>Serwer zbiera dane globalnie. Pasek rejestratora umożliwia oznaczanie zacięć oraz pobranie pełnego raportu. Wyłączenie i czyszczenie usuwa dane; eksport ich nie usuwa.</p>
   <div style="display:flex;flex-wrap:wrap;gap:8px">
-   <button type="button" id="mf-diag-on" class="raised button-submit">Włącz</button>
+   <button type="button" id="mf-diag-on" class="raised button-submit">Rozpocznij diagnostykę</button>
    <button type="button" id="mf-diag-off" class="raised">Wyłącz i wyczyść</button>
    <button type="button" id="mf-diag-refresh" class="raised">Odśwież wyniki</button>
    <button type="button" id="mf-diag-reset" class="raised">Wyzeruj</button>
    <button type="button" id="mf-diag-export" class="raised">Eksport JSON</button>
+   <button type="button" id="mf-diag-finish" class="raised button-submit">Zakończ i pobierz raport</button>
   </div>
   <p id="mf-diag-status" role="status" aria-live="polite">Otwórz panel, aby pobrać stan.</p>
   <div style="overflow-x:auto"><table style="width:100%;text-align:left"><thead><tr><th>Metryka</th><th>Próbki / łącznie</th><th>Śr. ms</th><th>P95 ms</th><th>Maks. ms</th></tr></thead><tbody id="mf-diag-metrics"></tbody></table></div>
@@ -356,7 +357,7 @@
    const status=panel.querySelector('#mf-diag-status'), tbody=panel.querySelector('#mf-diag-metrics'), cache=panel.querySelector('#mf-diag-cache');
    const names={catalog:'Katalog',shelf:'Biblioteka',shelves:'Biblioteki (batch)',recommendationCards:'Karty propozycji',recommendationGenres:'Gatunki',resume:'Oglądaj dalej',libraries:'Lista bibliotek',collections:'Kolekcje',recommendations:'Przygotowanie propozycji',carouselRender:'Renderowanie karuzeli',filterChange:'Zmiana filtra',playHandoff:'Play / Resume'};
    const buttons=[...panel.querySelectorAll('button')];
-   let active=null;
+   let active=null, startupIssue=null;
    const getApi=()=>typeof ApiClient!=='undefined'&&ApiClient?ApiClient:window.ApiClient||window.ConnectionManager?.getApiClient?.();
    const getToken=api=>typeof api?.accessToken==='function'?api.accessToken():api?.accessToken;
    async function query(path,method,signal){
@@ -364,7 +365,7 @@
     if(!token)throw Error('Brak aktywnej sesji administratora. Zaloguj się ponownie.');
     if(typeof api?.getUrl!=='function')throw Error('Klient Jellyfin nie jest jeszcze gotowy. Spróbuj ponownie.');
     const url=api.getUrl('MisioFlix/api/diagnostics'+path);
-    const headers={Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-diagnostics", Version="0.4.143", Token="'+String(token).replace(/["\r\n]/g,'')+'"'};
+    const headers={Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-diagnostics", Version="0.4.244", Token="'+String(token).replace(/["\r\n]/g,'')+'"'};
     const response=await fetch(url,{method,cache:'no-store',headers,signal});
     if(!response.ok)throw Error('HTTP '+response.status+(response.status===401||response.status===403?' — wymagane uprawnienia administratora':response.status===404?' — sprawdź wersję wtyczki i restart serwera':''));
     const result=await response.json();
@@ -372,11 +373,26 @@
     if(typeof result?.enabled!=='boolean'||!Array.isArray(result.metrics))throw Error('Nieprawidłowa odpowiedź API diagnostyki');
     return result;
    }
+   async function ensureSession(){
+    if(window.MisioFlixDiagnosticSession)return window.MisioFlixDiagnosticSession;
+    const api=getApi();if(typeof api?.getPluginConfiguration!=='function'){startupIssue='browser-module-missing';return null;}
+    try{const config=await api.getPluginConfiguration(pluginId);if(config.WebDiagnosticsEnabled===false){startupIssue='browser-module-disabled';return null;}
+      await new Promise((resolve,reject)=>{const script=document.createElement('script');const timer=setTimeout(()=>{script.remove();reject(Error('timeout'));},5000);script.onload=()=>{clearTimeout(timer);resolve();};script.onerror=()=>{clearTimeout(timer);script.remove();reject(Error('load'));};script.src=api.getUrl('MisioFlix/assets/diagnostics.js')+'?v=0.4.244.0';document.head.appendChild(script);});
+    }catch{startupIssue='browser-module-load-failed';return null;}
+    if(!window.MisioFlixDiagnosticSession)startupIssue='browser-module-missing';
+    return window.MisioFlixDiagnosticSession||null;
+   }
+   const issueNames={'browser-module-missing':'brak modułu diagnostycznego','browser-module-disabled':'moduł diagnostyczny wyłączony w kompatybilności','browser-module-load-failed':'nie udało się załadować modułu','api-client-unavailable':'nie odnaleziono klienta Jellyfin','authentication-unavailable':'brak uwierzytelnienia','user-id-unavailable':'nie rozpoznano użytkownika','server-id-unavailable':'nie rozpoznano serwera','identity-check-failed':'błąd rozpoznawania sesji','browser-start-failed':'błąd inicjalizacji rejestratora','browser-started':'rejestrator uruchomiony','page-restored':'odzyskano pomiary po przeładowaniu','session-start':'rozpoczęto sesję','browser-paused':'zatrzymano rejestrator','time-limit':'osiągnięto limit czasu','report-complete':'raport kompletny','server-report-unavailable':'brak raportu serwera','identity-temporarily-unavailable':'chwilowo brak dostępu do sesji','account-changed':'zmieniono konto','logged-out':'wylogowano','identity-lost':'utracono sesję'};
    function paint(server){
+    window.MisioFlixDiagnosticSession?.bindApi?.(getApi);
     const browser=window.MisioFlixDiagnosticSession?.snapshot()||null;
     status.textContent='Serwer: '+(server.enabled?'włączona':'wyłączona')+' · ta karta: '+(browser?.enabled?'włączona':'wyłączona');
     const runtime=browser?.performance;
+    if(runtime && browser.enabled && !runtime.active)status.textContent='Serwer: '+(server.enabled?'włączona':'wyłączona')+' · ta karta: zatrzymana';
     if(runtime && browser.enabled)status.textContent+=' · '+(runtime.active?'Nagrywanie':'Zatrzymano')+' · próbki: '+runtime.timeline.length+' · czas: '+Math.round(runtime.elapsedMs/1000)+' s';
+    if(browser?.session){const b=browser.session,segments=b.previousSegments||[];status.textContent+=' · stan: '+({recording:'nagrywanie',paused:'zatrzymano',finished:'zakończono',failed:'błąd startu','waiting-identity':'oczekiwanie na sesję',idle:'gotowy'}[b.state]||b.state)+' · zapis: '+(b.storageStatus==='available'?'aktywny':b.storageStatus==='unknown'?'jeszcze nie sprawdzono':'niedostępny')+' · segmenty: '+segments.length+' · automatyczne zdarzenia: '+((runtime?.incidents?.length||0)+segments.reduce((n,x)=>n+(x.performance?.incidents?.length||0),0));if(b.lifecycle?.length)status.textContent+=' · ostatnie zdarzenie: '+(issueNames[b.lifecycle.at(-1).code]||b.lifecycle.at(-1).code);if(b.storageTruncated)status.textContent+=' · zapis ograniczony limitem';}
+    if(startupIssue)status.textContent+=' · '+(issueNames[startupIssue]||startupIssue);
+    if(server.stopReason)status.textContent+=' · serwer zatrzymany: '+server.stopReason;
     tbody.replaceChildren();
     for(const [source,data] of [['Serwer',server],['Przeglądarka',browser]]){
      for(const m of data?.metrics||[]){
@@ -388,7 +404,7 @@
     }
     const c=browser?.cache;
     cache.textContent='Cache kart: '+(c?c.hits+' trafień / '+c.misses+' chybień'+(c.hitRate===null?'': ' ('+(100*c.hitRate).toFixed(1)+'%)'):'brak danych')+' · błędy API: serwer '+server.apiErrors+', przeglądarka '+(browser?.apiErrors??'—');
-    return {schemaVersion:2,server,browser};
+    return {schemaVersion:3,server,browser,startupIssue};
    }
    async function run(action){
     // A passive refresh must not swallow an explicit click. Cancel it and
@@ -399,30 +415,35 @@
     }
     const controller=new AbortController(), request={action,controller};
     active=request;
-    const mutating=action==='on'||action==='off'||action==='reset';
+    const mutating=action==='on'||action==='off'||action==='reset'||action==='finish';
     buttons.forEach(b=>b.disabled=action!=='refresh');
-    status.textContent=({on:'Włączanie diagnostyki…',off:'Wyłączanie diagnostyki…',reset:'Zerowanie pomiarów…',export:'Przygotowanie eksportu…',refresh:'Pobieranie stanu diagnostyki…'})[action];
+    status.textContent=({on:'Włączanie diagnostyki…',off:'Wyłączanie diagnostyki…',reset:'Zerowanie pomiarów…',export:'Przygotowanie eksportu…',refresh:'Pobieranie stanu diagnostyki…',finish:'Zatrzymywanie i eksport…'})[action];
     let timedOut=false;
     const timeout=setTimeout(()=>{timedOut=true;controller.abort();},12000);
     try{
-     const path=action==='on'?'/enable?enabled=true':action==='off'?'/enable?enabled=false':action==='reset'?'/reset':'';
+     if(action==='finish'&&window.MisioFlixDiagnosticSession?.isEnabled?.()){const session=window.MisioFlixDiagnosticSession;session.bindApi?.(getApi);const result=await session.finish?.();if(result?.server){paint(result.server);if(result.serverError)status.textContent+=' · '+(issueNames[result.serverError]||result.serverError);}else status.textContent='Pobrano raport przeglądarki; serwer niedostępny. Ponów eksport po przywróceniu połączenia.';return;}
+     const path=action==='on'?'/enable?enabled=true':action==='off'?'/enable?enabled=false':action==='reset'?'/reset':action==='finish'?'/enable?enabled=false&capture=true':'';
      const server=await query(path,mutating?'POST':'GET',controller.signal);
      if(active!==request)return;
-     const session=window.MisioFlixDiagnosticSession;
-     if(action==='on'||action==='off')session?.setEnabled(server.enabled);
-     if(action==='reset')session?.reset();
+     let session=window.MisioFlixDiagnosticSession;
+     if(action==='on'&&server.enabled){startupIssue=null;session=await ensureSession();if(active!==request)return;const started=session?.setEnabled(true,getApi);if(started===false){await new Promise(resolve=>setTimeout(resolve,300));if(active!==request)return;session.setEnabled(true,getApi);}}
+     if(action==='on'&&!server.enabled)session?.setEnabled(false,getApi);
+     if(action==='off'){startupIssue=null;session?.setEnabled(false,getApi);}
+     if(action==='reset'){if(server.enabled)session?.reset();else session?.setEnabled(false,getApi);}
+     if(action==='finish')session?.pause?.();
      const report=paint(server);
      if(action==='on'&&!server.enabled)status.textContent+=' · Serwer nie potwierdził włączenia.';
      if(action==='off'&&server.enabled)status.textContent+=' · Serwer nie potwierdził wyłączenia.';
-     if(action==='on'&&server.enabled&&!report.browser?.enabled)status.textContent+=' · Pomiary tej karty nieaktywne: odśwież Jellyfin Web i włącz ponownie.';
-     if(action==='export'){
+     if(action==='on'&&server.enabled&&!report.browser?.enabled)status.textContent+=' · Pomiary tej karty nieaktywne — przyczyna w raporcie (Eksport JSON).';
+     if(action==='on'&&server.enabled&&report.browser?.performance&& !report.browser.performance.active)status.textContent+=' · Rejestrator nie rozpoczął pomiarów.';
+     if(action==='export'||action==='finish'){
       const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
       const link=document.createElement('a');link.href=url;link.download='MisioFlix-diagnostics.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
      }
     }catch(e){if(active===request){tbody.replaceChildren();cache.textContent='';status.textContent=timedOut?'Brak odpowiedzi po 12 s. Odśwież wyniki, aby sprawdzić stan serwera.':'Diagnostyka niedostępna: '+e.message;}}
     finally{clearTimeout(timeout);if(active===request){active=null;buttons.forEach(b=>b.disabled=false);}}
    }
-   for(const action of ['on','off','refresh','reset','export'])panel.querySelector('#mf-diag-'+action).addEventListener('click',e=>{e.preventDefault();void run(action);});
+   for(const action of ['on','off','refresh','reset','export','finish'])panel.querySelector('#mf-diag-'+action)?.addEventListener('click',e=>{e.preventDefault();void run(action);});
    panel.addEventListener('toggle',()=>{if(panel.open)void run('refresh');});
    return {activate(){if(panel.open)void run('refresh');}};
   })();
