@@ -247,6 +247,8 @@ html.misioflix-skin .card[data-mf-card="1"] .cardBox-bottompadded{padding-bottom
 /* Show original native progress/played indicators without hiding them. */
 html.misioflix-skin .itemProgressBarForeground {background:var(--mf-amber)!important}
 html.misioflix-skin .playedIndicator {background:var(--mf-green)!important}
+/* MisioFlix frames own the visible status; keep native DOM state and controls intact. */
+html.misioflix-skin .card[data-mf-card="1"][data-mf-overlay-ready="1"]:is([data-mf-local-media="1"],[data-mf-anime="1"]) .playedIndicator {display:none!important}
 html.misioflix-skin .countIndicator {background:#e788b9;color:#201022;border-radius:999px}
 /* Skeleton effect for original not-yet-loaded placeholders, no extra network images. */
 @keyframes mf-placeholder-pulse {

@@ -41,14 +41,16 @@ class El {
  const mal=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/mal.js','utf8');
  const hint= new Function('ctx',mal.slice(mal.indexOf('    const seasonEpisodeHint='),mal.indexOf("    const cells=[",mal.indexOf('    const seasonEpisodeHint=')))+'return seasonEpisodeHint;');
  assert.equal(hint({completionOffer:true,episodeCount:12}),'W sezonie: 12');
- for(const c of [{completionOffer:false,episodeCount:12},{completionOffer:true,episodeCount:null},{completionOffer:true,episodeCount:0}])assert.equal(hint(c),'');
+ for(const c of [{completionOffer:false,episodeCount:12},{completionOffer:true,episodeCount:null},{completionOffer:true,episodeCount:0},{totalEpisodes:0}])assert.equal(hint(c),'Łączna liczba w MAL: brak danych');
+ assert.equal(hint({completionOffer:false,totalEpisodes:24}),'Łącznie w MAL: 24');
+ assert.equal(hint({completionOffer:true,episodeCount:12,totalEpisodes:13}),'Łącznie w MAL: 13');
  const cellsCode=mal.slice(mal.indexOf('    const seasonEpisodeHint='),mal.indexOf('    main.append(view);',mal.indexOf('    const seasonEpisodeHint=')));
  const renderCells=new Function('ctx','data','el','view','statusLabel','rewatchCount',cellsCode);
- for(const c of [{completionOffer:true,episodeCount:12},{completionOffer:false,episodeCount:12},{completionOffer:true,episodeCount:0}]){
+ for(const c of [{completionOffer:true,episodeCount:12},{completionOffer:false,episodeCount:12},{completionOffer:true,episodeCount:0},{totalEpisodes:24}]){
    const view=new El('div');renderCells(c,null,(...args)=>new El(...args),view,x=>x,null);
    assert.equal(view.children.length,4);
    assert.equal(view.children[3].children[1].textContent,'Brak danych');
-   assert.deepEqual(view.children[3].children.slice(2).map(x=>x.textContent),c.completionOffer&&c.episodeCount>0?['W sezonie: 12']:[]);
+   assert.deepEqual(view.children[3].children.slice(2).map(x=>x.textContent),[hint(c)]);
  }
  console.log('PASS 206: rating offer gating, local/MAL save, skip-safe owner and modal isolation');
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -68,7 +68,7 @@ async function checkReader(type, anime, entry, overlaysError=false) {
   }, x=>String(x||'').replace(/-/g,'').toLowerCase(),
   x=>/^[a-f0-9]{32}$/.test(x),
   async()=>({connected:true}),()=>null,()=>{},
-  async endpoint=>{calls.push(endpoint);return {connected:true,entry};},
+  async endpoint=>{calls.push(endpoint);return {connected:true,entry,totalEpisodes:24};},
   ()=>{},()=>{},60*60*1000);
   const session={id,userId:uid,phase:'idle',animeVerified:false};
   await start(session);
@@ -88,6 +88,7 @@ async function checkReader(type, anime, entry, overlaysError=false) {
   assert.equal(unlisted.session.phase,'ready');
   assert.equal(unlisted.session.animeVerified,true);
   assert.equal(unlisted.session.entry,null);
+  assert.equal(unlisted.session.totalEpisodes,24);
   assert(unlisted.calls.some(s=>s.includes('/api/mal/resolve?catalogId='+parent+'&seasonId='+id)),
     'Season MAL resolve must keep the parent SeriesId and season id');
   // Some API serializers omit JSON keys whose value is null; the actual

@@ -51,5 +51,13 @@ class NativeDOMSafety067(unittest.TestCase):
         service=(ROOT/'src/Jellyfin.Plugin.MisioFlix/Services/MisioFlixMalService.cs').read_text()
         original=service[:service.index('    // No network calls from local frame polling.')]+service[service.index('    public async Task<Dictionary<int, MalEntry>> ReadAllAsync'):]
         original=original.replace('OptionalCount(e, "num_times_rewatched"),\n            e.TryGetProperty("is_rewatching",out var rw)&&rw.ValueKind is JsonValueKind.True or JsonValueKind.False ? rw.GetBoolean():null);','OptionalCount(e, "num_times_rewatched"));').replace('int? times_rewatched, bool? is_rewatching=null);','int? times_rewatched);')
+        # 242 extends the read-only per-title cache with MAL's total episodes.
+        # Undo exactly these read-side additions before checking the protected write path.
+        original=original.replace('MalEntry? Entry, int? TotalEpisodes);','MalEntry? Entry);')
+        original=original.replace('num_times_rewatched,is_rewatching},num_episodes"','num_times_rewatched,is_rewatching}"')
+        original=original.replace('            int? totalEpisodes = root.TryGetProperty("num_episodes", out var total) && total.ValueKind == JsonValueKind.Number && total.TryGetInt32(out var count) && count > 0 ? count : null;\n','').replace('AddHours(1), result, totalEpisodes);','AddHours(1), result);')
+        start=original.index('    // Metadata belongs to the exact authorized MAL title')
+        end=original.index('    /// <summary>\n    /// On-demand read-only MAL diagnostics',start)
+        original=original[:start]+original[end:]
         self.assertEqual(hashlib.sha256(original.encode()).hexdigest(),'99bf11defee628df411df4d0428c23697b96da6ec5f9814d458ee86a8e9ef193')
 if __name__=='__main__':unittest.main()

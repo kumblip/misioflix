@@ -46,7 +46,7 @@ public sealed class MisioFlixMalService
     // Selected-title data is deliberately cached separately: the paginated MAL list can
     // omit advanced list_status properties (in particular the rewatch counter).
     // Never share a user's personal list data with another Jellyfin user.
-    private sealed record CachedItem(DateTimeOffset Expires, MalEntry? Entry);
+    private sealed record CachedItem(DateTimeOffset Expires, MalEntry? Entry, int? TotalEpisodes);
     private static readonly ConcurrentDictionary<string, CachedItem> ItemCache = new();
     // Opt-in, user-scoped, short-lived diagnostic data. Never contains credentials,
     // OAuth codes, MAL profile identifiers, notes or raw JSON.
@@ -581,17 +581,26 @@ public sealed class MisioFlixMalService
             // returns the real rewatch count (e.g. MAL 1195 -> 6). Do not replace
             // a missing value with zero and do not scrape the HTML website.
             var requested = Uri.EscapeDataString(
-                "my_list_status{status,score,num_episodes_watched,num_times_rewatched,is_rewatching}");
+                "my_list_status{status,score,num_episodes_watched,num_times_rewatched,is_rewatching},num_episodes");
             using var doc = await SendJsonAsync(HttpMethod.Get,
                 $"anime/{malId}?fields={requested}", access, null, cancel).ConfigureAwait(false);
             var root = doc.RootElement;
             MalEntry? result = null;
             if (root.TryGetProperty("my_list_status", out var status) && status.ValueKind == JsonValueKind.Object)
                 result = ReadEntry(malId, status);
-            ItemCache[key] = new CachedItem(DateTimeOffset.UtcNow.AddHours(1), result);
+            int? totalEpisodes = root.TryGetProperty("num_episodes", out var total) && total.ValueKind == JsonValueKind.Number && total.TryGetInt32(out var count) && count > 0 ? count : null;
+            ItemCache[key] = new CachedItem(DateTimeOffset.UtcNow.AddHours(1), result, totalEpisodes);
             return result;
         }
         finally { gate.Release(); }
+    }
+
+    // Metadata belongs to the exact authorized MAL title, even when it is not on the user's list.
+    public int? CachedTotalEpisodes(string userId, int malId)
+    {
+        var user = UserId(userId);
+        return ItemCache.TryGetValue(ItemCacheKey(user, malId), out var hit) && hit.Expires > DateTimeOffset.UtcNow
+            ? hit.TotalEpisodes : null;
     }
 
     /// <summary>

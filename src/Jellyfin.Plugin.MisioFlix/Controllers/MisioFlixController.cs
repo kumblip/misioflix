@@ -743,7 +743,7 @@ public sealed class MisioFlixController : ControllerBase
             var account=_mal.LinkedMalAccountId(user);
             var entry = await _mal.ReadItemAsync(user, malId, refresh, cancel).ConfigureAwait(false);
             if(refresh)RememberWatchlistStatus(user,account,malId,entry?.status??"not_in_list");
-            return Ok(new { connected = true, malId, entry });
+            return Ok(new { connected = true, malId, entry, totalEpisodes = _mal.CachedTotalEpisodes(user, malId) });
         }
         catch (UnauthorizedAccessException) { return Forbid(); }
         catch (ArgumentException e) { return BadRequest(new { error = e.Message }); }

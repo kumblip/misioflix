@@ -1090,7 +1090,7 @@
   }
   function openGenrePicker(editKey=null){
     if(!recommendationCatalogReady||!homePreferencesReady||homePreferencesBusy)return;
-    if(genrePicker){if(genrePicker.mfRequestExit){if(typeof editKey==='string')genrePicker.mfEditDefinition(editKey);else genrePicker.mfRequestExit(homeRoot?.querySelector('.mf-home-genre-picker-toggle'));return;}closeGenrePicker();if(typeof editKey!=='string')return;}
+    if(genrePicker){if(genrePicker.mfRequestExit){if(typeof editKey==='string')genrePicker.mfEditDefinition(editKey);else if(!homePreferencesBusy&&!genrePicker.mfIsSaving?.())closeGenrePicker();return;}closeGenrePicker();if(typeof editKey!=='string')return;}
     const panel=own('div','mf-home-genre-picker mf-home-genre-manager');genrePicker=panel;homeRoot?.querySelector('.mf-home-genre-picker-toggle')?.setAttribute('aria-expanded','true');
     const heading=own('h3','','Moje karuzele');
     const customHost=own('div','mf-custom-host'),create=own('button','mf-home-button','+ Własna karuzela');create.type='button';
@@ -1111,6 +1111,7 @@
     let saved=snapshot(),saving=false,armed=null;
     const dirty=()=>JSON.stringify(snapshot())!==JSON.stringify(saved);
     panel.mfHasDraft=()=>dirty()||combining||!!customHost.children.length||saving;
+    panel.mfIsSaving=()=>saving;
     function disarm(){if(!armed)return;for(const [b,label] of armed.buttons){b.textContent=label;delete b.dataset.mfConfirm;}armed=null;}
     function confirmAction(button,action,alias=null){if(saving)return false;const trigger=alias||button;if(armed?.button===trigger){disarm();action();return true;}disarm();const controls=[trigger];armed={button:trigger,buttons:controls.map(b=>[b,b.textContent])};for(const b of controls){b.textContent='Na pewno?';b.dataset.mfConfirm='1';}return false;}
     function cancelConfirmation(e){if(!armed)return;if(!armed.buttons.some(([b])=>b===e.target||b.contains?.(e.target)))disarm();}

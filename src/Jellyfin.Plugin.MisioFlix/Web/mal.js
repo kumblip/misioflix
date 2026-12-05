@@ -615,8 +615,10 @@
     // MAL's num_times_rewatched is already the count of REWATCHES.
     // Display it verbatim. Do not add the initial viewing to this field.
     const rewatchCount=data?.timesRewatched ?? null;
-    const seasonEpisodeHint=ctx.completionOffer&&Number.isSafeInteger(ctx.episodeCount)&&ctx.episodeCount>0
-      ? `W sezonie: ${ctx.episodeCount}` : '';
+    const seasonEpisodeHint=Number.isSafeInteger(ctx.totalEpisodes)&&ctx.totalEpisodes>0
+      ? `Łącznie w MAL: ${ctx.totalEpisodes}`
+      : ctx.completionOffer&&Number.isSafeInteger(ctx.episodeCount)&&ctx.episodeCount>0
+        ? `W sezonie: ${ctx.episodeCount}` : 'Łączna liczba w MAL: brak danych';
     const cells=[
       ['Moja ocena',data?.score>0?`${data.score}/10`:'Bez oceny'],
       ['Status',data?statusLabel(data.status):'Nie dodano do MAL'],
@@ -660,7 +662,7 @@
     rewatches.addEventListener('input',()=>{rewatchesEdited=true;});
     const form=el('form','mf-mal-form');form.append(
       inputRow('Status',status),inputRow('Ocena',score),
-      inputRow(seasonEpisodeHint?`Obejrzane odcinki (${seasonEpisodeHint.toLowerCase()})`:'Obejrzane odcinki',episodes,'Puste pole = nie zmieniaj licznika MAL. Wpisz 0 tylko, gdy świadomie chcesz go wyzerować.'),
+      inputRow(seasonEpisodeHint?`Obejrzane odcinki (${seasonEpisodeHint})`:'Obejrzane odcinki',episodes,'Puste pole = nie zmieniaj licznika MAL. Wpisz 0 tylko, gdy świadomie chcesz go wyzerować.'),
       inputRow('Ponowne pełne obejrzenia',rewatches,'MAL liczy tylko powtórki, nie pierwsze obejrzenie. Puste pole = bez zmiany.')
     );
     const saveArea=el('div','mf-mal-detail-actions');
@@ -698,6 +700,7 @@
       try{
         const result=await request(`/item?catalogId=${ctx.catalogId}${ctx.seasonId?'&seasonId='+ctx.seasonId:''}&refresh=true`);
         if(result.connected&&isSame()){
+          ctx.totalEpisodes=result.totalEpisodes;
           storeVisible(ctx.userId,ctx.malId,result.entry);
           window.dispatchEvent(new Event('misioflix-watchlist-mal-changed'));
           applySavedDetailEntry(ctx,result.entry);
@@ -737,7 +740,7 @@
         if(!Number.isSafeInteger(malId)||malId<=0)throw Error('Brak MAL ID w NFO.');
         rememberBinding(uid,seasonId||catalogId,malId);storeVisible(uid,malId,data.entry);
         const ctx={catalogId,seasonId,malId,userId:uid,sessionKey:`${uid}:${id}`,popupCurrent:current,
-          completionOffer:options.completionOffer===true,episodeCount:item.episodeCount,popupOnSaved:options.onSaved};
+          completionOffer:options.completionOffer===true,episodeCount:item.episodeCount,totalEpisodes:data.totalEpisodes,popupOnSaved:options.onSaved};
         if(options.completionOffer===true)renderEntry(panel,data.entry,ctx,false,true);
         else if(options.editorOpen===true)renderEntry(panel,data.entry,ctx,false,true);
         else renderEntry(panel,data.entry,ctx,false,false);
@@ -800,7 +803,7 @@
     panel.hidden=false;
     if(session.phase==='ready'){
       const ctx={catalogId:session.catalogId,seasonId:session.seasonId,
-        seasonNumber:session.seasonNumber,malId:session.malId,
+        seasonNumber:session.seasonNumber,malId:session.malId,totalEpisodes:session.totalEpisodes,
         generation:detailGeneration,pageId:session.id,userId:session.userId,sessionKey:session.key};
       renderEntry(panel,session.entry,ctx,session.fromCache);
       return;
@@ -876,7 +879,7 @@
           try{
             const revision=session.savedRevision||0;
             const fresh=await request(`/item?catalogId=${catalogId}${seasonId?'&seasonId='+seasonId:''}&refresh=false`);
-            if(fresh.connected&&compact(userId())===uid&&(session.savedRevision||0)===revision){storeVisible(uid,malId,fresh.entry);updateSession(session,'ready','',{entry:fresh.entry,fromCache:false});}
+            if(fresh.connected&&compact(userId())===uid&&(session.savedRevision||0)===revision){storeVisible(uid,malId,fresh.entry);updateSession(session,'ready','',{entry:fresh.entry,fromCache:false,totalEpisodes:fresh.totalEpisodes});}
           }catch{/* Keep the visible cached entry when MAL is unavailable. */}
           return;
         }
@@ -888,7 +891,7 @@
           updateSession(session,'disconnected','MAL został odłączony. Połącz konto ponownie.');return;
         }
         storeVisible(uid,malId,data.entry);
-        updateSession(session,'ready','',{entry:data.entry,fromCache:false});
+        updateSession(session,'ready','',{entry:data.entry,fromCache:false,totalEpisodes:data.totalEpisodes});
         ensureIndexFromSelectedAnime(uid);
       }catch(error){
         if(session.phase==='ready'&&session.savedRevision)return;

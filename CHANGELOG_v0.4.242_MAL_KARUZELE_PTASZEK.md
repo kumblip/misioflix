@@ -1,0 +1,7 @@
+# MisioFlix 0.4.242.0
+
+- MAL: odczyt `num_episodes` w istniejącym uwierzytelnionym zapytaniu o konkretny tytuł (bez osobnego żądania); cache per użytkownik i MAL ID przechowuje liczbę również, gdy pozycja nie jest na liście. Endpoint `/api/mal/item` zwraca dodatkowe pole `totalEpisodes`. W panelu i edytorze MAL widoczna jest łączna liczba odcinków dla tego identyfikatora, nie suma sezonów serialu. Nieznana/zerowa wartość nie jest traktowana jako potwierdzona liczba odcinków. Dotychczasowa lokalna podpowiedź w ofercie ukończenia pozostaje awaryjnie. Nie zmieniono automatycznego uzupełniania pól ani zapisów na MAL; zapis nadal wyłącznie po świadomym zatwierdzeniu.
+- Moje karuzele: ponowne kliknięcie górnego przełącznika Karuzele zamyka panel bez potwierdzenia, o ile nie trwa zapis. Niezapisane zmiany przy takim zamknięciu są odrzucane. Wyjdź, Domyślne i Przywróć nadal wymagają potwierdzenia.
+- Natywne karty: ukryty redundantny `playedIndicator` na w pełni rozpoznanych kartach anime i zwykłych produkcji MisioFlixa. DOM, natywny przycisk stanu, liczniki i ramki pozostają nienaruszone; nie zmienia historii. Karty nieobsługiwane przez MisioFlix zachowują natywny znacznik.
+- Testy: 615 Python, 125 Node; Chromium z mock API (MAL, zapis i odczyt, cztery widoki panelu karuzel), dodatkowo sprawdzenie dostarczonego HTML 68 kart / 2 ptaszki. Bez kompilacji .NET i rzeczywistej integracji MAL/Jellyfin.
+- Nie obejmuje optymalizacji przewijania dużych bibliotek ani rozstrzygania rozbieżności lokalnego statusu pojedynczych filmów.
