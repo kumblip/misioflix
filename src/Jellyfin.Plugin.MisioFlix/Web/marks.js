@@ -31,21 +31,48 @@
     const icon=make('span',iconClass,'📦');icon.setAttribute('aria-hidden','true');
     return statRow(make,{tag,cls,numberClass,value,icon,label:`Kolekcja: ${name||'bez nazwy'} · ${value} pozycji`});
   }
+  // Share the original vector geometry once per document. No bitmap scaling,
+  // no changed curves or colours; a card only needs svg + use.
+  const pawShapeId='mf-shared-paw-shape-v248';
+  function appendPawGeometry(document,host){
+    for(const [cx,cy] of [[5,8.7],[9.5,5.8],[14.5,5.8],[19,8.7]]){
+      const node=document.createElementNS(SVG,'ellipse');
+      for(const [k,v] of [['cx',cx],['cy',cy],['rx',1.9],['ry',2.55],['fill','currentColor']])node.setAttribute(k,String(v));
+      host.appendChild(node);
+    }
+    const foot=document.createElementNS(SVG,'path');
+    foot.setAttribute('d','M12.2 10.6c-2.2 0-3.5 1.9-5.2 4-.9 1.1-1.8 2.3-1.8 3.6 0 1.6 1.3 2.7 2.8 2.7 1.4 0 2.5-.9 4-.9s2.6.9 4 .9c1.5 0 2.8-1.1 2.8-2.7 0-1.3-.9-2.5-1.8-3.6-1.7-2.1-3-4.8-4 0Z');
+    foot.setAttribute('fill','currentColor');host.appendChild(foot);
+  }
+  function sharedPawShape(document){
+    if(!document.body||!document.getElementById||!document.createElementNS)return null;
+    if(document.getElementById(pawShapeId))return pawShapeId;
+    const defsRoot=document.createElementNS(SVG,'svg');
+    defsRoot.setAttribute('aria-hidden','true');defsRoot.setAttribute('focusable','false');
+    defsRoot.setAttribute('width','0');defsRoot.setAttribute('height','0');
+    defsRoot.style.cssText='position:absolute;width:0;height:0;overflow:hidden;pointer-events:none';
+    const defs=document.createElementNS(SVG,'defs');
+    const group=document.createElementNS(SVG,'g');group.setAttribute('id',pawShapeId);
+    appendPawGeometry(document,group);defs.appendChild(group);defsRoot.appendChild(defs);
+    document.body.appendChild(defsRoot);return pawShapeId;
+  }
   function paw(document,color,...classes) {
-    const ns='http://www.w3.org/2000/svg';
-    const svg=document.createElementNS(ns,'svg');
+    const svg=document.createElementNS(SVG,'svg');
     svg.setAttribute('viewBox','0 0 24 24');
     svg.setAttribute('aria-hidden','true');
     for(const cls of classes)svg.classList.add(cls);
     svg.style.color=color;
-    for(const [cx,cy] of [[5,8.7],[9.5,5.8],[14.5,5.8],[19,8.7]]){
-      const node=document.createElementNS(ns,'ellipse');
-      for(const [k,v] of [['cx',cx],['cy',cy],['rx',1.9],['ry',2.55],['fill','currentColor']])node.setAttribute(k,String(v));
-      svg.appendChild(node);
-    }
-    const foot=document.createElementNS(ns,'path');
-    foot.setAttribute('d','M12.2 10.6c-2.2 0-3.5 1.9-5.2 4-.9 1.1-1.8 2.3-1.8 3.6 0 1.6 1.3 2.7 2.8 2.7 1.4 0 2.5-.9 4-.9s2.6.9 4 .9c1.5 0 2.8-1.1 2.8-2.7 0-1.3-.9-2.5-1.8-3.6-1.7-2.1-3-4.8-4 0Z');
-    foot.setAttribute('fill','currentColor');svg.appendChild(foot);
+    const shared=sharedPawShape(document);
+    if(shared){
+      const use=document.createElementNS(SVG,'use');
+      // A Jellyfin base element may point elsewhere: resolve against the
+      // actual page rather than its base URL (fragment-only on non-HTTP fixtures).
+      const url=String(document.URL||'').split('#')[0];
+      const href=(/^https?:/i.test(url)?url:'')+'#'+shared;
+      use.setAttribute('href',href);
+      use.setAttributeNS('http://www.w3.org/1999/xlink','xlink:href',href);
+      svg.appendChild(use);
+    }else appendPawGeometry(document,svg);
     return svg;
   }
   function node(document,name, attributes = {}) {

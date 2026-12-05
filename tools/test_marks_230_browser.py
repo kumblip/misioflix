@@ -21,9 +21,9 @@ with sync_playwright() as p:
   assert page.locator('#mf-appearance-preview .mf-home-stat[title="Moja ocena Jellyfin"]').count()>=1
   assert page.locator('#mf-appearance-preview .mf-language-flags-item[data-language="pl"]').count()>=1
   assert page.locator('#mf-appearance-preview .mf-language-flags-item[data-mode="both"]').count()>=1
-  data=page.evaluate('''() => {const sel=['#rail .mf-home-paw','#native .mf-paw','#mf-appearance-preview .mf-mal-rating-paw'];return sel.map(x=>{const p=document.querySelector(x);return {path:p.querySelector('path').getAttribute('d'),length:p.querySelector('path').getTotalLength(),color:p.style.color}})}''')
+  data=page.evaluate('''() => {const sel=['#rail .mf-home-paw','#native .mf-paw','#mf-appearance-preview .mf-mal-rating-paw'];return sel.map(x=>{const p=document.querySelector(x);const path=p.querySelector('path')||document.getElementById('mf-shared-paw-shape-v248').querySelector('path');return {path:path.getAttribute('d'),length:path.getTotalLength(),color:p.style.color,children:p.children.length}})}''')
   assert len({x['path'] for x in data})==1 and all(x['length']>0 for x in data),data
-  assert data[0]['color']==data[1]['color'],data
+  assert data[0]['color']==data[1]['color'] and all(x['children']==1 for x in data),data
   assert page.locator('#rail .mf-home-member-collection').text_content()=='3📦'
   assert page.locator('#native .mf-native-collection-member').text_content()=='3📦'
   page.evaluate('''window.dispatchEvent(new CustomEvent('misioflix-language-index-revision',{detail:{revision:'123'}}))''')

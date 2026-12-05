@@ -409,6 +409,51 @@
   const metadataPaintQueue=new Map();
   let metadataPaintTimer=null;
   let metadataMountRetries=0;
+  // Track pending jobs only. IntersectionObserver reports viewport changes
+  // without reading every card's geometry in the paint/fetch hot path.
+  let priorityObserver=null, priorityVisible=new WeakSet();
+  const priorityTracked=new Set();
+  let paintTurns=0;
+  function trackMetadataPriority(card){
+    if(priorityTracked.has(card)||typeof IntersectionObserver!=='function')return;
+    if(!priorityObserver){
+      priorityObserver=new IntersectionObserver(entries=>{
+        for(const entry of entries){
+          if(!priorityTracked.has(entry.target))continue;
+          if(entry.isIntersecting&&entry.intersectionRatio>=0.01)priorityVisible.add(entry.target);
+          else priorityVisible.delete(entry.target);
+        }
+      },{root:null,threshold:0.01});
+    }
+    priorityTracked.add(card);priorityObserver.observe(card);
+  }
+  function untrackMetadataPriority(card){
+    if(priorityTracked.delete(card))priorityObserver?.unobserve(card);
+    priorityVisible.delete(card);
+  }
+  function resetMetadataPriority(){
+    priorityObserver?.disconnect();priorityObserver=null;
+    priorityTracked.clear();priorityVisible=new WeakSet();paintTurns=0;
+  }
+  // Stable order within each priority. Reserve an old job periodically so
+  // rapid scrolling cannot starve the rest of the library forever.
+  function prioritizeMetadata(entries,isVisible,limit,includeOld=false){
+    const high=[],low=[];
+    for(const entry of entries){
+      if(isVisible(entry))high.push(entry);else low.push(entry);
+      if(high.length>=limit && (!includeOld||low.length))break;
+    }
+    const result=high.slice(0,includeOld&&low.length?limit-1:limit);
+    if(includeOld&&low.length)result.unshift(low.shift());
+    return result.concat(low.slice(0,limit-result.length));
+  }
+  function metadataCardMatches(card,id){
+    return card.isConnected && String(card.getAttribute('data-id')||'').toLowerCase().replace(/-/g,'')===id;
+  }
+  function markMetadataUnavailable(card,id){
+    if(metadataCardMatches(card,id)){card.setAttribute('data-mf-overlay-unavailable','1');untrackMetadataPriority(card);}
+    else if(!card.isConnected)untrackMetadataPriority(card);
+  }
   function scheduleMetadataPaint(delay=0){
     if(metadataPaintTimer!==null || !metadataPaintQueue.size)return;
     metadataPaintTimer=window.setTimeout(drainMetadataPaint,delay);
@@ -422,7 +467,7 @@
     if(!mixedDecorationsAllowed()){
       const expired=++metadataMountRetries>=40;
       for(const [card] of metadataPaintQueue)if(!card.isConnected || expired){
-        metadataPaintQueue.delete(card);seenCards.delete(card);
+        metadataPaintQueue.delete(card);seenCards.delete(card);untrackMetadataPriority(card);
       }
       if(expired){metadataMountRetries=0;schedule();}
       else scheduleMetadataPaint(50);
@@ -432,22 +477,23 @@
     const token=apiToken(), start=performance.now();
     const mixed=modernMixedRoute(), root=mixedActiveList;
     let count=0;
-    for(const [card,job] of metadataPaintQueue){
+    for(const [card,job] of prioritizeMetadata(metadataPaintQueue,([card])=>priorityVisible.has(card),8,++paintTurns%4===0)){
       metadataPaintQueue.delete(card);
       if(job.token===token && card.isConnected &&
         String(card.getAttribute('data-id')||'').toLowerCase().replace(/-/g,'')===job.id){
         // A stale native tree may remain mounted during SPA navigation.
         if(!mixed || root?.contains(card) || card.matches?.('.mf-library-extra-deck .card[data-mf-library-infinite-card="1"]')){
           const data=metadataCache.get(job.id);
-          if(data)useMetadata(card,data,true);
+          if(data){useMetadata(card,data,true);untrackMetadataPriority(card);}
           else queueMetadata(card);
-        }else seenCards.delete(card);
-      }
+        }else{seenCards.delete(card);untrackMetadataPriority(card);}
+      }else untrackMetadataPriority(card);
       if(++count>=8 || performance.now()-start>=6)break;
     }
     scheduleMetadataPaint();
   }finally{end?.();}}
   function enqueueMetadataPaint(card,id){
+    trackMetadataPriority(card);
     metadataPaintQueue.set(card,{id,token:apiToken()});
     scheduleMetadataPaint();
   }
@@ -496,11 +542,11 @@
       seenCards.delete(card);
       for(const cards of overlayQueue.values())cards.delete(card);
       for(const cards of hydrationInFlight.values())cards.delete(card);
-      metadataPaintQueue.delete(card);
+      metadataPaintQueue.delete(card);untrackMetadataPriority(card);
       for(const attr of ['data-mf-year','data-mf-format','data-mf-genres',
         'data-mf-seasons','data-mf-episodes','data-mf-member-collection-count',
         'data-mf-member-collection-name','data-mf-user-rating','data-mf-anime',
-        'data-mf-local-media','data-mf-local-painted','data-mf-overlay-ready','data-mf-watch','data-mf-mal-id','data-mf-primary-image',
+        'data-mf-local-media','data-mf-local-painted','data-mf-overlay-ready','data-mf-overlay-unavailable','data-mf-watch','data-mf-mal-id','data-mf-primary-image',
         'data-mf-mal-series','data-mf-mal-season','data-mf-mal-frame',
         'data-mf-has-summary','data-mf-anime-poster','data-mf-redundant-year']){
         card.removeAttribute(attr);
@@ -535,6 +581,7 @@
     set('data-mf-local-media',!data.anime&&['Movie','Series','Season','Episode'].includes(data.type)?'1':null);
     if(data.anime)card.removeAttribute('data-mf-local-painted');
     set('data-mf-overlay-ready','1');
+    set('data-mf-overlay-unavailable',null);
     set('data-mf-year',data.year);
     set('data-mf-format',data.format);
     set('data-mf-seasons',data.seasons);
@@ -572,7 +619,16 @@
     if(hydrationBusy||overlayDisabled||!overlayQueue.size)return;
     const token=apiToken();
     if(!token)return;
-    const picked=[...overlayQueue.entries()].slice(0,18);
+    // Drop stale SPA/recycled nodes before picking a bounded request.
+    for(const [id,cards] of overlayQueue){
+      for(const card of cards)if(!metadataCardMatches(card,id)){cards.delete(card);untrackMetadataPriority(card);seenCards.delete(card);}
+      if(!cards.size)overlayQueue.delete(id);
+    }
+    const picked=prioritizeMetadata(overlayQueue,([,cards])=>{
+      for(const card of cards)if(priorityVisible.has(card))return true;
+      return false;
+    },18,true);
+    if(!picked.length)return;
     for(const [id] of picked)overlayQueue.delete(id);
     const requested=token, generation=hydrationGeneration;
     hydrationBusy=true;
@@ -591,7 +647,12 @@
       }finally{clearTimeout(timeout);}
       if(apiToken()!==requested || hydrationGeneration!==generation)return;
       if(!response.ok){
-        if(response.status===404||response.status===401||response.status===403) overlayDisabled=true;
+        if(response.status===404||response.status===401||response.status===403){
+          overlayDisabled=true;document.documentElement.classList.add('mf-overlay-unavailable');
+          for(const [id,cards] of overlayQueue)for(const card of cards)markMetadataUnavailable(card,id);
+          overlayQueue.clear();
+        }
+        for(const [id,cards] of inFlight)for(const card of cards)markMetadataUnavailable(card,id);
         return;
       }
       const entries=await response.json();
@@ -602,13 +663,15 @@
       }
       for(const [id,cards] of inFlight){
         const data=metadataCache.get(id);
-        if(data)for(const card of cards){
-          if(card.isConnected && String(card.getAttribute('data-id')||'').toLowerCase().replace(/-/g,'')===id)
-            enqueueMetadataPaint(card,id);
+        for(const card of cards){
+          if(data&&metadataCardMatches(card,id))enqueueMetadataPaint(card,id);
+          else markMetadataUnavailable(card,id);
         }
       }
     }catch(e){
       // Connection errors must never interfere with native Jellyfin cards.
+      if(apiToken()===requested&&hydrationGeneration===generation)
+        for(const [id,cards] of inFlight)for(const card of cards)markMetadataUnavailable(card,id);
       if(!window.__MISIOFLIX_OVERLAY_WARNED__){
         window.__MISIOFLIX_OVERLAY_WARNED__=true;
         console.warn('MisioFlix: dodatkowe metadane niedostępne; oryginalne karty działają dalej.');
@@ -623,6 +686,9 @@
     const id=String(card.getAttribute('data-id')||'').toLowerCase().replace(/-/g,'');
     if(!/^[0-9a-f]{32}$/.test(id))return;
     accountGuard();
+    if(overlayDisabled||!apiToken())return;
+    if(card.hasAttribute('data-mf-overlay-unavailable'))card.removeAttribute('data-mf-overlay-unavailable');
+    trackMetadataPriority(card);
     if(metadataCache.has(id)){enqueueMetadataPaint(card,id);return;}
     if(hydrationInFlight.has(id)){hydrationInFlight.get(id).add(card);return;}
     if(!overlayQueue.has(id))overlayQueue.set(id,new Set());
@@ -663,7 +729,8 @@
     ownerToken=t;
     personalRatingFor(''); // discard scores from the previous authenticated account
     hydrationGeneration++;metadataMountRetries=0;
-    overlayQueue.clear();hydrationInFlight=new Map();metadataCache.clear();metadataPaintQueue.clear();
+    overlayQueue.clear();hydrationInFlight=new Map();metadataCache.clear();metadataPaintQueue.clear();resetMetadataPriority();
+    document.documentElement.classList.remove('mf-overlay-unavailable');
     if(hydrationTimer!==null){clearTimeout(hydrationTimer);hydrationTimer=null;}
     if(metadataPaintTimer!==null){clearTimeout(metadataPaintTimer);metadataPaintTimer=null;}
     if(io){io.disconnect();io=null;}
@@ -671,7 +738,7 @@
     for(const card of document.body.querySelectorAll('[data-mf-card="1"]:not([data-mf-preview-card])')){
       for(const key of ['data-mf-mal-id','data-mf-item-id','data-mf-year','data-mf-format','data-mf-genres',
         'data-mf-seasons','data-mf-episodes','data-mf-user-rating',
-        'data-mf-anime','data-mf-local-media','data-mf-local-painted','data-mf-overlay-ready','data-mf-watch',
+        'data-mf-anime','data-mf-local-media','data-mf-local-painted','data-mf-overlay-ready','data-mf-overlay-unavailable','data-mf-watch',
         'data-mf-mal-series','data-mf-mal-season','data-mf-mal-frame'])card.removeAttribute(key);
       clearMixedCard(card);
       card.removeAttribute('data-mf-description');
@@ -1106,7 +1173,7 @@
     });
     window.addEventListener('misioflix-search-toggle',schedule);
     window.addEventListener('pageshow',schedule);
-    window.addEventListener('hashchange',schedule);
+    window.addEventListener('hashchange',()=>{document.documentElement.classList.toggle('mf-modern-mixed-route',modernMixedRoute());schedule();});
     document.addEventListener('viewshow',schedule);
     for(const evt of ['play','pause','ended','loadedmetadata'])
       document.addEventListener(evt,schedule,true);

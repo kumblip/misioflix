@@ -1259,6 +1259,9 @@ html.misioflix-skin .card[data-mf-anime="1"][data-mf-watch="unknown"] .cardImage
 html.misioflix-skin.mf-modern-mixed-route .card[data-mf-card="1"][data-mf-anime="1"] .mf-native-overlay{z-index:5;pointer-events:none}
 html.misioflix-skin.mf-modern-mixed-route .card[data-mf-card="1"][data-mf-anime="1"] .cardScalable{position:relative}
 html.misioflix-skin.mf-modern-mixed-route .card[data-mf-card="1"][data-mf-anime="1"] .countIndicator{display:none!important}
+/* 0.4.248: only a recognized Anime library, only while its metadata is pending.
+   Never hide native BoxSet/folder counts or fallback when metadata is unavailable. */
+html.misioflix-skin.mf-modern-mixed-route:not(.mf-overlay-unavailable) #mixed[data-title*="anime" i] .itemsContainer .card:is([data-type="Series"],[data-type="Season"]):not([data-mf-overlay-ready="1"]):not([data-mf-overlay-unavailable="1"]) .countIndicator{display:none!important}
 html.misioflix-skin.mf-modern-mixed-route .card[data-mf-card="1"][data-mf-anime="1"][data-mf-watch="watched"] .cardScalable{outline:2px solid #45b879;outline-offset:-2px;border-radius:12px}
 html.misioflix-skin.mf-modern-mixed-route .card[data-mf-card="1"][data-mf-anime="1"][data-mf-watch="started"] .cardScalable{outline:2px solid #e6a23c;outline-offset:-2px;border-radius:12px}
 html.misioflix-skin.mf-modern-mixed-route .card[data-mf-card="1"][data-mf-anime="1"][data-mf-watch="unwatched"] .cardScalable{outline:2px solid #f4a5ce;outline-offset:-2px;border-radius:12px}
