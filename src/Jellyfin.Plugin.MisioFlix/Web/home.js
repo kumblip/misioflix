@@ -800,7 +800,9 @@
     return {record,sync,clear};
   }
   function connectShelfNavigation(scroll,row,{pageWidth=false}={}){
-    if(scroll.nodeType===1&&typeof ResizeObserver==='function')row.rail=shelfWindow(row);
+    // Only the standard library/proposal adapters expose row.scroll. Resume
+    // and watchlist pass navigation-only rows and must never enter shelfWindow.
+    if(row.scroll===scroll&&(row.lib||row.isGenre)&&scroll.nodeType===1&&typeof ResizeObserver==='function')row.rail=shelfWindow(row);
     enableShelfDrag(scroll,row);
     row.prev?.addEventListener('click',()=>scroll.scrollBy({left:-(pageWidth?scroll.clientWidth:Math.max(460,scroll.clientWidth*1.12)),behavior:'smooth'}));
     row.next?.addEventListener('click',async()=>{
