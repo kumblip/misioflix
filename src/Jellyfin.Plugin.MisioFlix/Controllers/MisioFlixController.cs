@@ -108,6 +108,20 @@ public sealed class MisioFlixController : ControllerBase
         catch(HttpRequestException){return StatusCode(502,new {error="Niedostępne dane Jellyfin"});}
         catch(Exception ex) when(ex is IOException or System.Text.Json.JsonException or InvalidOperationException){return StatusCode(503,new {error="Niedostępny stan MAL"});}
     }
+    [HttpGet("api/home/finish-facts")]
+    [Authorize]
+    [MisioFlixMeasure("finishFacts")]
+    public async Task<IActionResult> FinishFacts(CancellationToken cancel)
+    {
+        if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
+        Response.Headers.CacheControl="private, no-store";
+        try{return Ok(await _catalog.ReadFinishFactsAsync(Request,cancel).ConfigureAwait(false));}
+        catch(OperationCanceledException) when(HttpContext.RequestAborted.IsCancellationRequested){return new EmptyResult();}
+        catch(UnauthorizedAccessException){return Unauthorized();}
+        catch(HttpRequestException){return StatusCode(502);}
+        catch(Exception ex) when(ex is IOException or System.Text.Json.JsonException or InvalidOperationException){return StatusCode(503);}
+    }
+
     [HttpGet("api/home/carousel-facts")]
     [Authorize]
     [MisioFlixMeasure("carouselFacts")]

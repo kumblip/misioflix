@@ -12,7 +12,8 @@ class Element {
   remove(){}
 }
 const create=(t,cls='',v='')=>new Element(t,cls,v);
-const ctx={own:create,set:(e,k,v)=>{e.setAttribute(k,v);return e},append:(e,...children)=>{children.forEach(c=>e.appendChild(c));return e},
+const ctx={registryIdentity:()=>'', // renderer-only fixture: no authenticated image pool
+own:create,set:(e,k,v)=>{e.setAttribute(k,v);return e},append:(e,...children)=>{children.forEach(c=>e.appendChild(c));return e},
   validId:id=>/^[a-f0-9]{32}$/.test(String(id).replace(/-/g,'')),compactId:id=>String(id).replace(/-/g,''),nativeDetails:id=>'#/details?id='+id,
   short:v=>v==null||v===''?'':String(v),paw:()=>create('svg','mf-home-paw'),
   document:{createElement:tag=>create(tag)}};

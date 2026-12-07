@@ -19,7 +19,8 @@ class Elem {
 }
 const id='a'.repeat(32),common={id,title:'Batman',type:'Series',hasPrimary:true,seasons:4,episodes:85,genres:[],userRating:9};
 let override;
-const ctx={own:(...a)=>new Elem(...a),set:(el,k,v)=>{el.setAttribute(k,v);return el},append:(el,...children)=>children.forEach(c=>el.appendChild(c)),validId:()=>true,compactId:x=>x,nativeDetails:()=> '#/details',short:v=>v==null?'':String(v),paw:color=>new Elem('svg','paw',color),document:{createElement:tag=>new Elem(tag)},window:{MisioFlixPersonalRatingFor:()=>override}};
+const ctx={registryIdentity:()=>'', // renderer-only fixture: no authenticated image pool
+own:(...a)=>new Elem(...a),set:(el,k,v)=>{el.setAttribute(k,v);return el},append:(el,...children)=>children.forEach(c=>el.appendChild(c)),validId:()=>true,compactId:x=>x,nativeDetails:()=> '#/details',short:v=>v==null?'':String(v),paw:color=>new Elem('svg','paw',color),document:{createElement:tag=>new Elem(tag)},window:{MisioFlixPersonalRatingFor:()=>override}};
 ctx.MisioFlixMarks=require('../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js');vm.createContext(ctx);vm.runInContext(home.slice(home.indexOf('  function imageFor(item){'),home.indexOf('  // Pointer-driven mouse / stylus drag')),ctx);
 const descend=x=>x.children.flatMap(c=>[c,...descend(c)]);
 const ratings=x=>descend(ctx.makePoster(x)).filter(e=>e.attributes.title==='Moja ocena Jellyfin');

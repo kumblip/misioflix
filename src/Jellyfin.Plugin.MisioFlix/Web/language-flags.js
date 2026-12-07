@@ -56,8 +56,12 @@
   window.MisioFlixLegendLanguageFlag=(language,mode)=>globalThis.MisioFlixMarks.flagSvg(document,language,mode);
   function paint(element, info, itemId) {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('language-flags.paint');try{
     if (!element.isConnected || element.getAttribute('data-mf-flag-id') !== itemId) return;
-    element.querySelector(':scope > .mf-language-flags')?.remove();
+    const old=element.querySelector(':scope > .mf-language-flags');
+    const key=JSON.stringify([itemId,info?.pl,info?.en,Boolean(info?.partial)]);
+    if(old&&old._mfFlagKey===key)return;
+    old?.remove();
     const row=globalThis.MisioFlixMarks.flagRow(document,info);
+    if(row)row._mfFlagKey=key;
     if(row)element.appendChild(row);
   }finally{mfPerfEnd243?.();}}
   function cardIdentity(card) {
@@ -153,7 +157,7 @@
       const {id,target}=result;
       const previous=observing.get(target);
       if (previous && previous.id === id && previous.epoch === observeEpoch) continue;
-      target.querySelector(':scope > .mf-language-flags')?.remove();
+      if(!cache.has(id))target.querySelector(':scope > .mf-language-flags')?.remove();
       target.setAttribute('data-mf-flag-id',id);
       observing.set(target,{id,epoch:observeEpoch});
       if (cache.has(id)) paint(target,cache.get(id),id);

@@ -26,7 +26,7 @@ class CardInfoAndVisibleProposals111(unittest.TestCase):
         card=HOME.split('function renderCard(item,preview=false){',1)[1].split('function enableShelfDrag(',1)[0]
         for marker in ["mf-home-card-title-row", "mf-home-card-title", "mf-home-card-info-button", "openCardInfo(item,info)", "MisioFlixMarks.cardContent(own,card"]:
             self.assertIn(marker,card)
-        for marker in ['row.scroll.appendChild(makeCard(item))',
+        for marker in ['const card=makeCard(item);row.rail?.record(card,item,mode);row.scroll.appendChild(card);',
                        'state.grid.appendChild(makeCard(searchTile(item,state)))',
                        'collectionsPage.grid.appendChild(makeCard(item))',
                        'const card=makeCard(item)']:

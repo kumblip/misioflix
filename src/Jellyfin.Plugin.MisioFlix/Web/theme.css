@@ -4015,3 +4015,18 @@ html.misioflix-skin .mf-own-library-grid > .mf-own-library-spacer{grid-column:1/
 html.misioflix-skin .mf-own-library-grid > .mf-own-library-spacer[hidden]{display:none!important}
 html.misioflix-skin .mf-own-library-grid > .mf-own-library-placeholder{min-width:0;box-sizing:border-box;border-radius:12px;background:rgba(255,255,255,.035);pointer-events:none;color:inherit;font-size:12px}
 html.misioflix-skin .mf-own-library-root > .mf-own-library-retry:not([hidden]){position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:1100;box-shadow:0 3px 14px #0008}
+
+/* 0.4.252: virtual proposal/library popouts retain their own appearance scope. */
+html.misioflix-skin .mf-virtual-listing-grid{overflow-anchor:none}
+html.misioflix-skin .mf-virtual-listing-grid > .mf-own-library-spacer{grid-column:1/-1;min-width:0;pointer-events:none;visibility:hidden}
+html.misioflix-skin .mf-virtual-listing-grid > .mf-own-library-spacer[hidden]{display:none!important}
+html.misioflix-skin .mf-virtual-listing-grid > .mf-own-library-placeholder{min-width:0;box-sizing:border-box;border-radius:12px;background:rgba(255,255,255,.035);pointer-events:none;color:inherit;font-size:12px}
+html.misioflix-skin .mf-virtual-listing-grid ~ .mf-home-button:not([hidden]){position:sticky;bottom:0;z-index:2;align-self:center;box-shadow:0 3px 14px #0008}
+
+/* 0.4.252: Horizontal virtual rails. Direct card selectors and snap targets
+   remain unchanged; spacers only preserve the extent of fetched pages. */
+html.misioflix-skin .mf-home-shelf-scroll > .mf-shelf-virtual-spacer{
+  display:block!important;flex-grow:0!important;flex-shrink:0!important;min-width:0!important;max-width:none!important;
+  box-sizing:border-box!important;margin:0!important;padding:0!important;border:0!important;
+  align-self:flex-start!important;scroll-snap-align:none!important;pointer-events:none!important;
+}

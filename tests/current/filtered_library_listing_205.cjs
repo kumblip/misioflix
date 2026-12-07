@@ -15,7 +15,7 @@ const pool=Array.from({length:42},(_,i)=>({id:id(i+1),type:'Series',library_ids:
 pool.push({id:id(100),type:'Movie',library_ids:[other],pl_audio:true,en_subtitles:true});
 const body=new El('body'),homeRoot=new El('main'),calls=[];let catalogReads=0;
 const ctx={ownLibrariesEnabled:()=>false,homeRoot,document:{body,activeElement:null},window:{dispatchEvent(){},MisioFlixMarks:require("../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js")},Event:class{},epoch:1,isCurrent:x=>x===ctx.epoch,searchModal:null,activeSearch:null,
-  closeCardInfo(){},libraryFilters:{audio:'default',subtitles:'other',watch:'all'},libraryFilterIndex:null,validId:x=>/^[0-9a-f]{32}$/.test(x),compactId:x=>x,
+  closeCardInfo(){},shareDiscardedPosters(){},libraryFilters:{audio:'default',subtitles:'other',watch:'all'},libraryFilterIndex:null,validId:x=>/^[0-9a-f]{32}$/.test(x),compactId:x=>x,
   own:(...args)=>new El(...args),append:(p,...v)=>{v.forEach(x=>p.appendChild(x));return p;},set:(e,k,v)=>{e.setAttribute(k,v);return e;},nativeItemsContainer:c=>new El('div',c),
   setShelfKey(){},libraryPinKey:l=>l.id,enableShelfDrag(){},safeLibraryHref:(_,id)=>'#/list?parentId='+id,COLLECTIONS_URL:'#/collections',
   loadShelf(){},getRecommendationCatalog:async()=>{catalogReads++;return {items:pool};},loadHistoryIndex:async()=>[{id:id(41)},{id:id(3)},{id:id(2)},{id:id(100)}],

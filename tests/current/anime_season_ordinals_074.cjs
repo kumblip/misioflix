@@ -16,7 +16,8 @@ function element(tag,cls='',val=''){
     classList:{add(c){e.className=(e.className+' '+c).trim();}}
   };return e;
 }
-const ctx={
+const ctx={registryIdentity:()=>'', // renderer-only fixture: no authenticated image pool
+
   document:{createElementNS:(ns,tag)=>element(tag)},
   own:element,
   set:(e,k,v)=>(e.setAttribute(k,v),e),

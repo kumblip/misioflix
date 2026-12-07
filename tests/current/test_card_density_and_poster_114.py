@@ -26,7 +26,7 @@ class CardDensityAndPoster114(unittest.TestCase):
         self.assertIn('mf-home-card-info-button',block)
         self.assertIn('display:inline-flex!important;visibility:visible!important;',block)
         self.assertIn("info.addEventListener('click',()=>openCardInfo(item,info));",JS)
-        self.assertIn('list.forEach(item=>row.scroll.appendChild(makeCard(item)))',JS)
+        self.assertIn('const card=makeCard(item);row.rail?.record(card,item,mode);row.scroll.appendChild(card);',JS)
 
     def test_mobile_library_and_genre_full_grid_never_reserve_description(self):
         block=CSS.split('/* Mobile Jellyfin Android/iOS:',1)[1].split('/* v0.4.94:',1)[0]

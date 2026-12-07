@@ -11,7 +11,7 @@ class Node{
  fire(k,target=this){this.events.get(k)?.({target});} remove(){this.isConnected=false;} focus(){this.focused=true;}
 }
 let instance,closed=0,toggles=0;
-const ctx={own:(...x)=>new Node(...x),append:(node,...children)=>{children.forEach(c=>node.appendChild(c));return node;},document:{body:new Node('body')},activeSearch:null,searchModal:null,closeCardInfo(){closed++;},window:{dispatchEvent(){toggles++;}},Event:class{},IntersectionObserver:class{constructor(cb,opts){this.cb=cb;this.opts=opts;instance=this;}observe(n){this.target=n;}disconnect(){this.stopped=true;}}};
+const ctx={own:(...x)=>new Node(...x),append:(node,...children)=>{children.forEach(c=>node.appendChild(c));return node;},document:{body:new Node('body')},activeSearch:null,searchModal:null,closeCardInfo(){closed++;},shareDiscardedPosters(){},window:{dispatchEvent(){toggles++;}},Event:class{},IntersectionObserver:class{constructor(cb,opts){this.cb=cb;this.opts=opts;instance=this;}observe(n){this.target=n;}disconnect(){this.stopped=true;}}};
 vm.createContext(ctx);vm.runInContext(marks,ctx);ctx.window.MisioFlixMarks=ctx.MisioFlixMarks;
 vm.runInContext(home.slice(home.indexOf('  function createListingShell('),home.indexOf('  function catalogGenres(')),ctx);
 const shell=ctx.createListingShell('Test',{label:'Accessible name',dialogClass:'variant',overlayClass:'special'});

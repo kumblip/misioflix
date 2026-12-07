@@ -68,6 +68,58 @@ public sealed partial class MisioFlixCatalogService
         return keys;
     }
 
+    // Finish sorting needs neither the search catalog nor NFO/MAL ratings,
+    // seasons, plots or the watchlist. Use the same authenticated Items scope
+    // and the same native/local round precedence as the full facts endpoint.
+    public async Task<object> ReadFinishFactsAsync(HttpRequest caller, CancellationToken cancel)
+    {
+        var (origin, auth, uid) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
+        var user = Guid.Parse(uid);
+        var result = new List<object>();
+        var seen = new HashSet<Guid>();
+        var start = 0;
+        const int pageSize = 400;
+        while (true)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var path = $"Items?UserId={Uri.EscapeDataString(uid)}" +
+                "&Recursive=true&IncludeItemTypes=Series&Fields=ChildCount,RecursiveItemCount" +
+                "&EnableUserData=true&EnableImages=false&EnableTotalRecordCount=false" +
+                $"&SortBy=SortName&SortOrder=Ascending&StartIndex={start}&Limit={pageSize}";
+            using var doc = await GetJsonAsync(origin, path, auth, cancel).ConfigureAwait(false);
+            var rows = Get(doc.RootElement, "Items");
+            if (rows.ValueKind != JsonValueKind.Array)
+                throw new System.Net.Http.HttpRequestException("Invalid finish facts page");
+            var received = rows.GetArrayLength();
+            if (received == 0) break;
+            var before = seen.Count;
+            foreach (var row in rows.EnumerateArray())
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (!Guid.TryParse(Text(Get(row, "Id")), out var id) || !seen.Add(id) ||
+                    Text(Get(row, "Type")) != "Series" || _library.GetItemById(id) is not Series item) continue;
+                var state = WatchStatus(row);
+                var remaining = NonnegativeInt(Get(Get(row, "UserData"), "UnplayedItemCount"));
+                var history = _history.ReadViewingHistory(user, item, false)?.summary;
+                if (history is not null)
+                {
+                    state = history.state;
+                    remaining = history.total > 0 ? Math.Max(0, history.total - history.watched) : null;
+                }
+                // Match customFinish: only started series with a known positive remainder.
+                if (state != "started" || remaining is not > 0) continue;
+                var lastPlayed = Text(Get(Get(row, "UserData"), "LastPlayedDate"));
+                if (_history.ReadRootHistory(user, item)?.LastPlayed is DateTimeOffset played)
+                    lastPlayed = played.ToString("O");
+                result.Add(new { id = id.ToString("N"), type = "Series", watch_status = state, remaining, last_played = lastPlayed });
+            }
+            if (seen.Count == before)
+                throw new System.Net.Http.HttpRequestException("Finish facts pagination did not advance");
+            start = checked(start + received);
+        }
+        return new { items = result };
+    }
+
     public async Task<object> ReadCarouselFactsAsync(HttpRequest caller,CancellationToken cancel)
     {
         var (_,_,uid)=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);
