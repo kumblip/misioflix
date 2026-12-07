@@ -46,8 +46,9 @@
   let observeEpoch = 0;
   function observedReset() { observeEpoch++; }
 
-  function adoptRevision(revision){
+  function adoptRevision(revision,fromResponse=false){
     if(typeof revision!=='string'||!/^\d+$/.test(revision)||revision===indexRevision)return false;
+    if(fromResponse&&indexRevision===null&&cache.size===0){indexRevision=revision;return true;}
     indexRevision=revision;serial++;cache.clear();pending.clear();inflight.clear();clearTimeout(flushTimer);flushTimer=0;io?.disconnect();io=null;observedReset();
     for(const node of document.querySelectorAll('.mf-language-flags:not([data-mf-preview-flags])'))node.remove();
     schedule();return true;
@@ -82,7 +83,7 @@
     if(inflight.has(id)){inflight.get(id).add(target);return;}
     if (!pending.has(id)) pending.set(id,new Set());
     pending.get(id).add(target);
-    scheduleFlush();
+    scheduleFlush(20);
   }
   function scheduleFlush(delay=0){if(flushTimer||busy||!pending.size)return;flushTimer=setTimeout(()=>{flushTimer=0;void flush();},delay);}
   async function flush() {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('language-flags.flush');try{
@@ -91,7 +92,7 @@
     for(const [id,targets] of pending){for(const node of targets)if(!node.isConnected)targets.delete(node);if(!targets.size)pending.delete(id);}
     if(!pending.size)return;
     busy = true;
-    const picked=[...pending.entries()].slice(0,6);
+    const picked=[...pending.entries()].slice(0,12);
     for (const [key,targets] of picked){pending.delete(key);inflight.set(key,targets);}
     const requestOwner = owner, requestSerial = serial;
     const control = new AbortController();
@@ -106,7 +107,7 @@
       const values=await response.json();
       if (serial!==requestSerial || token()!==requestOwner) return;
       const revision=response.headers?.get?.('X-MisioFlix-Language-Revision');
-      if(adoptRevision(revision))window.dispatchEvent(new CustomEvent('misioflix-language-index-observed',{detail:{revision}}));
+      if(adoptRevision(revision,true))window.dispatchEvent(new CustomEvent('misioflix-language-index-observed',{detail:{revision}}));
       for (const result of Array.isArray(values)?values:[]) {
         const id=normalizeId(result.id);
         if (hexId.test(id)&&picked.some(([key])=>key===id)){cache.delete(id);cache.set(id,result);}
@@ -174,7 +175,11 @@
       const targets=[...(removed.hasAttribute('data-mf-flag-id')?[removed]:[]),...removed.querySelectorAll('[data-mf-flag-id]')];
       for(const target of targets){io?.unobserve(target);observing.delete(target);const id=target.getAttribute('data-mf-flag-id');for(const map of [pending,inflight]){const set=map.get(id);if(set){set.delete(target);if(!set.size&&map===pending)map.delete(id);}}}
     }
-    if (records.some(record => record.type === 'attributes' || record.addedNodes.length || record.removedNodes.length)) schedule();
+    const ownPage=document.querySelector?.('.mf-own-library-root');
+    const relevant=node=>node?.nodeType===1&&(node.matches?.(selector)||node.querySelector?.(selector)||node.matches?.('.mf-home-search-dialog,.mf-home-recommendation-dialog')||node.querySelector?.('.mf-home-search-dialog,.mf-home-recommendation-dialog'));
+    if (records.some(record => !ownPage ? record.type === 'attributes' || record.addedNodes.length || record.removedNodes.length :
+      record.type==='attributes' ? Boolean(record.target.closest?.(selector)) :
+      [...record.addedNodes,...record.removedNodes].some(relevant))) schedule();
   }finally{mfPerfEnd243?.();}});
   function start() {
     observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-id','data-mf-language-id','href']});

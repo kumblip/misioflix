@@ -4554,7 +4554,8 @@
   function ownLibraryWindow(grid,more,status,alive,fetchBatch,onDenied){
     const BATCH=24,MAX_BATCHES=48,BUFFER=1.25,MAX_AGE=120000;
     let rows=[],generation=0,dead=false,raf=0,layout=null,heights=new Map(),prefix=[0],range=[0,0],busy=null,failed=false;
-    let cached=new Map(),mounted=new Map(),prefetchTimer=0,scrollAt=0,dirty=true,measure=true,restore=null,layoutDirty=false,lastPosition=null,prefetchRetryAt=0;
+    let cached=new Map(),mounted=new Map(),prefetchTimer=0,scrollAt=0,dirty=true,measure=true,restore=null,layoutDirty=false,lastPosition=null,prefetchRetryAt=0,prefetchKey=-1,lastScrollY=null,direction=1;
+    let motionAt=0,reverseUntil=0,fastUntil=0,latency=0;
     const top=own('div','mf-own-library-spacer'),bottom=own('div','mf-own-library-spacer');
     top.setAttribute('aria-hidden','true');bottom.setAttribute('aria-hidden','true');
     const resize=typeof ResizeObserver==='function'?new ResizeObserver(()=>{measure=true;queue();}):null;
@@ -4578,10 +4579,11 @@
     function rowAt(y){let lo=0,hi=Math.max(0,prefix.length-1);while(lo<hi){const mid=(lo+hi+1)>>1;if(prefix[mid]<=y)lo=mid;else hi=mid-1;}return Math.min(lo,Math.max(0,prefix.length-2));}
     function queue(){if(!dead&&!raf)raf=requestAnimationFrame(()=>{raf=0;paint();});}
     function scroll(){scrollAt=Date.now();queue();}
+    function cancelPrefetch(){clearTimeout(prefetchTimer);prefetchTimer=0;prefetchKey=-1;}
     function invalidateLayout(){layoutDirty=true;dirty=true;measure=true;queue();}
     function clearMounted(){for(const node of mounted.values())resize?.unobserve(node);mounted.clear();grid.replaceChildren();}
     function reset(items,position=null,preserve=false){
-      generation++;rows=items||[];if(!preserve)cached.clear();busy?.control.abort();busy=null;clearMounted();failed=false;clearTimeout(prefetchTimer);layout=null;heights.clear();prefix=[0];range=[0,0];restore=position;dirty=true;measure=true;layoutDirty=false;lastPosition=null;prefetchRetryAt=0;
+      generation++;rows=items||[];if(!preserve)cached.clear();busy?.control.abort();busy=null;clearMounted();failed=false;cancelPrefetch();lastScrollY=null;direction=1;motionAt=0;reverseUntil=0;fastUntil=0;layout=null;heights.clear();prefix=[0];range=[0,0];restore=position;dirty=true;measure=true;layoutDirty=false;lastPosition=null;prefetchRetryAt=0;
       more.hidden=true;more.disabled=false;more.textContent='Spróbuj ponownie';grid.dataset.mfOwnLibraryTotal=String(rows.length);grid.dataset.mfOwnLibraryCached=String(cached.size);
       if(rows.length){top.hidden=true;bottom.hidden=true;grid.append(top,bottom);resize?.observe(grid);if(!position){const v=viewport(),y=v.top-grid.getBoundingClientRect().top;if(y>0)adjust(v,-y);}queue();}else{resize?.unobserve(grid);status.textContent='Brak pozycji pasujących do filtrów.';}
     }
@@ -4600,11 +4602,12 @@
       const job=generation,ids=[];
       for(let i=key*BATCH;i<Math.min(rows.length,(key+1)*BATCH);i++)if(need(i))ids.push(itemKey(i));
       if(!ids.length)return;
-      const pending={key,job,speculative,control:new AbortController()};busy=pending;
+      const pending={key,job,speculative,started:performance.now(),control:new AbortController()};busy=pending;
       const finish=globalThis.window?.MisioFlixDiagnosticSession?.start?.('own-library.fetchBatch');
       void Promise.resolve().then(()=>fetchBatch(ids,pending.control.signal)).then(list=>{
         if(dead||!alive()||job!==generation||busy!==pending)return;
         if(!Array.isArray(list))throw Error('Nieprawidłowe karty');
+        const elapsed=Math.max(1,performance.now()-pending.started);latency=latency?latency*.75+elapsed*.25:elapsed;
         const allowed=new Set(ids),items=new Map(list.filter(x=>validId(x?.id)&&allowed.has(compactId(x.id))).map(x=>[compactId(x.id),x]));
         for(const id of ids){const old=cached.get(id),dto=items.get(id)||null;const stable=old&&JSON.stringify(old.dto)===JSON.stringify(dto)?old.dto:dto;cached.delete(id);cached.set(id,{at:Date.now(),dto:stable});}
         trim();dirty=true;
@@ -4620,21 +4623,55 @@
       const origin=grid.getBoundingClientRect().top+layout.padding;
       const first=Math.max(start,rowAt(Math.max(0,v.top-origin))),last=Math.min(end,rowAt(Math.max(0,v.bottom-origin))+1);
       // Actual viewport first, then overscan; fetch by page, never per card.
-      for(const [a,b] of [[first,last],[start,end]])for(let i=a*layout.cols;i<Math.min(rows.length,b*layout.cols);i=(Math.floor(i/BATCH)+1)*BATCH){
+      for(const [a,b,visible] of [[first,last,true],[start,end,false]])for(let i=a*layout.cols;i<Math.min(rows.length,b*layout.cols);i=(Math.floor(i/BATCH)+1)*BATCH){
         const key=Math.floor(i/BATCH);if(!missingInPage(key))continue;
-        if(busy&&busy.key!==key&&(busy.speculative||busy.key*BATCH>=end*layout.cols||(busy.key+1)*BATCH<=start*layout.cols)){busy.control.abort();busy=null;}
+        cancelPrefetch();
+        if(busy&&busy.key!==key){
+          const overlaps=(lo,hi)=>busy.key*BATCH<hi*layout.cols&&(busy.key+1)*BATCH>lo*layout.cols;
+          if(busy.speculative||!overlaps(start,end)||(visible&&!overlaps(first,last))){busy.control.abort();busy=null;}
+        }
         if(!busy)requestPage(key);return;
       }
       if(busy)return;
-      clearTimeout(prefetchTimer);
-      const job=generation,nextKey=Math.floor((end*layout.cols-1)/BATCH)+1;
-      if(Date.now()>=prefetchRetryAt&&nextKey*BATCH<rows.length&&missingInPage(nextKey))prefetchTimer=setTimeout(()=>{if(job===generation&&Date.now()-scrollAt>=350&&!busy&&!failed&&!document.hidden)requestPage(nextKey,true);},400);
+      // Data-only buffer: three rows on BOTH sides of the actual viewport.
+      // Do not mount extra DOM or prepare unbounded pages while idle. The
+      // observed request duration is a pressure signal, not a network type.
+      const now=Date.now(),constrained=latency>600||navigator.connection?.saveData===true;
+      const reversing=now<reverseUntil,fast=now<fastUntil;
+      const extra=constrained?0:fast||reversing?3:2;
+      const dataStart=Math.max(0,Math.min(start,first-3)-(direction<0||reversing?extra:0));
+      const dataEnd=Math.min(prefix.length-1,Math.max(end,last+3)+(direction>0||reversing?extra:0));
+      const left=Math.floor(dataStart*layout.cols/BATCH),right=Math.floor((Math.min(rows.length,dataEnd*layout.cols)-1)/BATCH);
+      const visibleLeft=Math.floor(first*layout.cols/BATCH),visibleRight=Math.floor((Math.min(rows.length,last*layout.cols)-1)/BATCH);
+      let nextKey=-1,best=Infinity;
+      // Nearest missing page wins; direction is only a tie-breaker. The
+      // opposite side is always considered, even if the preferred side is full.
+      for(let key=left;key<=right;key++){
+        if(!missingInPage(key))continue;
+        const distance=Math.max(visibleLeft-key,key-visibleRight,0);
+        const score=distance*2+((direction<0?key<visibleLeft:key>visibleRight)?0:1);
+        if(score<best){best=score;nextKey=key;}
+      }
+      if(Date.now()<prefetchRetryAt||nextKey<0){cancelPrefetch();return;}
+      if(prefetchTimer&&prefetchKey===nextKey)return;
+      cancelPrefetch();prefetchKey=nextKey;
+      const job=generation;
+      const idle=()=>{prefetchTimer=0;if(job!==generation||dead||!alive()||busy||failed||document.hidden){prefetchKey=-1;return;}
+        const quiet=constrained?350:100,remaining=quiet-(Date.now()-scrollAt);
+        if(remaining>0){prefetchTimer=setTimeout(idle,remaining+20);return;}
+        prefetchKey=-1;requestPage(nextKey,true);};
+      prefetchTimer=setTimeout(idle,constrained?400:120);
     }
     function paint(){
       if(dead||!alive()||!rows.length||document.hidden)return;
       const finish=globalThis.window?.MisioFlixDiagnosticSession?.start?.('own-library.renderWindow');
       try{
-        const v=viewport(),g=geometry();if(!g||v.bottom<=v.top)return;
+        const v=viewport();
+        // Avoid parsing grid tracks on every scroll frame. Resize and
+        // personalization still invalidate the measured geometry.
+        const width=grid.clientWidth;
+        const g=layout&&!layoutDirty&&layout.clientWidth===width?layout:geometry();
+        if(!g||v.bottom<=v.top)return;g.clientWidth=width;
         let origin=grid.getBoundingClientRect().top+g.padding;
         const old=layout,oldY=v.top-origin,oldRow=old?rowAt(Math.max(0,oldY)):0;
         const anchor=old&&oldY>0?{index:oldRow*old.cols,offset:oldY-prefix[oldRow]}:null;
@@ -4648,11 +4685,24 @@
           for(let r=range[0];r<range[1];r++){
             let h=0,complete=true;
             for(let i=r*layout.cols;i<Math.min(rows.length,(r+1)*layout.cols);i++){const node=mounted.get(i);if(!node?.dataset.mfOwnLibraryItem){complete=false;break;}h=Math.max(h,node.getBoundingClientRect().height);}
-            if(complete&&h>0&&Math.abs((heights.get(r)??layout.estimate)-h)>.5){heights.set(r,h);changed=true;}
+            if(complete&&h>0){if(Math.abs((heights.get(r)??layout.estimate)-h)>.5)changed=true;heights.set(r,h);}
           }
-          if(changed){rebuild();if(y>0)targetY=y+prefix[anchorRow]-before;dirty=true;}
+          if(changed){
+            // Calibrate unknown rows once per layout from real, complete rows.
+            // Keep individual measured heights, never change actual card CSS.
+            if(!layout.calibrated&&heights.size){const samples=[...heights.values()].sort((a,b)=>a-b);layout.estimate=samples[Math.floor(samples.length/2)];layout.calibrated=true;}
+            rebuild();if(y>0)targetY=y+prefix[anchorRow]-before;dirty=true;
+          }
         }
-        const localTop=targetY??(v.top-origin),buffer=Math.max(150,height*BUFFER),n=prefix.length-1;
+        const localTop=targetY??(v.top-origin);
+        if(targetY===null&&lastScrollY!==null&&Math.abs(localTop-lastScrollY)>2){
+          const now=Date.now(),next=localTop<lastScrollY?-1:1,delta=Math.abs(localTop-lastScrollY),dt=Math.max(1,now-motionAt);
+          if(next!==direction&&motionAt&&dt<700)reverseUntil=now+1500;
+          if(delta>height||motionAt&&dt<250&&delta/dt>height/300)fastUntil=now+1500;
+          direction=next;motionAt=now;
+        }else if(targetY!==null){motionAt=0;}
+        lastScrollY=localTop;
+        const buffer=Math.max(150,height*BUFFER),n=prefix.length-1;
         let start=rowAt(Math.max(0,localTop-buffer)),end=Math.min(n,rowAt(Math.max(0,localTop+height+buffer))+1);
         if(end<=start)end=Math.min(n,start+1);
         // Keep the focused row until the user actually scrolls it out of range.
@@ -4690,7 +4740,7 @@
     function retry(){failed=false;more.hidden=true;queue();}
     function onVisibility(){if(!document.hidden){dirty=true;measure=true;queue();}}
     window.addEventListener('scroll',scroll,{capture:true,passive:true});window.addEventListener('resize',invalidateLayout);window.addEventListener('misioflix-appearance-changed',invalidateLayout);document.addEventListener('visibilitychange',onVisibility);more.addEventListener('click',retry);
-    return {reset,remember,dispose(){dead=true;generation++;busy?.control.abort();clearTimeout(prefetchTimer);if(raf)cancelAnimationFrame(raf);resize?.disconnect();window.removeEventListener('scroll',scroll,true);window.removeEventListener('resize',invalidateLayout);window.removeEventListener('misioflix-appearance-changed',invalidateLayout);document.removeEventListener('visibilitychange',onVisibility);more.removeEventListener('click',retry);cached.clear();mounted.clear();}};
+    return {reset,remember,dispose(){dead=true;generation++;busy?.control.abort();cancelPrefetch();if(raf)cancelAnimationFrame(raf);resize?.disconnect();window.removeEventListener('scroll',scroll,true);window.removeEventListener('resize',invalidateLayout);window.removeEventListener('misioflix-appearance-changed',invalidateLayout);document.removeEventListener('visibilitychange',onVisibility);more.removeEventListener('click',retry);cached.clear();mounted.clear();}};
   }
   const ownLibraryPositions=new Map();let ownPositionOwner='';
   function ownPositionKey(identity,hash){if(identity!==ownPositionOwner){ownLibraryPositions.clear();ownPositionOwner=identity;}return hash;}
