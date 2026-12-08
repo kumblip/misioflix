@@ -69,7 +69,17 @@
     }
     return '';
   }
-  function collect(){
+  const posterSelector='.mf-home-poster[data-mf-local-id],.mf-home-poster[data-mf-item-id]';
+  const scopeSelector='.mf-home-search-dialog,.mf-home-history-dialog,.mf-home-recommendation-dialog,.mf-own-library-root,#mf-home-0412';
+  const scanStats={full:0,partial:0,candidates:0,ignoredBatches:0};
+  window.MisioFlixLocalWatchScanStats=()=>({...scanStats});
+  let fullPending=false,dirtyScope=null;
+  const dirtyPosters=new Set();
+  function ownWatchScope(){
+    if(document.querySelector?.('.mf-home-search-dialog:not(.mf-home-recommendation-dialog),.mf-home-history-dialog,.mf-viewing-dialog'))return null;
+    return document.querySelector?.('.mf-home-recommendation-dialog')||document.querySelector?.('.mf-own-library-root')||(/^#\/home(?:\?|$)/i.test(location.hash||'')?document.querySelector?.('#mf-home-0412'):null)||null;
+  }
+  function collect(only=null){
     const rows=[];
     const add=(node,id,kind,search=false)=>{const history=node.dataset?.mfHistorySummary==='1';if(valid(id)&&visible(node))rows.push({node,id:compact(id),kind,search:search||history,history});};
     // Search has its own complete title snapshot. Never run full episode/MAL
@@ -79,13 +89,19 @@
       for(const node of searchDialog.querySelectorAll('.mf-home-poster[data-mf-local-id],.mf-home-poster[data-mf-item-id]'))add(node,node.dataset.mfLocalId||node.dataset.mfItemId,'poster',true);
       return rows;
     }
+    // Only the active owned surface is eligible for targeted updates. Search
+    // and history keep their separate snapshot and native fallback contracts.
+    if(only&&only.scope===ownWatchScope()){
+      for(const node of only.nodes)if(node.isConnected&&only.scope.contains(node)&&node.matches(posterSelector))add(node,node.dataset.mfLocalId||node.dataset.mfItemId,'poster');
+      return rows;
+    }
     const listing=document.querySelector?.('.mf-home-recommendation-dialog');
     if(listing){
       for(const node of listing.querySelectorAll('.mf-home-poster[data-mf-local-id],.mf-home-poster[data-mf-item-id]'))add(node,node.dataset.mfLocalId||node.dataset.mfItemId,'poster');
       return rows;
     }
     const ownLibrary=document.querySelector?.('.mf-own-library-root');
-    if(ownLibrary){for(const node of ownLibrary.querySelectorAll('.mf-home-poster[data-mf-local-id],.mf-home-poster[data-mf-item-id]'))add(node,node.dataset.mfLocalId||node.dataset.mfItemId,'poster');return rows;}
+    if(ownLibrary){for(const node of ownLibrary.querySelectorAll(posterSelector))add(node,node.dataset.mfLocalId||node.dataset.mfItemId,'poster');return rows;}
     for(const node of document.querySelectorAll('.mf-home-poster[data-mf-local-id],.mf-home-poster[data-mf-item-id]'))add(node,node.dataset.mfLocalId||node.dataset.mfItemId,'poster');
     for(const node of document.querySelectorAll('.card[data-mf-card="1"][data-mf-overlay-ready="1"]:is([data-mf-local-media="1"],[data-mf-anime="1"])')){
       if(node.classList.contains('mf-collection-card'))continue;
@@ -169,12 +185,73 @@
     paint(rows,source);
   }finally{mfPerfEnd243?.();}}
   window.MisioFlixPaintSearchHistory=()=>{if(checkOwner())paintSearchRows(collect().filter(row=>row.search));};
-  function schedule(delay=500){if(timer)return;timer=window.setTimeout(()=>{timer=0;void refresh();},delay);}
-  async function refresh(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('local-watch.refresh');try{
-    const who=checkOwner();
-    if(!who||document.hidden||/^#\/video(?:\?|$)/i.test(location.hash||''))return;
+  function schedule(delay=500,partial=false){
+    if(!partial){fullPending=true;dirtyPosters.clear();dirtyScope=null;}
+    if(timer)return;
+    timer=window.setTimeout(()=>{
+      timer=0;
+      const only=!fullPending&&dirtyScope&&dirtyPosters.size?{scope:dirtyScope,nodes:[...dirtyPosters]}:null;
+      fullPending=false;dirtyPosters.clear();dirtyScope=null;
+      void refresh(only);
+    },delay);
+  }
+  // Our library, rail and popout renderers own the card identities. Do not trigger
+  // a complete visible-card scan for its own badges, flags or unrelated DOM.
+  // Scope changes, removal of cards (which can reveal others), and ambiguous
+  // native views retain the full path; scroll/expiry/account events also do.
+  function noteMutations(records){
+    if(!same(identity(),owner)){schedule(0);return;}
+    const scope=ownWatchScope();
+    if(!scope){schedule();return;}
+    if(dirtyScope&&dirtyScope!==scope){schedule();return;}
+    const note=node=>{
+      if(node.matches?.(posterSelector)&&scope.contains(node))dirtyPosters.add(node);
+      for(const poster of node.querySelectorAll?.(posterSelector)||[])if(scope.contains(poster))dirtyPosters.add(poster);
+    };
+    const homeScope=scope.id==='mf-home-0412'&&!scope.classList.contains('mf-own-library-root');
+    const nativeSelector='.card,[data-mf-detail-id],#itemDetailPage,.listItem,.episodeCard';
+    for(const record of records){
+      // Preserve the native Home fallback, including cards outside our root.
+      if(homeScope&&!scope.contains(record.target)){
+        const native=node=>node?.nodeType===1&&(node.matches?.(nativeSelector)||node.querySelector?.(nativeSelector));
+        if(record.target.closest?.(nativeSelector)||[...record.addedNodes||[],...record.removedNodes||[]].some(native)){schedule();return;}
+      }
+      if(record.type==='attributes'){
+        if(scope.contains(record.target)){
+          const poster=record.target.closest?.(posterSelector)||record.target.closest?.('.mf-home-card')?.querySelector(posterSelector);
+          if(poster)dirtyPosters.add(poster);
+          // Losing both identity attributes must remove the old local frame.
+          else if(record.target.matches?.('.mf-home-poster')){clearRound(record.target);set(record.target,'data-mf-local-painted',null);if(record.target.hasAttribute('data-mf-local-bound-id'))set(record.target,'data-mf-watch',null);set(record.target,'data-mf-local-bound-id',null);}
+        }
+        if(dirtyPosters.size>256){schedule();return;}
+        continue;
+      }
+      for(const node of record.removedNodes||[]){
+        if(node.nodeType!==1)continue;
+        if(node.matches?.(scopeSelector)||node.querySelector?.(scopeSelector)){schedule();return;}
+        if(scope.contains(record.target)&&(node.matches?.(posterSelector)||node.querySelector?.(posterSelector))&&!node.isConnected){schedule();return;}
+        if(scope.contains(record.target)&&node.matches?.('.mf-round-count,.mf-ap-rewatch-count')){const poster=record.target.closest?.(posterSelector);if(poster)dirtyPosters.add(poster);}
+      }
+      for(const node of record.addedNodes||[]){
+        if(node.nodeType!==1)continue;
+        if(node.matches?.(scopeSelector)||node.querySelector?.(scopeSelector)){schedule();return;}
+        if(!scope.contains(node))continue;
+        note(node);
+        if(node.matches?.('.mf-home-native-play')||node.querySelector?.('.mf-home-native-play')){
+          const poster=node.closest?.('.mf-home-card')?.querySelector(posterSelector);if(poster)dirtyPosters.add(poster);
+        }
+      }
+      if(dirtyPosters.size>256){schedule();return;}
+    }
+    if(dirtyPosters.size){dirtyScope=scope;schedule(500,true);}
+    else scanStats.ignoredBatches++;
+  }
+  async function refresh(only=null){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('local-watch.refresh');try{
+    const previousOwner=owner;const who=checkOwner();
+    if(previousOwner!==owner||(only&&only.scope!==ownWatchScope()))only=null;
+    if(!who||document.hidden||window.MisioFlixPlayerActive?.()||/^#\/video(?:\?|$)/i.test(location.hash||''))return;
     if(Date.now()<scrollUntil){schedule(Math.max(100,scrollUntil-Date.now()));return;}
-    const allRows=collect();paintSearchRows(allRows.filter(r=>r.search));
+    const allRows=collect(only);scanStats[only?'partial':'full']++;scanStats.candidates+=allRows.length;paintSearchRows(allRows.filter(r=>r.search));
     if(busy||Date.now()<retryAt)return;
     const rows=allRows.filter(r=>!r.search);paint(rows);
     const now=Date.now();
@@ -280,7 +357,7 @@
     });
   };
   function init(){
-    const observer=new (window.MisioFlixBodyObserver||MutationObserver)(records=>{const end=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('local-watch.MutationObserver.1',records);try{schedule();}finally{end?.();}});observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-id','data-mf-overlay-ready','data-mf-detail-id','data-played']});
+    const observer=new (window.MisioFlixBodyObserver||MutationObserver)(records=>{const end=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('local-watch.MutationObserver.1',records);try{noteMutations(records);}finally{end?.();}});observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-id','data-mf-overlay-ready','data-mf-detail-id','data-played','data-mf-local-id','data-mf-item-id']});
     window.addEventListener('hashchange',()=>{
       for(const node of document.querySelectorAll('[data-mf-local-watch],[data-mf-local-episode-watch]')){
         node.removeAttribute('data-mf-local-watch');node.removeAttribute('data-mf-local-episode-watch');
@@ -289,6 +366,7 @@
     });
     window.addEventListener('misioflix-search-toggle',()=>schedule());
     window.addEventListener('pageshow',invalidate);
+    window.addEventListener('misioflix-player-returned',invalidate);
     window.addEventListener('misioflix-mal-cache-changed',invalidate);
     window.addEventListener('misioflix-mal-updated',invalidate);
     window.addEventListener('scroll',()=>{scrollUntil=Date.now()+180;schedule(200);},{passive:true,capture:true});

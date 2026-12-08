@@ -17,6 +17,10 @@
   const MAX_FLAGS_CACHE=4096;
   let io = null;
   let scheduled = false;
+  let fullScan=true,lastScope=null,lastEpoch=-1;
+  const dirtyCards=new Set();
+  const scanStats={full:0,partial:0,candidates:0,playerDeferred:0};
+  window.MisioFlixFlagScanStats=()=>({...scanStats});
   let busy = false;
   let serial = 0;
   let owner = '';
@@ -91,7 +95,7 @@
   }
   function scheduleFlush(delay=0){if(flushTimer||busy||!pending.size)return;flushTimer=setTimeout(()=>{flushTimer=0;void flush();},delay);}
   async function flush() {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('language-flags.flush');try{
-    if (busy || !owner || !pending.size) return;
+    if (busy || !owner || !pending.size || window.MisioFlixPlayerActive?.()) return;
     // A virtual row may have left the viewport before its flag job starts.
     for(const [id,targets] of pending){for(const node of targets)if(!node.isConnected)targets.delete(node);if(!targets.size)pending.delete(id);}
     if(!pending.size)return;
@@ -121,7 +125,7 @@
         const info=cache.get(id);
         // Absence is valid (permissions or media metadata missing); don't invent flags.
         if (!info) continue;
-        for (const target of targets) paint(target,info,id);
+        if(!window.MisioFlixPlayerActive?.())for (const target of targets) paint(target,info,id);
       }
     } catch (_) {
       // Read-only decoration: network failure does not affect playback or navigation.
@@ -136,6 +140,7 @@
     scheduled = false;
     tokenGuard();
     if (!owner) return;
+    if(window.MisioFlixPlayerActive?.()){fullScan=true;dirtyCards.clear();scanStats.playerDeferred++;return;}
     if (!io && 'IntersectionObserver' in window) {
       io = new IntersectionObserver((entries,observer) => {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('language-flags.IntersectionObserver.1',entries);try{
         if(observer!==io)return;
@@ -151,7 +156,12 @@
     // A listing already owns its own scroll surface. Leave covered native
     // cards alone until it closes; flags are still hydrated in the listing.
     const scope=document.querySelector?.('.mf-home-recommendation-dialog')||document.querySelector?.('.mf-home-search-dialog')||document.querySelector?.('.mf-own-library-root')||document;
-    for (const card of scope.querySelectorAll(selector)) {
+    const all=fullScan||scope!==lastScope||lastEpoch!==observeEpoch;
+    const candidates=all?scope.querySelectorAll(selector):[...dirtyCards].filter(card=>card.isConnected&&(scope===document||scope.contains(card)));
+    lastScope=scope;lastEpoch=observeEpoch;fullScan=false;dirtyCards.clear();
+    scanStats[all?'full':'partial']++;scanStats.candidates+=candidates.length;
+    scheduleFlush();
+    for (const card of candidates) {
       const result=cardIdentity(card);
       if (!result) continue;
       const {id,target}=result;
@@ -165,7 +175,8 @@
       else enqueue(id,target);
     }
   }finally{mfPerfEnd243?.();}}
-  function schedule() {
+  function schedule(partial=false) {
+    if(partial!==true)fullScan=true;
     if (scheduled) return;
     scheduled=true;
     (window.requestAnimationFrame || (fn=>setTimeout(fn,40)))(scan);
@@ -179,15 +190,32 @@
       const targets=[...(removed.hasAttribute('data-mf-flag-id')?[removed]:[]),...removed.querySelectorAll('[data-mf-flag-id]')];
       for(const target of targets){io?.unobserve(target);observing.delete(target);const id=target.getAttribute('data-mf-flag-id');for(const map of [pending,inflight]){const set=map.get(id);if(set){set.delete(target);if(!set.size&&map===pending)map.delete(id);}}}
     }
-    const ownPage=document.querySelector?.('.mf-own-library-root');
-    const relevant=node=>node?.nodeType===1&&(node.matches?.(selector)||node.querySelector?.(selector)||node.matches?.('.mf-home-search-dialog,.mf-home-recommendation-dialog')||node.querySelector?.('.mf-home-search-dialog,.mf-home-recommendation-dialog'));
-    if (records.some(record => !ownPage ? record.type === 'attributes' || record.addedNodes.length || record.removedNodes.length :
-      record.type==='attributes' ? Boolean(record.target.closest?.(selector)) :
-      [...record.addedNodes,...record.removedNodes].some(relevant))) schedule();
+    const listingSelector='.mf-home-search-dialog,.mf-home-recommendation-dialog,.mf-own-library-root';
+    const note=node=>{
+      if(node?.nodeType!==1)return;
+      if(node.matches?.(listingSelector)||node.querySelector?.(listingSelector))fullScan=true;
+      if(node.matches?.(selector))dirtyCards.add(node);
+      for(const card of node.querySelectorAll?.(selector)||[])dirtyCards.add(card);
+      if(dirtyCards.size>256){fullScan=true;dirtyCards.clear();}
+    };
+    for(const record of records){
+      if(record.type==='attributes'){const card=record.target.closest?.(selector);if(card)dirtyCards.add(card);continue;}
+      // A late native card media/link insertion needs its enclosing card.
+      // Our own flag SVG insertions do not change card identity.
+      for(const node of record.addedNodes||[]){
+        if(node.nodeType!==1||node.closest?.('.mf-language-flags'))continue;
+        note(node);
+        const card=record.target.closest?.(selector);
+        if(card&&(node.matches?.('.cardScalable,.MuiCardMedia-root,a[href]')||node.querySelector?.('.cardScalable,.MuiCardMedia-root,a[href]')))dirtyCards.add(card);
+      }
+      for(const node of record.removedNodes||[])if(node.nodeType===1&&(node.matches?.(listingSelector)||node.querySelector?.(listingSelector)))fullScan=true;
+    }
+    if(fullScan||dirtyCards.size)schedule(true);
   }finally{mfPerfEnd243?.();}});
   function start() {
     observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-id','data-mf-language-id','href']});
     window.addEventListener('hashchange',schedule,{passive:true});
+    window.addEventListener('misioflix-player-returned',()=>{observedReset();schedule();});
     window.addEventListener('misioflix-search-toggle',schedule);
     window.addEventListener('misioflix-language-index-revision',event=>{tokenGuard();adoptRevision(event.detail?.revision);});
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedule();});

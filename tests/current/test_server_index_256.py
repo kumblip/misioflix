@@ -33,12 +33,12 @@ class ServerIndex256(unittest.TestCase):
   for x in ('AuthenticatedUserAsync(caller, cancel)','ReadResumeAsync(origin, auth, userId, cancel, actualOnly: true)','ids.Select(id => id.ToString("N"))','ids is null || ids.Contains(id)','_history.Read(Guid.Parse(userId),local,false)','RecommendationFrameInput'):self.assertIn(x,block)
  def test_watchlist_noop_only_with_no_relevant_entries(self):
   block=C.split('private async Task ImportMalWatchlistAsync',1)[1].split('public async Task<(bool planned, string mal)>',1)[0]
-  self.assertLess(block.index('plans.Count == 0 && !_history.NeedsWatchlistReconciliation(uid, account)'),block.index('ReadForAuthenticatedUserAsync(caller,cancel,light:true,watchlistMapping:true)'))
+  self.assertLess(block.index('plans.Count == 0 && !_history.NeedsWatchlistReconciliation(uid, account)'),block.index('ReadForAuthenticatedUserAsync(caller,cancel,light:true,watchlistMapping:true,watchlistRoots:reconciliationRoots)'))
   helper=H.split('public bool NeedsWatchlistReconciliation',1)[1].split('public bool SetWatchlist',1)[0]
   self.assertIn('lock (_gate)',helper);self.assertIn('!list.Sources.TryGetValue(root, out var source) || source == account',helper)
   self.assertIn('candidates.Count==0 ? null : PlaybackRoots(user)',H)
   projection=C.split('if (watchlistMapping)\n',1)[1].split('if (light)',1)[0]
-  for x in ('ReadNfo(mediaPath, itemType)?.MalId','NormalizeCatalogGuid','!isAnime'):self.assertIn(x,projection)
+  for x in ('ReadNfo(mediaPath, itemType, copyGenres: false)?.MalId','NormalizeCatalogGuid','!isAnime'):self.assertIn(x,projection)
   for x in ('KnownPolishAudio','genres =','_history.'):self.assertNotIn(x,projection)
  def test_child_root_for_status_patch(self):
   self.assertIn('watchEpisode.SeriesId',C);self.assertIn('watchSeason.SeriesId',C);self.assertIn('rootId:watchRoot',C)

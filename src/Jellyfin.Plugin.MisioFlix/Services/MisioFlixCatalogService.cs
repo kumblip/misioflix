@@ -166,7 +166,7 @@ public sealed partial class MisioFlixCatalogService
         finally { HomePreferencesGate.Release(); }
     }
 
-    public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, Guid? libraryId = null, bool light = false, bool carouselFacts = false, bool ownIndex = false, bool watchlistMapping = false)
+    public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, Guid? libraryId = null, bool light = false, bool carouselFacts = false, bool ownIndex = false, bool watchlistMapping = false, IReadOnlySet<Guid>? watchlistRoots = null)
     {
         var auth = caller.Headers.Authorization.ToString();
         if (string.IsNullOrWhiteSpace(auth))
@@ -200,7 +200,9 @@ public sealed partial class MisioFlixCatalogService
         // catalogue, never for the global movie/series search.
         // Use the same currently visible library IDs and administrator roles as
         // the Home carousels. Media paths may lag behind a Jellyfin folder rename.
-        var allowed = await GetHomeLibrariesAsync(origin, auth, userId, cancel).ConfigureAwait(false);
+        var allowed = watchlistMapping
+            ? await GetHomeLibrariesAsync(origin, auth, userId, cancel, includeLanguageRevision: false).ConfigureAwait(false)
+            : await GetHomeLibrariesAsync(origin, auth, userId, cancel).ConfigureAwait(false);
         var animeLibraryIds = allowed.Where(view => view.category == "anime")
             .Select(view => view.id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var includeAnimeFolders = false;
@@ -256,6 +258,15 @@ public sealed partial class MisioFlixCatalogService
                 var itemId = Text(Get(json, "Id"));
                 if (!Guid.TryParse(itemId, out var guid) || !seen.Add(guid)) continue;
 
+                // Removal-only reconciliation cannot import new roots. Filter the fresh
+                // authorized result before expensive membership and filesystem lookups.
+                if (watchlistMapping && watchlistRoots is not null)
+                {
+                    var mappingType = Text(Get(json, "Type"));
+                    var mappingRoot = mappingType == "Season"
+                        ? NormalizeCatalogGuid(Get(json, "SeriesId"), Get(json, "ParentId")) : itemId;
+                    if (!Guid.TryParse(mappingRoot, out var rootId) || !watchlistRoots.Contains(rootId)) continue;
+                }
                 // The GUID originates from the already-authorized /Items result.
                 var originalItem = _library.GetItemById(guid);
                 if (originalItem is null) continue;
@@ -327,7 +338,7 @@ public sealed partial class MisioFlixCatalogService
                         id = itemId, anime = true, type = itemType,
                         parent_series_id = itemType == "Season"
                             ? NormalizeCatalogGuid(Get(json, "SeriesId"), Get(json, "ParentId")) : string.Empty,
-                        mal_id = ReadNfo(mediaPath, itemType)?.MalId
+                        mal_id = ReadNfo(mediaPath, itemType, copyGenres: false)?.MalId
                     });
                     continue;
                 }
@@ -543,9 +554,9 @@ public sealed partial class MisioFlixCatalogService
         return await GetHomeLibrariesAsync(origin, auth, userId, cancel).ConfigureAwait(false);
     }
 
-    private async Task<List<HomeLibrary>> GetHomeLibrariesAsync(Uri origin, string auth, string userId, CancellationToken cancel)
+    private async Task<List<HomeLibrary>> GetHomeLibrariesAsync(Uri origin, string auth, string userId, CancellationToken cancel, bool includeLanguageRevision = true)
     {
-        await EnsureLanguageIndexAsync(cancel).ConfigureAwait(false);
+        if (includeLanguageRevision) await EnsureLanguageIndexAsync(cancel).ConfigureAwait(false);
         using var doc = await GetJsonAsync(origin, $"Users/{Uri.EscapeDataString(userId)}/Views", auth, cancel).ConfigureAwait(false);
         var views = Get(doc.RootElement, "Items");
         var result = new List<HomeLibrary>();
@@ -2047,7 +2058,14 @@ public sealed partial class MisioFlixCatalogService
 
         // A rewatch may have no native NextUp because all episodes are already marked Played.
         // Resolve every candidate through the authenticated Items API before adding it.
-        foreach(var batch in _history.ResumeCandidates(Guid.Parse(userId)).Chunk(80)) {
+        // ResumeCandidates yields at most one candidate per catalogue root.
+        // In visual-only mode a zero position with no existing native entry
+        // cannot survive the final filter, nor supersede a native position.
+        // Still resolve zero-position candidates that can replace native
+        // entries: skipping those would resurrect an obsolete resume point.
+        var nativeResumeRoots = actualOnly ? result.Select(x => Guid.TryParse(x.catalog_id, out var root) ? root : Guid.Empty).ToHashSet() : null;
+        foreach(var batch in _history.ResumeCandidates(Guid.Parse(userId))
+            .Where(x => !actualOnly || x.Position > 0 || nativeResumeRoots!.Contains(x.Catalog)).Chunk(80)) {
             var candidates=batch.ToDictionary(x=>x.Item);
             using var page=await GetJsonAsync(origin,$"Items?UserId={Uri.EscapeDataString(userId)}&Ids={Uri.EscapeDataString(string.Join(',',candidates.Keys.Select(id=>id.ToString("N"))))}&EnableUserData=true&Limit={batch.Length}",auth,cancel).ConfigureAwait(false);
             var items=Get(page.RootElement,"Items");if(items.ValueKind!=JsonValueKind.Array)continue;
@@ -2725,7 +2743,7 @@ public sealed partial class MisioFlixCatalogService
         catch { return false; }
     }
 
-    private static LocalNfo? ReadNfo(string? itemPath, string type, bool requireMalId = false)
+    private static LocalNfo? ReadNfo(string? itemPath, string type, bool requireMalId = false, bool copyGenres = true)
     {
         if (string.IsNullOrWhiteSpace(itemPath)) return null;
         var folder = Directory.Exists(itemPath) ? itemPath : Path.GetDirectoryName(itemPath);
@@ -2754,7 +2772,7 @@ public sealed partial class MisioFlixCatalogService
                     cached.Length == length && cached.ModifiedUtc == stamp)
                 {
                     if (requireMalId && !cached.Parsed.MalId.HasValue) continue;
-                    return cached.Parsed with { Genres = new List<string>(cached.Parsed.Genres) };
+                    return copyGenres ? cached.Parsed with { Genres = new List<string>(cached.Parsed.Genres) } : cached.Parsed;
                 }
                 var xmlSettings = new XmlReaderSettings
                 {
@@ -2920,19 +2938,35 @@ public sealed partial class MisioFlixCatalogService
             // catalog reads NFO only, not episodes or external MAL endpoints.
             var mappingMeasure = MisioFlixDiagnostics.Begin("watchlistMapping");
             var mappingStarted = System.Diagnostics.Stopwatch.GetTimestamp();
-            var catalog=await ReadForAuthenticatedUserAsync(caller,cancel,light:true,watchlistMapping:true).ConfigureAwait(false);
+            // An empty remote plan set only needs to reconcile existing local roots.
+            // Capture a snapshot; concurrent additions remain untouched if not reconciled.
+            var reconciliationRoots = plans.Count == 0 ? _history.ReadWatchlist(uid).Keys.ToHashSet() : null;
+            var catalog=await ReadForAuthenticatedUserAsync(caller,cancel,light:true,watchlistMapping:true,watchlistRoots:reconciliationRoots).ConfigureAwait(false);
             if (mappingMeasure is long mappingGeneration)
                 MisioFlixDiagnostics.Complete("watchlistMapping", mappingGeneration, System.Diagnostics.Stopwatch.GetElapsedTime(mappingStarted).TotalMilliseconds, false);
-            var roots=catalog.items.Where(x=>x.anime&&(x.type is "Movie" or "Series"))
-                .Select(x=>Guid.TryParse(x.id,out var id)?id:Guid.Empty).Where(x=>x!=Guid.Empty).ToHashSet();
-            var mapped=new Dictionary<Guid,HashSet<int>>();
-            foreach(var item in catalog.items) {
-                if(!item.anime||item.mal_id is not int mid)continue;
-                if(item.type is not ("Movie" or "Series" or "Season"))continue;
-                if(!Guid.TryParse(item.type=="Season"?item.parent_series_id:item.id,out var root)||!roots.Contains(root))continue;
-                if(!mapped.TryGetValue(root,out var ids))mapped[root]=ids=new();
-                ids.Add(mid);
+            // The complete projection must be identical to reuse a map. The
+            // comparison is AFTER the fresh user-scoped traversal, including NFO checks.
+            var mappingIndexStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+            Dictionary<Guid,HashSet<int>>? savedMap = null;
+            var reusedMapping = reconciliationRoots is null && WatchlistMalMappingIndex.TryRead(uid, catalog.items, out savedMap);
+            Dictionary<Guid,HashSet<int>> mapped;
+            if (reusedMapping) mapped = savedMap!;
+            else {
+                var roots=catalog.items.Where(x=>x.anime&&(x.type is "Movie" or "Series"))
+                    .Select(x=>Guid.TryParse(x.id,out var id)?id:Guid.Empty).Where(x=>x!=Guid.Empty).ToHashSet();
+                mapped=new Dictionary<Guid,HashSet<int>>();
+                foreach(var item in catalog.items) {
+                    if(!item.anime||item.mal_id is not int mid)continue;
+                    if(item.type is not ("Movie" or "Series" or "Season"))continue;
+                    if(!Guid.TryParse(item.type=="Season"?item.parent_series_id:item.id,out var root)||!roots.Contains(root))continue;
+                    if(!mapped.TryGetValue(root,out var ids))mapped[root]=ids=new();
+                    ids.Add(mid);
+                }
+                if (reconciliationRoots is null) WatchlistMalMappingIndex.Store(uid, catalog.items, mapped);
             }
+            var indexOperation = reusedMapping ? "watchlistIndexReuse" : "watchlistIndexBuild";
+            if (MisioFlixDiagnostics.Begin(indexOperation) is long indexGeneration)
+                MisioFlixDiagnostics.Complete(indexOperation, indexGeneration, System.Diagnostics.Stopwatch.GetElapsedTime(mappingIndexStarted).TotalMilliseconds, false);
             var candidates=new Dictionary<Guid,DateTimeOffset?>();
             var reconciled=new HashSet<Guid>();var legacyNonPlan=new HashSet<Guid>();var legacyPlanDates=new Dictionary<Guid,DateTimeOffset>();
             foreach(var (root,ids) in mapped) {

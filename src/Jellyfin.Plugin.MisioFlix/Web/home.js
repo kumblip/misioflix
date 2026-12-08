@@ -14,8 +14,8 @@
   const RANDOM_LIMIT = 5;
   // Adaptive speculation only: never change the visible render window, card
   // styling, priority reads or the bilateral minimum data buffer.
-  const adaptiveMetrics={longTasks:0,slowPaints:0,slowReads:0,dataConstrained:0,posterDeferred:0,warmupDeferred:0};
-  let adaptiveCpuUntil=0,adaptiveNetUntil=0,adaptiveLastLong=-Infinity,adaptiveObserver=null;
+  const adaptiveMetrics={longTasks:0,slowPaints:0,slowReads:0,dataConstrained:0,posterDeferred:0,warmupDeferred:0,longFrames:0,railConstrained:0,railResumed:0};
+  let adaptiveCpuUntil=0,adaptiveNetUntil=0,adaptiveLastLong=-Infinity,adaptiveObserver=null,adaptiveFrameObserver=null;
   function adaptiveNoteCpu(duration,kind='longtask'){
     if(document.hidden||!Number.isFinite(duration)||duration<50)return;
     const now=Date.now();
@@ -23,18 +23,35 @@
     if(duration>=80||now-adaptiveLastLong<1000)adaptiveCpuUntil=Math.max(adaptiveCpuUntil,now+(duration>=120?3000:1500));
     adaptiveLastLong=now;
   }
+  // LoAF reports style/layout/paint stalls as well as script execution.
+  // Keep its streak separate from Long Tasks so the same stall is not counted
+  // as two consecutive events. A single severe frame can defer speculation.
+  let adaptiveLastFrame=-Infinity;
+  function adaptiveNoteFrame(duration,blocking){
+    if(document.hidden||!Number.isFinite(duration)||duration<50)return;
+    adaptiveMetrics.longFrames++;
+    const now=Date.now();
+    if(duration>=100||blocking>=50||(duration>=65&&now-adaptiveLastFrame<1000)){
+      adaptiveCpuUntil=Math.max(adaptiveCpuUntil,now+(duration>=150?3000:1500));
+    }
+    adaptiveLastFrame=now;
+  }
   function adaptiveNoteRead(duration){
     if(document.hidden||!Number.isFinite(duration)||duration<600)return;
     adaptiveMetrics.slowReads++;adaptiveNetUntil=Math.max(adaptiveNetUntil,Date.now()+Math.min(5000,Math.max(1500,duration*2)));
   }
   function adaptiveDelay(){return Math.max(0,adaptiveCpuUntil-Date.now(),adaptiveNetUntil-Date.now());}
-  function adaptiveStats(){return {...adaptiveMetrics,observer:!!adaptiveObserver,cpuHoldMs:Math.max(0,adaptiveCpuUntil-Date.now()),readHoldMs:Math.max(0,adaptiveNetUntil-Date.now()),saveData:navigator.connection?.saveData===true};}
+  function adaptiveStats(){return {...adaptiveMetrics,observer:!!adaptiveObserver,frameObserver:!!adaptiveFrameObserver,cpuHoldMs:Math.max(0,adaptiveCpuUntil-Date.now()),readHoldMs:Math.max(0,adaptiveNetUntil-Date.now()),saveData:navigator.connection?.saveData===true};}
   function startAdaptiveObserver(){
-    if(typeof PerformanceObserver!=='function'||!PerformanceObserver.supportedEntryTypes?.includes('longtask'))return;
-    try{
+    if(typeof PerformanceObserver!=='function')return;
+    if(PerformanceObserver.supportedEntryTypes?.includes('longtask'))try{
       const observer=new PerformanceObserver(list=>{for(const entry of list.getEntries())adaptiveNoteCpu(entry.duration);});
       observer.observe({entryTypes:['longtask']});adaptiveObserver=observer;
     }catch{/* No continuous animation loop on browsers without Long Tasks. */}
+    if(PerformanceObserver.supportedEntryTypes?.includes('long-animation-frame'))try{
+      const observer=new PerformanceObserver(list=>{for(const entry of list.getEntries())adaptiveNoteFrame(entry.duration,entry.blockingDuration);});
+      observer.observe({entryTypes:['long-animation-frame']});adaptiveFrameObserver=observer;
+    }catch{/* Existing Long Task / measured render-window fallback remains. */}
   }
 
   let homeRoot = null;
@@ -1030,17 +1047,17 @@
   // native play/appearance contract. Only fetched cards enter the logical rail.
   function shelfWindow(row){
     const scroll=row.scroll,THRESHOLD=96,BUFFER=2;
-    const byNode=new WeakMap();let entries=[],known=new Set(),mounted=new Map(),spacers=[],raf=0,observer=null,probe=null,active=false,fallback=false,step=0,maxHeight=0,gap=0,layoutDirty=true,lastWindow="";
+    const byNode=new WeakMap();let entries=[],known=new Set(),mounted=new Map(),spacers=[],raf=0,observer=null,probe=null,active=false,fallback=false,step=0,maxHeight=0,gap=0,layoutDirty=true,lastWindow="",railTimer=0,wasConstrained=false;
     const spacer=()=>{const n=own('div','mf-shelf-virtual-spacer');n.setAttribute('aria-hidden','true');return n;};
     const cards=()=>Array.from(scroll.children).filter(n=>n.classList.contains('mf-home-card'));
     function record(node,item,mode,entry={item,node}){entry.mode=mode;byNode.set(node,entry);return entry;}
     function queue(){if(active&&!raf)raf=requestAnimationFrame(()=>{raf=0;paint();});}
     function measureAgain(){maxHeight=0;layoutDirty=true;queue();}
     function clear(){
-      if(raf)cancelAnimationFrame(raf);raf=0;observer?.disconnect();observer=null;probe=null;
-      if(active){window.removeEventListener('misioflix-appearance-changed',measureAgain);window.removeEventListener('resize',measureAgain);}
+      if(raf)cancelAnimationFrame(raf);raf=0;clearTimeout(railTimer);railTimer=0;wasConstrained=false;observer?.disconnect();observer=null;probe=null;
+      if(active){window.removeEventListener('misioflix-appearance-changed',measureAgain);window.removeEventListener('resize',measureAgain);navigator.connection?.removeEventListener?.('change',queue);}
       active=false;fallback=false;for(const n of spacers)n.remove();spacers=[];entries=[];known.clear();mounted.clear();step=0;maxHeight=0;layoutDirty=true;lastWindow="";
-      delete scroll.dataset.mfVirtualRailTotal;delete scroll.dataset.mfVirtualRailMounted;
+      delete scroll.dataset.mfVirtualRailTotal;delete scroll.dataset.mfVirtualRailMounted;delete scroll.dataset.mfVirtualRailBuffer;
     }
     function build(entry){const card=entry.mode==='recent'?historyCard(entry.item):makeCard(entry.item);if(row.isGenre)card.classList.add('mf-home-genre-card');entry.node=card;byNode.set(card,entry);return card;}
     function restoreAll(){
@@ -1067,8 +1084,18 @@
           if(step&&Math.abs(step-nextStep)>.05)left=left/step*nextStep;
           step=nextStep;lastWindow='';
         }
-        const first=Math.min(entries.length-1,Math.max(0,Math.floor((left-scroll.clientWidth*BUFFER)/step))),last=Math.min(entries.length,Math.max(first+1,Math.ceil((left+scroll.clientWidth*(BUFFER+1))/step)+1));
+        // Preserve the visible viewport and at least one full viewport on
+        // each side. Under pressure only new speculative mounts are reduced;
+        // already mounted cards within the regular buffer stay alive.
+        const hold=adaptiveDelay(),save=navigator.connection?.saveData===true;
+        const constrained=hold>0||save,buffer=constrained?1:BUFFER;
+        if(constrained!==wasConstrained){adaptiveMetrics[constrained?'railConstrained':'railResumed']++;wasConstrained=constrained;}
+        scroll.dataset.mfVirtualRailBuffer=String(buffer);
+        clearTimeout(railTimer);railTimer=0;
+        if(hold>0&&!save&&!document.hidden)railTimer=setTimeout(()=>{railTimer=0;if(!scroll.isConnected||document.hidden||window.MisioFlixPlayerActive?.())return;const rect=scroll.getBoundingClientRect();if(rect.bottom>0&&rect.top<window.innerHeight)queue();},hold+30);
+        const first=Math.min(entries.length-1,Math.max(0,Math.floor((left-scroll.clientWidth*buffer)/step))),last=Math.min(entries.length,Math.max(first+1,Math.ceil((left+scroll.clientWidth*(buffer+1))/step)+1));
         const wanted=new Set();for(let i=first;i<last;i++)wanted.add(i);
+        if(constrained){const lower=Math.max(0,Math.floor((left-scroll.clientWidth*BUFFER)/step)),upper=Math.min(entries.length,Math.ceil((left+scroll.clientWidth*(BUFFER+1))/step)+1);for(const i of mounted.keys())if(i>=lower&&i<upper)wanted.add(i);}
         const focused=document.activeElement;for(const [i,e] of mounted)if(e.node?.contains(focused))wanted.add(i);
         const signature=first+":"+last+":"+entries.length+":"+[...wanted].filter(i=>i<first||i>=last).join(",");
         if(signature===lastWindow)return;lastWindow=signature;
@@ -1089,7 +1116,7 @@
       const children=cards();if(!active&&children.length<THRESHOLD)return;
       if(children.some(n=>!byNode.has(n)))return;
       for(const node of children){const e=byNode.get(node);if(known.has(e))continue;known.add(e);mounted.set(entries.length,e);entries.push(e);}
-      if(!active){active=true;observer=new ResizeObserver(()=>{layoutDirty=true;queue();});observer.observe(scroll);window.addEventListener('misioflix-appearance-changed',measureAgain);window.addEventListener('resize',measureAgain);}
+      if(!active){active=true;observer=new ResizeObserver(()=>{layoutDirty=true;queue();});observer.observe(scroll);window.addEventListener('misioflix-appearance-changed',measureAgain);window.addEventListener('resize',measureAgain);navigator.connection?.addEventListener?.('change',queue);}
       layoutDirty=true;paint();
     }
     scroll.addEventListener('scroll',queue,{passive:true});scroll.addEventListener('focusin',queue);scroll.addEventListener('focusout',queue);
@@ -1718,6 +1745,8 @@
     try{return await cache.promise;}finally{cache.promise=null;}
   }
   let watchlistCache=null,watchlistShelf=null;
+  const watchlistReadMetrics={hits:0,joined:0,reads:0};
+  const watchlistScope=()=>typeof registryIdentity==='function'?registryIdentity():currentToken();
   let watchlistRemoveArmed=null,watchlistRemoveEvents=false;
   function clearWatchlistRemove(){
     if(watchlistRemoveArmed){watchlistRemoveArmed.title='Usuń';watchlistRemoveArmed.setAttribute('aria-label',watchlistRemoveArmed.dataset.mfRemoveLabel);delete watchlistRemoveArmed.dataset.mfConfirm;watchlistRemoveArmed=null;}
@@ -1744,16 +1773,18 @@
   async function loadWatchlist(force=false){
     const token=currentToken();
     if(!token||token!==owner)throw Error('Zmieniono użytkownika');
-    if(watchlistCache?.token===token&&watchlistCache.promise)return watchlistCache.promise;
-    if(!force&&watchlistCache?.token===token&&watchlistCache.ids)return watchlistCache.ids;
-    const cache={token,ids:null,promise:null};watchlistCache=cache;
+    const scope=watchlistScope(),view=typeof epoch==='number'?epoch:0;
+    const sameScope=Boolean(scope)&&watchlistCache?.scope===scope&&watchlistCache.token===token;
+    if(sameScope&&watchlistCache.promise){watchlistReadMetrics.joined++;return watchlistCache.promise;}
+    if(!force&&sameScope&&watchlistCache.ids&&(watchlistCache.view===view||Date.now()-watchlistCache.at<15000)){watchlistCache.view=view;watchlistReadMetrics.hits++;return watchlistCache.ids;}
+    const cache={token,scope,view,ids:null,promise:null,at:0};watchlistCache=cache;watchlistReadMetrics.reads++;
     cache.promise=(async()=>{
       const data=await request('/home/watchlist');
-      if(token!==currentToken()||cache!==watchlistCache)throw Error('Zmieniono użytkownika');
+      if(token!==currentToken()||scope!==watchlistScope()||cache!==watchlistCache)throw Error('Zmieniono użytkownika');
       if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Nieprawidłowa lista');
       cache.ids=Object.entries(data).filter(([id,date])=>validId(id)&&Number.isFinite(Date.parse(date)))
         .sort((a,b)=>Date.parse(b[1])-Date.parse(a[1])).map(([id])=>compactId(id));
-      return cache.ids;
+      cache.at=Date.now();return cache.ids;
     })();
     try{return await cache.promise;}finally{cache.promise=null;}
   }
@@ -1823,9 +1854,9 @@
     setWatchlistExpanded(row,false);row.scroll.replaceChildren();row.section.hidden=true;
   }
   async function paintWatchlistShelf(force=false){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.paintWatchlistShelf');try{
-    const row=watchlistShelf;if(!row?.section.isConnected)return;
+    const row=watchlistShelf;if(!row?.section.isConnected||globalThis.window?.MisioFlixPlayerActive?.())return;
     const serial=epoch,job=++row.job;row.refresh.disabled=true;
-    const alive=()=>isCurrent(serial)&&watchlistShelf===row&&row.section.isConnected&&job===row.job;
+    const alive=()=>isCurrent(serial)&&watchlistShelf===row&&row.section.isConnected&&job===row.job&&!globalThis.window?.MisioFlixPlayerActive?.();
     try{
       // Even when collapsed, read only the shared ID index to determine presence.
       // Never hydrate posters until the user expands the shelf.
@@ -4981,14 +5012,15 @@
   function syncOwnRegistry(){
     sharedPosterIdentity();
     const identity=registryIdentity();
+    if(watchlistCache&&watchlistCache.scope!==identity)watchlistCache=null;
     if(registryPending&&registryPending.identity!==identity)registryPending=null;
     if(registry&&registry.identity!==identity){registry=null;reconcileOwnMenuLinks();}
     if(ownPositionOwner&&ownPositionOwner!==identity){ownPositionOwner='';ownLibraryPositions.clear();}
     if(ownPage&&ownPage.identity!==identity){closeOwnLibraryPage();schedule();}
-    if(!identity||owner!==currentToken()||document.hidden||registryTimer||(!homeRoute()&&!ownLibrariesEnabled()))return;
+    if(!identity||owner!==currentToken()||document.hidden||globalThis.window?.MisioFlixPlayerActive?.()||registryTimer||(!homeRoute()&&!ownLibrariesEnabled()))return;
     registryTimer=setTimeout(async()=>{
       registryTimer=0;
-      if(document.hidden||identity!==registryIdentity()||owner!==currentToken()||(!homeRoute()&&!ownLibrariesEnabled()))return;
+      if(document.hidden||globalThis.window?.MisioFlixPlayerActive?.()||identity!==registryIdentity()||owner!==currentToken()||(!homeRoute()&&!ownLibrariesEnabled()))return;
       if(homeRoot?.isConnected&&!ownPage){await loadLibraries(epoch,true);}
       else try{await readLibraryRegistry(true);}catch{/* A failed request is not a deletion. */}
     },30000);
@@ -5437,7 +5469,7 @@
     if(mounting)return;
     mounting=true;
     try{
-      epoch++;historyIndexCache=null;watchlistCache=null;carouselFactsCache=null;clearFinishFacts();
+      epoch++;historyIndexCache=null;carouselFactsCache=null;clearFinishFacts();
       const serial=epoch;
       homePreferences={pins:[],genres:[],libraries:null,genreOrder:[]};homePreferencesReady=false;homePreferencesBusy=false;
       recommendationCatalogReady=false;defaultRecommendationPresets=[];recommendationGenreOptions.clear();closeGenrePicker();
@@ -5504,12 +5536,13 @@
       homeRoot.remove();shareDiscardedPosters(homeRoot);homeRoot=null;homeHost=null;
       librariesReadyPromise=null;homePreferencesPromise=null;homePreferencesReady=false;homePreferencesBusy=false;
       homePreferences={pins:[],genres:[],libraries:null,genreOrder:[]};defaultRecommendationPresets=[];recommendationCatalogReady=false;recommendationGenreOptions.clear();
-      discoveryRefs=null;collectionsPage=null;collectionsLoad.requestId++;epoch++;historyIndexCache=null;watchlistCache=null;carouselFactsCache=null;clearFinishFacts();watchlistShelf=null;for(const r of rows.values())r.rail?.clear();rows.clear();
+      discoveryRefs=null;collectionsPage=null;collectionsLoad.requestId++;epoch++;historyIndexCache=null;carouselFactsCache=null;clearFinishFacts();watchlistShelf=null;for(const r of rows.values())r.rail?.clear();rows.clear();
     }
     document.documentElement.classList.remove('mf-home-custom-active');
   }
   function reconcile(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.reconcile');try{
     const token=currentToken();
+    if(globalThis.window?.MisioFlixPlayerActive?.())return;
     const visible=homeRoute() && Boolean(token);
     const host=visible ? (document.querySelector('#indexPage') || document.querySelector('.homePage') || document.querySelector('main')) : null;
     const ownSpec=ownLibraryRoute();
@@ -5639,6 +5672,7 @@
   // made ordinary rendering evict the cache and discard other rails' requests.
   // Actual MAL data changes still invalidate above via mal-cache-changed.
   window.addEventListener('misioflix-local-watch-changed',event=>{
+    watchlistCache=null;
     clearWatchForChange(event.detail);
     schedulePendingMalCount();
     // Update an existing history row, without creating a playback event.
@@ -5677,6 +5711,7 @@
     window.MisioFlixSharedMetadataStats=sharedMetadataStats;
     window.MisioFlixSharedCardStats=sharedCardStats;
     window.MisioFlixCatalogSyncStats=()=>({...ownCatalogMetrics});
+    window.MisioFlixWatchlistReadStats=()=>({...watchlistReadMetrics});
     window.MisioFlixWatchIndexStats=()=>({...watchIndexMetrics,entries:watchIndexFresh()?Object.keys(watchIndex.data).length:0});
     for(const name of ['misioflix-language-index-revision','misioflix-mal-cache-changed'])window.addEventListener(name,clearSharedMetadata);
     // Watch/rating updates invalidate only in-flight dynamic snapshots, not static descriptions.
@@ -5722,7 +5757,9 @@
       // A genuine Jellyfin header link lives outside MisioFlix's subtree.
       if(!homeRouteFor(link.getAttribute('href')||''))unmountHome();
     },true);
+    document.addEventListener('play',event=>{if(event.target?.tagName==='VIDEO')watchlistCache=null;},true);
     window.addEventListener('hashchange',()=>{
+      if(/^#\/?(?:video|playback|player)(?:[?/#&]|$)/i.test(window.location.hash||''))watchlistCache=null;
       // Once the user leaves the library a future cold load may retry once.
       if(!mixedRoute()){
         if(mixedRecoveryCheck){window.clearTimeout(mixedRecoveryCheck);mixedRecoveryCheck=0;}
@@ -5735,6 +5772,7 @@
       checkMixedScrollerError();
     });
     window.addEventListener('pageshow',schedule);
+    window.addEventListener('misioflix-player-returned',()=>{watchlistCache=null;schedule();if(homeRoot?.isConnected&&isCurrent(epoch))void paintWatchlistShelf();});
     document.addEventListener('viewshow',schedule);
     const observer=new (window.MisioFlixBodyObserver||MutationObserver)(mutations=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('home.MutationObserver.4',mutations);try{
       // The native error boundary is outside MisioFlix's home route. Only

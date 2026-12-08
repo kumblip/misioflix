@@ -93,6 +93,7 @@
     else page.removeAttribute('data-mf-mal-frame');
   }
   async function refreshMalResume(){
+    if(window.MisioFlixPlayerActive?.())return;
     const uid=currentUser,ownerToken=token();
     if(ownerToken!==malResumeOwnerToken){
       malResumeOwnerToken=ownerToken;malResumeRevision++;malResumeReadAt=0;malResumePromise=null;
@@ -131,6 +132,7 @@
           seasons.get(id).add(season);
         }
         malResumeCatalogs=catalogs;malResumeSeasons=seasons;malResumeEpisodes=episodes;
+        if(window.MisioFlixPlayerActive?.())return;
         decorateMalCards();
         decorateMalEpisodeFrames();
         updateVisibleDetailMalFrame();
@@ -300,11 +302,12 @@
       return globalThis.MisioFlixCatalogRules.malFrameState(state,malId,resuming);
     };
   };
-  function decorateMalCards(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('mal.decorateMalCards');try{
+  function decorateMalCards(candidates=null){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('mal.decorateMalCards');try{
     const uid=currentUser;if(!valid(uid))return;
     const snapshot=indexState(uid),bindings=loadBindings(uid);
     let overlayChanged=false;
-    for(const card of document.querySelectorAll('.mf-home-poster[data-mf-item-id], .card[data-mf-card="1"][data-mf-anime="1"]')){
+    for(const card of candidates||document.querySelectorAll('.mf-home-poster[data-mf-item-id], .card[data-mf-card="1"][data-mf-anime="1"]')){
+      if(card.isConnected===false)continue;
       const isHome=card.classList.contains('mf-home-poster');
       const mediaId=compact(isHome?card.dataset.mfItemId:card.getAttribute('data-id'));
       const {entry,state}=malCardStatus(uid,snapshot,bindings,mediaId,card.dataset.mfMalId);
@@ -622,6 +625,7 @@
   let localMalTimer=0;
   function refreshLocalMalViews(){
     window.clearTimeout(localMalTimer);localMalTimer=window.setTimeout(()=>{
+      if(window.MisioFlixPlayerActive?.())return;
       for(const [panel,job] of localMalViews){if(!panel.isConnected||!job.view.isConnected)localMalViews.delete(panel);else void loadLocalMalView(panel,job.view,job.ctx);}
     },350);
   }
@@ -973,8 +977,18 @@
     clearHeaderForPreviousDetail();
     mountDetails(page,id);
   }finally{mfPerfEnd243?.();}}
+  let fullMalTick=true;
+  const dirtyMalCards=new Set();
+  const malCardSelector='.mf-home-poster[data-mf-item-id], .card[data-mf-card="1"][data-mf-anime="1"]';
+  const malPaintStats={partial:0,full:0,candidates:0};
+  window.MisioFlixMalPaintStats=()=>({...malPaintStats});
   function tick(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('mal.tick');try{
-    timer=0;onUserSwitch();
+    timer=0;const previousUser=currentUser;onUserSwitch();
+    if(window.MisioFlixPlayerActive?.()){fullMalTick=true;dirtyMalCards.clear();return;}
+    const partial=!fullMalTick&&previousUser===currentUser;
+    const candidates=[...dirtyMalCards];dirtyMalCards.clear();fullMalTick=false;
+    if(partial){malPaintStats.partial++;malPaintStats.candidates+=candidates.length;decorateMalCards(candidates);void refreshMalResume();void archivePulse();return;}
+    malPaintStats.full++;
     mountHomeButton();
     syncDetails();
     decorateMalCards();
@@ -982,17 +996,30 @@
     void refreshMalResume(); // Display-only Jellyfin read; does not touch MAL.
     void archivePulse();
   }finally{mfPerfEnd243?.();}}
-  function schedule(){if(timer)return;timer=window.setTimeout(tick,180);}
+  function schedule(partial=false){if(partial!==true)fullMalTick=true;if(timer)return;timer=window.setTimeout(tick,180);}
   function init(){
     if(observing)return;observing=true;
     const mo=new (window.MisioFlixBodyObserver||MutationObserver)(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('mal.MutationObserver.1',changes);try{
       // Own modal/form updates are not Jellyfin navigation.
-      if(changes.some(c=>c.type==='childList' &&
-        !(c.target?.nodeType===1 && c.target.closest('.mf-mal-detail-panel, .mf-mal-modal-overlay'))))schedule();
+      const relevant=changes.filter(c=>c.type==='childList' &&
+        !(c.target?.nodeType===1 && c.target.closest('.mf-mal-detail-panel, .mf-mal-modal-overlay')));
+      if(!relevant.length)return;
+      // Both carousel types and both listing popouts use the same owned
+      // poster renderer. Native/details/search/history keep the full path.
+      const ownedSurface='.mf-own-library-grid,#mf-home-0412 .mf-home-shelf-scroll,.mf-home-recommendation-dialog:not(.mf-home-history-dialog):not(.mf-viewing-dialog) .mf-home-recommendation-grid';
+      if(!relevant.every(c=>c.target?.closest?.(ownedSurface))){schedule();return;}
+      for(const change of relevant)for(const node of change.addedNodes||[]){
+        if(node.nodeType!==1)continue;
+        if(node.matches?.(malCardSelector))dirtyMalCards.add(node);
+        for(const card of node.querySelectorAll?.(malCardSelector)||[])dirtyMalCards.add(card);
+      }
+      if(dirtyMalCards.size>256){dirtyMalCards.clear();schedule();}
+      else if(dirtyMalCards.size)schedule(true);
     }finally{mfPerfEnd243?.();}});
     mo.observe(document.body,{childList:true,subtree:true});
     ['hashchange','popstate'].forEach(e=>window.addEventListener(e,malResumeNavigation));
     window.addEventListener('pageshow',invalidateMalResume);
+    window.addEventListener('misioflix-player-returned',()=>{invalidateMalResume();refreshLocalMalViews();});
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)invalidateMalResume();});
     window.addEventListener('misioflix-local-watch-changed',invalidateMalResume);
     window.addEventListener('misioflix-resume-changed',invalidateMalResume);

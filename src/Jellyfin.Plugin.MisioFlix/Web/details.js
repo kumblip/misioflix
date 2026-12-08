@@ -963,12 +963,13 @@
   }finally{mfPerfEnd243?.();}}
   function refreshViewingHistory(){
     window.clearTimeout(viewingHistoryTimer);
-    viewingHistoryTimer=window.setTimeout(()=>{if(lastPage?.isConnected&&itemRoute()===lastItem)void loadViewingHistory(lastPage,lastItem,generation);},350);
+    viewingHistoryTimer=window.setTimeout(()=>{if(window.MisioFlixPlayerActive?.())return;if(lastPage?.isConnected&&itemRoute()===lastItem)void loadViewingHistory(lastPage,lastItem,generation);},350);
   }
   function update() {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('details.update');try{
     // Do not move React/Jellyfin-owned detail nodes while its native editor
     // asynchronously creates and owns a modal dialog.
     if(nativeEditSuspended) return;
+    if(window.MisioFlixPlayerActive?.())return;
     const id=itemRoute();
     const page=id?activeDetailsPage(id):null;
     if(lastPage && (!id || (page && lastPage!==page))){
@@ -1052,8 +1053,13 @@
       finishNativeMetadataEdit();
     },8000);
   }
+  const detailScheduleStats={skipped:0,scheduled:0};
+  window.MisioFlixDetailScheduleStats=()=>({...detailScheduleStats});
   function schedule() {
     if(timer) return;
+    // Outside a details route only a previously mounted layout needs cleanup.
+    if(!lastPage&&!itemRoute()){detailScheduleStats.skipped++;return;}
+    detailScheduleStats.scheduled++;
     timer=window.setTimeout(()=>{timer=0;update();},160);
   }
   // Rating offers are produced by actual server playback completion, never
@@ -1168,6 +1174,7 @@
   }
   function init() {
     schedule();
+    window.addEventListener('misioflix-player-returned',()=>{schedule();refreshViewingHistory();});
     initRatingOffers();
     observer=new (window.MisioFlixBodyObserver||MutationObserver)(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('details.MutationObserver.2',changes);try{
       // Ignore image/style/class changes to avoid observer-triggered re-layout.

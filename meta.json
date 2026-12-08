@@ -1,11 +1,11 @@
 {
   "guid": "97d15b37-b868-492b-83da-eb67b16a0d44",
   "name": "MisioFlix",
-  "description": "MisioFlix 0.4.258: odczyty wznowień, watchlista, katalog, wspólna obserwacja DOM i ponowne użycie kart",
+  "description": "MisioFlix 0.4.259: watchlista, przyrostowe dekoracje pięciu powierzchni, wznowienia i adaptacyjne bufory",
   "overview": "Native Jellyfin 12.4 skin, native cards, NFO anime overlays and personalized ratings",
   "owner": "kumblip",
   "category": "General",
-  "version": "0.4.258.0",
+  "version": "0.4.259.0",
   "targetAbi": "12.4.0.0",
   "status": "Active",
   "autoUpdate": false,

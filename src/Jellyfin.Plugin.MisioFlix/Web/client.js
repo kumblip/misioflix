@@ -1011,14 +1011,20 @@
     }
     return false;
   }
+  window.MisioFlixPlayerActive=()=>/^#\/?(?:video|playback|player)(?:[?/#&]|$)/i.test(window.location?.hash||'')||playerIsVisible();
+  let previouslyPlaying=false;
   function syncPlayerSkin(){
+    const playing=window.MisioFlixPlayerActive();
     document.documentElement.classList.toggle('misioflix-skin',!playerIsVisible());
+    if(previouslyPlaying&&!playing)window.dispatchEvent(new Event('misioflix-player-returned'));
+    previouslyPlaying=playing;
   }
   function decorate(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('client.decorate');try{
     pending=false;
     if(!document.body)return;
     syncPlayerSkin();
     accountGuard();
+    if(window.MisioFlixPlayerActive())return;
     installFloatingLegend();
     markSections();
     markCards();
@@ -1217,7 +1223,7 @@
     window.addEventListener('pageshow',schedule);
     window.addEventListener('hashchange',()=>{document.documentElement.classList.toggle('mf-modern-mixed-route',modernMixedRoute());schedule();});
     document.addEventListener('viewshow',schedule);
-    for(const evt of ['play','pause','ended','loadedmetadata'])
+    for(const evt of ['play','pause','ended','loadedmetadata','emptied'])
       document.addEventListener(evt,schedule,true);
     let tries=0;
     const first=()=>{try{if(!globalThis.MisioFlixMarks)throw Error('dependency');decorate();window.MisioFlixStartup?.record?.('client.js','ready');}

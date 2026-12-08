@@ -46,7 +46,7 @@ class MalView0433(unittest.TestCase):
         home=MAL.split('function mountHomeButton()',1)[1].split('function closeDialog()',1)[0]
         self.assertNotIn("request('/status",home)
         self.assertNotIn("request('/item",home)
-        decorator=MAL.split('function decorateMalCards()',1)[1].split('  const clearCache=',1)[0]
+        decorator=MAL.split('function decorateMalCards(candidates=null)',1)[1].split('  const clearCache=',1)[0]
         self.assertNotIn('fetch(',decorator)
         self.assertNotIn('request(',decorator)
     def test_index_fetch_only_while_opening_anime(self):
