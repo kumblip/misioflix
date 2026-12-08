@@ -804,7 +804,11 @@
       img.setAttribute('alt','');
       img.setAttribute('loading','lazy');
       img.setAttribute('decoding','async');
-      if(ready)img.fetchPriority='auto';else {img.src=imgUrl;adaptiveMetrics.posterSrcAssignments++;}
+      if(ready)img.fetchPriority='auto';else {
+        img.src=imgUrl;
+        // Diagnostics are optional for the standalone poster renderer.
+        if(typeof adaptiveMetrics!=='undefined')adaptiveMetrics.posterSrcAssignments++;
+      }
       const onError=()=>{
         img.remove();
         link.classList.add('mf-home-no-cover');

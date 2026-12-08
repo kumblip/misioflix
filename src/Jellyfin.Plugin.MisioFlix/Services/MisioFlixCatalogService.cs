@@ -196,19 +196,18 @@ public sealed partial class MisioFlixCatalogService
         if (catalogDiagnostic is long userGen)
             MisioFlixDiagnostics.Complete("catalogAuthorization", userGen, System.Diagnostics.Stopwatch.GetElapsedTime(catalogStarted).TotalMilliseconds, false);
         var viewsStarted = catalogDiagnostic.HasValue ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-        // Load the existing, administrator-refreshed language index once.
-        // Absolutely no media stream probing or disk writes happen here.
-        if (!watchlistMapping) await EnsureLanguageIndexAsync(cancel).ConfigureAwait(false);
-        var languageSnapshot = _languageIndex; // One immutable generation for every catalogue row.
-
         // An optional library scope is accepted only when visible to the caller.
         // Include mixed Jellyfin Folder items ONLY for an explicitly anime-scoped
         // catalogue, never for the global movie/series search.
         // Use the same currently visible library IDs and administrator roles as
         // the Home carousels. Media paths may lag behind a Jellyfin folder rename.
-        // The language index above is already loaded for all non-mapping calls.
-        // Views still come from the live authorized user, not a cached ACL.
-        var allowed = await GetHomeLibrariesAsync(origin, auth, userId, cancel, includeLanguageRevision: false).ConfigureAwait(false);
+        // Read live authorized views. The normal helper loads the language index
+        // exactly once; mapping does not use flags and can skip that load.
+        // Absolutely no media stream probing or disk writes happen here.
+        var allowed = watchlistMapping
+            ? await GetHomeLibrariesAsync(origin, auth, userId, cancel, includeLanguageRevision: false).ConfigureAwait(false)
+            : await GetHomeLibrariesAsync(origin, auth, userId, cancel).ConfigureAwait(false);
+        var languageSnapshot = _languageIndex; // One immutable generation after the normal index load.
         var animeLibraryIds = allowed.Where(view => view.category == "anime")
             .Select(view => view.id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var includeAnimeFolders = false;

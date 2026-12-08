@@ -43,3 +43,20 @@ test('diagnostic summary aggregates session intervals without summing document-c
  vm.createContext(ctx);vm.runInContext(section(diagnostics,'    function report(){','    // Raw document counters'),ctx);
  const r=ctx.report();assert.equal(r.session.summary.segmentCount,2);assert.equal(r.session.summary.cache.hits,9);assert.equal(r.session.summary.cache.misses,4);assert.equal(r.session.summary.longTasks,3);assert.equal(r.session.summary.longTaskMs,150);assert.equal(r.session.summary.pages[0].peakDom,200);assert.equal(r.windowWork.started,100);
 });
+
+// Older badge and frame tests load makePoster without the optional adaptive runtime.
+// Exercise the real renderer, including fresh/reused images and existing decorations.
+test('standalone poster renderer works without metrics and counts only fresh src with metrics',()=>{
+ function element(tag){return {tag,dataset:{},attrs:{},children:[],classList:{add(){}},setAttribute(k,v){this.attrs[k]=v;},appendChild(n){this.children.push(n);},addEventListener(){},removeAttribute(k){delete this.attrs[k];}};}
+ const makeContext=withMetrics=>{
+  const ctx={document:{},own:(tag)=>element(tag),set:(el,k,v)=>{el.setAttribute(k,v);return el;},nativeDetails:()=>'/details',compactId:x=>x,validId:()=>true,imageFor:()=>'/poster',takeSharedPoster:()=>null,trackPoster(){},short:v=>v?String(v):'',paw:()=>element('span'),MisioFlixMarks:{colors:{rating:'red',season:'gold',episodes:'blue',ordinal:'red'},posterContent:(own,link,config)=>{link.content=config;}}};
+  if(withMetrics)ctx.adaptiveMetrics={posterSrcAssignments:0};
+  vm.createContext(ctx);vm.runInContext(section(home,'  function makePoster(','  // 160: support'),ctx);return ctx;
+ };
+ const item={id:'a',type:'Movie',title:'Film',userRating:7,memberCollectionCount:4,watchStatus:'watched'};
+ const legacy=makeContext(false),link=legacy.makePoster(item);
+ assert.equal(link.children[0].src,'/poster');assert.equal(link.content.collection.value,4);assert.equal(link.content.stats[0].value,'7');assert.equal(link.attrs['data-mf-watch'],'watched');
+ const active=makeContext(true),fresh=active.makePoster(item),prepared=element('img');prepared.src='/poster';
+ assert.equal(active.adaptiveMetrics.posterSrcAssignments,1);const reused=active.makePoster(item,false,prepared);
+ assert.equal(reused.children[0],prepared);assert.equal(active.adaptiveMetrics.posterSrcAssignments,1);assert.equal(fresh.children[0].src,'/poster');
+});

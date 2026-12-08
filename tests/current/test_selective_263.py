@@ -7,7 +7,13 @@ class Selective263(unittest.TestCase):
  def test_no_catalog_authorization_shortcut(self):
   b=C.split('public async Task<CatalogResponse> ReadForAuthenticatedUserAsync',1)[1].split('// An unknown/incomplete index entry',1)[0]
   self.assertIn('"Users/Me"',b); self.assertIn('GetHomeLibrariesAsync(origin, auth, userId, cancel, includeLanguageRevision: false)',b);self.assertIn('selected is null) throw new UnauthorizedAccessException',b)
-  self.assertIn('EnsureLanguageIndexAsync(cancel)',b); self.assertIn('GetJsonAsync(origin, path, auth, cancel)',b);self.assertIn('OwnCatalogFingerprintCache.FindRow(ownScope',b)
+  self.assertIn('GetHomeLibrariesAsync(origin, auth, userId, cancel)',b)
+  self.assertNotIn('EnsureLanguageIndexAsync(cancel)',b)
+  self.assertLess(b.index(': await GetHomeLibrariesAsync(origin, auth, userId, cancel)'),b.index('var languageSnapshot = _languageIndex'))
+  helper=C.split('private async Task<List<HomeLibrary>> GetHomeLibrariesAsync(',1)[1].split('private static readonly',1)[0]
+  self.assertIn('bool includeLanguageRevision = true',helper); self.assertEqual(helper.count('EnsureLanguageIndexAsync(cancel)'),1)
+  self.assertIn('if (includeLanguageRevision) await EnsureLanguageIndexAsync(cancel)',helper)
+  self.assertIn('/Views',helper);self.assertIn('GetJsonAsync(origin, path, auth, cancel)',b);self.assertIn('OwnCatalogFingerprintCache.FindRow(ownScope',b)
   self.assertIn('ReadForAuthenticatedUserAsync(Request, cancel, input.LibraryId, ownIndex: true)',A)
   for phase in ('catalogAuthorization','catalogViews','catalogQuery','catalogProjection','catalogFingerprint'): self.assertIn(phase,D);self.assertIn(phase,C+A)
  def test_watchlist_nfo_without_mapping_skips_membership_only(self):

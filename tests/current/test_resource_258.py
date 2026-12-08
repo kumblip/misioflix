@@ -9,7 +9,15 @@ class Resource258(unittest.TestCase):
   self.assertLess(b.index('planDates[id]=plannedAt'),b.index('if (watchlistOnly) continue;'))
   self.assertLess(b.index('if (watchlistOnly) continue;'),b.index('scores[id]=points'))
   self.assertIn('if (currentLinked != linkedId) return null;',b)
-  self.assertIn('if (!watchlistMapping) await EnsureLanguageIndexAsync(cancel)',C)
+  # Language index loading belongs to the authorized views helper now.
+  catalog=C.split('public async Task<CatalogResponse> ReadForAuthenticatedUserAsync',1)[1].split('var animeLibraryIds',1)[0]
+  self.assertIn('var allowed = watchlistMapping',catalog)
+  self.assertIn('? await GetHomeLibrariesAsync(origin, auth, userId, cancel, includeLanguageRevision: false)',catalog)
+  self.assertIn(': await GetHomeLibrariesAsync(origin, auth, userId, cancel)',catalog)
+  self.assertNotIn('EnsureLanguageIndexAsync(cancel)',catalog)
+  helper=C.split('private async Task<List<HomeLibrary>> GetHomeLibrariesAsync(',1)[1].split('using var doc',1)[0]
+  self.assertIn('bool includeLanguageRevision = true',helper)
+  self.assertIn('if (includeLanguageRevision) await EnsureLanguageIndexAsync(cancel)',helper)
   self.assertIn('watchlistMapping", mappingGeneration',C)
  def test_compact_row_cache_covers_every_wire_field(self):
   body=F.split('public static CatalogItem? FindRow',1)[1].split('public static string Get',1)[0]
