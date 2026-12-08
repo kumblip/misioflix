@@ -12,7 +12,7 @@ class Incremental259(unittest.TestCase):
   self.assertIn('includeLanguageRevision: false',C)
  def test_index_bounded_and_exact(self):
   code=(R/'Services/WatchlistMalMappingIndex.cs').read_text()
-  for term in ('MaxUsers = 4, MaxLinks = 8192','row.MalId != item.mal_id','row.Parent != item.parent_series_id','previous.Rows.Length != current.Count','TimeSpan.FromMinutes(2)','Entries.TryGetValue(user','Entries.Count > MaxUsers'):self.assertIn(term,code)
+  for term in ('MaxUsers = 4, MaxLinks = 8192','row.MalId != item.mal_id','row.Parent != item.parent_series_id','previous.Rows.Length != current.Count','Entries.TryGetValue(user','Entries.Count > MaxUsers'):self.assertIn(term,code)
  def test_player_guards_only_presentation(self):
   for name in ('client','mal','details','home','language-flags','local-watch'):
    s=(W/(name+'.js')).read_text();self.assertIn('MisioFlixPlayerActive',s);self.assertIn('misioflix-player-returned',s)

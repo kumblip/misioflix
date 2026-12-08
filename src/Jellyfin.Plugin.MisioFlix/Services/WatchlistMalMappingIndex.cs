@@ -50,17 +50,12 @@ internal static class WatchlistMalMappingIndex
     }
 
     private static Row Project(CatalogItem item) => new(item.id, item.type, item.parent_series_id, item.mal_id, item.anime);
-    private static void Expire(DateTimeOffset now)
-    {
-        foreach (var key in Entries.Where(x => now - x.Value.At > TimeSpan.FromMinutes(2)).Select(x => x.Key).ToArray()) Entries.Remove(key);
-    }
     internal static bool TryRead(Guid user, IReadOnlyList<CatalogItem> current, out Dictionary<Guid, HashSet<int>>? map)
     {
         map = null;
         if (current.Count > MaxLinks) return false;
         lock (Gate)
         {
-            Expire(DateTimeOffset.UtcNow);
             if (!Entries.TryGetValue(user, out var previous) || previous.Rows.Length != current.Count) return false;
             for (var i = 0; i < current.Count; i++)
             {
@@ -80,7 +75,6 @@ internal static class WatchlistMalMappingIndex
         if (current.Count > MaxLinks) return false;
         lock (Gate)
         {
-            Expire(DateTimeOffset.UtcNow);
             if (!Entries.TryGetValue(user, out var previous)) return false;
             var old = new Dictionary<Guid, Row>();
             foreach (var row in previous.Rows)
@@ -120,7 +114,7 @@ internal static class WatchlistMalMappingIndex
         var rows = current.Select(Project).ToArray();
         lock (Gate)
         {
-            var now = DateTimeOffset.UtcNow; Expire(now);
+            var now = DateTimeOffset.UtcNow;
             Entries[user] = new Entry(rows, map, now);
             while (Entries.Count > MaxUsers) Entries.Remove(Entries.OrderBy(x => x.Value.At).First().Key);
         }

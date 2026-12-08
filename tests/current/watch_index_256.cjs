@@ -14,7 +14,7 @@ const full=async()=>{const p=a.readWatchIndex(path);assert.equal(calls.at(-1).p,
  const patch=a.readWatchIndex(path),joined=a.readWatchIndex(path);assert.equal(patch,joined);
  assert.equal(calls.at(-1).p,path+'?ids='+encodeURIComponent(id+','+third));calls.at(-1).resolve({[id]:{watchStatus:'watched'}});
  const result=await patch;assert.equal(result[id].watchStatus,'watched');assert.equal(result[other],initial[other]);assert.equal(result[third],undefined);assert.equal(a.watchIndexMetrics.partialRows,1);assert.equal(a.watchIndexFresh(),true);
- now=19999;assert.equal(a.watchIndexFresh(),true);now=20000;assert.equal(a.watchIndexFresh(),false);await full();
+ now=299999;assert.equal(a.watchIndexFresh(),true);now=300000;assert.equal(a.watchIndexFresh(),false);await full();
  dirty(id);const bad=a.readWatchIndex(path);calls.at(-1).resolve({[other]:initial[other]});await new Promise(setImmediate);assert.equal(calls.at(-1).p,path);calls.at(-1).resolve(initial);await bad;assert.equal(a.watchIndexMetrics.partialFallbacks,1);
  dirty(id);const old=a.readWatchIndex(path);dirty(other);const newer=a.readWatchIndex(path);calls.at(-2).resolve({[id]:initial[id]});await assert.rejects(old,/Zmieniono status/);assert.equal(calls.at(-1).p,path+'?ids='+encodeURIComponent(id+','+other));calls.at(-1).resolve({[id]:initial[id],[other]:initial[other]});await newer;
  a.markWatchIndexDirty({complete:true,rows:[{id:third,type:'Episode',rootId:id},{id:other,type:'Season',rootId:id}]});const children=a.readWatchIndex(path);assert.equal(calls.at(-1).p,path+'?ids='+id);calls.at(-1).resolve({[id]:initial[id]});await children;

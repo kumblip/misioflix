@@ -34,7 +34,7 @@ class Technical265(unittest.TestCase):
   for term in ('known.Count != rows.Count','(scope, row.id)','ReferenceEquals(node.Value.Row, row)','node.Value.Hash != hash','now - node.Value.At >= Lifetime'):self.assertIn(term,F)
  def test_ready_probe_never_imports_or_uses_another_profile(self):
   b=C.split('public async Task<object> ReadReadyWatchlistAsync',1)[1].split('public async Task<Dictionary<Guid,DateTimeOffset>>',1)[0]
-  for term in ('AuthenticatedUserAsync(caller, cancel)','WatchlistImports.TryGetValue(uid','WaitAsync(0, cancel)','previous.Account != account','previous.Archive != archive?.ExportedAtUtc','previous.Observed != observed','_history.ReadWatchlist(uid)'):self.assertIn(term,b)
+  for term in ('AuthenticatedUserAsync(caller, cancel)','WatchlistImports.TryGetValue(uid','WaitAsync(0, cancel)','previous.Account != account','previous.Input != input.Signature','WatchlistInput(archive, observations)','_history.ReadWatchlist(uid)'):self.assertIn(term,b)
   self.assertNotIn('ImportMalWatchlistAsync',b);self.assertNotIn('ReadForAuthenticatedUserAsync',b)
   route=A.split('[HttpGet("api/home/watchlist/ready")]',1)[1].split('public sealed record WatchlistEdit',1)[0]
   self.assertIn('[Authorize]',route);self.assertIn('private, no-store',route)

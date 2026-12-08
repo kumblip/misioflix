@@ -81,7 +81,21 @@ public sealed partial class MisioFlixCatalogService
         return StartupMal(userId);
     }
 
-    public async Task<object> ReadStartupCatalogAsync(HttpRequest caller, CancellationToken cancel)
+    private object StartupCatalogPacket(string userId, StartupCatalogRow[] rows, GenreSets genres, string languageRevision,
+        Dictionary<Guid,DateTimeOffset>? watchlist, bool snapshot, Dictionary<string,string>? known, int knownMalAccount, Dictionary<int,string>? knownMal)
+    {
+        var profile = Guid.Parse(userId).ToString("N");
+        var versions = StartupCatalogStore.Versions(rows);
+        var mal = StartupMal(userId, knownMalAccount, knownMal);
+        if (known is null) return new { profile, items = rows, genres, languageRevision, watchlist, versions, snapshot, mal };
+        var changed = rows.Where(row => !known.TryGetValue(row.id, out var hash) || hash != versions[row.id]).ToArray();
+        var removed = known.Keys.Where(id => !versions.ContainsKey(id)).ToArray();
+        return new { profile, unchanged = changed.Length == 0 && removed.Length == 0, count = rows.Length, changed, removed,
+            versions = changed.ToDictionary(row => row.id, row => versions[row.id]), genres, languageRevision, watchlist, snapshot, mal };
+    }
+
+    public async Task<object> ReadStartupCatalogAsync(HttpRequest caller, CancellationToken cancel,
+        Dictionary<string,string>? known = null, int knownMalAccount = 0, Dictionary<int,string>? knownMal = null)
     {
         var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
         var stored = _startupCatalog.Read(StartupScope(origin, userId));
@@ -128,7 +142,7 @@ public sealed partial class MisioFlixCatalogService
                     rows = AttachStartupHistory(profile,rows);
                     var roots = authorized.Where(x => x.Value.Type is "Movie" or "Series").Select(x => x.Key).ToHashSet();
                     var watchlist = _history.ReadWatchlist(Guid.Parse(userId)).Where(x => roots.Contains(x.Key)).ToDictionary(x => x.Key, x => x.Value);
-                    return new { profile = Guid.Parse(userId).ToString("N"), items = rows, genres = StartupGenres(rows), languageRevision = revision, watchlist, versions = StartupCatalogStore.Versions(rows), snapshot = true, mal = StartupMal(userId) };
+                    return StartupCatalogPacket(userId, rows, StartupGenres(rows), revision, watchlist, true, known, knownMalAccount, knownMal);
                 }
             }
         }
@@ -136,14 +150,14 @@ public sealed partial class MisioFlixCatalogService
         var fresh = await ReadForAuthenticatedUserAsync(caller, cancel, light:true, includeWatchlist:true, includeStartupPersonal:true).ConfigureAwait(false);
         if (fresh.StartupProfile != Guid.Parse(userId) || fresh.StartupRows is null) throw new UnauthorizedAccessException("Startup profile changed");
         var projected = fresh.StartupRows;
-        return new { profile = Guid.Parse(userId).ToString("N"), items = projected, fresh.genres, fresh.languageRevision, watchlist = fresh.StartupWatchlist, versions = StartupCatalogStore.Versions(projected), snapshot = false, mal = StartupMal(userId) };
+        return StartupCatalogPacket(userId, projected, fresh.genres, fresh.languageRevision, fresh.StartupWatchlist, false, known, knownMalAccount, knownMal);
     }
 
     public async Task<object> RefreshStartupMalAsync(HttpRequest caller, int knownAccount, Dictionary<int,string>? known, CancellationToken cancel)
     {
         var (_, _, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
-        var changed = await _malArchive.RefreshForHomeAsync(userId, cancel).ConfigureAwait(false);
-        var watchlist = changed ? await ReadWatchlistAsync(caller, cancel).ConfigureAwait(false) : null;
+        await _malArchive.RefreshForHomeAsync(userId, cancel).ConfigureAwait(false);
+        var watchlist = await ReadWatchlistAsync(caller, cancel).ConfigureAwait(false);
         return new { mal = StartupMal(userId, knownAccount, known), watchlist };
     }
 
@@ -151,7 +165,10 @@ public sealed partial class MisioFlixCatalogService
     {
         var (_, _, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
         var changedMal = await _malArchive.RefreshForHomeAsync(userId, cancel).ConfigureAwait(false);
-        if (!recheckCatalog && !changedMal) return new { profile = Guid.Parse(userId).ToString("N"), unchanged = true, malChanged = false, mal = StartupMal(userId, knownMalAccount, knownMal) };
+        if (!recheckCatalog) {
+            var localList = await ReadWatchlistAsync(caller, cancel).ConfigureAwait(false);
+            return new { profile = Guid.Parse(userId).ToString("N"), unchanged = true, malChanged = changedMal, mal = StartupMal(userId, knownMalAccount, knownMal), watchlist = localList };
+        }
         // A new permission check and a fresh projection. Never reuse persisted rows
         // to import MAL plans. The same fresh light projection serves both consumers.
         var fresh = await ReadForAuthenticatedUserAsync(caller, cancel, light:true, includeWatchlist:true, includeStartupPersonal:true).ConfigureAwait(false);

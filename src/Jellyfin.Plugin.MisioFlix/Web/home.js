@@ -58,6 +58,7 @@
   let homeRoot = null;
   let homeHost = null;
   let owner = '';
+  let homeViewIdentity='',homeCacheIdentity='';
   let epoch = 0;
   let mounting = false;
   let resumeData = {items: [], hidden: []};
@@ -116,6 +117,7 @@
   let languageIndexRevision=null;
   function setLanguageIndexRevision(revision){
     if(typeof revision!=='string'||!/^\d+$/.test(revision)||languageIndexRevision===revision)return false;
+    if(typeof clearRetainedHome==='function'&&typeof retainedShelves!=='undefined')clearRetainedHome();
     languageIndexRevision=revision;catalogCache.clear();catalogFetchedAt.clear();
     // Native cards and Home use the same index generation, even after an admin refresh.
     if(typeof window.dispatchEvent==='function'&&typeof CustomEvent==='function')window.dispatchEvent(new CustomEvent('misioflix-language-index-revision',{detail:{revision}}));
@@ -338,7 +340,7 @@
   }
   let collectionsPage = null;
   let collectionsLoad = {busy:false,loaded:false,offset:0,hasMore:true,requestId:0};
-  const isCurrent = serial => homeRoot?.isConnected && epoch === serial && homeRoute() && !ownLibraryRoute() && currentToken() === owner;
+  const isCurrent = serial => homeRoot?.isConnected && epoch === serial && homeRoute() && !ownLibraryRoute() && currentToken() === owner && (!homeViewIdentity || homeViewIdentity===registryIdentity());
   const authHeader = () => ({Authorization: `MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-home", Version="0.4.29", Token="${owner.replace(/["\r\n]/g, '')}"`});
   const sharedMetadata=new Map(), sharedReads=new Map();
   let metadataIdentity='',metadataHits=0,metadataMisses=0,readJoins=0,metadataGeneration=0,metadataBytes=0;
@@ -349,33 +351,52 @@
   // confirms an identical fingerprint. A missing ID is never filled from RAM.
   const sharedCardPayloads=new Map();let sharedCardBytes=0,sharedCardGeneration=0;
   const cardSyncMetrics={confirmed:0,received:0,omitted:0,reads:0,legacy:0,retries:0};
-  const SHARED_CARD_TTL=120000,SHARED_CARD_LIMIT=768,SHARED_CARD_BYTES=2*1024*1024;
+  const SHARED_CARD_LIMIT=4096,SHARED_CARD_BYTES=24*1024*1024;
+  const sharedShelfPages=new Map(),SHARED_SHELF_PAGE_LIMIT=256;
   const validCardHash=hash=>typeof hash==='string'&&/^[0-9a-f]{64}$/.test(hash);
   function dropSharedCard(id){const old=sharedCardPayloads.get(id);if(old){sharedCardBytes-=old.bytes;sharedCardPayloads.delete(id);}}
-  function clearSharedCards(){sharedCardPayloads.clear();sharedCardBytes=0;sharedCardGeneration++;}
-  function trimSharedCards(){const now=Date.now();for(const [id,e] of sharedCardPayloads)if(now-e.at>=SHARED_CARD_TTL)dropSharedCard(id);while(sharedCardPayloads.size>SHARED_CARD_LIMIT||sharedCardBytes>SHARED_CARD_BYTES)dropSharedCard(sharedCardPayloads.keys().next().value);}
+  function clearSharedCards(){sharedCardPayloads.clear();sharedShelfPages.clear();sharedCardBytes=0;sharedCardGeneration++;}
+  function trimSharedCards(){while(sharedCardPayloads.size>SHARED_CARD_LIMIT||sharedCardBytes>SHARED_CARD_BYTES)dropSharedCard(sharedCardPayloads.keys().next().value);}
   function saveSharedCard(id,hash,json){const bytes=2*(json.length+id.length+hash.length)+96;dropSharedCard(id);if(bytes>SHARED_CARD_BYTES)return;sharedCardPayloads.set(id,{hash,json,bytes,at:Date.now()});sharedCardBytes+=bytes;while(sharedCardPayloads.size>SHARED_CARD_LIMIT||sharedCardBytes>SHARED_CARD_BYTES)dropSharedCard(sharedCardPayloads.keys().next().value);}
   function sharedCardStats(){metadataScope();trimSharedCards();return {...cardSyncMetrics,size:sharedCardPayloads.size,estimatedBytes:sharedCardBytes};}
+  function shelfPageKey(path){
+    const query=new URLSearchParams(path.split('?')[1]||'');
+    const lib=path.startsWith('/home/collections?')?'collections':compactId(query.get('libraryId'));
+    return 'shelf:'+lib+':'+(query.get('mode')||'latest')+':'+(query.get('startIndex')||'0');
+  }
+  function rememberSharedShelfPage(row){
+    if(!row||!Array.isArray(row.items))return;
+    const key='shelf:'+compactId(row.libraryId)+':'+(row.mode||'latest')+':'+(row.startIndex||0);
+    const ids=row.items.map(item=>compactId(item.id)).filter(validId).slice(0,25);
+    sharedShelfPages.delete(key);sharedShelfPages.set(key,ids);
+    while(sharedShelfPages.size>SHARED_SHELF_PAGE_LIMIT)sharedShelfPages.delete(sharedShelfPages.keys().next().value);
+  }
   async function requestCardPayloads(path,method,payload,timeoutMs,signal,identity){
-    const endpoint=path.split('?')[0],shelf=endpoint==='/home/shelf',shelves=endpoint==='/home/shelves',rail=shelf||shelves;
+    const endpoint=path.split('?')[0],collection=endpoint==='/home/collections',shelf=endpoint==='/home/shelf'||collection,shelves=endpoint==='/home/shelves',rail=shelf||shelves;
     if(!identity)return requestUnshared(path,method,payload,timeoutMs,signal);
     const match=path.match(/[?&]ids=([^&]+)/),lib=path.match(/[?&]libraryId=([^&]+)/);
     const ids=match?[...new Set(decodeURIComponent(match[1]).split(',').filter(validId).map(compactId))]:[];
-    if(shelf?!lib||!validId(decodeURIComponent(lib[1])):!ids.length||ids.length>(shelves?12:25))return requestUnshared(path,method,payload,timeoutMs,signal);
+    if(shelf?(!collection&&(!lib||!validId(decodeURIComponent(lib[1])))):!ids.length||ids.length>(shelves?12:25))return requestUnshared(path,method,payload,timeoutMs,signal);
     const generation=sharedCardGeneration,allowed=new Set(ids),known=new Map();trimSharedCards();
     // For a shelf the exact result IDs are only known to the server. Offer a
     // bounded set of recently seen cards; never predict or replace its order.
-    const candidates=rail?[...sharedCardPayloads.keys()].reverse().slice(0,25):ids;
+    const pageKeys=shelves?ids.map(id=>'shelf:'+id+':latest:0'):shelf?[shelfPageKey(path)]:[];
+    const preferred=pageKeys.flatMap(key=>sharedShelfPages.get(key)||[]);
+    const preferredIds=[...new Set(preferred)].filter(id=>sharedCardPayloads.has(id));
+    const batchSync=shelves&&preferredIds.length>25;
+    const candidates=rail?[...new Set([...preferredIds,...[...sharedCardPayloads.keys()].reverse()])].filter(id=>sharedCardPayloads.has(id)).slice(0,batchSync?300:25):ids;
     for(const id of candidates){const e=sharedCardPayloads.get(id);if(e)known.set(id,e);}
     const query=path+'&cardSync=true'+(known.size?'&known='+[...known].map(([id,e])=>id+':'+e.hash).join(','):'');
     const check=()=>{if(identity!==metadataScope()||owner!==currentToken())throw Error('Zmieniono sesję Jellyfin');if(signal?.aborted)throw Error('Anulowano odczyt kart');};
     const isLegacy=data=>shelf?Array.isArray(data?.items):Array.isArray(data);
     // Any invalid/mixed-version protocol response triggers a fresh authorized
     // legacy read, never an optimistic display of cached private data.
-    const fallback=async()=>{cardSyncMetrics.retries++;const fresh=await requestUnshared(path,method,payload,timeoutMs,signal);check();if(!isLegacy(fresh))throw Error('Nieprawidłowe karty');return fresh;};
-    let data;try{data=await requestUnshared(query,method,payload,timeoutMs,signal);}catch(error){check();if(/^HTTP (400|414|431)$/.test(error.message))return fallback();throw error;}
-    check();if(isLegacy(data)){cardSyncMetrics.legacy++;return data;}
-    if(generation!==sharedCardGeneration)return fallback();
+    const fallback=async()=>{cardSyncMetrics.retries++;const fallbackGeneration=sharedCardGeneration;const fresh=await requestUnshared(path,method,payload,timeoutMs,signal);check();if(fallbackGeneration!==sharedCardGeneration)throw Error('Dane kart zostały odświeżone');if(!isLegacy(fresh))throw Error('Nieprawidłowe karty');return fresh;};
+    let data;try{
+      data=batchSync?await requestUnshared('/home/shelves/sync','POST',{ids,known:Object.fromEntries([...known].map(([id,e])=>[id,e.hash]))},timeoutMs,signal):await requestUnshared(query,method,payload,timeoutMs,signal);
+    }catch(error){check();if(/^HTTP (400|404|405|413|414|431)$/.test(error.message))return fallback();throw error;}
+    check();if(generation!==sharedCardGeneration)return fallback();
+    if(isLegacy(data)){cardSyncMetrics.legacy++;return data;}
     const prepared=[],omitted=[],counts={confirmed:0,received:0};
     function decode(response,requested,order=null){
       if(response?.cardSync!==1||!Array.isArray(response.unchanged)||!Array.isArray(response.changed)||response.unchanged.length+response.changed.length>25)return null;
@@ -388,7 +409,7 @@
       return (order||[...requested]).filter(id=>rows.has(id)).map(id=>rows.get(id));
     }
     function decodeShelf(row){
-      if(!row||!validId(row.libraryId)||(shelf?compactId(row.libraryId)!==compactId(decodeURIComponent(lib[1])):!allowed.has(compactId(row.libraryId))))return null;
+      if(!row||(collection?row.libraryId!=='collections':!validId(row.libraryId)||(shelf?compactId(row.libraryId)!==compactId(decodeURIComponent(lib[1])):!allowed.has(compactId(row.libraryId)))))return null;
       if(!Array.isArray(row.order)||row.order.length>25||row.order.some(id=>!validId(id)||compactId(id)!==id)||new Set(row.order).size!==row.order.length)return null;
       const items=decode(row.cardPayload,new Set(row.order),row.order);if(!items)return null;
       const {order,cardPayload,...rest}=row;return {...rest,items};
@@ -400,6 +421,7 @@
     check();if(generation!==sharedCardGeneration)return fallback();
     for(const id of omitted)dropSharedCard(id);
     for(const [id,hash,json] of prepared)saveSharedCard(id,hash,json);
+    if(shelf)rememberSharedShelfPage(result);else if(shelves)for(const row of result)rememberSharedShelfPage(row);
     trimSharedCards();cardSyncMetrics.reads++;cardSyncMetrics.confirmed+=counts.confirmed;cardSyncMetrics.received+=counts.received;cardSyncMetrics.omitted+=omitted.length;
     return result;
   }
@@ -410,30 +432,30 @@
     const key=compactId(item.id)+'|'+String(item.type)+'|'+String(item.anime),now=Date.now();
     const prev=sharedMetadata.get(key);let common;
     if(item.genres.length>128||staticCardFields.some(k=>typeof item[k]==='string'&&item[k].length>16384))return item;
-    if(prev&&now-prev.at<45000&&staticCardFields.every(k=>prev.fields[k]===item[k])&&prev.fields.genres.length===item.genres.length&&prev.fields.genres.every((g,i)=>g===item.genres[i])){
+    if(prev&&staticCardFields.every(k=>prev.fields[k]===item[k])&&prev.fields.genres.length===item.genres.length&&prev.fields.genres.every((g,i)=>g===item.genres[i])){
       common=prev.fields;metadataHits++;
     }else{common=Object.fromEntries(staticCardFields.map(k=>[k,item[k]]));common.genres=Object.freeze([...item.genres]);metadataMisses++;}
     const bytes=128+2*(staticCardFields.reduce((n,k)=>n+String(common[k]??'').length,0)+common.genres.reduce((n,g)=>n+g.length+16,0));
     dropMetadata(key);sharedMetadata.set(key,{at:now,fields:common,bytes});metadataBytes+=bytes;
-    while(sharedMetadata.size>1152||metadataBytes>METADATA_BYTES||sharedMetadata.size&&now-sharedMetadata.values().next().value.at>=45000)dropMetadata(sharedMetadata.keys().next().value);
+    while(sharedMetadata.size>1152||metadataBytes>METADATA_BYTES)dropMetadata(sharedMetadata.keys().next().value);
     return {...item,...common}; // Never reuse user-specific or authorization fields.
   }
-  function sharedMetadataStats(){metadataScope();const now=Date.now();for(const [key,value] of sharedMetadata)if(now-value.at>=45000)dropMetadata(key);return {size:sharedMetadata.size,estimatedBytes:metadataBytes,hits:metadataHits,misses:metadataMisses,joinedReads:readJoins};}
+  function sharedMetadataStats(){metadataScope();return {size:sharedMetadata.size,estimatedBytes:metadataBytes,hits:metadataHits,misses:metadataMisses,joinedReads:readJoins};}
   async function request(path, method='GET', payload, timeoutMs=18000, signal=null) {
     const endpoint=path.split('?')[0];
-    if(method!=='GET'||!['/home/recommendation-cards','/home/library-cards','/home/shelf','/home/shelves','/home/recommendation-watch-status'].includes(endpoint))return requestUnshared(path,method,payload,timeoutMs,signal);
+    if(method!=='GET'||!['/home/recommendation-cards','/home/library-cards','/home/shelf','/home/shelves','/home/collections','/home/recommendation-watch-status'].includes(endpoint))return requestUnshared(path,method,payload,timeoutMs,signal);
     const identity=metadataScope(),generation=metadataGeneration;
     if(identity&&owner!==currentToken())throw Error('Zmieniono sesję Jellyfin');
     const join=identity&&method==='GET'&&!payload&&!signal&&path==='/home/recommendation-watch-status';
     if(join&&sharedReads.has(path)){readJoins++;return sharedReads.get(path);}
-    const cardEndpoint=['/home/recommendation-cards','/home/library-cards','/home/shelf','/home/shelves'].includes(endpoint);
+    const cardEndpoint=['/home/recommendation-cards','/home/library-cards','/home/shelf','/home/shelves','/home/collections'].includes(endpoint);
     const pending=(cardEndpoint?requestCardPayloads(path,method,payload,timeoutMs,signal,identity):requestUnshared(path,method,payload,timeoutMs,signal)).then(data=>{
       if(!identity)return data;
       if(identity!==metadataScope())throw Error('Zmieniono sesję Jellyfin');
       if(generation!==metadataGeneration)return data;
       const endpoint=path.split('?')[0];
       if(method==='GET'&&['/home/recommendation-cards','/home/library-cards'].includes(endpoint)&&Array.isArray(data))return data.map(shareCardMetadata);
-      if(method==='GET'&&endpoint==='/home/shelf'&&Array.isArray(data?.items))return {...data,items:data.items.map(shareCardMetadata)};
+      if(method==='GET'&&['/home/shelf','/home/collections'].includes(endpoint)&&Array.isArray(data?.items))return {...data,items:data.items.map(shareCardMetadata)};
       if(method==='GET'&&endpoint==='/home/shelves'&&Array.isArray(data))return data.map(row=>Array.isArray(row?.items)?{...row,items:row.items.map(shareCardMetadata)}:row);
       return data;
     });
@@ -441,7 +463,7 @@
     sharedReads.set(path,pending);
     try{return await pending;}finally{if(sharedReads.get(path)===pending)sharedReads.delete(path);}
   }
-  const WATCH_INDEX_TTL=20000;
+  const WATCH_INDEX_TTL=300000; // revalidate at most after five minutes, not an eviction timer
   let watchIndex=null,watchIndexPending=null,watchIndexGeneration=0,watchIndexIdentity='',watchIndexDirty=new Set();
   const watchIndexMetrics={hits:0,misses:0,joined:0,invalidations:0,warmed:0,partialReads:0,partialRows:0,partialFallbacks:0};
   const watchIndexControls=new Set();
@@ -459,7 +481,7 @@
     watchIndexPending=null;watchIndexGeneration++;
   }
   function watchIndexScope(){const identity=registryIdentity();if(identity!==watchIndexIdentity){invalidateWatchIndex(true);watchIndexIdentity=identity;}return identity;}
-  function watchIndexFresh(){const identity=watchIndexScope();if(watchIndex&&Date.now()-watchIndex.at>=WATCH_INDEX_TTL){watchIndex=null;watchIndexDirty.clear();}return !!identity&&!!watchIndex&&!watchIndexDirty.size;}
+  function watchIndexFresh(){const identity=watchIndexScope();return !!identity&&!!watchIndex&&Date.now()-watchIndex.at<WATCH_INDEX_TTL&&!watchIndexDirty.size;}
   function readWatchIndex(path){
     const identity=watchIndexScope();
     if(!identity)return request(path,'GET',undefined,90000);
@@ -505,7 +527,7 @@
       if(Date.now()<catalogInteractionUntil||Date.now()<nativePlayUntil||recommendationCardInFlight.size||[...rows.values(),...recommendationRows.values()].some(row=>row.busy)){
         if(++attempts<10)setTimeout(run,500);return;
       }
-      watchIndexMetrics.warmed++;void readWatchIndex('/home/recommendation-watch-status').catch(()=>{});
+      watchIndexMetrics.warmed++;if(typeof refreshRecommendationWatchStatuses==='function')void refreshRecommendationWatchStatuses(true);else void readWatchIndex('/home/recommendation-watch-status').catch(()=>{});
     };
     setTimeout(run,600);
   }
@@ -519,7 +541,7 @@
     const sameRequestSession=()=>requestToken===currentToken()&&diagOwner===owner&&requestIdentity===registryIdentity();
     if(diagOwner!==requestToken)throw Error('Zmieniono sesję Jellyfin');
     const adaptiveStarted=performance.now();
-    const diagEnd = (['/catalog','/catalog/sync'].includes(path.split('?')[0])||path==='/catalog/startup') ? globalThis.window?.MisioFlixDiagnosticSession?.start('catalog','unknown') : null;
+    const diagEnd = (['/catalog','/catalog/sync'].includes(path.split('?')[0])||path==='/catalog/startup'||path==='/catalog/startup/validate') ? globalThis.window?.MisioFlixDiagnosticSession?.start('catalog','unknown') : null;
     const control = new AbortController();
     const timeout = window.setTimeout(() => control.abort(), timeoutMs);
     const cancel=()=>control.abort();
@@ -532,13 +554,13 @@
       });
       if(!sameRequestSession())throw Error('Zmieniono sesję Jellyfin');
       if (!result.ok) {
-        if([401,403].includes(result.status)&&diagOwner===owner&&diagOwner===currentToken()){invalidateWatchIndex();clearSharedPosters();clearSharedMetadata();}
+        if([401,403].includes(result.status)&&diagOwner===owner&&diagOwner===currentToken()){invalidateWatchIndex();clearSharedPosters();clearSharedMetadata();if(typeof clearRetainedHome==='function'){clearRetainedHome();clearRecommendationCardCache();}}
         throw new Error(`HTTP ${result.status}`);
       }
       const data = await result.json();
       if(!sameRequestSession())throw Error('Zmieniono sesję Jellyfin');
       if(diagOwner===owner && diagOwner===currentToken()){
-        if(['/home/library-cards','/home/recommendation-cards','/home/shelf','/home/shelves','/home/recommendation-watch-status','/catalog','/catalog/sync'].includes(path.split('?')[0]))adaptiveNoteRead(performance.now()-adaptiveStarted);
+        if(['/home/library-cards','/home/recommendation-cards','/home/shelf','/home/shelves','/home/shelves/sync','/home/collections','/home/recommendation-watch-status','/catalog','/catalog/sync'].includes(path.split('?')[0]))adaptiveNoteRead(performance.now()-adaptiveStarted);
         diagEnd?.();
       }
       return data;
@@ -1847,9 +1869,9 @@
   }
   async function changeWatchlist(id,planned){
     if(typeof startupSyncMutation!=='undefined')startupSyncMutation++;
-    const token=currentToken();if(token!==owner||!token)throw Error('Zmieniono użytkownika');
+    const token=currentToken(),scope=watchlistScope();if(token!==owner||!token)throw Error('Zmieniono użytkownika');
     const result=await request('/home/watchlist/'+compactId(id),'POST',{planned},60000);
-    if(token!==currentToken())throw Error('Zmieniono użytkownika');
+    if(token!==currentToken()||scope!==watchlistScope())throw Error('Zmieniono użytkownika');
     if(result?.planned!==planned)throw Error('Serwer nie potwierdził zmiany listy');
     clearWatchlistRemove();watchlistCache=null;if(typeof invalidateCustomCarouselFacts==='function')invalidateCustomCarouselFacts();
     void paintWatchlistShelf();
@@ -1999,6 +2021,7 @@
     return row;
   }
   function acceptShelfResponse(row,data,mode,start){
+    if(typeof rememberInitialShelf==='function'&&!row.restoringInitialShelf)rememberInitialShelf(row,data,mode,start);
     row.loaded=true;row.rail?.clear();row.scroll.replaceChildren();
     const list=Array.isArray(data?.items)?data.items:[];
     if(mode==='recent')list.forEach(item=>{const card=historyCard(item);row.rail?.record(card,item,mode);row.scroll.appendChild(card);});
@@ -2017,6 +2040,8 @@
   // Existing single-shelf API stays the fallback and handles paging/shuffle.
   async function loadInitialShelfRowsBatch(selected){
     selected=selected.filter(row=>row.section.isConnected&&!row.busy);
+    if(typeof restoreInitialShelf==='function')selected=selected.filter(row=>!restoreInitialShelf(row));
+    if(!selected.length)return;
     const filtered=selected.filter(row=>row.filtered);
     for(const row of filtered)void loadShelf(row,'latest',true);
     selected=selected.filter(row=>!row.filtered);
@@ -2058,6 +2083,7 @@
 
   async function loadShelf(row,mode,reset){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.loadShelf');try{
     if(row.busy || !homeRoot?.isConnected || !row.section.isConnected)return;
+    if(reset&&mode==='latest'&&typeof restoreInitialShelf==='function'&&restoreInitialShelf(row))return;
     const serial=epoch;
     row.busy=true;
     const start=reset?0:row.offset;
@@ -4276,7 +4302,7 @@
       recommendationWatchMode=previous==='all'?'unwatched':
         previous==='unwatched'?'started':previous==='started'?'completed':'all';
       showState();
-      if(recommendationWatchMode!=='all' && (previous==='all'||!recommendationWatchSnapshot||!watchIndexFresh()))
+      if(recommendationWatchMode!=='all' && (!recommendationWatchSnapshot||!watchIndexFresh()))
         void refreshRecommendationWatchStatuses();
       else if(recommendationInitialized&&recommendationCandidates.length)paintRecommendationSets();
     });
@@ -4291,14 +4317,14 @@
     recommendationWatchSnapshot=null;recommendationWatchPending=null;recommendationWatchError=false;
   }
   async function refreshRecommendationWatchStatuses(forPreview=false){
-    if(recommendationWatchMode==='all'||(!forPreview&&!recommendationPresets.length))return;
-    if(recommendationWatchPending){if(forPreview)try{await recommendationWatchPending;}catch{}return;}
+    if(!forPreview&&!recommendationPresets.length&&recommendationWatchMode==='all')return;
+    if(recommendationWatchPending){if(recommendationWatchMode!=='all'&&!recommendationWatchSnapshot&&recommendationInitialized&&recommendationCandidates.length)paintRecommendationSets();if(forPreview)try{await recommendationWatchPending;}catch{}return;}
     const serial=epoch;
     // Never filter against the potentially 14-day-old catalog snapshot.
     recommendationWatchError=false;recommendationWatchSnapshot=null;
     const pending=readWatchIndex('/home/recommendation-watch-status');
     recommendationWatchPending=pending;
-    if(!watchIndexFresh()&&recommendationInitialized&&recommendationCandidates.length)paintRecommendationSets();
+    if(recommendationWatchMode!=='all'&&!watchIndexFresh()&&recommendationInitialized&&recommendationCandidates.length)paintRecommendationSets();
     try{
       const data=await pending;
       if(!isCurrent(serial)||recommendationWatchPending!==pending)return;
@@ -4360,6 +4386,7 @@
       const list=await request('/home/recommendation-cards?ids='+encodeURIComponent(missing.join(',')));
       if(generation===recommendationCardGeneration){
         const allowed=new Set(missing);
+        for(const job of jobs)if(recommendationCardInFlight.get(job.id)!==job.promise)allowed.delete(job.id);
         for(const item of (Array.isArray(list)?list:[])){
           const id=compactId(item?.id);
           if(!allowed.has(id))continue;
@@ -4516,7 +4543,7 @@
     // Shuffle the complete preset, then restrict that order to the active filters.
     // The relative order of surviving titles remains stable until explicit shuffle.
     const eligible=new Set(items.map(item=>compactId(item.id)));
-    const randomPool=randomizeRecommendations(fullPool);
+    const randomPool=typeof retainedRecommendationPool==='function'&&typeof retainedOrder!=='undefined'?retainedRecommendationPool(pinKey,fullPool):randomizeRecommendations(fullPool);
     const row={...controls,isGenre:true,genre,
       matching:items,randomPool,base,ordered:randomPool.filter(item=>eligible.has(compactId(item.id))),
       mode:'random',offset:0,hasMore:base.length>0,busy:false,generation:0,needsLoad:true,renderedCards:new Map()};
@@ -4788,7 +4815,7 @@
     if(row.customFacts||(typeof startupSyncApplying!=='undefined'&&startupSyncApplying)){
       const current=new Map(matching.map(item=>[compactId(item.id),item]));
       const known=new Set(row.randomPool.map(item=>compactId(item.id)));
-      if(typeof startupSyncApplying!=='undefined'&&startupSyncApplying)row.randomPool=row.randomPool.map(item=>current.get(compactId(item.id))||item);
+      if(typeof startupSyncApplying!=='undefined'&&startupSyncApplying){const present=new Set(recommendationCandidates.map(item=>compactId(item.id)));row.randomPool=row.randomPool.map(item=>current.get(compactId(item.id))||item).filter(item=>present.has(compactId(item.id)));}
       row.randomPool.push(...randomizeRecommendations(matching.filter(item=>!known.has(compactId(item.id)))));
     }
     row.ordered=row.mode==='random'?row.randomPool.filter(item=>eligible.has(compactId(item.id))):row.customFacts?customOrdered(matching,row.mode,row.customFacts):row.mode==='recent'||row.mode==='finish'?row.ordered.filter(item=>eligible.has(compactId(item.id))):row.base;
@@ -4809,6 +4836,87 @@
   // Server startup projection is authorized before use. The original catalogue
   // path remains available for older servers, including all 265 cold-start guards.
   let startupCatalogJob=null,startupSyncApplying=false,startupSyncMutation=0,startupMountComplete=-1;
+  // Retain data, not DOM. The retained catalogue is a delta baseline, NOT an authorization.
+  let retainedStartup=null,retainedOrder=null;
+  const HOME_SHELF_BYTES=2*1024*1024; // bounded retained first pages; no navigation/idle eviction
+  const retainedShelves=new Map();let retainedShelfBytes=0;
+  function dropRetainedShelf(id){const old=retainedShelves.get(id);if(old){retainedShelfBytes-=old.bytes;retainedShelves.delete(id);}}
+  function clearRetainedHome(){if(retainedStartup)clearRecommendationCardCache();retainedStartup=null;retainedOrder=null;retainedShelves.clear();retainedShelfBytes=0;}
+  function retainableStartup(job,identity,scope,now=Date.now()){
+    return !!identity&&!!scope&&job?.identity===identity&&job.scope===scope&&!!job.rows&&!!job.data&&job.profileBound===true&&Number.isFinite(job.validatedAt);
+  }
+  function trimRetainedHome(){
+    const identity=registryIdentity(),scope=catalogFullKey('proposals'),now=Date.now();
+    if(retainedStartup&&!retainableStartup(retainedStartup,identity,scope,now)){clearRetainedHome();}
+    for(const [id,entry] of retainedShelves)if(entry.identity!==identity||entry.scope!==scope)dropRetainedShelf(id);
+    // Expired card data remains a conditional-read baseline, never a permission grant.
+  }
+  function retireRecommendationReads(){
+    recommendationCardGeneration++;recommendationCardInFlight.clear();
+    for(const task of recommendationCardQueue.splice(0))task.resolve();
+  }
+  function retainedRecommendationPool(key,pool){
+    const saved=retainedOrder;
+    if(!saved||saved.identity!==registryIdentity()||saved.scope!==catalogFullKey('proposals'))return randomizeRecommendations(pool);
+    const prior=saved.orders.get(key);if(!prior)return randomizeRecommendations(pool);
+    const remaining=new Map(pool.map(row=>[compactId(row.id),row])),ordered=[];
+    for(const id of prior){const row=remaining.get(id);if(row){ordered.push(row);remaining.delete(id);}}
+    return ordered.concat(randomizeRecommendations([...remaining.values()]));
+  }
+  function rememberHomeOrder(job){
+    const orders=new Map();let total=0;
+    for(const row of recommendationRows.values()){
+      const key=row.section?.dataset?.mfPin,ids=row.randomPool?.map(x=>compactId(x.id));
+      if(!key||!ids?.length||total+ids.length>30000)continue;
+      total+=ids.length;orders.set(key,ids);
+    }
+    retainedOrder={identity:job.identity,scope:job.scope,at:Date.now(),orders};
+  }
+  function invalidateHomeCards(ids=null){
+    sharedCardGeneration++;
+    if(!ids){clearSharedCards();clearRecommendationCardCache();retainedShelves.clear();retainedShelfBytes=0;return;}
+    for(const id of ids){recommendationCardCache.delete(id);dropSharedCard(id);recommendationCardInFlight.delete(id);}
+    for(let i=recommendationCardQueue.length-1;i>=0;i--)if(ids.has(recommendationCardQueue[i].id)){const [task]=recommendationCardQueue.splice(i,1);task.resolve();}
+    for(const [lib,entry] of retainedShelves)if(entry.data.items.some(item=>ids.has(compactId(item.id))))dropRetainedShelf(lib);
+  }
+  function changedStartupRecords(old,next){
+    const ids=new Set(),libs=new Set(),watch=new Map();
+    for(const [a,b] of [[old,next],[next,old]])for(const [id,value] of a)if(b.get(id)?.hash!==value.hash){
+      const row=value.row;const root=compactId(row.type==='Season'?row.parent_series_id:id);if(validId(root)){
+        ids.add(root);
+        const other=b.get(id);
+        const watchFields=['nativeKnown','nativeStatus','nativePlayCount','positionTicks','lastPlayed','localState','completedCount','round','hasLocalActivity','malPending','malStatus'];
+        if(!other||JSON.stringify(value.technical)!==JSON.stringify(other.technical)||watchFields.some(key=>row.personal?.[key]!==other.row.personal?.[key]))
+          watch.set(root,{id:root,type:row.type==='Season'?'Series':row.type});
+      }
+      for(const lib of row.library_ids)libs.add(compactId(lib));
+    }
+    return {ids,libs,watch:[...watch.values()]};
+  }
+  function rememberInitialShelf(row,data,mode,start){
+    const job=startupCatalogJob,identity=registryIdentity(),scope=catalogFullKey('proposals');
+    if(!retainableStartup(job,identity,scope)||!isCurrent(job.serial)||row.filtered||mode!=='latest'||start!==0||!validId(row.lib.id)||row.lib.category==='collections'||!Array.isArray(data?.items)||data.items.length>SHELF_LIMIT)return;
+    if(data.items.some(item=>!validId(item?.id)||!job.rows.get(compactId(item.id))?.row.library_ids.some(lib=>compactId(lib)===compactId(row.lib.id))))return;
+    const bytes=2*JSON.stringify(data).length;if(bytes>HOME_SHELF_BYTES)return;
+    const id=compactId(row.lib.id);dropRetainedShelf(id);retainedShelves.set(id,{identity,scope,at:Date.now(),data,bytes});retainedShelfBytes+=bytes;
+    while(retainedShelves.size>48||retainedShelfBytes>HOME_SHELF_BYTES)dropRetainedShelf(retainedShelves.keys().next().value);
+  }
+  function restoreInitialShelf(row){
+    const job=startupCatalogJob,identity=registryIdentity(),scope=catalogFullKey('proposals');
+    if(!retainableStartup(job,identity,scope)||!isCurrent(job.serial)||!job.validated||row.loaded||row.filtered||row.mode!=='latest'||!validId(row.lib.id))return false;
+    const id=compactId(row.lib.id),entry=retainedShelves.get(id);
+    if(!entry||entry.identity!==identity||entry.scope!==scope||Date.now()-entry.at>=RECOMMENDATION_CARD_TTL_MS)return false;
+    if(entry.data.items.some(item=>!job.rows.get(compactId(item.id))?.row.library_ids.some(lib=>compactId(lib)===id))){dropRetainedShelf(id);return false;}
+    row.restoringInitialShelf=true;
+    try{acceptShelfResponse(row,entry.data,'latest',0);return true;}finally{row.restoringInitialShelf=false;}
+  }
+  function invalidateHomeMutation(detail){
+    const changed=detail?.rows;
+    if(detail?.complete!==true||!Array.isArray(changed)||!changed.length){invalidateHomeCards();return;}
+    const ids=new Set(changed.map(row=>compactId(['Season','Episode'].includes(row?.type)?row.rootId:row?.id)));
+    if([...ids].some(id=>!validId(id))){invalidateHomeCards();return;}
+    invalidateHomeCards(ids);
+  }
   function startupSupported(){return librariesCache.some(lib=>lib.startupCatalog===true);}
   if(typeof window!=="undefined")window.MisioFlixHomeUsesStartupMal=()=>!libraryChoicesReady?null:startupSupported();
   function startupVersionMap(rows,versions){
@@ -4873,7 +4981,7 @@
   function saveStartupClient(job,data){
     if(job.identity!==registryIdentity()||!isCurrent(job.serial))throw Error('Zmieniono użytkownika Jellyfin');
     if(data.languageRevision!==null)setLanguageIndexRevision(data.languageRevision);
-    job.scope=catalogFullKey('proposals');job.data=data;job.promise=Promise.resolve(data);
+    job.scope=catalogFullKey('proposals');job.data=data;job.promise=Promise.resolve(data);job.validated=true;job.validatedAt=Date.now();
     catalogFetchedAt.set(job.scope,Date.now());catalogCache.set(job.scope,Promise.resolve(data));
     void writeCatalogSnapshot(job.scope,data,Date.now());
   }
@@ -4881,7 +4989,11 @@
     const serial=epoch,identity=registryIdentity(),scope=catalogFullKey('proposals');
     if(!identity||!scope)return getCatalogForSearch('proposals');
     if(startupCatalogJob?.identity===identity&&startupCatalogJob.scope===scope&&startupCatalogJob.serial===serial&&startupCatalogJob.promise)return startupCatalogJob.promise;
-    const startup=startupWatchlistForCatalog(),job={serial,identity,scope,rows:null,malVersions:null,malAccount:0,malGeneration:window.MisioFlixStartupMalGeneration?.(),list:startup?.cache||watchlistCache,started:Date.now(),controller:new AbortController()};
+    trimRetainedHome();
+    const previous=retainableStartup(retainedStartup,identity,scope)?retainedStartup:null;
+    if(!previous)retainedStartup=null;
+    if(!previous&&retainedOrder){retainedOrder=null;clearRecommendationCardCache();retainedShelves.clear();retainedShelfBytes=0;}
+    const startup=startupWatchlistForCatalog(),job={serial,identity,scope,rows:null,malVersions:previous?.malVersions??null,malAccount:previous?.malAccount??0,malGeneration:window.MisioFlixStartupMalGeneration?.(),list:startup?.cache||watchlistCache,started:Date.now(),controller:new AbortController()};
     if(startupCatalogJob?.controller)startupCatalogJob.controller.abort();
     startupCatalogJob=job;
     if(startup){clearTimeout(startup.timer);startup.timer=window.setTimeout(()=>finishStartupWatchlist(startup),12000);
@@ -4893,21 +5005,43 @@
     }
     job.promise=(async()=>{
       try{
-        const raw=await request('/catalog/startup','GET',undefined,90000,job.controller.signal);
+        const mutation=startupSyncMutation;
+        let raw;
+        if(previous){
+          try{raw=await request('/catalog/startup/validate','POST',{known:Object.fromEntries([...previous.rows].map(([id,value])=>[id,value.hash])),recheckCatalog:false,knownMalAccount:job.malAccount,knownMal:job.malVersions},90000,job.controller.signal);}
+          catch(error){if(!/^HTTP (400|404|405|413)$/.test(error.message))throw error;raw=await request('/catalog/startup','GET',undefined,90000,job.controller.signal);}
+        }else raw=await request('/catalog/startup','GET',undefined,90000,job.controller.signal);
         if(startupCatalogJob!==job||identity!==registryIdentity()||!isCurrent(serial)||scope!==catalogFullKey('proposals'))throw Error('Zmieniono sesję Jellyfin');
-        if(!startupProfileMatches(raw,currentUserId()))throw Error('Nieprawidłowy profil katalogu startowego');
+        if(!startupProfileMatches(raw,currentUserId(),!!previous))throw Error('Nieprawidłowy profil katalogu startowego');
         job.profileBound=raw.profile!==undefined;
-        job.rows=startupVersionMap(raw.items,raw.versions);job.recheck=raw.snapshot===true;
-        acceptStartupMal(job,raw.mal);
-        const data=normalizeCatalogResponse({...raw,items:[...job.rows.values()].map(x=>x.technical)});saveStartupClient(job,data);
-        if(startup&&startup===startupWatchlistForCatalog())finishStartupWatchlist(startup,raw.watchlist??null);
-        else if(startup?.earlyReady)refreshEarlyWatchlist(startup,raw.watchlist);
+        if(previous&&Array.isArray(raw.changed)&&raw.unchanged===true&&(raw.count!==previous.rows.size||raw.changed.length||!Array.isArray(raw.removed)||raw.removed.length))throw Error('Niepełna walidacja katalogu');
+        job.rows=previous&&Array.isArray(raw.changed)?mergeStartupCatalog(previous.rows,raw):startupVersionMap(raw.items,raw.versions);
+        job.recheck=raw.snapshot===true;
+        if(previous){
+          const changes=changedStartupRecords(previous.rows,job.rows);
+          if(mutation!==startupSyncMutation)invalidateHomeCards();
+          else if(changes.ids.size)invalidateHomeCards(changes.ids);
+          for(const lib of changes.libs)dropRetainedShelf(lib);
+          if(changes.watch.length){recommendationWatchSnapshot=null;recommendationWatchPending=null;libraryFilterIndex=null;markWatchIndexDirty({complete:true,rows:changes.watch});}
+        }
+        const malChange=acceptStartupMal(job,raw.mal);
+        if(previous&&malChange?.changed===true){
+          const mids=new Set(malChange.changedIds||[]),affected=[...job.rows.values()].map(x=>x.row).filter(x=>mids.has(x.mal_id));
+          const roots=new Set(affected.map(x=>compactId(x.type==='Season'?x.parent_series_id:x.id)).filter(validId));
+          if(previous.malAccount!==job.malAccount){invalidateHomeCards();invalidateWatchIndex();}
+          else if(roots.size){invalidateHomeCards(roots);markWatchIndexDirty({complete:true,rows:affected.map(x=>({id:x.id,type:x.type,rootId:x.parent_series_id}))});}
+          recommendationWatchSnapshot=null;recommendationWatchPending=null;libraryFilterIndex=null;
+        }
+        const data=previous&&raw.unchanged===true&&raw.languageRevision===previous.data.languageRevision?previous.data:normalizeCatalogResponse({...raw,items:[...job.rows.values()].map(x=>x.technical)});saveStartupClient(job,data);retainedStartup=null;
+        if(startup&&startup===startupWatchlistForCatalog())finishStartupWatchlist(startup,mutation===startupSyncMutation?raw.watchlist??null:null);
+        else if(startup?.earlyReady&&mutation===startupSyncMutation)refreshEarlyWatchlist(startup,raw.watchlist);
+        else if(mutation===startupSyncMutation)applyStartupWatchlist(job,raw.watchlist);
         if(startupMountComplete===serial)setTimeout(()=>{if(startupCatalogJob===job)scheduleStartupSync(serial);},0);
         return data;
       }catch(error){
         if(startupCatalogJob!==job||identity!==registryIdentity()||!isCurrent(serial)||/^HTTP (401|403)$/.test(error.message))throw error;
         // Missing/unsupported or invalid snapshot: the original fully checked route.
-        startupCatalogJob=null;return await getCatalogForSearch('proposals',true);
+        startupCatalogJob=null;clearRetainedHome();clearRecommendationCardCache();return await getCatalogForSearch('proposals',true);
       }finally{if(startup)finishStartupWatchlist(startup);}
     })();
     return job.promise;
@@ -4936,7 +5070,7 @@
     const run=async()=>{
       if(!startupAlive(job))return;
       // Do not compete with the first visible batch or a user who is scrolling.
-      if(Date.now()-started<6000&&(recommendationCardInFlight.size||recommendationCardQueue.length||Date.now()<catalogInteractionUntil||adaptiveDelay()>0)){
+      if(Date.now()-started<6000&&(recommendationCardInFlight.size||recommendationCardQueue.length||watchIndexPending||Date.now()<catalogInteractionUntil||adaptiveDelay()>0)){
         job.timer=setTimeout(run,350);return;
       }
       if(activeSearch){job.scheduled=false;return;}
@@ -4951,9 +5085,15 @@
         if(!startupAlive(job))return;
         if(job.rows&&!startupProfileMatches(reply,currentUserId(),job.profileBound))throw Error('Nieprawidłowy profil aktualizacji katalogu');
         const sameMutation=mutation===startupSyncMutation;
+        if(!sameMutation){ // Never consume a stale delta as the new baseline.
+          if(!job.mutationRetry){job.mutationRetry=true;job.scheduled=false;job.recheck=true;scheduleStartupSync(serial);}return;
+        }
         const malChanged=acceptStartupMal(job,reply.mal);
         if(job.rows&&reply.unchanged!==true){
           const old=job.rows,next=mergeStartupCatalog(old,reply);
+          const invalidated=changedStartupRecords(old,next);
+          for(const lib of invalidated.libs)dropRetainedShelf(lib);
+          if(invalidated.ids.size)invalidateHomeCards(invalidated.ids);
           const technicalChanged=reply.changed.filter(row=>old.get(row.id)?.technical!==next.get(row.id)?.technical);
           const changed=technicalChanged.length>0||reply.removed.length>0||reply.languageRevision!==job.data.languageRevision;
           const personalChanges=sameMutation?startupPersonalChanges(old,next,reply.changed):new Map();
@@ -4962,11 +5102,12 @@
             for(const lib of row?.library_ids||[])affectedLibraries.add(compactId(lib));
           job.rows=next;
           if(changed){
+            if(technicalChanged.length||reply.removed.length){invalidateWatchIndex();recommendationWatchSnapshot=null;recommendationWatchPending=null;if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();else scheduleWatchWarmup(serial);}
             const data=normalizeCatalogResponse({items:[...next.values()].map(x=>x.technical),genres:reply.genres,languageRevision:reply.languageRevision});
             saveStartupClient(job,data);libraryFilterIndex=null;
             startupSyncApplying=true;
             try{if(recommendationInitialized)applyRecommendationCatalog(data);}finally{startupSyncApplying=false;}
-            if(libraryChoicesReady&&libraryFiltersActive())refreshStartupLibraryRows(affectedLibraries);
+            if(libraryChoicesReady)refreshStartupLibraryRows(affectedLibraries);
           }
           if(personalChanges.size)void refreshStartupPersonalCards(job,personalChanges,mutation).catch(()=>{});
         }
@@ -4978,7 +5119,7 @@
           // Archived MAL data has changed; only visible decorations have been
           // patched by mal.js. Refresh status-dependent filters if they are active.
           recommendationWatchSnapshot=null;recommendationWatchPending=null;
-          if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();
+          if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();else scheduleWatchWarmup(serial);
           if(libraryFilters.watch!=='all')refreshLibraryWatchFilter();
           if(recommendationPresets.some(p=>p.definition))invalidateCustomCarouselFacts();
         }
@@ -4998,14 +5139,15 @@
     for(const [id,change] of changes){
       recommendationCardCache.delete(id);dropSharedCard(id);
       if(renderedIds.has(id))rendered=true;
-      if(change.watch){watch.push({id,type:change.type});for(const lib of change.libraries)affectedLibraries.add(lib);}
+      for(const lib of change.libraries)affectedLibraries.add(lib);
+      if(change.watch)watch.push({id,type:change.type});
     }
     if(watch.length){
       markWatchIndexDirty({complete:true,rows:watch});recommendationWatchSnapshot=null;recommendationWatchPending=null;libraryFilterIndex=null;
       historyIndexCache=null;carouselFactsCache=null;clearFinishFacts();
-      if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();
-      if(libraryFilters.watch!=='all'&&libraryChoicesReady)refreshStartupLibraryRows(affectedLibraries);
-    }
+      if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();else scheduleWatchWarmup(job.serial);
+      }
+    if(libraryChoicesReady)refreshStartupLibraryRows(affectedLibraries);
     if(recommendationInitialized&&(rendered||custom)){
       startupSyncApplying=true;try{paintRecommendationSets();}finally{startupSyncApplying=false;}
     }
@@ -5015,13 +5157,20 @@
     // existing observer hydrates their first visible page, not all libraries.
     if(!affected.size)return;
     for(const [id,row] of rows){
-      if(!affected.has(compactId(id))||!row.filtered)continue;
+      if(!affected.has(compactId(id)))continue;
       const next=shelfShell(row.lib);next.mode=row.mode;
       row.hasMore=false;row.rail?.clear();row.section.replaceWith(next.section);rows.set(id,next);
     }
     if(homeRoot?.querySelector('#mf-home-rows')?.hidden===false)renderLibraryRows(true);
   }
-  function cancelStartupSync(){const job=startupCatalogJob;startupCatalogJob=null;if(job){clearTimeout(job.timer);job.controller.abort();}}
+  function cancelStartupSync(preserve=false){
+    const job=startupCatalogJob;startupCatalogJob=null;
+    if(job){clearTimeout(job.timer);job.controller.abort();}
+    if(preserve&&retainableStartup(job,registryIdentity(),catalogFullKey('proposals'))){
+      rememberHomeOrder(job);retainedStartup={identity:job.identity,scope:job.scope,rows:job.rows,data:job.data,validatedAt:job.validatedAt,retainedAt:Date.now(),profileBound:job.profileBound,malVersions:job.malVersions,malAccount:job.malAccount};
+      retireRecommendationReads();
+    }else if(!preserve){clearRetainedHome();clearRecommendationCardCache();}
+  }
   async function prepareRecommendations(serial){
     if(homePreferencesPromise)await homePreferencesPromise;
     if(!isCurrent(serial)||recommendationInitialized)return;
@@ -5249,7 +5398,7 @@
       for(const lib of list)removed.delete(lib.id);
       registry={identity,rows:list,byId,removed,signature,at:Date.now()};
       if(old?.signature!==signature){
-        if(old){clearWatchForChange();clearSharedMetadata();clearSharedPosters();catalogCache.clear();catalogFetchedAt.clear();libraryFilterIndex=null;clearRecommendationCardCache();clearFinishFacts();}
+        if(old){clearRetainedHome();clearWatchForChange();clearSharedMetadata();clearSharedPosters();catalogCache.clear();catalogFetchedAt.clear();libraryFilterIndex=null;clearRecommendationCardCache();clearFinishFacts();}
         if(ownPage?.identity===identity){
           const lib=byId.get(ownPage.spec.id);
           if(!lib||!ownLibraryKinds.has(lib.category))ownPage.deny('Biblioteka została usunięta lub nie jest już dostępna.');
@@ -5890,7 +6039,7 @@
     if(mounting)return;
     mounting=true;
     try{
-      epoch++;historyIndexCache=null;carouselFactsCache=null;clearFinishFacts();
+      epoch++;homeViewIdentity=registryIdentity();historyIndexCache=null;carouselFactsCache=null;clearFinishFacts();
       const serial=epoch;
       homePreferences={pins:[],genres:[],libraries:null,genreOrder:[]};homePreferencesReady=false;homePreferencesBusy=false;
       recommendationCatalogReady=false;defaultRecommendationPresets=[];recommendationGenreOptions.clear();closeGenrePicker();
@@ -5928,7 +6077,7 @@
       genreArea.id='mf-home-recommendations';genreArea.hidden=false; // Default green proposals mode.
       homeRoot.appendChild(genreArea);
       recommendationInitialized=false;for(const r of recommendationRows.values())r.rail?.clear();recommendationRows.clear();
-      clearRecommendationCardCache();recommendationGenresById.clear();
+      if(!retainedStartup)clearRecommendationCardCache();recommendationGenresById.clear();
       host.prepend(homeRoot);
       observeCollectionsFeed();
       document.documentElement.classList.add('mf-home-custom-active');
@@ -5936,19 +6085,19 @@
       homePreferencesPromise=loadHomePreferences(serial);
       librariesReadyPromise=loadLibraries(serial).catch(()=>{});
       // Full search catalogs and the global watch index are fetched on demand.
-      // After foreground work, optionally hydrate one fresh local search snapshot;
-      // the warmup never makes a server request or publishes a previous session.
+      // The shared watch index is also prepared after visible foreground work.
+      // Search warmup only hydrates a fresh local snapshot (no server request).
       const startup=beginStartupWatchlist(serial);
       const resumeReady=loadResume(serial),watchlistReady=paintWatchlistShelf(),proposalsReady=prepareRecommendations(serial);
       // Cache hit/no selected rails/failed proposal request => ordinary watchlist.
       void proposalsReady.then(()=>finishStartupWatchlist(startup),()=>finishStartupWatchlist(startup));
       void Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady]).then(()=>{
-        if(isCurrent(serial)&&homePreferencesReady){scheduleCatalogWarmup(serial);startupMountComplete=serial;scheduleStartupSync(serial);}
+        if(isCurrent(serial)&&homePreferencesReady){scheduleCatalogWarmup(serial);startupMountComplete=serial;scheduleWatchWarmup(serial);scheduleStartupSync(serial);}
       });
     }finally{mounting=false;}
   }finally{mfPerfEnd243?.();}}
   function unmountHome(){
-    cancelStartupSync();
+    cancelStartupSync(true);
     if(startupWatchlist?.cache&&watchlistCache===startupWatchlist.cache)watchlistCache=null;
     finishStartupWatchlist(startupWatchlist);
     clearWatchlistRemove();closeLegend();
@@ -5960,7 +6109,7 @@
       libraryObserver?.disconnect();libraryObserver=null;libraryChoices=[];libraryChoicesReady=false;libraryFilterIndex=null;
       recommendationInitialized=false;for(const r of recommendationRows.values())r.rail?.clear();recommendationRows.clear();
       recommendationCandidates=[];recommendationPresets=[];recommendationSeasonGenres.clear();resetRecommendationWatchStatuses();
-      recommendationGenresById.clear();recommendationAnimeIds.clear();clearRecommendationCardCache();
+      recommendationGenresById.clear();recommendationAnimeIds.clear();if(!retainedStartup)clearRecommendationCardCache();
       homeRoot.remove();shareDiscardedPosters(homeRoot);homeRoot=null;homeHost=null;
       librariesReadyPromise=null;homePreferencesPromise=null;homePreferencesReady=false;homePreferencesBusy=false;
       homePreferences={pins:[],genres:[],libraries:null,genreOrder:[]};defaultRecommendationPresets=[];recommendationCatalogReady=false;recommendationGenreOptions.clear();
@@ -5970,6 +6119,8 @@
   }
   function reconcile(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.reconcile');try{
     const token=currentToken();
+    const identityNow=registryIdentity(),identityChanged=homeCacheIdentity!==identityNow;
+    if(identityChanged){homeCacheIdentity=identityNow;clearRetainedHome();clearSharedMetadata();clearSharedPosters();clearRecommendationCardCache();watchlistCache=null;invalidateWatchIndex(true);catalogCache.clear();catalogFetchedAt.clear();}
     if(globalThis.window?.MisioFlixPlayerActive?.())return;
     const visible=homeRoute() && Boolean(token);
     const host=visible ? (document.querySelector('#indexPage') || document.querySelector('.homePage') || document.querySelector('main')) : null;
@@ -5978,7 +6129,7 @@
       const identity=registryIdentity();
       if(!identity){closeOwnLibraryPage();return;}
       if(homeRoot)unmountHome();
-      if(owner!==token){clearRecommendationCardCache();catalogCache.clear();catalogFetchedAt.clear();owner=token;}
+      if(owner!==token||identityChanged){clearRecommendationCardCache();catalogCache.clear();catalogFetchedAt.clear();owner=token;}
       if(ownPage?.identity===identity&&ownPage.host===host&&ownPage.root.isConnected&&ownPage.spec.id===ownSpec.id&&ownPage.spec.server===ownSpec.server&&!ownSpec.invalid&&!ownPage.spec.invalid){
         if(ownPage.hash!==window.location.hash)ownPage.updateSpec(ownSpec);
       }else if(!ownPage||ownPage.hash!==window.location.hash||ownPage.identity!==identity||ownPage.host!==host||!ownPage.root.isConnected)mountOwnLibraryPage(host,ownSpec);
@@ -5998,7 +6149,7 @@
       owner=token;
       return;
     }
-    if(owner!==token){
+    if(owner!==token||identityChanged||homeRoot&&homeViewIdentity!==identityNow){
       cancelStartupSync();
       closeLegend();closeGenrePicker();
       owner=token;epoch++;historyIndexCache=null;watchlistCache=null;carouselFactsCache=null;clearFinishFacts();watchlistShelf=null;
@@ -6070,6 +6221,8 @@
   // personalized state after the document has been in the background.
   document.addEventListener('visibilitychange',()=>{
     if(!document.hidden){
+      // Keep technical/version baseline on same-session foreground; revalidate private state.
+      for(const entry of retainedShelves.values())entry.at=0;
       clearWatchForChange();
       void checkHomeLanguageRevision(true);
       schedulePendingMalCount();
@@ -6077,7 +6230,7 @@
       watchlistCache=null;
       if(homeRoot?.isConnected&&isCurrent(epoch))void paintWatchlistShelf(true);
       if(activeSearch?.kind==='watchlist')activeSearch.reload?.(true);
-      if(homeRoot?.isConnected&&isCurrent(epoch)&&recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();
+      if(homeRoot?.isConnected&&isCurrent(epoch)){if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();else scheduleWatchWarmup(epoch);}
       if(homeRoot?.isConnected&&isCurrent(epoch))refreshLibraryWatchFilter();
     }
   });
@@ -6085,10 +6238,11 @@
   // must use fresh personalized user state, not a previously hydrated tile.
   window.addEventListener('misioflix-mal-cache-changed',()=>{
     clearRecommendationCardCache();
+    retainedShelves.clear();retainedShelfBytes=0;
     startupSyncMutation++;
     clearWatchForChange();
     schedulePendingMalCount();
-    if(homeRoot?.isConnected&&isCurrent(epoch)&&recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();
+    if(homeRoot?.isConnected&&isCurrent(epoch)){if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();else scheduleWatchWarmup(epoch);}
       if(homeRoot?.isConnected&&isCurrent(epoch))refreshLibraryWatchFilter();
   });
   window.addEventListener('misioflix-watchlist-mal-changed',()=>{
@@ -6104,6 +6258,7 @@
   // Actual MAL data changes still invalidate above via mal-cache-changed.
   window.addEventListener('misioflix-local-watch-changed',event=>{
     startupSyncMutation++;
+    invalidateHomeMutation(event.detail);
     watchlistCache=null;
     clearWatchForChange(event.detail);
     schedulePendingMalCount();
@@ -6115,7 +6270,7 @@
       }
       globalThis.window?.MisioFlixPaintSearchHistory?.();
     }
-    if(homeRoot?.isConnected&&isCurrent(epoch)&&recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();
+    if(homeRoot?.isConnected&&isCurrent(epoch)){if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();else scheduleWatchWarmup(epoch);}
       if(homeRoot?.isConnected&&isCurrent(epoch))refreshLibraryWatchFilter();
   });
   function invalidateCustomCarouselFacts(){carouselFactsCache=null;clearFinishFacts();if(homeRoot?.isConnected&&isCurrent(epoch)&&recommendationInitialized&&recommendationPresets.some(p=>p.definition))paintRecommendationSets();}
@@ -6124,6 +6279,7 @@
     const id=compactId(event.detail?.id),score=Number(event.detail?.rating);
     if(!currentToken()||!validId(id)||!Number.isInteger(score)||score<1||score>10)return;
     startupSyncMutation++; // A late catalogue refresh cannot supersede a confirmed edit.
+    invalidateHomeCards(new Set([id]));
     for(const poster of document.querySelectorAll('.mf-home-poster.mf-local-media-poster[data-mf-local-id]')){
       if(compactId(poster.dataset.mfLocalId)!==id)continue;
       let holder=poster.querySelector('.mf-home-stats');
@@ -6170,8 +6326,8 @@
     });
     window.addEventListener('click',interceptLibraryNavigation,true);
     // Registry heartbeat is independent of DOM mutations and user navigation.
-    window.setInterval?.(()=>{metadataScope();trimSharedCards();watchIndexFresh();syncOwnRegistry();if(ownLibrariesEnabled()||menuOriginals.size)scheduleOwnMenu();
-      if(!document.hidden&&homeRoute()){let retry=!homeRoot?.isConnected&&!ownPage?.root?.isConnected;try{retry=retry||owner!==currentToken();}catch{retry=true;}if(retry)schedule();}
+    window.setInterval?.(()=>{metadataScope();trimSharedCards();trimRetainedHome();watchIndexFresh();syncOwnRegistry();if(ownLibrariesEnabled()||menuOriginals.size)scheduleOwnMenu();
+      if(!document.hidden&&homeRoute()){let retry=!homeRoot?.isConnected&&!ownPage?.root?.isConnected;try{retry=retry||owner!==currentToken()||homeCacheIdentity!==registryIdentity();}catch{retry=true;}if(retry)schedule();}
     },1000);
     syncOwnRegistry();
     window.addEventListener('focus',()=>{if(ownLibrariesEnabled()||homeRoute()){if(homeRoot?.isConnected&&!ownPage)void loadLibraries(epoch,true);else if(owner===currentToken()&&registryIdentity())void readLibraryRegistry(true).catch(()=>{});}});

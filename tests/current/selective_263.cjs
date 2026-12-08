@@ -29,11 +29,12 @@ test('local-watch coalesces dirty notifications during active request and catche
  for(let i=0;i<100;i++)ctx.schedule(200);assert.equal(timers.length,1);timers.shift().fn();assert.equal(calls.length,1);assert.equal(calls[0],null);
 });
 
-test('startup keeps foreground first and only schedules cache-only warmup',()=>{
+test('startup keeps foreground first; 267 prepares the shared watch index after initial foreground work',()=>{
  const startup=section(home,'// Full search catalogs and the global watch index are fetched on demand.','    }finally{mounting=false;}');
  for(const name of ['loadResume(serial)','paintWatchlistShelf()','prepareRecommendations(serial)','librariesReadyPromise'])assert.ok(startup.includes(name));
  assert.ok(startup.indexOf('Promise.allSettled')<startup.indexOf('scheduleCatalogWarmup(serial)'));
- assert.ok(!startup.includes('scheduleWatchWarmup('));
+ assert.ok(startup.indexOf('Promise.allSettled')<startup.indexOf('scheduleWatchWarmup(serial)'));
+ assert.ok(startup.indexOf('scheduleWatchWarmup(serial)')<startup.indexOf('scheduleStartupSync(serial)'));
  const warmup=section(home,'  async function warmCatalogSnapshot(','  // Library/type choices');
  assert.ok(warmup.includes('readCatalogSnapshot(key)'));assert.ok(!warmup.includes('getCatalogForSearch('));assert.ok(!warmup.includes('fetchCurrentCatalog('));
 });

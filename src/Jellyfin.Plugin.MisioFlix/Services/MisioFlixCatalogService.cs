@@ -51,7 +51,8 @@ public sealed partial class MisioFlixCatalogService
     // Typed HTTP clients are transient; share only import coordination, never
     // a caller's auth token or catalog. Recheck on new archives and daily.
     private static readonly ConcurrentDictionary<Guid,SemaphoreSlim> WatchlistImportGates = new();
-    private static readonly ConcurrentDictionary<Guid,(int Account,string? Archive,DateTimeOffset Observed,DateTimeOffset Checked)> WatchlistImports = new();
+    private sealed record WatchlistImportStamp(int Account, string Input, string Result, DateTimeOffset Checked);
+    private static readonly ConcurrentDictionary<Guid,WatchlistImportStamp> WatchlistImports = new();
 
     public MisioFlixCatalogService(HttpClient client, ILibraryManager library, IApplicationPaths applicationPaths,
         ICollectionManager collections, IUserManager users, IMediaSourceManager mediaSources, MisioFlixWatchHistoryService history, MisioFlixMalService mal, MisioFlixMalArchiveService malArchive)
@@ -3157,19 +3158,18 @@ public sealed partial class MisioFlixCatalogService
     {
         var (_, _, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
         var uid = Guid.Parse(userId);
-        if (!WatchlistImports.TryGetValue(uid, out var previous)) return new { ready = false };
         var gate = WatchlistImportGates.GetOrAdd(uid, _ => new SemaphoreSlim(1, 1));
         if (!await gate.WaitAsync(0, cancel).ConfigureAwait(false)) return new { ready = false };
         try
         {
-            if (!WatchlistImports.TryGetValue(uid, out previous)) return new { ready = false };
             var linked = _mal.LinkedMalAccountId(userId);
             var archive = _malArchive.ReadWatchStatuses(userId, watchlistOnly: true);
             var account = archive?.MalUserId ?? linked;
+            if (account <= 0 && _mal.LinkedMalAccountId(userId) == linked) return new { ready = true, items = _history.ReadWatchlist(uid) };
             if (account <= 0) return new { ready = false };
-            var observed = _history.ReadWatchlistObservations(uid, account, archive?.ReadStartedAtUtc ?? DateTimeOffset.MinValue)
-                .Values.Select(x => x.At).DefaultIfEmpty(DateTimeOffset.MinValue).Max();
-            if (previous.Account != account || previous.Archive != archive?.ExportedAtUtc || previous.Observed != observed ||
+            var observations = _history.ReadWatchlistObservations(uid, account, archive?.ReadStartedAtUtc ?? DateTimeOffset.MinValue);
+            var input = WatchlistInput(archive, observations);
+            if (!WatchlistImports.TryGetValue(uid, out var previous) || previous.Account != account || previous.Input != input.Signature ||
                 DateTimeOffset.UtcNow - previous.Checked >= TimeSpan.FromHours(24) || _mal.LinkedMalAccountId(userId) != linked)
                 return new { ready = false };
             // IDs are private saved list entries; card hydration freshly authorizes media.
@@ -3195,6 +3195,22 @@ public sealed partial class MisioFlixCatalogService
         if(account<=0||_mal.LinkedMalAccountId(userId)!=account)return;
         _history.ObserveWatchlistStatus(Guid.Parse(userId),account,malId,status);
     }
+    private static string WatchlistSignature<T>(T value) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
+    private static (Dictionary<int,string> Statuses, Dictionary<int,DateTimeOffset> Dates, string Signature) WatchlistInput(
+        MisioFlixMalArchiveService.ArchivedWatchStatuses? archive,
+        Dictionary<int,MisioFlixWatchHistoryService.WatchlistObservation> observations)
+    {
+        var statuses=archive is null?new Dictionary<int,string>():new Dictionary<int,string>(archive.Entries);
+        var dates=archive is null?new Dictionary<int,DateTimeOffset>():new Dictionary<int,DateTimeOffset>(archive.PlanDates);
+        foreach(var (id,observation) in observations) {
+            statuses[id]=observation.Status;
+            if(observation.Status=="plan_to_watch"&&!dates.ContainsKey(id))dates[id]=observation.At;
+        }
+        // Missing IDs are authoritative only with a complete archive. The export
+        // timestamp itself is not a watchlist change; effective observations are.
+        return (statuses,dates,WatchlistSignature(new { Complete=archive is not null,
+            Statuses=statuses.OrderBy(x=>x.Key), Dates=dates.OrderBy(x=>x.Key), LegacyDates=archive?.PlanDates.OrderBy(x=>x.Key) }));
+    }
     private sealed class WatchlistImportBusyException : Exception { }
     private async Task ImportMalWatchlistAsync(HttpRequest caller,string userId,Guid uid,CancellationToken cancel, CatalogResponse? freshLightCatalog = null)
     {
@@ -3217,23 +3233,23 @@ public sealed partial class MisioFlixCatalogService
             var account=archive?.MalUserId??linked;
             if(account<=0)return;
             var observations=_history.ReadWatchlistObservations(uid,account,archive?.ReadStartedAtUtc??DateTimeOffset.MinValue);
-            var observed=observations.Values.Select(x=>x.At).DefaultIfEmpty(DateTimeOffset.MinValue).Max();
             if(archive is null&&observations.Count==0)return;
-            if(WatchlistImports.TryGetValue(uid,out var previous)&&previous.Account==account&&
-                previous.Archive==archive?.ExportedAtUtc&&previous.Observed==observed&&DateTimeOffset.UtcNow-previous.Checked<TimeSpan.FromHours(24))return;
-            var statuses=archive is null?new Dictionary<int,string>():new Dictionary<int,string>(archive.Entries);
-            var dates=archive is null?new Dictionary<int,DateTimeOffset>():new Dictionary<int,DateTimeOffset>(archive.PlanDates);
-            foreach(var (id,observation) in observations) {
-                statuses[id]=observation.Status;
-                // Keep the original plan date if the archive already planned it.
-                if(observation.Status=="plan_to_watch"&&!dates.ContainsKey(id))dates[id]=observation.At;
-            }
+            var input=WatchlistInput(archive, observations);
+            WatchlistImports.TryGetValue(uid,out var previous);
+            // An unchanged remote export is not a new import. A fresh catalog, if
+            // supplied, must still be examined: newly mapped media can match old plans.
+            if(freshLightCatalog is null && previous is not null && previous.Account==account&&
+                previous.Input==input.Signature&&DateTimeOffset.UtcNow-previous.Checked<TimeSpan.FromHours(24))return;
+            var statuses=input.Statuses;var dates=input.Dates;
             var plans=statuses.Where(x=>x.Value=="plan_to_watch").Select(x=>x.Key).ToHashSet();
             if (archiveMeasure is long planGeneration)
                 MisioFlixDiagnostics.CountWork(planGeneration, ("watchlistPlans", plans.Count), ("watchlistNoPlanImports", plans.Count == 0 ? 1 : 0));
             // No candidates and no relevant existing entries means no import can change anything.
             // Never skip legacy entries or entries imported by this MAL account.
-            if (plans.Count == 0 && !_history.NeedsWatchlistReconciliation(uid, account)) return;
+            if (plans.Count == 0 && !_history.NeedsWatchlistReconciliation(uid, account)) {
+                if(_mal.LinkedMalAccountId(userId)==linked) WatchlistImports[uid]=new(account,input.Signature,"empty",DateTimeOffset.UtcNow);
+                return;
+            }
             // Reconcile even when the last plan disappears. The lightweight authorized
             // catalog reads NFO only, not episodes or external MAL endpoints.
             var mappingMeasure = MisioFlixDiagnostics.Begin("watchlistMapping");
@@ -3297,8 +3313,14 @@ public sealed partial class MisioFlixCatalogService
                 MisioFlixDiagnostics.CountWork(countGeneration, ("watchlistMapScans", 1), ("watchlistReconcileRoots", reconciliationRoots?.Count ?? 0),
                     ("watchlistMappedRoots", mapped.Count), ("watchlistCandidates", candidates.Count), ("watchlistEmptyCandidates", candidates.Count == 0 ? 1 : 0));
             if(_mal.LinkedMalAccountId(userId)!=linked)return;
-            _history.ImportWatchlist(uid,candidates,account,reconciled,legacyNonPlan,legacyPlanDates);
-            WatchlistImports[uid]=(account,archive?.ExportedAtUtc,observed,DateTimeOffset.UtcNow);
+            // Only the inputs that the history transaction actually consumes matter.
+            // Include removals and legacy provenance; never suppress a changed mapping.
+            var resultSignature=WatchlistSignature(new {
+                Candidates=candidates.OrderBy(x=>x.Key), Reconciled=reconciled.OrderBy(x=>x),
+                LegacyNonPlan=legacyNonPlan.OrderBy(x=>x), LegacyPlanDates=legacyPlanDates.OrderBy(x=>x.Key) });
+            if(previous is null || previous.Account!=account || previous.Result!=resultSignature)
+                _history.ImportWatchlist(uid,candidates,account,reconciled,legacyNonPlan,legacyPlanDates);
+            WatchlistImports[uid]=new(account,input.Signature,resultSignature,DateTimeOffset.UtcNow);
         }finally{gate.Release();}
     }
     public async Task<(bool planned, string mal)> SetWatchlistAsync(HttpRequest caller,Guid id,bool add,CancellationToken cancel)
