@@ -19,7 +19,7 @@ class Watchlist192(unittest.TestCase):
   self.assertIn('public async Task<MalEntry> UpdateAsync',M) # explicit existing MAL editor unchanged
  def test_read_only_import(self):
   block=C.split('private async Task ImportMalWatchlistAsync',1)[1].split('public async Task<(bool planned, string mal)>',1)[0]
-  for x in ('ReadWatchStatuses(userId)','x.Value=="plan_to_watch"','light:true','x.anime','item.parent_series_id','roots.Contains(root)','archive.PlanDates','_history.ImportWatchlist(uid,candidates,account,reconciled,legacyNonPlan,legacyPlanDates)','previous.Archive==archive?.ExportedAtUtc','LinkedMalAccountId(userId)!=linked'):
+  for x in ('ReadWatchStatuses(userId, watchlistOnly: true)','x.Value=="plan_to_watch"','light:true','x.anime','item.parent_series_id','roots.Contains(root)','archive.PlanDates','_history.ImportWatchlist(uid,candidates,account,reconciled,legacyNonPlan,legacyPlanDates)','previous.Archive==archive?.ExportedAtUtc','LinkedMalAccountId(userId)!=linked'):
    self.assertIn(x,block)
   for x in ('UpdateAsync','HttpMethod','CheckDue','BaseItemKind.Episode','FetchFullArchiveAsync'):self.assertNotIn(x,block)
   self.assertIn('"updated_at"',A);self.assertIn('PlanDates=planDates',A)

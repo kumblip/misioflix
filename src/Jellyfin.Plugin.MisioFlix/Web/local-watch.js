@@ -280,7 +280,7 @@
     });
   };
   function init(){
-    const observer=new MutationObserver(records=>{const end=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('local-watch.MutationObserver.1',records);try{schedule();}finally{end?.();}});observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-id','data-mf-overlay-ready','data-mf-detail-id','data-played']});
+    const observer=new (window.MisioFlixBodyObserver||MutationObserver)(records=>{const end=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('local-watch.MutationObserver.1',records);try{schedule();}finally{end?.();}});observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-id','data-mf-overlay-ready','data-mf-detail-id','data-played']});
     window.addEventListener('hashchange',()=>{
       for(const node of document.querySelectorAll('[data-mf-local-watch],[data-mf-local-episode-watch]')){
         node.removeAttribute('data-mf-local-watch');node.removeAttribute('data-mf-local-episode-watch');

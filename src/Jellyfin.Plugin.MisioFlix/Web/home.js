@@ -2070,6 +2070,7 @@
       toggle.disabled=true;
       try{
         await request(`/resume/${hidden?'restore':'hide'}`,'POST',{CatalogId:item.id});
+        window.dispatchEvent(new Event('misioflix-resume-changed'));
         const from=hidden?resumeData.hidden:resumeData.items;
         const to=hidden?resumeData.items:resumeData.hidden;
         const index=from.findIndex(i=>i.item?.id===item.id);
@@ -2088,6 +2089,7 @@
         remove.disabled=true;toggle.disabled=true;
         try{
           await request('/resume/remove','POST',{CatalogId:item.id,ResumeId:entry.resumeId});
+          window.dispatchEvent(new Event('misioflix-resume-changed'));
           resumeData.hidden=resumeData.hidden.filter(i=>i.item?.id!==item.id);
           resumeData.items=resumeData.items.filter(i=>i.item?.id!==item.id);
           paintResume();
@@ -5017,6 +5019,8 @@
   // 0.4.250: bounded DOM, variable-height virtual rows. Only the authenticated
   // page adapter supplies card DTOs; the catalogue is never used as permission
   // to paint a card. Keep the existing renderer and native playback controls.
+  let retainedFilterCards=0;
+  window.MisioFlixRetainedFilterStats=()=>({retained:retainedFilterCards});
   function ownLibraryWindow(grid,more,status,alive,fetchBatch,onDenied,{metric='own-library',maxAge=120000,render=(dto,poster)=>renderPreparedCard(dto,false,poster),afterMount=null}={}){
     const BATCH=24,MAX_BATCHES=48,BUFFER=1.25,MAX_AGE=maxAge;
     const POOL_LIMIT=navigator.deviceMemory>0&&navigator.deviceMemory<=4?24:48,POOL_AGE=20000;
@@ -5150,10 +5154,24 @@
       reuseCount++;poolStats();return saved.node;
     }
     function clearMounted(){clearPool();for(const node of mounted.values())resize?.unobserve(node);mounted.clear();grid.replaceChildren();}
-    function reset(items,position=null,preserve=false){
-      generation++;rows=items||[];if(!preserve)cached.clear();busy?.control.abort();busy=null;clearMounted();failed=false;cancelPrefetch();lastScrollY=null;direction=1;motionAt=0;reverseUntil=0;fastUntil=0;layout=null;heights.clear();prefix=[0];range=[0,0];restore=position;dirty=true;measure=true;layoutDirty=false;lastPosition=null;prefetchRetryAt=0;
+    function reset(items,position=null,preserve=false,retainMounted=false){
+      generation++;rows=items||[];if(!preserve)cached.clear();busy?.control.abort();busy=null;
+      if(preserve&&retainMounted&&rows.length){
+        // Only same-page, local filter/sort changes may keep a confirmed DTO's DOM.
+        // All scope/revision/status reloads still use the original full reset.
+        const indexes=new Map(rows.map((item,index)=>[compactId(item.id),index]));
+        const kept=new Map();
+        for(const node of mounted.values()){
+          const id=node.dataset.mfOwnLibraryItem,entry=cached.get(id),index=indexes.get(id);
+          if(index!==undefined&&entry?.dto&&entry.dto===node._mfOwnDto&&Date.now()-entry.at<MAX_AGE&&
+            (!cardInfoOpener||!node.contains(cardInfoOpener))){node.dataset.mfOwnLibraryIndex=String(index);kept.set(index,node);retainedFilterCards++;}
+          else retire(node);
+        }
+        mounted=kept;dirty=true;
+      }else clearMounted();
+      failed=false;cancelPrefetch();lastScrollY=null;direction=1;motionAt=0;reverseUntil=0;fastUntil=0;layout=null;heights.clear();prefix=[0];range=[0,0];restore=position;dirty=true;measure=true;layoutDirty=false;lastPosition=null;prefetchRetryAt=0;
       more.hidden=true;more.disabled=false;more.textContent='Spróbuj ponownie';grid.dataset.mfOwnLibraryTotal=String(rows.length);grid.dataset.mfOwnLibraryCached=String(cached.size);
-      if(rows.length){top.hidden=true;bottom.hidden=true;grid.append(top,bottom);resize?.observe(grid);if(!position){const v=viewport(),y=v.top-grid.getBoundingClientRect().top;if(y>0)adjust(v,-y);}queue();}else{resize?.unobserve(grid);status.textContent='Brak pozycji pasujących do filtrów.';}
+      if(rows.length){top.hidden=true;bottom.hidden=true;if(top.parentNode!==grid)grid.prepend(top);if(bottom.parentNode!==grid)grid.append(bottom);resize?.observe(grid);if(!position){const v=viewport(),y=v.top-grid.getBoundingClientRect().top;if(y>0)adjust(v,-y);}queue();}else{resize?.unobserve(grid);status.textContent='Brak pozycji pasujących do filtrów.';}
     }
     function remember(){return lastPosition;}
     const itemKey=i=>compactId(rows[i]?.id);
@@ -5365,10 +5383,10 @@
     const genre=select('Gatunek',[['','Wszystkie']],spec.genre||'');
     const search=own('input','mf-home-button');search.type='search';search.maxLength=200;search.value=spec.search||'';search.addEventListener('change',applyOptions);field('Tytuł',search);
     toolbar.hidden=true;
-    function renderOrdered(){
+    function renderOrdered(retainMounted=false){
       generation++;
       ordered=ownLibraryOrder(catalog,page.spec,watch);toolbar.hidden=false;status.textContent=ordered.length+' pozycji';
-      virtual.reset(ordered,pendingPosition,true);pendingPosition=null;
+      virtual.reset(ordered,pendingPosition,true,retainMounted);pendingPosition=null;
     }
     function updateSpec(nextSpec){
       saveOwnPosition(identity,page.hash,virtual.remember());page.spec=nextSpec;page.hash=window.location.hash;pendingPosition=null;
@@ -5376,7 +5394,7 @@
       if(nextSpec.genre&&![...genre.options].some(o=>o.value===nextSpec.genre))genre.append(optionNode(nextSpec.genre,nextSpec.genre));genre.value=nextSpec.genre;search.value=nextSpec.search;
       if(!catalog){void load();return;}
       if((nextSpec.filters.watch!=='all'||nextSpec.sort==='finish')&&(!watch||!watchIndexFresh()))refreshWatchOnly(false);
-      else renderOrdered();
+      else renderOrdered(true);
     }
     function refreshWatchOnly(preserve=true){
       if(preserve)pendingPosition=virtual.remember();
@@ -5718,7 +5736,7 @@
     });
     window.addEventListener('pageshow',schedule);
     document.addEventListener('viewshow',schedule);
-    const observer=new MutationObserver(mutations=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('home.MutationObserver.4',mutations);try{
+    const observer=new (window.MisioFlixBodyObserver||MutationObserver)(mutations=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('home.MutationObserver.4',mutations);try{
       // The native error boundary is outside MisioFlix's home route. Only
       // inspect it on /mixed; do not alter a functioning scroll component.
       if(mixedRoute())checkMixedScrollerError();

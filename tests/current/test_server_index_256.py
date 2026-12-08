@@ -18,7 +18,7 @@ class ServerIndex256(unittest.TestCase):
   self.assertLess(action.index('ReadForAuthenticatedUserAsync'),action.index('OwnCatalogFingerprintCache.Get'))
   self.assertIn('catalog.OwnIndexScope',action)
   self.assertIn('Guid.Parse(userId).ToString("N")',C.split('OwnIndexScope =',1)[1].split('};',1)[0])
-  for x in ('MaxEntries = 8192','MaxBytes = 8 * 1024 * 1024','TimeSpan.FromMinutes(2)','_bytes + bytes > MaxBytes','if (Same(cached.Value.Row, current))','lock (Gate)'):self.assertIn(x,F)
+  for x in ('MaxEntries = 8192','MaxBytes = 8 * 1024 * 1024','TimeSpan.FromMinutes(2)','_bytes + bytes > MaxBytes','if (ReferenceEquals(cached.Value.Row, current) || Same(cached.Value.Row, current))','lock (Gate)'):self.assertIn(x,F)
  def test_scoped_catalog_optimization_only_for_authenticated_anime_view(self):
   scope=C.split('public async Task<CatalogResponse> ReadForAuthenticatedUserAsync',1)[1].split('private static bool? KnownPolishAudio',1)[0]
   self.assertLess(scope.index('if (selected is null) throw'),scope.index('ownIndex && includeAnimeFolders && libraryId.HasValue'))

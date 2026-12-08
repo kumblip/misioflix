@@ -50,7 +50,17 @@
   // canonical 'watched' status; a separate attribute marks a real Jellyfin
   // Continue Watching position for the CURRENT user. No MAL writes or counters.
   let malResumeCatalogs=new Set(),malResumeSeasons=new Map(),malResumeEpisodes=new Set();
-  let malResumeReadAt=0,malResumePromise=null;
+  let malResumeReadAt=0,malResumePromise=null,malResumeRevision=0,malResumeOwnerToken='';
+  let malResumeRoute=String(window.location?.hash||'');
+  const malResumeMetrics={reads:0,joined:0,cacheHits:0,invalidations:0,discarded:0};
+  window.MisioFlixResumeReadStats=()=>({...malResumeMetrics});
+  const malResumePlaybackRoute=hash=>/^#\/(video|playback|player)([?\/]|$)/i.test(hash);
+  function invalidateMalResume(){malResumeMetrics.invalidations++;malResumeRevision++;malResumeReadAt=0;schedule();}
+  function malResumeNavigation(){
+    const next=String(window.location?.hash||'');
+    if(malResumePlaybackRoute(malResumeRoute)&&!malResumePlaybackRoute(next))invalidateMalResume();
+    malResumeRoute=next;schedule();
+  }
   function malHasActiveResume(catalogId,seasonNo=null){
     const catalog=compact(catalogId);
     if(!valid(catalog))return false;
@@ -83,17 +93,26 @@
     else page.removeAttribute('data-mf-mal-frame');
   }
   async function refreshMalResume(){
-    const uid=currentUser;
-    if(!valid(uid)||!token()||malResumePromise||Date.now()-malResumeReadAt<60000)return;
+    const uid=currentUser,ownerToken=token();
+    if(ownerToken!==malResumeOwnerToken){
+      malResumeOwnerToken=ownerToken;malResumeRevision++;malResumeReadAt=0;malResumePromise=null;
+      malResumeCatalogs=new Set();malResumeSeasons=new Map();malResumeEpisodes=new Set();
+      decorateMalCards();decorateMalEpisodeFrames();updateVisibleDetailMalFrame();
+    }
+    const revision=malResumeRevision;
+    if(!valid(uid)||!ownerToken)return;
+    if(malResumePromise){malResumeMetrics.joined++;return;}
+    if(Date.now()-malResumeReadAt<60000){malResumeMetrics.cacheHits++;return;}
     // Avoid fetching for non-anime screens. Only visual decorations need it.
     if(!document.querySelector('.mf-home-poster[data-mf-mal-id], .card[data-mf-anime="1"], #itemDetailPage.mf-detail-mal-rating'))return;
-    malResumeReadAt=Date.now();
+    malResumeReadAt=Date.now();malResumeMetrics.reads++;
     const work=(async()=>{
       try{
         const response=await fetch('/MisioFlix/api/resume/active',{headers:headers(),cache:'no-store',credentials:'same-origin'});
         if(!response.ok)throw new Error(`Jellyfin resume: HTTP ${response.status}`);
         const body=await response.json();
         if(uid!==currentUser)return;
+        if(token()!==ownerToken||revision!==malResumeRevision){malResumeMetrics.discarded++;return;}
         const catalogs=new Set(),seasons=new Map(),episodes=new Set();
         for(const row of (Array.isArray(body?.items)?body.items:[])){
           // NextUp is NOT an actual resume, nor are hidden entries returned
@@ -118,11 +137,11 @@
       }catch{
         // Preserve the most recent confirmed resume states while Jellyfin is
         // unavailable. Never alter MAL status, local backup or playback data.
-        if(uid===currentUser)malResumeReadAt=Date.now()-30000;
+        if(uid===currentUser&&revision===malResumeRevision)malResumeReadAt=Date.now()-30000;
       }
     })();
     malResumePromise=work;
-    try{await work;}finally{if(malResumePromise===work)malResumePromise=null;}
+    try{await work;}finally{if(malResumePromise===work){malResumePromise=null;if(revision!==malResumeRevision)schedule();}}
   }
   // v0.4.62: purely VISUAL frames on native ANIME season episode rows.
   // MAL has no per-episode watched history: a MAL entry explicitly marked
@@ -357,7 +376,7 @@
     if(uid===currentUser)return;
     document.querySelectorAll('[data-mf-mal-pause]').forEach(n=>n.removeAttribute('data-mf-mal-pause'));
     currentUser=uid;connection=null;connectionPromise=null;homeButton=null;
-    malResumeCatalogs=new Set();malResumeSeasons=new Map();malResumeEpisodes=new Set();malResumeReadAt=0;malResumePromise=null;
+    malResumeCatalogs=new Set();malResumeSeasons=new Map();malResumeEpisodes=new Set();malResumeReadAt=0;malResumePromise=null;malResumeRevision++;
     malEpisodeIndexes.clear();clearMalEpisodeFrames();
     document.querySelectorAll('[data-mf-mal-frame]').forEach(node=>node.removeAttribute('data-mf-mal-frame'));
     sessionValidated.clear();detailSessions.clear();detailGeneration++;indexRequestedUser='';
@@ -966,16 +985,22 @@
   function schedule(){if(timer)return;timer=window.setTimeout(tick,180);}
   function init(){
     if(observing)return;observing=true;
-    const mo=new MutationObserver(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('mal.MutationObserver.1',changes);try{
+    const mo=new (window.MisioFlixBodyObserver||MutationObserver)(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('mal.MutationObserver.1',changes);try{
       // Own modal/form updates are not Jellyfin navigation.
       if(changes.some(c=>c.type==='childList' &&
         !(c.target?.nodeType===1 && c.target.closest('.mf-mal-detail-panel, .mf-mal-modal-overlay'))))schedule();
     }finally{mfPerfEnd243?.();}});
     mo.observe(document.body,{childList:true,subtree:true});
-    ['hashchange','pageshow','popstate'].forEach(e=>window.addEventListener(e,()=>{
-      // Recheck when returning from playback, including before the 60s TTL.
-      malResumeReadAt=0;schedule();
-    }));
+    ['hashchange','popstate'].forEach(e=>window.addEventListener(e,malResumeNavigation));
+    window.addEventListener('pageshow',invalidateMalResume);
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)invalidateMalResume();});
+    window.addEventListener('misioflix-local-watch-changed',invalidateMalResume);
+    window.addEventListener('misioflix-resume-changed',invalidateMalResume);
+    document.addEventListener('ended',event=>{if(event.target?.tagName==='VIDEO')invalidateMalResume();},true);
+    document.addEventListener('click',event=>{
+      if(event.target?.closest?.('.btnPlaystate,[data-action="markplayed"],[data-action="markunplayed"]'))
+        setTimeout(invalidateMalResume,900);
+    },true);
     document.addEventListener('click',event=>{
       const target=event.target?.nodeType===1?event.target:null;
       const row=target?.closest?.('#itemDetailPage #listChildrenCollapsible .mf-mal-episode-row');
@@ -987,8 +1012,7 @@
       window.setTimeout(()=>{
         const index=malEpisodeIndexes.get(`${session.userId}:${session.seasonId||session.catalogId}`);
         if(index)index.at=0;
-        malResumeReadAt=0;
-        schedule();
+        invalidateMalResume();
       },800);
     },true);
     window.addEventListener('misioflix-local-watch-changed',refreshLocalMalViews);

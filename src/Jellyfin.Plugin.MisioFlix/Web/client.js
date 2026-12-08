@@ -8,6 +8,49 @@
   if (window.__MISIOFLIX_NATIVE_SKIN_0411__) return;
   window.__MISIOFLIX_NATIVE_SKIN_0411__ = true;
 
+  // One observer for body-wide MisioFlix subscribers. Local observers (menus,
+  // native editor, rail, etc.) remain independent. Filter records per module;
+  // never monkey-patch the global browser API or swallow another module's error.
+  if(!window.MisioFlixBodyObserver && typeof MutationObserver==='function'){
+    const subscriptions=new Map();let shared=null,root=null;
+    const metrics={batches:0,records:0,callbacks:0};
+    window.MisioFlixBodyObserverStats=()=>({...metrics,subscribers:subscriptions.size,nativeObservers:shared?1:0});
+    function deliver(records){
+      metrics.batches++;metrics.records+=records.length;
+      for(const [subscriber,options] of [...subscriptions]){
+        if(!subscriptions.has(subscriber))continue;
+        const relevant=records.filter(record=>record.type==='childList'?options.childList:
+          record.type==='attributes'&&options.attributes&&options.attributeFilter.includes(record.attributeName));
+        if(relevant.length)try{metrics.callbacks++;subscriber.callback(relevant,subscriber);}catch(error){
+          // Report asynchronously as an uncaught error without blocking other subscribers.
+          setTimeout(()=>{throw error;},0);
+        }
+      }
+    }
+    function configure(){
+      if(!subscriptions.size){shared?.disconnect();shared=null;root=null;return;}
+      if(!shared)shared=new MutationObserver(deliver);
+      const filters=[...new Set([...subscriptions.values()].flatMap(x=>x.attributeFilter))];
+      shared.observe(root,{subtree:true,childList:true,...(filters.length?{attributes:true,attributeFilter:filters}:{})});
+    }
+    window.MisioFlixBodyObserver=class {
+      constructor(callback){this.callback=callback;this.native=null;}
+      observe(target,options){
+        this.disconnect();
+        if(target!==document.body||!options.subtree||!options.childList||options.characterData||options.attributeOldValue||
+          (options.attributes&&!Array.isArray(options.attributeFilter))||(root&&target!==root)){
+          this.native=new MutationObserver(this.callback);this.native.observe(target,options);return;
+        }
+        // Flush pending records before registering a new subscriber, so it
+        // cannot receive mutations that predate its registration.
+        if(shared){const pending=shared.takeRecords();if(pending.length)deliver(pending);}
+        root=target;subscriptions.set(this,{childList:true,attributes:!!options.attributes,attributeFilter:options.attributeFilter||[]});configure();
+      }
+      disconnect(){if(this.native){this.native.disconnect();this.native=null;}if(subscriptions.delete(this))configure();}
+    };
+  }
+
+
   // Jellyfin 12.4's #/mixed (AnimePL) keeps its original card/router/scroller.
   // Reuse the same noninteractive visual ornaments as v0.4.29, not a separate
   // plain-text CSS lookalike. Cards may be recycled: always check data-id.
@@ -1101,7 +1144,7 @@
     // Jellyfin re-renders and lazy-loads images after SPA navigation without
     // firing DOMContentLoaded. Observe those inline image changes, but do not
     // re-scan the entire catalogue for each thumbnail or our own inline fix.
-    observer=new MutationObserver(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('client.MutationObserver.3',changes);try{
+    observer=new (window.MisioFlixBodyObserver||MutationObserver)(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('client.MutationObserver.3',changes);try{
       let needsScan=false;
       for(const change of changes){
         if(change.type==='attributes' && change.attributeName==='style'){

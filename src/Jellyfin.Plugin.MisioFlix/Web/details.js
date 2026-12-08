@@ -1169,7 +1169,7 @@
   function init() {
     schedule();
     initRatingOffers();
-    observer=new MutationObserver(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('details.MutationObserver.2',changes);try{
+    observer=new (window.MisioFlixBodyObserver||MutationObserver)(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('details.MutationObserver.2',changes);try{
       // Ignore image/style/class changes to avoid observer-triggered re-layout.
       if(changes.some(change=>change.type==='childList'))schedule();
     }finally{mfPerfEnd243?.();}});

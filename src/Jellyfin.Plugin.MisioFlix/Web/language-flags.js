@@ -170,7 +170,7 @@
     scheduled=true;
     (window.requestAnimationFrame || (fn=>setTimeout(fn,40)))(scan);
   }
-  const observer = new MutationObserver(records => {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('language-flags.MutationObserver.2',records);try{
+  const observer = new (window.MisioFlixBodyObserver||MutationObserver)(records => {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('language-flags.MutationObserver.2',records);try{
     // IntersectionObserver owns strong references until unobserve/disconnect.
     // Explicitly release removed virtual cards instead of retaining thousands
     // of detached posters which never intersect again.

@@ -278,7 +278,7 @@ public sealed class MisioFlixMalArchiveService
         public Dictionary<int,string> PremiereDates { get; init; } = new();
     }
 
-    public ArchivedWatchStatuses? ReadWatchStatuses(string userId)
+    public ArchivedWatchStatuses? ReadWatchStatuses(string userId, bool watchlistOnly = false)
     {
         var user = Normalize(userId);
         var linkedId = _mal.LinkedMalAccountId(user);
@@ -341,10 +341,11 @@ public sealed class MisioFlixMalArchiveService
                     !info.TryGetProperty("status", out var value) ||
                     value.ValueKind != JsonValueKind.String) continue;
                 statuses[id] = value.GetString() ?? "";
-                if(info.TryGetProperty("score",out var score)&&score.ValueKind==JsonValueKind.Number&&score.TryGetInt32(out var points)&&points is >=0 and <=10)scores[id]=points;
                 if(statuses[id]=="plan_to_watch" && info.TryGetProperty("updated_at",out var updated) &&
                     updated.ValueKind==JsonValueKind.String && DateTimeOffset.TryParse(updated.GetString(),CultureInfo.InvariantCulture,
                         DateTimeStyles.AssumeUniversal,out var plannedAt))planDates[id]=plannedAt;
+                if (watchlistOnly) continue;
+                if(info.TryGetProperty("score",out var score)&&score.ValueKind==JsonValueKind.Number&&score.TryGetInt32(out var points)&&points is >=0 and <=10)scores[id]=points;
                 if (node.Value.TryGetProperty("node", out var animeNode) && animeNode.ValueKind == JsonValueKind.Object &&
                     animeNode.TryGetProperty("start_date", out var premiere) && premiere.ValueKind == JsonValueKind.String &&
                     premiere.GetString() is { } premiereText)

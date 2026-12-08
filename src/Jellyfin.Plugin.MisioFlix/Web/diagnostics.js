@@ -73,7 +73,7 @@
   }
   function createBrowserSampler(win,{valid=()=>true,onLimit=()=>{},capacity=720,interval=5000,onSample=()=>{}}={}) {
     const perf=win.performance, doc=win.document;
-    const version=String(doc?.currentScript?.src||'').match(/[?&]v=(\d+\.\d+\.\d+\.\d+)(?:&|$)/)?.[1]||'0.4.257.0';
+    const version=String(doc?.currentScript?.src||'').match(/[?&]v=(\d+\.\d+\.\d+\.\d+)(?:&|$)/)?.[1]||'0.4.258.0';
     let active=false, started=0, stopped=0, timer=0, raf=0, lastFrame=0, observers=[], listeners=[], current='other', generation=0, routeSerial=0;
     let observerFailures=[], incidents=[], timeline=[], markers=[], network=new Map(), work=new Map(), intervalWork=new Map(), intervalNetwork=new Map(), errorKinds=new Map(), support=[], pages=new Map(), lastOffsets=new Set(), frame=null, windowStats=null;
     const clock=()=>perf?.now?.()||0, round=n=>Math.round(n*10)/10, finite=n=>Number.isFinite(n)&&n>=0;
@@ -218,7 +218,7 @@ if (typeof window !== 'undefined' && window.MisioFlixDiagnostics && !window.Misi
     function report(){
       const current=segment(), all=[...segments,current], incidents=all.flatMap((x,index)=>(x.performance.incidents||[]).map(e=>({...e,segment:index+1})));
       const summary={samples:all.reduce((n,x)=>n+x.performance.timeline.length,0),elapsedMs:all.reduce((n,x)=>n+x.performance.elapsedMs,0),incidentCounts:{longTasks:incidents.filter(x=>x.kind==='long-task').length,frameGaps:incidents.filter(x=>x.kind==='frame-gap').length,slowOperations:incidents.filter(x=>x.kind==='operation').length},worstIncidents:incidents.sort((a,b)=>b.durationMs-a.durationMs).slice(0,10)};
-      return {...current,startup:window.MisioFlixStartup?.snapshot?.()||null,metadata:window.MisioFlixSharedMetadataStats?.()||null,cardSync:window.MisioFlixSharedCardStats?.()||null,adaptive:window.MisioFlixAdaptiveStats?.()||null,catalogSync:window.MisioFlixCatalogSyncStats?.()||null,watchIndex:window.MisioFlixWatchIndexStats?.()||null,session:{state,storageStatus,lifecycle:[...lifecycle],startedUtc,remainingMs:Math.max(0,deadline-Date.now()),droppedSegments,storageTruncated,previousSegments:[...segments],serverCaptureAvailable:!!capturedServer,toolbarPresent:!!toolbar?.isConnected,summary}};
+      return {...current,startup:window.MisioFlixStartup?.snapshot?.()||null,metadata:window.MisioFlixSharedMetadataStats?.()||null,cardSync:window.MisioFlixSharedCardStats?.()||null,adaptive:window.MisioFlixAdaptiveStats?.()||null,bodyObserver:window.MisioFlixBodyObserverStats?.()||null,retainedCards:window.MisioFlixRetainedFilterStats?.()||null,resumeReads:window.MisioFlixResumeReadStats?.()||null,catalogSync:window.MisioFlixCatalogSyncStats?.()||null,watchIndex:window.MisioFlixWatchIndexStats?.()||null,session:{state,storageStatus,lifecycle:[...lifecycle],startedUtc,remainingMs:Math.max(0,deadline-Date.now()),droppedSegments,storageTruncated,previousSegments:[...segments],serverCaptureAvailable:!!capturedServer,toolbarPresent:!!toolbar?.isConnected,summary}};
     }
     function segment(){return {...d.snapshot(),performance:sampler.snapshot()};}
     function addSegment(){const value=segment();if(!value.performance.timeline.length&&!value.metrics.length)return;segments.push(value);while(segments.length>=MAX_SEGMENTS){segments.shift();droppedSegments++;}}

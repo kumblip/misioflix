@@ -470,7 +470,7 @@
     },{capture:true,passive:true});
     window.addEventListener('scroll',()=>{lastInteraction=Date.now();if(!scrollDebounce)scrollDebounce=setTimeout(()=>{scrollDebounce=0;if(state&&!state.complete&&!state.loading&&nearBottom())loadMore(state);},120);},{passive:true});
     for(const event of ['misioflix-local-watch-changed','misioflix-mal-cache-changed','misioflix-mal-updated','misioflix-language-index-revision'])window.addEventListener(event,()=>pageCache.clear());
-    observer=new MutationObserver(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('library-scroll.MutationObserver.1',changes);try{
+    observer=new (window.MisioFlixBodyObserver||MutationObserver)(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('library-scroll.MutationObserver.1',changes);try{
       // React-managed library cards change via childList on navigation/paging.
       if(changes.some(x=>x.addedNodes.length||x.removedNodes.length))schedule();
     }finally{mfPerfEnd243?.();}});

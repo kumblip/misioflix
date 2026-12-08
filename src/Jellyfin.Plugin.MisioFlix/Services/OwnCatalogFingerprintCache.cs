@@ -40,6 +40,35 @@ internal static class OwnCatalogFingerprintCache
         _bytes -= node.Value.Bytes;
     }
 
+    private static bool SearchTitlesMatch(List<string> saved, string? original, string? alternate)
+    {
+        var hasOriginal = !string.IsNullOrWhiteSpace(original);
+        var hasAlternate = !string.IsNullOrWhiteSpace(alternate) &&
+            (!hasOriginal || !string.Equals(original, alternate, StringComparison.OrdinalIgnoreCase));
+        return saved.Count == (hasOriginal ? 1 : 0) + (hasAlternate ? 1 : 0) &&
+            (!hasOriginal || saved[0] == original) && (!hasAlternate || saved[hasOriginal ? 1 : 0] == alternate);
+    }
+
+    // Only use after freshly authorizing the current item and checking its NFO,
+    // user sort fields and language index. No new retained cache allocation.
+    public static CatalogItem? FindRow(string scope, string id, string type, bool anime, string title,
+        string? original, string? alternate, string year, List<string> genres, string added, string played,
+        bool? audio, bool? pl, bool? en, bool? otherAudio, bool? otherSubtitles)
+    {
+        lock (Gate)
+        {
+            if (!Index.TryGetValue((scope, id), out var cached) ||
+                DateTimeOffset.UtcNow - cached.Value.At >= Lifetime) return null;
+            var row = cached.Value.Row;
+            return row.id == id && row.type == type && row.anime == anime && row.title == title &&
+                SearchTitlesMatch(row.search_titles, original, alternate) && row.year == year &&
+                row.genres.SequenceEqual(genres, StringComparer.Ordinal) && row.date_added == added &&
+                row.last_played == played && row.pl_audio == audio && row.pl_subtitles == pl &&
+                row.en_subtitles == en && row.other_audio == otherAudio && row.other_subtitles == otherSubtitles
+                ? row : null;
+        }
+    }
+
     public static string Get(string? authenticatedScope, CatalogItem current, Func<string> calculate)
     {
         if (string.IsNullOrEmpty(authenticatedScope)) return calculate();
@@ -50,7 +79,7 @@ internal static class OwnCatalogFingerprintCache
             while (Lru.First is { } first && now - first.Value.At >= Lifetime) Remove(first);
             if (Index.TryGetValue(key, out var cached))
             {
-                if (Same(cached.Value.Row, current))
+                if (ReferenceEquals(cached.Value.Row, current) || Same(cached.Value.Row, current))
                 {
                     var hash = cached.Value.Hash;
                     // Do not change the stored row; it is a compact, request-owned snapshot.
