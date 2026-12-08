@@ -15,7 +15,7 @@ class Layout0418(unittest.TestCase):
     def test_version_and_existing_video_fix(self):
         self.assertRegex(json.loads((ROOT/'meta.json').read_text())['version'],r'^\d+\.\d+\.\d+\.\d+$')
         self.assertIn('function syncPlayerSkin()',CLIENT)
-        self.assertIn("classList.toggle('misioflix-skin',!playerIsVisible())",CLIENT)
+        self.assertIn("classList.toggle('misioflix-skin',!visible)",CLIENT)
     def test_shortcuts_in_hero_not_below(self):
         self.assertIn('homeRoot.appendChild(hero(discoveryRefs.section))',HOME)
         self.assertIn('hero.appendChild(shortcuts)',HOME)

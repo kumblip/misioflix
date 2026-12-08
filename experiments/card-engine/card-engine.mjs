@@ -33,7 +33,7 @@ export async function compose(layout, commands, {dpr=1,signal,loadImage=async (u
     check();ctx.save();
     try{
       if(c.kind==='image'){
-        const img=await loadImage(c.url,signal);
+        const img=c.blob instanceof Blob?await createImageBitmap(c.blob):await loadImage(c.url,signal);
         try{check();const scale=Math.max(c.width/img.width,c.height/img.height);const sw=c.width/scale,sh=c.height/scale;ctx.drawImage(img,(img.width-sw)/2,(img.height-sh)/2,sw,sh,c.x,c.y,c.width,c.height);}finally{img.close?.();}
       }else if(c.kind==='rect'){
         ctx.fillStyle=c.color;ctx.fillRect(c.x,c.y,c.width,c.height);

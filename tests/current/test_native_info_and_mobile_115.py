@@ -13,7 +13,8 @@ class Info115(unittest.TestCase):
    self.assertIn(s,p)
   self.assertIn("if(library){const button=makeNativeLibraryInfo(card);if(button)infoPositions.push([card,button]);}",C)
   self.assertIn("const library=mfLibraryRoute();",C)
-  self.assertLess(C.index("const measured=infoPositions.map"),C.index("for(const [button,top] of measured)"))
+  self.assertIn("positionNativeInfo(infoPositions)",C)
+  self.assertLess(C.index("const measured=pairs.filter"),C.index("for(const [button,card,top] of measured)"))
   self.assertIn("window.MisioFlixOpenCardInfo = (item,opener) => openCardInfo(item,opener)",H)
  def test_native_and_generated_mobile_two_lines_no_native_descriptions(self):
   p=S.split('/* v0.4.115:',1)[1].split('/* v0.4.94:',1)[0]

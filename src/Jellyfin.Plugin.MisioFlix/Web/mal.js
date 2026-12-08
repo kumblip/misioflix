@@ -402,8 +402,10 @@
   }
   function syncHomeButton(){
     if(!homeButton?.isConnected)return;
-    homeButton.textContent=connection?.connected?`MAL: ${connection.username||'Połączono'}`:'Połącz MAL';
-    homeButton.title=connection?.connected?'Konto MyAnimeList połączone z tym użytkownikiem Jellyfin':'Połącz własne konto MyAnimeList';
+    const text=connection?.connected?`MAL: ${connection.username||'Połączono'}`:'Połącz MAL';
+    const title=connection?.connected?'Konto MyAnimeList połączone z tym użytkownikiem Jellyfin':'Połącz własne konto MyAnimeList';
+    if(homeButton.textContent!==text)homeButton.textContent=text;
+    if(homeButton.title!==title)homeButton.title=title;
   }
   function mountHomeButton(){
     const container=homeRoute()?document.querySelector('.mf-home-hero .mf-home-folder-buttons'):null;
@@ -983,7 +985,7 @@
   let fullMalTick=true;
   const dirtyMalCards=new Set();
   const malCardSelector='.mf-home-poster[data-mf-item-id], .card[data-mf-card="1"][data-mf-anime="1"]';
-  const malPaintStats={partial:0,full:0,candidates:0,ignoredOwnedUi:0,unchangedResume:0};
+  const malPaintStats={partial:0,full:0,candidates:0,ignoredOwnedUi:0,unchangedResume:0,ignoredDecoration:0};
   window.MisioFlixMalPaintStats=()=>({...malPaintStats});
   function tick(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('mal.tick');try{
     timer=0;const previousUser=currentUser;onUserSwitch();
@@ -1011,7 +1013,12 @@
       // poster renderer. Native/details/search/history keep the full path.
       const ownedSurface='.mf-own-library-grid,#mf-home-0412 .mf-home-shelf-scroll,.mf-home-recommendation-dialog:not(.mf-home-history-dialog):not(.mf-viewing-dialog) .mf-home-recommendation-grid';
       const leafUI='.mf-own-library-root .mf-home-search-status,#mf-diagnostics-recorder,.mf-home-card-info-button,.mf-home-genre,.mf-language-flags';
-      const effective=relevant.filter(c=>{const target=c.target;if(target?.closest?.(ownedSurface))return true;if(target?.closest?.(leafUI)){malPaintStats.ignoredOwnedUi++;return false;}return true;});
+      const decoration='.mf-home-mal-score,.mf-home-stat-number,.mf-mal-score-number,.mf-mal-rating-paw,.mf-local-watch-badge,.mf-language-flags';
+      const effective=relevant.filter(c=>{const target=c.target;
+        if(target?.closest?.(decoration)){malPaintStats.ignoredDecoration++;return false;}
+        const nodes=[...c.addedNodes||[],...c.removedNodes||[]];
+        if(nodes.length&&nodes.every(n=>n.nodeType===1&&n.matches?.(decoration))){malPaintStats.ignoredDecoration++;return false;}
+        if(target?.closest?.(ownedSurface))return true;if(target?.closest?.(leafUI)){malPaintStats.ignoredOwnedUi++;return false;}return true;});
       if(!effective.length)return;
       if(!effective.every(c=>c.target?.closest?.(ownedSurface))){schedule();return;}
       for(const change of effective)for(const node of change.addedNodes||[]){

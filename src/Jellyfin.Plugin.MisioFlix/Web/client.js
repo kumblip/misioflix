@@ -8,6 +8,16 @@
   if (window.__MISIOFLIX_NATIVE_SKIN_0411__) return;
   window.__MISIOFLIX_NATIVE_SKIN_0411__ = true;
 
+  // Frame-local read/write batching for cooperating presentation modules.
+  if(!window.MisioFlixFrameBatch&&typeof window.requestAnimationFrame==='function'){
+    const jobs=new Set();let frame=0;const stats={frames:0,reads:0,writes:0,canceled:0};
+    const report=error=>setTimeout(()=>{throw error;},0);
+    function flush(){frame=0;stats.frames++;const current=[...jobs];jobs.clear();const writes=[];
+      for(const job of current){if(job.canceled)continue;try{stats.reads++;const commit=job.read();if(typeof commit==='function')writes.push([job,commit]);}catch(error){report(error);}}
+      for(const [job,commit] of writes){if(job.canceled)continue;try{stats.writes++;commit();}catch(error){report(error);}}
+    }
+    window.MisioFlixFrameBatch={request(read){const job={read,canceled:false};jobs.add(job);if(!frame)frame=window.requestAnimationFrame(flush);return job;},cancel(job){if(!job||job.canceled)return;job.canceled=true;jobs.delete(job);stats.canceled++;},stats:()=>({...stats,pending:jobs.size})};
+  }
   // One observer for body-wide MisioFlix subscribers. Local observers (menus,
   // native editor, rail, etc.) remain independent. Filter records per module;
   // never monkey-patch the global browser API or swallow another module's error.
@@ -381,6 +391,18 @@
     });
     surface.appendChild(button);
   }
+  let infoPositionJob=null;const pendingInfoPositions=new Map();
+  function positionNativeInfo(pairs){
+    for(const [card,button] of pairs)pendingInfoPositions.set(button,card);
+    if(infoPositionJob||!pendingInfoPositions.size)return;
+    const read=()=>{infoPositionJob=null;const pairs=[...pendingInfoPositions];pendingInfoPositions.clear();
+      if(!mfLibraryRoute())return;
+      const measured=pairs.filter(([button,card])=>button.isConnected!==false&&card.contains(button)).map(([button,card])=>[button,card,nativeLibraryInfoPosition(card,button)]);
+      return ()=>{for(const [button,card,top] of measured)if(button.isConnected!==false&&card.contains(button)&&top!==undefined&&button.style.top!==top)button.style.top=top;};
+    };
+    if(window.MisioFlixFrameBatch)infoPositionJob=window.MisioFlixFrameBatch.request(read);
+    else read()?.();
+  }
   function markCards(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('client.markCards');try{
     document.documentElement.classList.toggle('mf-modern-mixed-route',modernMixedRoute());
     document.documentElement.classList.toggle('mf-native-library-route',mfLibraryRoute());
@@ -431,8 +453,7 @@
     }
     // All layout reads precede all position writes. Interleaving these for
     // hundreds of cards forced synchronous layout of the entire grid per card.
-    const measured=infoPositions.map(([card,button])=>[button,nativeLibraryInfoPosition(card,button)]);
-    for(const [button,top] of measured)if(top!==undefined&&button.style.top!==top)button.style.top=top;
+    positionNativeInfo(infoPositions);
   }finally{mfPerfEnd243?.();}}
   // Nonblocking, permission-filtered metadata for VISIBLE original cards only.
   // Never downloads /api/catalog or enumerates the user's whole library.
@@ -999,7 +1020,7 @@
 
   const clientScanStats={full:0,ownedBatchesSkipped:0};
   window.MisioFlixClientScanStats=()=>({...clientScanStats});
-  const ownedChanges260='.mf-own-library-grid,#mf-home-0412 .mf-home-shelf-scroll,.mf-home-recommendation-dialog:not(.mf-home-history-dialog):not(.mf-viewing-dialog) .mf-home-recommendation-grid';
+  const ownedChanges260='.mf-own-library-root,#mf-home-0412 .mf-home-shelf-scroll,.mf-home-recommendation-dialog:not(.mf-home-history-dialog):not(.mf-viewing-dialog) .mf-home-recommendation-grid';
   let pending=false;
   let observer;
   function playerIsVisible(){
@@ -1017,17 +1038,18 @@
   window.MisioFlixPlayerActive=()=>/^#\/?(?:video|playback|player)(?:[?/#&]|$)/i.test(window.location?.hash||'')||playerIsVisible();
   let previouslyPlaying=false;
   function syncPlayerSkin(){
-    const playing=window.MisioFlixPlayerActive();
-    document.documentElement.classList.toggle('misioflix-skin',!playerIsVisible());
+    const visible=playerIsVisible();
+    const playing=/^#\/?(?:video|playback|player)(?:[?/#&]|$)/i.test(window.location?.hash||'')||visible;
+    document.documentElement.classList.toggle('misioflix-skin',!visible);
     if(previouslyPlaying&&!playing)window.dispatchEvent(new Event('misioflix-player-returned'));
-    previouslyPlaying=playing;
+    previouslyPlaying=playing;return playing;
   }
   function decorate(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('client.decorate');try{
     pending=false;
     if(!document.body)return;
-    syncPlayerSkin();
+    const playing=syncPlayerSkin();
     accountGuard();
-    if(window.MisioFlixPlayerActive())return;
+    if(playing)return;
     clientScanStats.full++;
     installFloatingLegend();
     markSections();
@@ -1086,20 +1108,26 @@
       // A nested Jellyfin view may scroll independently of the document.
       return current.length?Math.max(...current.map(el=>Number(el.scrollTop)||0)):0;
     }
-    function refresh(){
+    let candidatePane=null;
+    function readRefresh(){
       pending=false;
-      control.hidden=currentTop()<180 || !document.documentElement.classList.contains('misioflix-skin');
+      const pane=candidatePane;candidatePane=null;
+      if(pane&&vertical(pane))lastScrollable=pane;
+      const hidden=currentTop()<180 || !document.documentElement.classList.contains('misioflix-skin');
+      return ()=>{if(control.hidden!==hidden)control.hidden=hidden;};
     }
+    function refresh(){readRefresh()();}
     function scheduleRefresh(){
       if(pending)return;
       pending=true;
-      if(typeof window.requestAnimationFrame==='function') window.requestAnimationFrame(refresh);
+      if(window.MisioFlixFrameBatch)window.MisioFlixFrameBatch.request(readRefresh);
+      else if(typeof window.requestAnimationFrame==='function') window.requestAnimationFrame(refresh);
       else window.setTimeout(refresh,16);
     }
     document.addEventListener('scroll',event=>{
       const pane=event.target;
-      if(pane?.nodeType===1 && !pane.closest?.('.mf-home-suggestions,.mf-home-shelf-scroll,.mf-home-resume-items') && vertical(pane))
-        lastScrollable=pane;
+      if(pane?.nodeType===1 && !pane.closest?.('.mf-home-suggestions,.mf-home-shelf-scroll,.mf-home-resume-items'))
+        candidatePane=pane;
       scheduleRefresh();
     },{capture:true,passive:true});
     window.addEventListener('scroll',scheduleRefresh,{passive:true});

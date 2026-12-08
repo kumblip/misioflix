@@ -21,3 +21,21 @@
 `python tools/test_card_lab_260_browser.py`: próba modułowego Workera i prawdziwego IndexedDB na izolowanym origin HTTP. Środowisko testowe zablokowało nawigację `ERR_BLOCKED_BY_ADMINISTRATOR`. Test do wykonania w przeglądarce z dozwolonym origin, nie oznaczony jako zaliczony.
 
 Kolejne etapy: dokładny adapter warstw i wszystkich opcji, identyczne fonty, clipping, ramki, animacje i interakcje, wiarygodna autoryzacja/rewizje, test trwałego zapisu, porównania na prawdziwych kartach. Nie włączać zamiennika HTML bez potwierdzenia zgodności.
+
+## 0.4.261 — statyczna warstwa plakatu (laboratorium)
+
+`static-layer.mjs` przygotowuje wyłącznie statyczny, wyśrodkowany plakat
+(`object-fit: cover`, `object-position: 50% 50%`) z dostarczonego przez host
+Blob. Ustawienia pięciu powierzchni, klas widoków, DPR, wymiary, rewizje
+motywu i fontów oraz potwierdzona rewizja plakatu uczestniczą w kluczu.
+Dynamiczne ramki, flagi, tytuły, animacje i przyciski pozostają osobnym DOM.
+Nie należy zastępować produkcyjnych elementów `<img>` tym wynikiem bez
+weryfikacji zgodności i integracji z istniejącą obsługą plakatów.
+
+Cache RAM 16 MiB, osobna baza IndexedDB 64 MiB/7 dni (wyłącznie po
+autoryzacji przed i po odczycie). W testach Worker generuje PNG z Blob bez
+adresu sieciowego; trafienie cache nie wywołuje `readPoster`. Brak
+produkcyjnego hosta autoryzacji, brak potwierdzonej równoważności wyglądu
+oraz rzeczywistej trwałości IndexedDB w środowisku testowym. Kod nie jest
+ładowany przez wtyczkę. Test w Chromium używa syntetycznego obrazu i
+symulowanego magazynu, nie prawdziwych plakatów Jellyfina.

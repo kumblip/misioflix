@@ -56,7 +56,7 @@ class Fixes0417(unittest.TestCase):
     def test_player_style_isolation_without_player_override(self):
         self.assertIn('function playerIsVisible()',CLIENT)
         self.assertIn('function syncPlayerSkin()',CLIENT)
-        self.assertIn("classList.toggle('misioflix-skin',!playerIsVisible())",CLIENT)
+        self.assertIn("classList.toggle('misioflix-skin',!visible)",CLIENT)
         self.assertNotIn('video { display:none',CSS)
 
 if __name__=='__main__':unittest.main()
