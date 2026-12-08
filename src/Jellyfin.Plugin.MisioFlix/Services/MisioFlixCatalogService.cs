@@ -166,7 +166,7 @@ public sealed partial class MisioFlixCatalogService
         finally { HomePreferencesGate.Release(); }
     }
 
-    public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, Guid? libraryId = null, bool light = false, bool carouselFacts = false)
+    public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, Guid? libraryId = null, bool light = false, bool carouselFacts = false, bool ownIndex = false)
     {
         var auth = caller.Headers.Authorization.ToString();
         if (string.IsNullOrWhiteSpace(auth))
@@ -231,10 +231,11 @@ public sealed partial class MisioFlixCatalogService
             cancel.ThrowIfCancellationRequested();
             var path = $"Items?UserId={Uri.EscapeDataString(userId)}" +
                        (libraryId.HasValue ? $"&ParentId={libraryId.Value:N}" : string.Empty) +
-                       "&Recursive=true&IncludeItemTypes=Movie,Series,Season" +
+                       (ownIndex ? "&Recursive=true&IncludeItemTypes=Movie,Series" : "&Recursive=true&IncludeItemTypes=Movie,Series,Season") +
                        (includeAnimeFolders ? ",Folder" : string.Empty) +
                        (light
                            ? "&Fields=Genres,DateCreated,ParentId&EnableUserData=false&EnableImages=false"
+                           : ownIndex ? "&Fields=Genres,DateCreated,ParentId&EnableUserData=true&EnableImages=false"
                            : "&Fields=Genres,Overview,DateCreated,ChildCount,RecursiveItemCount,ParentId&EnableUserData=true") +
                        "&EnableTotalRecordCount=false" +
                        "&SortBy=SortName&SortOrder=Ascending" +
@@ -281,6 +282,27 @@ public sealed partial class MisioFlixCatalogService
                     if (!isAnime) continue;
                     itemType = AnimeFolderMediaType(mediaPath);
                     if (itemType.Length == 0) continue;
+                }
+                if (ownIndex)
+                {
+                    // The virtual library orders and filters only top-level media.
+                    // Cards still come from the independent authorized library-cards API.
+                    if (itemType != "Movie" && itemType != "Series") continue;
+                    var nfo = isAnime ? ReadNfo(mediaPath, itemType) : null;
+                    result.Add(new CatalogItem
+                    {
+                        id = guid.ToString("N"), type = itemType, anime = isAnime,
+                        title = isAnime ? nfo?.OriginalTitle ?? "Brak tytułu w NFO" : Text(Get(json, "Name")),
+                        search_titles = nfo is null ? new List<string>() : new[] { nfo.OriginalTitle, nfo.DisplayTitle }
+                            .Where(x => !string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                        year = isAnime ? nfo?.Year ?? string.Empty : Text(Get(json, "ProductionYear")),
+                        genres = isAnime ? nfo?.Genres ?? new List<string>() : Strings(Get(json, "Genres")),
+                        date_added = Text(Get(json, "DateCreated")), last_played = Text(Get(Get(json, "UserData"), "LastPlayedDate")),
+                        pl_audio = KnownPolishAudio(itemId, languageSnapshot), pl_subtitles = KnownSubtitles(itemId, "pl", languageSnapshot),
+                        en_subtitles = KnownSubtitles(itemId, "en", languageSnapshot),
+                        other_audio = KnownOtherLanguage(itemId, false, languageSnapshot), other_subtitles = KnownOtherLanguage(itemId, true, languageSnapshot)
+                    });
+                    continue;
                 }
                 if (light)
                 {
@@ -3001,7 +3023,7 @@ public sealed class OverlayInfo
 // Personal home rows; every instance is derived from an allowed user-scoped Jellyfin item.
 public sealed record HistoryIndexRow(string id,string type,string watchStatus,int count,int round,bool malPending,string? malStatus,
     DateTimeOffset? lastPlayed,string[] libraryIds,string name,bool anime);
-public sealed record HomeLibrary(string id, string name, string category, string href, string catalogRevision = "", string animeRole = "");
+public sealed record HomeLibrary(string id, string name, string category, string href, string catalogRevision = "", string animeRole = "", bool catalogSync = true);
 public sealed record HomeShelfResponse(string libraryId, string libraryName, string mode,
     int startIndex, bool hasMore, List<HomeTile> items, int? nextStartIndex = null);
 public sealed class HomeTile

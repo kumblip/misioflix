@@ -13,8 +13,8 @@ class CarouselLanguages201(unittest.TestCase):
   self.assertIn('genreLanguages = state.GenreLanguages',A)
   self.assertIn('genreLanguageMap(state.genreLanguages,edit.order||[])',H)
  def test_other_languages_in_same_index(self):
-  self.assertEqual(C.count('other_audio = KnownOtherLanguage(itemId, false, languageSnapshot)'),3)
-  self.assertEqual(C.count('other_subtitles = KnownOtherLanguage(itemId, true, languageSnapshot)'),3)
+  self.assertEqual(C.count('other_audio = KnownOtherLanguage(itemId, false, languageSnapshot)'),4)
+  self.assertEqual(C.count('other_subtitles = KnownOtherLanguage(itemId, true, languageSnapshot)'),4)
   self.assertIn('_otherAudio |= other._otherAudio; _otherSubs |= other._otherSubs;',C)
   self.assertIn('else if (lang=="other")',C)
   self.assertIn('union.OtherAudio, union.OtherSubtitles',C)

@@ -555,6 +555,47 @@ public sealed class MisioFlixController : ControllerBase
         }
     }
 
+    public sealed record OwnCatalogSyncRequest(Guid LibraryId, Dictionary<string, string>? Known);
+
+    [HttpPost("api/catalog/sync")]
+    [Authorize]
+    [RequestSizeLimit(2_000_000)]
+    [MisioFlixMeasure("catalog")]
+    public async Task<IActionResult> OwnCatalogSync([FromBody] OwnCatalogSyncRequest input, CancellationToken cancel)
+    {
+        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        if (input.LibraryId == Guid.Empty || (input.Known?.Count ?? 0) > 10000)
+            return BadRequest(new { error = "Nieprawidłowa synchronizacja katalogu" });
+        try
+        {
+            // Every sync, even an empty delta, rechecks actual user and library membership.
+            var catalog = await _catalog.ReadForAuthenticatedUserAsync(Request, cancel, input.LibraryId, ownIndex: true).ConfigureAwait(false);
+            var versions = new List<object>();
+            var changed = new List<object>();
+            foreach (var item in catalog.items)
+            {
+                cancel.ThrowIfCancellationRequested();
+                var row = new { item.id, item.type, item.anime, item.title, item.search_titles, item.year,
+                    item.genres, item.date_added, item.last_played, item.pl_audio, item.pl_subtitles,
+                    item.en_subtitles, item.other_audio, item.other_subtitles };
+                var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                    System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(row))).ToLowerInvariant();
+                var same = input.Known is not null && input.Known.TryGetValue(item.id, out var previous) && previous == hash;
+                versions.Add(new { id = item.id, hash = same ? null : hash });
+                if (!same) changed.Add(row);
+            }
+            // The complete manifest is authoritative: deleted and forbidden rows are omitted.
+            var count = versions.Count;
+            var unchanged = count > 0 && changed.Count == 0 && input.Known?.Count == count;
+            if (unchanged) versions.Clear();
+            return Ok(new { count, unchanged, versions, changed, catalog.languageRevision });
+        }
+        catch (UnauthorizedAccessException) { return Forbid(); }
+        catch (HttpRequestException) { return StatusCode(502, new { error = "Nie można odczytać katalogu" }); }
+        catch (InvalidOperationException) { return StatusCode(503, new { error = "Niedostępny katalog" }); }
+    }
+
     [HttpGet("api/resume")]
     [Authorize]
     [MisioFlixMeasure("nativeResume")]
