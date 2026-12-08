@@ -145,6 +145,11 @@ public sealed partial class MisioFlixWatchHistoryService : IHostedService
     {
         lock(_gate) return Planned.TryGetValue(user,out var list) ? new(list.Entries) : new();
     }
+    public bool NeedsWatchlistReconciliation(Guid user, int account)
+    {
+        lock (_gate) return Planned.TryGetValue(user, out var list) &&
+            list.Entries.Keys.Any(root => !list.Sources.TryGetValue(root, out var source) || source == account);
+    }
     public bool SetWatchlist(Guid user,Guid root,bool add)
     {
         if(user==Guid.Empty||root==Guid.Empty)throw new ArgumentException("Invalid watchlist identity");
@@ -193,7 +198,7 @@ public sealed partial class MisioFlixWatchHistoryService : IHostedService
                 if(candidates.Count==0)return;
                 Planned[user]=list=new();
             }
-            var played=PlaybackRoots(user);var changed=false;
+            var played=candidates.Count==0 ? null : PlaybackRoots(user);var changed=false;
             // No dismissal on remote removal: a future MAL plan may import again.
             foreach(var root in list.Entries.Keys.ToArray()) {
                 if(list.Sources.TryGetValue(root,out var source)) {
@@ -217,7 +222,7 @@ public sealed partial class MisioFlixWatchHistoryService : IHostedService
                 if(root==Guid.Empty||list.Dismissed.Contains(root)||list.Entries.ContainsKey(root))continue;
                 // Playback may have happened before the first MAL import. An
                 // undated or older remote plan cannot resurrect that title.
-                if(played.TryGetValue(root,out var last)&&(!remoteDate.HasValue||last>=remoteDate.Value))continue;
+                if(played is not null && played.TryGetValue(root,out var last)&&(!remoteDate.HasValue||last>=remoteDate.Value))continue;
                 if(list.Entries.TryAdd(root,remoteDate??DateTimeOffset.UtcNow)) {list.Sources[root]=account;changed=true;}
             }
             if(changed)SaveWatchlist();

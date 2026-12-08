@@ -382,7 +382,7 @@
     if(!window.MisioFlixDiagnosticSession)startupIssue='browser-module-missing';
     return window.MisioFlixDiagnosticSession||null;
    }
-   const issueNames={'browser-module-missing':'brak modułu diagnostycznego','browser-module-disabled':'moduł diagnostyczny wyłączony w kompatybilności','browser-module-load-failed':'nie udało się załadować modułu','api-client-unavailable':'nie odnaleziono klienta Jellyfin','authentication-unavailable':'brak uwierzytelnienia','user-id-unavailable':'nie rozpoznano użytkownika','server-id-unavailable':'nie rozpoznano serwera','identity-check-failed':'błąd rozpoznawania sesji','browser-start-failed':'błąd inicjalizacji rejestratora','browser-started':'rejestrator uruchomiony','page-restored':'odzyskano pomiary po przeładowaniu','session-start':'rozpoczęto sesję','browser-paused':'zatrzymano rejestrator','time-limit':'osiągnięto limit czasu','report-complete':'raport kompletny','server-report-unavailable':'brak raportu serwera','identity-temporarily-unavailable':'chwilowo brak dostępu do sesji','account-changed':'zmieniono konto','logged-out':'wylogowano','identity-lost':'utracono sesję'};
+   const issueNames={'browser-recording-not-active':'brak aktywnej sesji pomiarów przeglądarki','browser-module-missing':'brak modułu diagnostycznego','browser-module-disabled':'moduł diagnostyczny wyłączony w kompatybilności','browser-module-load-failed':'nie udało się załadować modułu','api-client-unavailable':'nie odnaleziono klienta Jellyfin','authentication-unavailable':'brak uwierzytelnienia','user-id-unavailable':'nie rozpoznano użytkownika','server-id-unavailable':'nie rozpoznano serwera','identity-check-failed':'błąd rozpoznawania sesji','browser-start-failed':'błąd inicjalizacji rejestratora','browser-started':'rejestrator uruchomiony','page-restored':'odzyskano pomiary po przeładowaniu','session-start':'rozpoczęto sesję','browser-paused':'zatrzymano rejestrator','time-limit':'osiągnięto limit czasu','report-complete':'raport kompletny','server-report-unavailable':'brak raportu serwera','identity-temporarily-unavailable':'chwilowo brak dostępu do sesji','account-changed':'zmieniono konto','logged-out':'wylogowano','identity-lost':'utracono sesję'};
    function paint(server){
     window.MisioFlixDiagnosticSession?.bindApi?.(getApi);
     const browser=window.MisioFlixDiagnosticSession?.snapshot()||null;
@@ -422,6 +422,7 @@
     let timedOut=false;
     const timeout=setTimeout(()=>{timedOut=true;controller.abort();},12000);
     try{
+     if(action==='finish'||action==='export')window.MisioFlixDiagnosticSession?.bindApi?.(getApi);
      if(action==='finish'&&window.MisioFlixDiagnosticSession?.isEnabled?.()){const session=window.MisioFlixDiagnosticSession;session.bindApi?.(getApi);const result=await session.finish?.();if(result?.server){paint(result.server);if(result.serverError)status.textContent+=' · '+(issueNames[result.serverError]||result.serverError);}else status.textContent='Pobrano raport przeglądarki; serwer niedostępny. Ponów eksport po przywróceniu połączenia.';return;}
      const path=action==='on'?'/enable?enabled=true':action==='off'?'/enable?enabled=false':action==='reset'?'/reset':action==='finish'?'/enable?enabled=false&capture=true':'';
      const server=await query(path,mutating?'POST':'GET',controller.signal);
@@ -432,6 +433,7 @@
      if(action==='off'){startupIssue=null;session?.setEnabled(false,getApi);}
      if(action==='reset'){if(server.enabled)session?.reset();else session?.setEnabled(false,getApi);}
      if(action==='finish')session?.pause?.();
+     if((action==='finish'||action==='export')&&!session?.isEnabled?.())startupIssue=startupIssue||'browser-recording-not-active';
      const report=paint(server);
      if(action==='on'&&!server.enabled)status.textContent+=' · Serwer nie potwierdził włączenia.';
      if(action==='off'&&server.enabled)status.textContent+=' · Serwer nie potwierdził wyłączenia.';

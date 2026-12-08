@@ -166,7 +166,7 @@ public sealed partial class MisioFlixCatalogService
         finally { HomePreferencesGate.Release(); }
     }
 
-    public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, Guid? libraryId = null, bool light = false, bool carouselFacts = false, bool ownIndex = false)
+    public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, Guid? libraryId = null, bool light = false, bool carouselFacts = false, bool ownIndex = false, bool watchlistMapping = false)
     {
         var auth = caller.Headers.Authorization.ToString();
         if (string.IsNullOrWhiteSpace(auth))
@@ -233,8 +233,9 @@ public sealed partial class MisioFlixCatalogService
                        (libraryId.HasValue ? $"&ParentId={libraryId.Value:N}" : string.Empty) +
                        (ownIndex ? "&Recursive=true&IncludeItemTypes=Movie,Series" : "&Recursive=true&IncludeItemTypes=Movie,Series,Season") +
                        (includeAnimeFolders ? ",Folder" : string.Empty) +
-                       (light
-                           ? "&Fields=Genres,DateCreated,ParentId&EnableUserData=false&EnableImages=false"
+                       (watchlistMapping
+                           ? "&Fields=ParentId&EnableUserData=false&EnableImages=false"
+                           : light ? "&Fields=Genres,DateCreated,ParentId&EnableUserData=false&EnableImages=false"
                            : ownIndex ? "&Fields=Genres,DateCreated,ParentId&EnableUserData=true&EnableImages=false"
                            : "&Fields=Genres,Overview,DateCreated,ChildCount,RecursiveItemCount,ParentId&EnableUserData=true") +
                        "&EnableTotalRecordCount=false" +
@@ -259,9 +260,12 @@ public sealed partial class MisioFlixCatalogService
                 if (originalItem is null) continue;
                 // Resolve membership through Jellyfin's own physical library mapping, never
                 // the display name or a guessed path. These IDs also scope genre proposals.
-                var libraryIds = _library.GetCollectionFolders(originalItem)
-                    .Select(folder => folder.Id.ToString("N"))
-                    .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                // Own index in an explicitly authorized anime view needs no per-row reverse membership lookup.
+                var libraryIds = ownIndex && includeAnimeFolders && libraryId.HasValue
+                    ? new List<string> { libraryId.Value.ToString("N") }
+                    : _library.GetCollectionFolders(originalItem)
+                        .Select(folder => folder.Id.ToString("N"))
+                        .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 var mediaPath = originalItem.Path;
                 // The authoritative membership is the same view ID used by Home.
                 // A library rename/move must not reclassify anime as ordinary media.
@@ -301,6 +305,20 @@ public sealed partial class MisioFlixCatalogService
                         pl_audio = KnownPolishAudio(itemId, languageSnapshot), pl_subtitles = KnownSubtitles(itemId, "pl", languageSnapshot),
                         en_subtitles = KnownSubtitles(itemId, "en", languageSnapshot),
                         other_audio = KnownOtherLanguage(itemId, false, languageSnapshot), other_subtitles = KnownOtherLanguage(itemId, true, languageSnapshot)
+                    });
+                    continue;
+                }
+                if (watchlistMapping)
+                {
+                    // Reuse the exact authorized classification and NFO mapping,
+                    // without building flags, genre sets or sorting fields for import.
+                    if (!isAnime || itemType is not ("Movie" or "Series" or "Season")) continue;
+                    result.Add(new CatalogItem
+                    {
+                        id = itemId, anime = true, type = itemType,
+                        parent_series_id = itemType == "Season"
+                            ? NormalizeCatalogGuid(Get(json, "SeriesId"), Get(json, "ParentId")) : string.Empty,
+                        mal_id = ReadNfo(mediaPath, itemType)?.MalId
                     });
                     continue;
                 }
@@ -439,6 +457,11 @@ public sealed partial class MisioFlixCatalogService
             start = checked(start + received);
         }
 
+        if (watchlistMapping) return new CatalogResponse(result, new GenreSets(Array.Empty<string>(), Array.Empty<string>()), languageSnapshot.Revision);
+        if (ownIndex) return new CatalogResponse(result, new GenreSets(Array.Empty<string>(), Array.Empty<string>()), languageSnapshot.Revision)
+        {
+            OwnIndexScope = origin.AbsoluteUri + "|" + Guid.Parse(userId).ToString("N") + "|" + libraryId?.ToString("N")
+        };
         var animeGenres = result.Where(x => x.anime).SelectMany(x => x.genres)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(x => x, StringComparer.CurrentCultureIgnoreCase).ToArray();
@@ -1126,6 +1149,13 @@ public sealed partial class MisioFlixCatalogService
             var indexed=summaryItems.GetValueOrDefault(id);
             var local = summaryOnly?indexed.Item:_library.GetItemById(id);
             if (local is null) continue;
+            var rootId = local switch
+            {
+                MediaBrowser.Controller.Entities.TV.Episode watchEpisode => watchEpisode.SeriesId,
+                MediaBrowser.Controller.Entities.TV.Season watchSeason => watchSeason.SeriesId,
+                _ => id
+            };
+            var watchRoot = rootId == Guid.Empty ? null : rootId.ToString("N");
             var summary=indexed.Summary;
             var remoteSummaries=new List<MisioFlixWatchHistoryService.MalProgress>();
             var comparedPending=new List<bool?>();
@@ -1199,14 +1229,14 @@ public sealed partial class MisioFlixCatalogService
                 }
                 var pending=(summary?.MalPending??false)||(allMapped && count>remoteSummaries.Min(x=>x.Count));
                 pending=ComparedPending(pending,comparedPending,expectedMappings);
-                result.Add(new LocalWatchInfo(id.ToString("N"),type,state,count,summary?.Round??0,malPending:pending,malStatus:paused));
+                result.Add(new LocalWatchInfo(id.ToString("N"),type,state,count,summary?.Round??0,malPending:pending,malStatus:paused,rootId:watchRoot));
                 continue;
             }
             var history=_history.Read(userGuid,local,requested.Count==1 && !includeNative);
             // Until a local round exists, preserve the existing MAL decoration.
             if(anime && history is null && !includeNative)continue;
             result.Add(new LocalWatchInfo(id.ToString("N"), type, history?.State??native,
-                history?.Count??(native=="watched"||Get(Get(item,"UserData"),"Played").ValueKind==JsonValueKind.True?1:0),history?.Round??0,history?.Position??(long)Number(Get(Get(item,"UserData"),"PlaybackPositionTicks")),type=="Episode"?(history?.MalPending??false):ComparedPending(history?.MalPending??false,comparedPending,expectedMappings),history?.MalStatus,history?.NextItem?.ToString("N"),history?.NextPosition??0));
+                history?.Count??(native=="watched"||Get(Get(item,"UserData"),"Played").ValueKind==JsonValueKind.True?1:0),history?.Round??0,history?.Position??(long)Number(Get(Get(item,"UserData"),"PlaybackPositionTicks")),type=="Episode"?(history?.MalPending??false):ComparedPending(history?.MalPending??false,comparedPending,expectedMappings),history?.MalStatus,history?.NextItem?.ToString("N"),history?.NextPosition??0,watchRoot));
         }
         if(summaryOnly)return result;
         // A series/season can have no aggregate resume position while one of
@@ -1257,7 +1287,7 @@ public sealed partial class MisioFlixCatalogService
     // Same inputs as the poster decorators, for the complete authorized pool.
     // No remote MAL calls; only local Jellyfin data is read.
     public async Task<Dictionary<string, RecommendationFrameInput>> ReadRecommendationWatchStatusesAsync(
-        HttpRequest caller, CancellationToken cancel)
+        HttpRequest caller, CancellationToken cancel, Guid[]? ids = null)
     {
         var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
         var result = new Dictionary<string, RecommendationFrameInput>(StringComparer.OrdinalIgnoreCase);
@@ -1279,6 +1309,7 @@ public sealed partial class MisioFlixCatalogService
             {
                 cancel.ThrowIfCancellationRequested();
                 var path = $"Items?UserId={Uri.EscapeDataString(userId)}&Recursive=true" + filters +
+                    (ids is null ? string.Empty : "&Ids=" + Uri.EscapeDataString(string.Join(',', ids.Select(id => id.ToString("N"))))) +
                     "&EnableUserData=true&EnableTotalRecordCount=false&EnableImages=false" +
                     "&SortBy=SortName&SortOrder=Ascending" + $"&StartIndex={offset}&Limit={pageSize}";
                 using var doc = await GetJsonAsync(origin, path, auth, cancel).ConfigureAwait(false);
@@ -1291,7 +1322,7 @@ public sealed partial class MisioFlixCatalogService
                 foreach (var item in items.EnumerateArray())
                 {
                     cancel.ThrowIfCancellationRequested();
-                    if (Guid.TryParse(Text(Get(item, "Id")), out var id) && seen.Add(id))
+                    if (Guid.TryParse(Text(Get(item, "Id")), out var id) && (ids is null || ids.Contains(id)) && seen.Add(id))
                         consume(item, id);
                 }
                 if (seen.Count == before) throw new HttpRequestException("Repeated playback status page.");
@@ -2772,9 +2803,12 @@ public sealed partial class MisioFlixCatalogService
                 if(observation.Status=="plan_to_watch"&&!dates.ContainsKey(id))dates[id]=observation.At;
             }
             var plans=statuses.Where(x=>x.Value=="plan_to_watch").Select(x=>x.Key).ToHashSet();
+            // No candidates and no relevant existing entries means no import can change anything.
+            // Never skip legacy entries or entries imported by this MAL account.
+            if (plans.Count == 0 && !_history.NeedsWatchlistReconciliation(uid, account)) return;
             // Reconcile even when the last plan disappears. The lightweight authorized
             // catalog reads NFO only, not episodes or external MAL endpoints.
-            var catalog=await ReadForAuthenticatedUserAsync(caller,cancel,light:true).ConfigureAwait(false);
+            var catalog=await ReadForAuthenticatedUserAsync(caller,cancel,light:true,watchlistMapping:true).ConfigureAwait(false);
             var roots=catalog.items.Where(x=>x.anime&&(x.type is "Movie" or "Series"))
                 .Select(x=>Guid.TryParse(x.id,out var id)?id:Guid.Empty).Where(x=>x!=Guid.Empty).ToHashSet();
             var mapped=new Dictionary<Guid,HashSet<int>>();
@@ -2924,7 +2958,12 @@ public sealed partial class MisioFlixCatalogService
 }
 
 public sealed record GenreSets(string[] anime, string[] media);
-public sealed record CatalogResponse(List<CatalogItem> items, GenreSets genres, string languageRevision = "0");
+public sealed record CatalogResponse(List<CatalogItem> items, GenreSets genres, string languageRevision = "0")
+{
+    // Internal authenticated scope, never returned as part of the JSON protocol.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? OwnIndexScope { get; init; }
+}
 
 public sealed class CatalogItem
 {
@@ -3055,4 +3094,4 @@ public sealed record HomeResumeResponse(List<HomeResumeTile> items, List<HomeRes
 public sealed record RecommendationFrameInput(bool anime, int? malId, string watchStatus,
     bool resuming, string? localState=null);
 
-public sealed record LocalWatchInfo(string id, string type, string watchStatus, int count=0, int round=0, long positionTicks=0, bool malPending=false, string? malStatus=null, string? nextItem=null, long nextPosition=0);
+public sealed record LocalWatchInfo(string id, string type, string watchStatus, int count=0, int round=0, long positionTicks=0, bool malPending=false, string? malStatus=null, string? nextItem=null, long nextPosition=0, string? rootId=null);

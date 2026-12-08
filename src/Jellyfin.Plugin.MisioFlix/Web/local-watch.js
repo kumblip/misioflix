@@ -192,19 +192,19 @@
       if(rev!==revision||!same(who,identity()))return;
       const requested=new Set(ids),found=new Map();
       for(const row of result){const id=compact(row?.id);if(requested.has(id)&&['Movie','Series','Season','Episode'].includes(row.type))found.set(id,row);}
-      const changedRows=[];let changed=false;
+      const changedRows=[];let changed=false,complete=true;
       for(const id of ids){
         const row=found.get(id),old=cache.get(id);
         const current=normalizedRow(row);
         if(old&&(old.state!==current.state||old.count!==current.count||old.round!==current.round||old.pending!==current.pending||old.pendingStatus!==current.pendingStatus)){
-          changed=true;if(row)changedRows.push(row);
+          changed=true;if(row)changedRows.push(row);else complete=false;
         }
         cache.set(id,current);
       }
       // Bound the in-memory cache; never save private viewing state to browser storage.
       while(cache.size>1200)cache.delete(cache.keys().next().value);
       const currentRows=collect();paint(currentRows.filter(r=>!r.search));paintSearchRows(currentRows.filter(r=>r.search));
-      if(changed){const event=new Event('misioflix-local-watch-changed');event.detail={rows:changedRows};window.dispatchEvent(event);}
+      if(changed){const event=new Event('misioflix-local-watch-changed');event.detail={rows:changedRows,complete};window.dispatchEvent(event);}
     }catch{if(same(who,identity()))retryAt=Date.now()+15000;}
     finally{clearTimeout(timeout);busy=false;schedule(400);}
   }finally{mfPerfEnd243?.();}}
@@ -266,7 +266,7 @@
                     checkOwner();
                     const rows=result.filter(row=>ids.includes(compact(row?.id)));
                     for(const row of rows)cache.set(compact(row.id),normalizedRow(row));
-                    const event=new Event('misioflix-local-watch-changed');event.detail={rows};window.dispatchEvent(event);schedule(0);
+                    const event=new Event('misioflix-local-watch-changed');event.detail={rows,complete:rows.length===ids.length};window.dispatchEvent(event);schedule(0);
                   }
                 }
               }

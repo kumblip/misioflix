@@ -73,7 +73,7 @@
   }
   function createBrowserSampler(win,{valid=()=>true,onLimit=()=>{},capacity=720,interval=5000,onSample=()=>{}}={}) {
     const perf=win.performance, doc=win.document;
-    const version=String(doc?.currentScript?.src||'').match(/[?&]v=(\d+\.\d+\.\d+\.\d+)(?:&|$)/)?.[1]||'0.4.255.0';
+    const version=String(doc?.currentScript?.src||'').match(/[?&]v=(\d+\.\d+\.\d+\.\d+)(?:&|$)/)?.[1]||'0.4.256.0';
     let active=false, started=0, stopped=0, timer=0, raf=0, lastFrame=0, observers=[], listeners=[], current='other', generation=0, routeSerial=0;
     let observerFailures=[], incidents=[], timeline=[], markers=[], network=new Map(), work=new Map(), intervalWork=new Map(), intervalNetwork=new Map(), errorKinds=new Map(), support=[], pages=new Map(), lastOffsets=new Set(), frame=null, windowStats=null;
     const clock=()=>perf?.now?.()||0, round=n=>Math.round(n*10)/10, finite=n=>Number.isFinite(n)&&n>=0;
@@ -187,11 +187,11 @@ if (typeof window !== 'undefined' && window.MisioFlixDiagnostics && !window.Misi
     };
     const note=(code)=>{lifecycle.push({code,atUtc:new Date().toISOString()});if(lifecycle.length>64)lifecycle.shift();};
     const sampler=window.MisioFlixDiagnostics.createBrowserSampler(window,{valid:()=>Boolean(owner&&state==='recording'),onLimit:()=>pause('limit'),onSample:reason=>{if(reason==='interval'){persist();publish();}}});
-    function apiClient(){for(const getter of [()=>provider?.(),()=>window.ApiClient,()=>window.ConnectionManager?.getApiClient?.(),()=>typeof ApiClient!=='undefined'?ApiClient:null]){try{const api=getter();if(api)return api;}catch{}}return null;}
+    function apiClient(){for(const getter of [()=>window.ApiClient,()=>window.ConnectionManager?.getApiClient?.(),()=>typeof ApiClient!=='undefined'?ApiClient:null,()=>provider?.()]){try{const api=getter();if(api)return api;}catch{}}return null;}
     function identity(){
       try{const api=apiClient(),uid=api?.getCurrentUserId?.(),sid=(typeof api?.serverId==='function'?api.serverId():api?.serverId)||window.ConnectionManager?.getCurrentServer?.()?.Id||(typeof api?.serverAddress==='function'?api.serverAddress():api?.serverAddress)||api?.getUrl?.('');
         const token=typeof api?.accessToken==='function'?api.accessToken():api?.accessToken;
-        if(!api)return {reason:'api-client-unavailable'};if(!token)return {reason:'authentication-unavailable',loggedOut:true};if(!uid)return {reason:'user-id-unavailable'};if(!sid)return {reason:'server-id-unavailable'};
+        if(/(?:^|[\/#])(?:login|selectserver|startup)(?:[\/?#]|$)/i.test(window.location?.hash||''))return {reason:'authentication-unavailable',loggedOut:true};if(!api)return {reason:'api-client-unavailable'};if(!token)return {reason:'authentication-unavailable'};if(!uid)return {reason:'user-id-unavailable'};if(!sid)return {reason:'server-id-unavailable'};
         return {key:JSON.stringify([String(sid).split(/[?#]/)[0],String(uid)])};
       }catch{return {reason:'identity-check-failed'};}
     }
@@ -253,7 +253,7 @@ if (typeof window !== 'undefined' && window.MisioFlixDiagnostics && !window.Misi
     function pause(reason='user'){if(!owner)return;if(sampler.isActive())sampler.sample('pause');sampler.stop();window.clearTimeout?.(expiry);state='paused';note(reason==='limit'?'time-limit':'browser-paused');removeToolbar();persist();}
     function restore(){
       if(owner)return;let saved;try{saved=JSON.parse(window.sessionStorage.getItem(STORAGE)||'null');}catch{storageStatus='unavailable-or-full';return;}if(!saved)return;
-      const info=identity();if(info.loggedOut){erase();return;}const key=info.key;if(!key){watch();return;}if(scopeFingerprint(key)!==saved.scopeKey||!Number.isFinite(saved.deadline)){erase();return;}
+      const info=identity();if(info.loggedOut){erase();return;}const key=info.key;if(!key){if(!Number.isFinite(saved.deadline)||Date.now()>=saved.deadline){erase();return;}watch();return;}if(scopeFingerprint(key)!==saved.scopeKey||!Number.isFinite(saved.deadline)){erase();return;}
       owner=key;group=saved.group||null;deadline=saved.deadline;segments=(saved.segments||[]).slice(-MAX_SEGMENTS);lifecycle=(saved.lifecycle||[]).slice(-60);startedUtc=saved.startedUtc;capturedServer=saved.capturedServer||null;droppedSegments=saved.droppedSegments||0;storageTruncated=!!saved.storageTruncated;note('page-restored');watch();
       if((saved.state==='recording'||saved.state==='waiting-identity')&&Date.now()<deadline){while(segments.length>=MAX_SEGMENTS){segments.shift();droppedSegments++;}launch();}else{state=saved.state==='finished'?'finished':'paused';d.setEnabled(true);persist();}
     }
@@ -287,6 +287,10 @@ if (typeof window !== 'undefined' && window.MisioFlixDiagnostics && !window.Misi
     });
     window.addEventListener('hashchange',()=>{guard();restore();if(state==='recording')showToolbar();});
     window.addEventListener('pagehide',()=>{if(owner){if(sampler.isActive())sampler.sample('pagehide');persist();publish(true);}});
+    function recoverRecorder(){guard();restore();if(owner&&state==='recording'){showToolbar();persist();}hello();}
+    window.addEventListener('pageshow',recoverRecorder);
+    window.addEventListener('focus',recoverRecorder);
+    window.document?.addEventListener?.('visibilitychange',()=>{if(window.document.hidden){if(owner)persist();}else recoverRecorder();});
     restore();hello();if(channel){let discoveryAttempts=0;const discovery=window.setInterval?.(()=>{hello();if(scope()||++discoveryAttempts>=30)window.clearInterval?.(discovery);},1000);window.addEventListener('focus',hello);window.document?.addEventListener?.('visibilitychange',()=>{if(!window.document?.hidden)hello();});}
   })();
 }

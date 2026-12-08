@@ -339,11 +339,20 @@
     try{return await pending;}finally{if(sharedReads.get(path)===pending)sharedReads.delete(path);}
   }
   const WATCH_INDEX_TTL=20000;
-  let watchIndex=null,watchIndexPending=null,watchIndexGeneration=0,watchIndexIdentity='';
-  const watchIndexMetrics={hits:0,misses:0,joined:0,invalidations:0,warmed:0};
-  function invalidateWatchIndex(){watchIndex=null;watchIndexPending=null;watchIndexGeneration++;watchIndexMetrics.invalidations++;}
+  let watchIndex=null,watchIndexPending=null,watchIndexGeneration=0,watchIndexIdentity='',watchIndexDirty=new Set();
+  const watchIndexMetrics={hits:0,misses:0,joined:0,invalidations:0,warmed:0,partialReads:0,partialRows:0,partialFallbacks:0};
+  function invalidateWatchIndex(){watchIndex=null;watchIndexPending=null;watchIndexDirty.clear();watchIndexGeneration++;watchIndexMetrics.invalidations++;}
+  function markWatchIndexDirty(detail){
+    const changes=detail?.rows;
+    if(!watchIndexScope()||!watchIndex||Date.now()-watchIndex.at>=WATCH_INDEX_TTL||detail?.complete!==true||!Array.isArray(changes)||!changes.length){invalidateWatchIndex();return;}
+    const roots=changes.map(row=>['Movie','Series'].includes(row?.type)&&validId(row.id)?compactId(row.id):['Season','Episode'].includes(row?.type)&&validId(row.id)&&validId(row.rootId)?compactId(row.rootId):null);
+    if(roots.some(id=>!id)){invalidateWatchIndex();return;}
+    for(const id of roots)watchIndexDirty.add(id);
+    if(watchIndexDirty.size>80){invalidateWatchIndex();return;}
+    watchIndexPending=null;watchIndexGeneration++;
+  }
   function watchIndexScope(){const identity=registryIdentity();if(identity!==watchIndexIdentity){invalidateWatchIndex();watchIndexIdentity=identity;}return identity;}
-  function watchIndexFresh(){const identity=watchIndexScope();if(watchIndex&&Date.now()-watchIndex.at>=WATCH_INDEX_TTL)watchIndex=null;return !!identity&&!!watchIndex;}
+  function watchIndexFresh(){const identity=watchIndexScope();if(watchIndex&&Date.now()-watchIndex.at>=WATCH_INDEX_TTL){watchIndex=null;watchIndexDirty.clear();}return !!identity&&!!watchIndex&&!watchIndexDirty.size;}
   function readWatchIndex(path){
     const identity=watchIndexScope();
     if(!identity)return request(path,'GET',undefined,90000);
@@ -352,10 +361,28 @@
     if(watchIndexPending){watchIndexMetrics.joined++;return watchIndexPending;}
     watchIndexMetrics.misses++;
     const generation=watchIndexGeneration;
-    const pending=requestUnshared(path,'GET',undefined,90000).then(data=>{
+    const base=watchIndex,dirty=base?[...watchIndexDirty]:[];
+    const verify=()=>{if(identity!==watchIndexScope()||generation!==watchIndexGeneration||owner!==currentToken())throw Error('Zmieniono status lub sesję Jellyfin');};
+    const load=async()=>{
+      if(dirty.length){
+        try{
+          watchIndexMetrics.partialReads++;
+          const patch=await requestUnshared(path+'?ids='+encodeURIComponent(dirty.join(',')),'GET',undefined,90000);
+          verify();
+          if(!patch||typeof patch!=='object'||Array.isArray(patch)||Object.keys(patch).some(id=>!dirty.includes(id)))throw Error('Nieprawidłowa aktualizacja statusów');
+          if(Date.now()-base.at<WATCH_INDEX_TTL){
+            const merged={...base.data};for(const id of dirty)delete merged[id];Object.assign(merged,patch);
+            if(Object.keys(merged).length<=30000){watchIndexMetrics.partialRows+=Object.keys(patch).length;return {data:merged,partial:true};}
+          }
+        }catch(error){verify();if(/^HTTP (401|403)$/.test(error.message))throw error;}
+        watchIndexMetrics.partialFallbacks++;
+      }
+      return {data:await requestUnshared(path,'GET',undefined,90000),partial:false};
+    };
+    const pending=load().then(({data,partial})=>{
       if(identity!==watchIndexScope()||generation!==watchIndexGeneration||owner!==currentToken())throw Error('Zmieniono status lub sesję Jellyfin');
       if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Nieprawidłowe statusy');
-      if(Object.keys(data).length<=30000)watchIndex={data,at:Date.now()};
+      watchIndexDirty.clear();watchIndex=null;if(Object.keys(data).length<=30000)watchIndex={data,at:partial?base.at:Date.now()};
       return data;
     }).finally(()=>{if(watchIndexPending===pending)watchIndexPending=null;});
     watchIndexPending=pending;return pending;
@@ -372,8 +399,8 @@
     };
     setTimeout(run,600);
   }
-  function clearWatchForChange(){
-    invalidateWatchIndex();recommendationWatchSnapshot=null;recommendationWatchPending=null;libraryFilterIndex=null;
+  function clearWatchForChange(detail){
+    if(detail)markWatchIndexDirty(detail);else invalidateWatchIndex();recommendationWatchSnapshot=null;recommendationWatchPending=null;libraryFilterIndex=null;
     ownPage?.refreshWatch?.();
   }
   async function requestUnshared(path, method='GET', payload, timeoutMs=18000, signal=null) {
@@ -5494,7 +5521,7 @@
   // made ordinary rendering evict the cache and discard other rails' requests.
   // Actual MAL data changes still invalidate above via mal-cache-changed.
   window.addEventListener('misioflix-local-watch-changed',event=>{
-    clearWatchForChange();
+    clearWatchForChange(event.detail);
     schedulePendingMalCount();
     // Update an existing history row, without creating a playback event.
     if(historyCacheCurrent()&&Array.isArray(event.detail?.rows)){

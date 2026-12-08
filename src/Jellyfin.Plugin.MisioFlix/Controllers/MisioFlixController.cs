@@ -491,11 +491,17 @@ public sealed class MisioFlixController : ControllerBase
     [HttpGet("api/home/recommendation-watch-status")]
     [Authorize]
     [MisioFlixMeasure("recommendationWatchStatus")]
-    public async Task<IActionResult> HomeRecommendationWatchStatus(CancellationToken cancel)
+    public async Task<IActionResult> HomeRecommendationWatchStatus(CancellationToken cancel, [FromQuery] string? ids = null)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
         Response.Headers.CacheControl = "private, no-store";
-        try { return Ok(await _catalog.ReadRecommendationWatchStatusesAsync(Request, cancel).ConfigureAwait(false)); }
+        try
+        {
+            if (ids is null) return Ok(await _catalog.ReadRecommendationWatchStatusesAsync(Request, cancel).ConfigureAwait(false));
+            var parts = ids.Split(',');
+            if (parts.Length is < 1 or > 80 || parts.Any(x => !Guid.TryParse(x, out var id) || id == Guid.Empty)) return BadRequest();
+            return Ok(await _catalog.ReadRecommendationWatchStatusesAsync(Request, cancel, parts.Select(Guid.Parse).Distinct().ToArray()).ConfigureAwait(false));
+        }
         catch (UnauthorizedAccessException) { return Unauthorized(); }
         catch (HttpRequestException) { return StatusCode(502, new { error = "Nie można odczytać statusów oglądania" }); }
         catch (InvalidOperationException) { return StatusCode(503, new { error = "Niedostępne dane" }); }
@@ -579,8 +585,9 @@ public sealed class MisioFlixController : ControllerBase
                 var row = new { item.id, item.type, item.anime, item.title, item.search_titles, item.year,
                     item.genres, item.date_added, item.last_played, item.pl_audio, item.pl_subtitles,
                     item.en_subtitles, item.other_audio, item.other_subtitles };
-                var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-                    System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(row))).ToLowerInvariant();
+                var hash = OwnCatalogFingerprintCache.Get(catalog.OwnIndexScope, item, () =>
+                    Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                        System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(row))).ToLowerInvariant());
                 var same = input.Known is not null && input.Known.TryGetValue(item.id, out var previous) && previous == hash;
                 versions.Add(new { id = item.id, hash = same ? null : hash });
                 if (!same) changed.Add(row);
