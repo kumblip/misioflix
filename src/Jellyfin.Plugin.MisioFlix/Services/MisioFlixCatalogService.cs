@@ -2783,24 +2783,16 @@ public sealed partial class MisioFlixCatalogService
         var config = Plugin.Instance?.Configuration;
         if (config?.LibraryPathsConfigured != true) return string.Empty;
         var ids = libraryIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        // Fresh membership on every call, but no LINQ pipeline/second hash set per media row.
-        bool pl = false, eng = false, other = false;
-        foreach (var mapping in config.LibraryPaths ?? new())
-        {
-            if (!Guid.TryParse(mapping.LibraryId, out var id) || !ids.Contains(id.ToString("N"))) continue;
-            switch (NormalizeLibraryRole(mapping.Role))
-            {
-                case "anime_both": return "anime_both";
-                case "anime_pl": pl = true; break;
-                case "anime_eng": eng = true; break;
-                case "other": other = true; break;
-            }
-            if (pl && eng) return "anime_both";
-        }
-        // Anime takes precedence over ordinary libraries, exactly as before.
-        if (pl) return "anime_pl";
-        if (eng) return "anime_eng";
-        if (other) return "other";
+        var roles = (config.LibraryPaths ?? new())
+            .Where(mapping => Guid.TryParse(mapping.LibraryId, out var id) && ids.Contains(id.ToString("N")))
+            .Select(mapping => NormalizeLibraryRole(mapping.Role))
+            .ToHashSet(StringComparer.Ordinal);
+        // If a title belongs to both anime and ordinary libraries, prefer the anime classification.
+        if (roles.Contains("anime_both") || (roles.Contains("anime_pl") && roles.Contains("anime_eng")))
+            return "anime_both";
+        if (roles.Contains("anime_pl")) return "anime_pl";
+        if (roles.Contains("anime_eng")) return "anime_eng";
+        if (roles.Contains("other")) return "other";
         return string.Empty;
     }
 

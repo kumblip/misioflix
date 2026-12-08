@@ -10,13 +10,14 @@ function fixture({hasSession=true, token='admin', getUrl=true}={}){
  for(const id of ['on','off','refresh','reset','export','status','metrics','cache'])nodes.set('#mf-diag-'+id,node());
  const buttons=['on','off','refresh','reset','export'].map(x=>nodes.get('#mf-diag-'+x));
  const panel=Object.assign(node(),{open:true,querySelector:id=>nodes.get(id),querySelectorAll:()=>buttons});
- const api={accessToken:()=>token,...(getUrl?{getUrl:path=>'https://nas.example/jellyfin/'+path}:{})};
+ let user='user-a';
+ const api={accessToken:()=>token,getCurrentUserId:()=>user,...(getUrl?{getUrl:path=>'https://nas.example/jellyfin/'+path}:{})};
  const window=hasSession?{MisioFlixDiagnosticSession:{setEnabled:v=>{enabled=v;},snapshot:()=>({enabled,metrics:[],cache:{hits:0,misses:0,hitRate:null},apiErrors:0}),reset(){}}}:{};
  const ctx={window,ApiClient:api,view:{querySelector:()=>panel},AbortController,document:{createElement:node},setTimeout:fn=>{timers.set(++nextTimer,fn);return nextTimer;},clearTimeout:id=>timers.delete(id),fetch:(url,opts)=>new Promise((resolve,reject)=>{calls.push({url,opts,resolve});opts.signal.addEventListener('abort',()=>reject(Error('aborted')));})};
  vm.createContext(ctx);vm.runInContext(script+'\nglobalThis.panelDiagnostics=diagnostics;',ctx);
  const reply=(i,on,status=200)=>calls[i].resolve({ok:status===200,status,json:async()=>({enabled:on,metrics:[],apiErrors:0})});
  const click=id=>nodes.get('#mf-diag-'+id).listeners.click({preventDefault(){}});
- return {calls,buttons,click,reply,panel,timers,status:()=>nodes.get('#mf-diag-status').textContent,enabled:()=>enabled,activate:()=>ctx.panelDiagnostics.activate()};
+ return {calls,buttons,click,reply,panel,timers,changeUser:()=>{user='user-b';},status:()=>nodes.get('#mf-diag-status').textContent,enabled:()=>enabled,activate:()=>ctx.panelDiagnostics.activate()};
 }
 test('click enable interrupts passive refresh; uses native URL and auth; ignores stale refresh',async()=>{
  const f=fixture();f.activate();assert.match(f.status(),/Pobieranie/);assert.ok(f.buttons.every(b=>!b.disabled));
@@ -29,3 +30,5 @@ test('timeout aborts request and gives actionable status',async()=>{const f=fixt
 test('missing browser session is clearly reported, server status preserved',async()=>{const f=fixture({hasSession:false});f.click('on');f.reply(0,true);await tick();assert.match(f.status(),/Serwer: włączona/);assert.match(f.status(),/Pomiary tej karty nieaktywne/);});
 test('missing authentication is reported without network request',async()=>{const f=fixture({token:''});f.click('on');await tick();assert.equal(f.calls.length,0);assert.match(f.status(),/Brak aktywnej sesji/);});
 test('server did not confirm enable: local measurements remain disabled',async()=>{const f=fixture();f.click('on');f.reply(0,false);await tick();assert.equal(f.enabled(),false);assert.match(f.status(),/nie potwierdził włączenia/);});
+
+test('response from previous profile is discarded',async()=>{const f=fixture();f.click('on');f.changeUser();f.reply(0,true);await tick();assert.equal(f.enabled(),false);assert.match(f.status(),/Zmieniono sesję Jellyfin/);assert.ok(f.buttons.every(b=>!b.disabled));});

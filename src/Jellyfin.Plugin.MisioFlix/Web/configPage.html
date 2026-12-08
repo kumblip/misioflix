@@ -368,6 +368,8 @@
     const api=getApi(), token=getToken(api);
     if(!token)throw Error('Brak aktywnej sesji administratora. Zaloguj się ponownie.');
     if(typeof api?.getUrl!=='function')throw Error('Klient Jellyfin nie jest jeszcze gotowy. Spróbuj ponownie.');
+    const user=api.getCurrentUserId?.(),server=typeof api.serverId==='function'?api.serverId():api.serverId;
+    const current=()=>getApi()===api&&getToken(api)===token&&api.getCurrentUserId?.()===user&&(typeof api.serverId==='function'?api.serverId():api.serverId)===server;
     const url=api.getUrl('MisioFlix/api/diagnostics'+path);
     const headers={Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-diagnostics", Version="0.4.245", Token="'+String(token).replace(/["\r\n]/g,'')+'"'};
     const response=await fetch(url,{method,cache:'no-store',headers,signal});
