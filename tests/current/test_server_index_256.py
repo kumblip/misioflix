@@ -38,7 +38,7 @@ class ServerIndex256(unittest.TestCase):
   self.assertIn('lock (_gate)',helper);self.assertIn('!list.Sources.TryGetValue(root, out var source) || source == account',helper)
   self.assertIn('candidates.Count==0 ? null : PlaybackRoots(user)',H)
   projection=C.split('if (watchlistMapping)\n',1)[1].split('if (light)',1)[0]
-  for x in ('ReadNfo(mediaPath, itemType, copyGenres: false)?.MalId','NormalizeCatalogGuid','!isAnime'):self.assertIn(x,projection)
+  for x in ('ReadCompactNfo(guid, mediaPath, itemType, technicalGeneration, copyGenres: false)?.MalId','NormalizeCatalogGuid','!isAnime'):self.assertIn(x,projection)
   for x in ('KnownPolishAudio','genres =','_history.'):self.assertNotIn(x,projection)
  def test_child_root_for_status_patch(self):
   self.assertIn('watchEpisode.SeriesId',C);self.assertIn('watchSeason.SeriesId',C);self.assertIn('rootId:watchRoot',C)

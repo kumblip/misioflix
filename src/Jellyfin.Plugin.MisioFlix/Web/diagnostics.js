@@ -73,7 +73,7 @@
   }
   function createBrowserSampler(win,{valid=()=>true,onLimit=()=>{},capacity=720,interval=5000,onSample=()=>{}}={}) {
     const perf=win.performance, doc=win.document;
-    const version=String(doc?.currentScript?.src||'').match(/[?&]v=(\d+\.\d+\.\d+\.\d+)(?:&|$)/)?.[1]||'0.4.264.0';
+    const version=String(doc?.currentScript?.src||'').match(/[?&]v=(\d+\.\d+\.\d+\.\d+)(?:&|$)/)?.[1]||'0.4.265.0';
     const liveRoute=()=>win.MisioFlixPlayerActive?.()?'player':routeKind(win.location?.hash);
     let active=false, started=0, stopped=0, timer=0, raf=0, lastFrame=0, observers=[], listeners=[], current='other', generation=0, routeSerial=0;
     let observerFailures=[], incidents=[], timeline=[], markers=[], network=new Map(), work=new Map(), intervalWork=new Map(), intervalNetwork=new Map(), errorKinds=new Map(), support=[], pages=new Map(), lastOffsets=new Set(), frame=null, windowStats=null;

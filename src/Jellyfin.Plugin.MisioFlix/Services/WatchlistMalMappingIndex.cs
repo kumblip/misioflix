@@ -15,6 +15,40 @@ internal static class WatchlistMalMappingIndex
     private static readonly Dictionary<Guid, Entry> Entries = new();
     internal static void Clear() { lock (Gate) Entries.Clear(); }
     private const int MaxUsers = 4, MaxLinks = 8192;
+    // Equivalent to dedicated mapping: authorized anime roots, even without
+    // MAL IDs, then mapped seasons of those roots. Never retain the light DTOs.
+    internal static List<CatalogItem> ProjectFreshLightCatalog(IReadOnlyList<CatalogItem> current, IReadOnlySet<Guid>? reconciliationRoots)
+    {
+        var roots = new HashSet<Guid>();
+        var result = new List<CatalogItem>();
+        foreach (var row in current)
+        {
+            if (!row.anime || row.type is not ("Movie" or "Series") || !Guid.TryParse(row.id, out var id) ||
+                (reconciliationRoots is not null && !reconciliationRoots.Contains(id))) continue;
+            roots.Add(id);
+            result.Add(row);
+        }
+        foreach (var row in current)
+            if (row.anime && row.type == "Season" && row.mal_id.HasValue &&
+                Guid.TryParse(row.parent_series_id, out var parent) && roots.Contains(parent)) result.Add(row);
+        return result;
+    }
+    // Preselection only, not a permission grant. Every accepted root/season
+    // must still pass the original fresh membership and classification checks.
+    internal static HashSet<Guid> SelectRelevantRoots(IEnumerable<(Guid Id, string Type, string Parent, int? MalId)> rows,
+        IReadOnlySet<int> plans, IReadOnlySet<Guid> existing)
+    {
+        var wanted = new HashSet<Guid>(existing);
+        foreach (var row in rows)
+            if (row.MalId is int mid && plans.Contains(mid))
+            {
+                if (row.Type is "Movie" or "Series") wanted.Add(row.Id);
+                else if (row.Type == "Season" && Guid.TryParse(row.Parent, out var parent)) wanted.Add(parent);
+            }
+        wanted.Remove(Guid.Empty);
+        return wanted;
+    }
+
     private static Row Project(CatalogItem item) => new(item.id, item.type, item.parent_series_id, item.mal_id, item.anime);
     private static void Expire(DateTimeOffset now)
     {

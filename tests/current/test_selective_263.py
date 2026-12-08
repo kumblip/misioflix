@@ -30,7 +30,7 @@ class Selective263(unittest.TestCase):
   self.assertIn('const expires=Date.now()+5000',warm);self.assertIn('Date.now()>expires',warm)
  def test_watchlist_nfo_without_mapping_skips_membership_only(self):
   b=C.split('foreach (var season in deferredMappingSeasons)',1)[1].split('if (mappingDiagnostic is long gen)',1)[0]
-  self.assertLess(b.index('!roots.Contains(root)'),b.index('ReadNfo(local.Path'))
+  self.assertLess(b.index('!roots.Contains(root)'),b.index('ReadCompactNfo(season.Id, local.Path'))
   self.assertLess(b.index('if (!malId.HasValue)'),b.index('_library.GetCollectionFolders(local)'))
   self.assertIn('if (!anime) continue;',b);self.assertIn('mal_id = malId',b)
   import_body=C.split('private async Task ImportMalWatchlistAsync',1)[1]

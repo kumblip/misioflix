@@ -592,6 +592,30 @@ public sealed partial class MisioFlixWatchHistoryService : IHostedService
             return t.SearchSummaries.GetValueOrDefault(item.Id);
         }
     }
+    // Only the three fields used by recommendation frames are read from the
+    // existing saved aggregate. Old finale rules must still go through Read.
+    public bool TryReadRecommendationSummary(Guid userId, BaseItem item, out SearchSummary? summary)
+    {
+        summary = null;
+        if (item is not (Movie or Series)) return false;
+        lock (_gate)
+        {
+            if (!Db.TryGetValue(userId, out var titles) || !titles.TryGetValue(Root(item), out var t)) return true;
+            if (t.FinaleRulesVersion < 176) return false;
+            t.SearchSummaries ??= BuildSearchSummaries(t, Root(item));
+            summary = t.SearchSummaries.GetValueOrDefault(item.Id);
+            if (summary is null) return false;
+            // Position-only saves may skip rebuilding the aggregate. Never
+            // turn an actual local viewing activity into an imported-only one.
+            if (!summary.HasLocalActivity && t.Rounds.Count > 0)
+            {
+                var round = t.Rounds[^1];
+                if (round.LastPlayback.HasValue || round.Items.Values.Any(e => e.LastStarted.HasValue || e.Position > 0))
+                    return false; // Recompute state and activity together from the canonical round.
+            }
+            return true;
+        }
+    }
     public Snapshot? Read(Guid userId, BaseItem item, bool includeNext = true)
     {
         lock(_gate) {

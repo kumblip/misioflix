@@ -24,7 +24,7 @@ class Regression262(unittest.TestCase):
   b=C.split('public async Task<CatalogResponse> ReadForAuthenticatedUserAsync',1)[1].split('if (ownIndex) return new CatalogResponse',1)[0]
   self.assertLess(b.index('seen.Add(guid)'),b.index('deferredMappingSeasons.Add'))
   self.assertLess(b.index('!roots.Contains(root)'),b.index('_library.GetItemById(season.Id)'))
-  self.assertIn('ReadNfo(local.Path, "Season", copyGenres: false)?.MalId',b)
+  self.assertIn('ReadCompactNfo(season.Id, local.Path, "Season", technicalGeneration, copyGenres: false)?.MalId',b)
  def test_status_optimization_preserves_history_and_auth(self):
   b=C.split('public async Task<List<LocalWatchInfo>> ReadLocalWatchStatusesAsync',1)[1].split('// Same inputs as the poster decorators',1)[0]
   self.assertIn('AuthenticatedUserAsync(caller, cancel)',b);self.assertIn('new InternalItemsQuery(watchUser)',b)

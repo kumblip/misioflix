@@ -19,7 +19,7 @@ public static class MisioFlixDiagnostics
     private static readonly Dictionary<string, double> TotalMs = new();
     private static readonly Dictionary<string, long> WorkCounts = new();
     private static readonly HashSet<string> AllowedWork = new(StringComparer.Ordinal)
-    { "watchlistPlans", "watchlistNoPlanImports", "watchlistReconcileRoots", "watchlistMapScans", "watchlistMappedRoots", "watchlistCandidates", "watchlistEmptyCandidates", "watchlistSeasonRows", "watchlistSkippedSeasons" };
+    { "watchlistPlans", "watchlistNoPlanImports", "watchlistReconcileRoots", "watchlistMapScans", "watchlistMappedRoots", "watchlistCandidates", "watchlistEmptyCandidates", "watchlistSeasonRows", "watchlistSkippedSeasons", "watchlistSharedCatalog", "watchlistTargetedRoots" };
     private static bool _enabled;
     private static long _generation, _errors;
     private static long _started;

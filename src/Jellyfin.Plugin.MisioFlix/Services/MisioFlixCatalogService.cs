@@ -40,6 +40,7 @@ public sealed partial class MisioFlixCatalogService
     // No user state, access tokens, watched statuses or collection memberships live here.
     private static readonly ConcurrentDictionary<string, NfoCacheEntry> ParsedNfoCache = new(
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private readonly TechnicalNfoIndex _technicalNfoIndex;
     private readonly string _homePreferencesPath;
     private static readonly SemaphoreSlim HomePreferencesGate = new(1, 1);
     private readonly string _hiddenResumePath;
@@ -61,6 +62,7 @@ public sealed partial class MisioFlixCatalogService
         _mediaSources = mediaSources;
         _history=history; _mal=mal; _malArchive=malArchive;
         // Separate JSON state, never the Jellyfin database, media or NFO files.
+        _technicalNfoIndex = new TechnicalNfoIndex(Path.Combine(applicationPaths.DataPath, "misioflix", "technical-nfo-index.json"));
         _homePreferencesPath = Path.Combine(applicationPaths.DataPath, "misioflix", "home-preferences.json");
         _hiddenResumePath = Path.Combine(applicationPaths.DataPath, "misioflix", "hidden-resume.json");
         _removedResumePath = Path.Combine(applicationPaths.DataPath, "misioflix", "removed-resume.json");
@@ -166,7 +168,7 @@ public sealed partial class MisioFlixCatalogService
         finally { HomePreferencesGate.Release(); }
     }
 
-    public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, Guid? libraryId = null, bool light = false, bool carouselFacts = false, bool ownIndex = false, bool watchlistMapping = false, IReadOnlySet<Guid>? watchlistRoots = null)
+    public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, Guid? libraryId = null, bool light = false, bool carouselFacts = false, bool ownIndex = false, bool watchlistMapping = false, IReadOnlySet<Guid>? watchlistRoots = null, bool includeWatchlist = false, IReadOnlySet<int>? watchlistPlanIds = null, IReadOnlySet<Guid>? watchlistRelevantRoots = null)
     {
         var catalogDiagnostic = watchlistMapping ? null : MisioFlixDiagnostics.Begin("catalog");
         var catalogStarted = catalogDiagnostic.HasValue ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -203,7 +205,7 @@ public sealed partial class MisioFlixCatalogService
         // the Home carousels. Media paths may lag behind a Jellyfin folder rename.
         // Load the administrator-maintained index explicitly before projecting rows.
         // Mapping does not use flags. The views helper skips the already loaded index.
-        // Absolutely no media stream probing or disk writes happen here.
+        // No media stream probing or media/NFO writes happen here. Compact metadata may be saved to the derived technical index.
         if (!watchlistMapping) await EnsureLanguageIndexAsync(cancel).ConfigureAwait(false);
         var allowed = watchlistMapping
             ? await GetHomeLibrariesAsync(origin, auth, userId, cancel, includeLanguageRevision: false).ConfigureAwait(false)
@@ -237,6 +239,10 @@ public sealed partial class MisioFlixCatalogService
         // Keep only GUIDs as a progress guard; each JSON page is disposed before the next.
         var seen = new HashSet<Guid>();
         var deferredMappingSeasons = new List<(Guid Id, string ItemId, string Parent)>();
+        var targetedMapping = watchlistMapping && watchlistPlanIds is not null && watchlistRoots is null && !libraryId.HasValue;
+        var technicalGeneration = light || ownIndex || watchlistMapping ? _technicalNfoIndex.Begin() : -1;
+        // Retain references only within this authorized traversal, never on disk.
+        var mappingCandidates = new List<(Guid Id, string ItemId, string Type, string Parent, BaseItem Local, int? MalId)>();
         var mappingDiagnostic = watchlistMapping ? MisioFlixDiagnostics.Begin("watchlistMapping") : null;
         double mappingQueryMs = 0, mappingMembershipMs = 0, mappingNfoMs = 0;
         var start = 0;
@@ -282,6 +288,18 @@ public sealed partial class MisioFlixCatalogService
                         ? NormalizeCatalogGuid(Get(json, "SeriesId"), Get(json, "ParentId")) : itemId;
                     if (!Guid.TryParse(mappingRoot, out var rootId) || !watchlistRoots.Contains(rootId)) continue;
                 }
+                if (targetedMapping)
+                {
+                    var type = Text(Get(json, "Type"));
+                    if (type is not ("Movie" or "Series" or "Season")) continue;
+                    var local = _library.GetItemById(guid);
+                    if (local is null) continue;
+                    var nfoStarted = mappingDiagnostic.HasValue ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                    var mid = ReadCompactNfo(guid, local.Path, type, technicalGeneration, copyGenres: false)?.MalId;
+                    if (mappingDiagnostic.HasValue) mappingNfoMs += System.Diagnostics.Stopwatch.GetElapsedTime(nfoStarted).TotalMilliseconds;
+                    mappingCandidates.Add((guid, itemId, type, type == "Season" ? NormalizeCatalogGuid(Get(json, "SeriesId"), Get(json, "ParentId")) : string.Empty, local, mid));
+                    continue;
+                }
                 if (watchlistMapping && Text(Get(json, "Type")) == "Season")
                 {
                     deferredMappingSeasons.Add((guid, itemId, NormalizeCatalogGuid(Get(json, "SeriesId"), Get(json, "ParentId"))));
@@ -326,7 +344,7 @@ public sealed partial class MisioFlixCatalogService
                     // The virtual library orders and filters only top-level media.
                     // Cards still come from the independent authorized library-cards API.
                     if (itemType != "Movie" && itemType != "Series") continue;
-                    var nfo = isAnime ? ReadNfo(mediaPath, itemType) : null;
+                    var nfo = isAnime ? ReadCompactNfo(guid, mediaPath, itemType, technicalGeneration) : null;
                     var compactId = guid.ToString("N");
                     languageSnapshot.Items.TryGetValue(compactId, out var flags);
                     var title = isAnime ? nfo?.OriginalTitle ?? "Brak tytułu w NFO" : Text(Get(json, "Name"));
@@ -361,7 +379,7 @@ public sealed partial class MisioFlixCatalogService
                         id = itemId, anime = true, type = itemType,
                         parent_series_id = itemType == "Season"
                             ? NormalizeCatalogGuid(Get(json, "SeriesId"), Get(json, "ParentId")) : string.Empty,
-                        mal_id = ReadNfo(mediaPath, itemType, copyGenres: false)?.MalId
+                        mal_id = ReadCompactNfo(guid, mediaPath, itemType, technicalGeneration, copyGenres: false)?.MalId
                     });
                     if (mappingDiagnostic.HasValue) mappingNfoMs += System.Diagnostics.Stopwatch.GetElapsedTime(nfoStarted).TotalMilliseconds;
                     continue;
@@ -370,7 +388,7 @@ public sealed partial class MisioFlixCatalogService
                 {
                     // Same authorized pool, without search-only metadata.
                     if (!isAnime && itemType == "Season") continue;
-                    var local = isAnime ? ReadNfo(mediaPath, itemType) : null;
+                    var local = isAnime ? ReadCompactNfo(guid, mediaPath, itemType, technicalGeneration) : null;
                     result.Add(new CatalogItem
                     {
                         id = itemId, library_ids = libraryIds, anime = isAnime, type = itemType,
@@ -502,6 +520,46 @@ public sealed partial class MisioFlixCatalogService
             if (catalogDiagnostic.HasValue) catalogProjectionMs += System.Diagnostics.Stopwatch.GetElapsedTime(projectionStarted).TotalMilliseconds;
         }
 
+        if (targetedMapping)
+        {
+            // Every authorized root/season was examined for current NFO IDs. Only
+            // roots that could add a plan or reconcile an existing entry need the
+            // expensive reverse membership lookup. Include ALL links of those roots.
+            var wanted = WatchlistMalMappingIndex.SelectRelevantRoots(mappingCandidates.Select(row => (row.Id, row.Type, row.Parent, row.MalId)),
+                watchlistPlanIds!, watchlistRelevantRoots ?? new HashSet<Guid>());
+            var accepted = new HashSet<Guid>();
+            bool AddMapped((Guid Id, string ItemId, string Type, string Parent, BaseItem Local, int? MalId) row)
+            {
+                cancel.ThrowIfCancellationRequested();
+                var started = mappingDiagnostic.HasValue ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                var memberships = CollectionLibraryIds(_library, row.Local).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                var anime = memberships.Any(animeLibraryIds.Contains) || AnimeSourceForLibraryMembership(memberships, row.Local.Path).Length != 0;
+                if (mappingDiagnostic.HasValue) mappingMembershipMs += System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                if (!anime) return false;
+                result.Add(new CatalogItem { id = row.ItemId, anime = true, type = row.Type, parent_series_id = row.Parent, mal_id = row.MalId });
+                return true;
+            }
+            foreach (var row in mappingCandidates)
+                if (row.Type != "Season" && wanted.Contains(row.Id) && AddMapped(row)) accepted.Add(row.Id);
+            int seasonRows = 0, skipped = 0;
+            foreach (var row in mappingCandidates)
+            {
+                if (row.Type != "Season") continue;
+                seasonRows++;
+                if (!row.MalId.HasValue || !Guid.TryParse(row.Parent, out var parent) || !accepted.Contains(parent)) { skipped++; continue; }
+                AddMapped(row);
+            }
+            if (mappingDiagnostic is long targetedGen)
+            {
+                MisioFlixDiagnostics.CountWork(targetedGen, ("watchlistSeasonRows", seasonRows), ("watchlistSkippedSeasons", skipped),
+                    ("watchlistTargetedRoots", wanted.Count));
+                MisioFlixDiagnostics.Complete("watchlistMappingQuery", targetedGen, mappingQueryMs, false);
+                MisioFlixDiagnostics.Complete("watchlistMappingMembership", targetedGen, mappingMembershipMs, false);
+                MisioFlixDiagnostics.Complete("watchlistMappingNfo", targetedGen, mappingNfoMs, false);
+            }
+            _technicalNfoIndex.Flush(technicalGeneration);
+            return new CatalogResponse(result, new GenreSets(Array.Empty<string>(), Array.Empty<string>()), languageSnapshot.Revision);
+        }
         if (watchlistMapping)
         {
             var roots = result.Where(x => x.type is "Movie" or "Series").Select(x => Guid.Parse(x.id)).ToHashSet();
@@ -518,7 +576,7 @@ public sealed partial class MisioFlixCatalogService
                 // incremental mapping. Keep root rows (including roots without IDs)
                 // and re-read NFO for every eligible season before deciding.
                 var nfoStarted = mappingDiagnostic.HasValue ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-                var malId = ReadNfo(local.Path, "Season", copyGenres: false)?.MalId;
+                var malId = ReadCompactNfo(season.Id, local.Path, "Season", technicalGeneration, copyGenres: false)?.MalId;
                 if (mappingDiagnostic.HasValue) mappingNfoMs += System.Diagnostics.Stopwatch.GetElapsedTime(nfoStarted).TotalMilliseconds;
                 if (!malId.HasValue) { skippedSeasons++; continue; }
                 membershipStarted = mappingDiagnostic.HasValue ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -535,8 +593,10 @@ public sealed partial class MisioFlixCatalogService
                 MisioFlixDiagnostics.Complete("watchlistMappingMembership", gen, mappingMembershipMs, false);
                 MisioFlixDiagnostics.Complete("watchlistMappingNfo", gen, mappingNfoMs, false);
             }
+            _technicalNfoIndex.Flush(technicalGeneration);
             return new CatalogResponse(result, new GenreSets(Array.Empty<string>(), Array.Empty<string>()), languageSnapshot.Revision);
         }
+        if (technicalGeneration >= 0) _technicalNfoIndex.Flush(technicalGeneration);
         if (catalogDiagnostic is long catalogGen)
         {
             MisioFlixDiagnostics.Complete("catalogQuery", catalogGen, catalogQueryMs, false);
@@ -552,7 +612,30 @@ public sealed partial class MisioFlixCatalogService
         var mediaGenres = result.Where(x => !x.anime).SelectMany(x => x.genres)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(x => x, StringComparer.CurrentCultureIgnoreCase).ToArray();
-        return new CatalogResponse(result, new GenreSets(animeGenres, mediaGenres), languageSnapshot.Revision);
+        var response = new CatalogResponse(result, new GenreSets(animeGenres, mediaGenres), languageSnapshot.Revision);
+        // Reuse only this request's complete authorized light projection, never
+        // a persisted catalog or a permission result from another request.
+        if (includeWatchlist && light && !libraryId.HasValue && !carouselFacts && !watchlistMapping)
+        {
+            var uid = Guid.Parse(userId);
+            var measure = MisioFlixDiagnostics.Begin("watchlist");
+            var started = measure.HasValue && catalogDiagnostic == measure && catalogStarted != 0
+                ? catalogStarted : System.Diagnostics.Stopwatch.GetTimestamp();
+            try
+            {
+                await ImportMalWatchlistAsync(caller, userId, uid, cancel, response).ConfigureAwait(false);
+                response = response with { StartupWatchlist = _history.ReadWatchlist(uid) };
+                if (measure is long gen) MisioFlixDiagnostics.Complete("watchlist", gen, System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds, false);
+            }
+            catch (OperationCanceledException) { if (measure is long gen) MisioFlixDiagnostics.Cancel("watchlist", gen); throw; }
+            catch (WatchlistImportBusyException) { if (measure is long gen) MisioFlixDiagnostics.Cancel("watchlist", gen); }
+            catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                // Failure must not hide proposals; client uses ordinary watchlist route.
+                if (measure is long gen) MisioFlixDiagnostics.Complete("watchlist", gen, 0, true);
+            }
+        }
+        return response;
     }
 
     // An unknown/incomplete index entry is not proof of original-language audio.
@@ -1387,7 +1470,9 @@ public sealed partial class MisioFlixCatalogService
         // A series/season can have no aggregate resume position while one of
         // its episodes is in progress. Read the actual local resumable episodes,
         // not NextUp or visibility of the Home continue-watching shelf.
-        var parents = result.Where(x => x.round==0 && (x.type is "Series" or "Season")).Select(x => x.id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // A parent already marked started needs no identical decoration from
+        // the global resume scan. Completed/unwatched/unknown still qualify.
+        var parents = result.Where(x => x.round==0 && x.watchStatus!="started" && (x.type is "Series" or "Season")).Select(x => x.id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (parents.Count != 0)
         {
             var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1500,10 +1585,16 @@ public sealed partial class MisioFlixCatalogService
             int? malId = anime && malEnabled ? ReadNfo(local.Path, type, copyGenres: false)?.MalId ?? FirstSeasonMalId(local.Path) : null;
             var fallback = WatchStatus(item);
             if (!anime && localResuming.Contains(key)) fallback = "started";
-            var history=_history.Read(profileId,local,false);
+            // The filter needs state/pause/activity, not episode lists or
+            // pending-MAL calculations. Preserve the legacy repair fallback.
+            var hasSummary = _history.TryReadRecommendationSummary(profileId, local, out var summary);
+            var history = hasSummary ? null : _history.Read(profileId,local,false);
+            var state = hasSummary ? summary?.State : history?.State;
+            var paused = hasSummary ? summary?.MalStatus : history?.MalStatus;
+            var activity = hasSummary ? summary?.HasLocalActivity : history?.HasLocalActivity;
             result[key] = new RecommendationFrameInput(anime, malId, fallback, anime ? resuming.Contains(key) : localResuming.Contains(key),
-                history?.MalStatus is "on_hold" or "dropped"?"started":
-                history is not null && (!anime || history.HasLocalActivity || history.State!="unwatched")?history.State:null);
+                paused is "on_hold" or "dropped" ? "started" :
+                state is not null && (!anime || activity == true || state != "unwatched") ? state : null);
         }).ConfigureAwait(false);
         if (measure is long projectionGen)
         {
@@ -1536,7 +1627,7 @@ public sealed partial class MisioFlixCatalogService
                 if (!Guid.TryParse(id, out var guid)) continue;
                 var local = _library.GetItemById(guid);
                 var category = local is not null && AnimeSourceForItem(_library, local).Length > 0 ? "anime" : "movies";
-                var tile = MakeHomeTile(json, category);
+                var tile = MakeHomeTile(json, category, local);
                 if (tile is not null) cards[id] = tile;
             }
         }
@@ -2459,7 +2550,7 @@ public sealed partial class MisioFlixCatalogService
                 if (length > 3_000_000) continue;
                 var stamp = info.LastWriteTimeUtc;
                 bool first;
-                if (ParsedNfoCache.TryGetValue(path, out var parsed) && parsed.Length == length && parsed.ModifiedUtc == stamp)
+                if (ParsedNfoCache.TryGetValue(path, out var parsed) && parsed.Length == length && parsed.ModifiedUtc == stamp && parsed.CreatedUtc == info.CreationTimeUtc)
                     first = parsed.IsExactFirstSeason;
                 else if (SeasonProbes.TryGetValue(path, out var probe) && probe.Length == length && probe.ModifiedUtc == stamp)
                     first = probe.IsFirst;
@@ -2845,11 +2936,11 @@ public sealed partial class MisioFlixCatalogService
         catch { return false; }
     }
 
-    private static LocalNfo? ReadNfo(string? itemPath, string type, bool requireMalId = false, bool copyGenres = true)
+    private static List<string> NfoCandidates(string? itemPath, string type)
     {
-        if (string.IsNullOrWhiteSpace(itemPath)) return null;
+        if (string.IsNullOrWhiteSpace(itemPath)) return new List<string>();
         var folder = Directory.Exists(itemPath) ? itemPath : Path.GetDirectoryName(itemPath);
-        if (string.IsNullOrWhiteSpace(folder)) return null;
+        if (string.IsNullOrWhiteSpace(folder)) return new List<string>();
         var candidates = new List<string>();
         if (type == "Series") { candidates.Add(Path.Combine(folder, "tvshow.nfo")); candidates.Add(Path.Combine(folder, "season.nfo")); }
         else if (type == "Season") { candidates.Add(Path.Combine(folder, "season.nfo")); candidates.Add(Path.Combine(folder, "tvshow.nfo")); }
@@ -2858,6 +2949,18 @@ public sealed partial class MisioFlixCatalogService
             candidates.Add(Path.Combine(folder, "movie.nfo"));
             candidates.Add(Path.ChangeExtension(itemPath, ".nfo"));
         }
+        return candidates;
+    }
+
+    // Compact reads share the canonical parser and its exact candidate order.
+    // Never use compact records for details, playback, ratings or release dates.
+    private LocalNfo? ReadCompactNfo(Guid item, string? path, string type, long generation, bool copyGenres = true)
+        => ReadNfo(path, type, copyGenres: copyGenres, technicalIndex: _technicalNfoIndex, technicalGeneration: generation, technicalItem: item);
+
+    private static LocalNfo? ReadNfo(string? itemPath, string type, bool requireMalId = false, bool copyGenres = true,
+        TechnicalNfoIndex? technicalIndex = null, long technicalGeneration = -1, Guid technicalItem = default)
+    {
+        var candidates = NfoCandidates(itemPath, type);
         foreach (var file in candidates)
         {
             if (!File.Exists(file)) continue;
@@ -2870,11 +2973,27 @@ public sealed partial class MisioFlixCatalogService
                 // Failures are NEVER cached; a temporarily locked NFO is retried.
                 var stamp = info.LastWriteTimeUtc;
                 var length = info.Length;
-                if (ParsedNfoCache.TryGetValue(file, out var cached) &&
-                    cached.Length == length && cached.ModifiedUtc == stamp)
+                var created = info.CreationTimeUtc;
+                void RememberCompact(LocalNfo value)
                 {
+                    if (technicalIndex is null || technicalGeneration < 0) return;
+                    technicalIndex.Remember(technicalGeneration, technicalItem, file, length, stamp, created,
+                        () => new TechnicalNfoIndex.Entry(length, stamp, created, value.OriginalTitle, value.DisplayTitle,
+                            value.Year, value.Genres.ToArray(), value.MalId));
+                }
+                if (ParsedNfoCache.TryGetValue(file, out var cached) &&
+                    cached.Length == length && cached.ModifiedUtc == stamp && cached.CreatedUtc == created)
+                {
+                    RememberCompact(cached.Parsed);
                     if (requireMalId && !cached.Parsed.MalId.HasValue) continue;
                     return copyGenres ? cached.Parsed with { Genres = new List<string>(cached.Parsed.Genres) } : cached.Parsed;
+                }
+                if (technicalIndex is not null && technicalGeneration >= 0 &&
+                    technicalIndex.TryRead(technicalGeneration, technicalItem, file, info, out var compact) && compact is not null)
+                {
+                    if (requireMalId && !compact.MalId.HasValue) continue;
+                    return new LocalNfo(compact.OriginalTitle, compact.DisplayTitle, compact.Year, "", "", new List<string>(compact.Genres),
+                        null, compact.MalId, null, false, null, "");
                 }
                 var xmlSettings = new XmlReaderSettings
                 {
@@ -2914,11 +3033,12 @@ public sealed partial class MisioFlixCatalogService
                 try
                 {
                     var after = new FileInfo(file);
-                    if (after.Length == length && after.LastWriteTimeUtc == stamp)
+                    if (after.Length == length && after.LastWriteTimeUtc == stamp && after.CreationTimeUtc == created)
                     {
                         if (ParsedNfoCache.Count > 8192) ParsedNfoCache.Clear();
                         ParsedNfoCache[file] = new NfoCacheEntry(stamp, length,
-                            parsed with { Genres = new List<string>(parsed.Genres) }, V("seasonnumber") == "1");
+                            parsed with { Genres = new List<string>(parsed.Genres) }, V("seasonnumber") == "1", created);
+                        RememberCompact(parsed);
                     }
                 }
                 catch (IOException) { /* File changed/deleted after a valid read: still return parsed data. */ }
@@ -2991,6 +3111,7 @@ public sealed partial class MisioFlixCatalogService
         {
             // Derived caches only. Do not delete the language index, MAL archive,
             // playback history, preferences, watchlist, credentials or media files.
+            _technicalNfoIndex.Clear();
             ParsedNfoCache.Clear();
             SeasonProbes.Clear();
             OwnCatalogFingerprintCache.Clear();
@@ -3013,6 +3134,31 @@ public sealed partial class MisioFlixCatalogService
         return new { historyRoots = history.Count, watchlistEntries = watchlist.Count };
     }
 
+    public async Task<object> ReadReadyWatchlistAsync(HttpRequest caller, CancellationToken cancel)
+    {
+        var (_, _, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
+        var uid = Guid.Parse(userId);
+        if (!WatchlistImports.TryGetValue(uid, out var previous)) return new { ready = false };
+        var gate = WatchlistImportGates.GetOrAdd(uid, _ => new SemaphoreSlim(1, 1));
+        if (!await gate.WaitAsync(0, cancel).ConfigureAwait(false)) return new { ready = false };
+        try
+        {
+            if (!WatchlistImports.TryGetValue(uid, out previous)) return new { ready = false };
+            var linked = _mal.LinkedMalAccountId(userId);
+            var archive = _malArchive.ReadWatchStatuses(userId, watchlistOnly: true);
+            var account = archive?.MalUserId ?? linked;
+            if (account <= 0) return new { ready = false };
+            var observed = _history.ReadWatchlistObservations(uid, account, archive?.ReadStartedAtUtc ?? DateTimeOffset.MinValue)
+                .Values.Select(x => x.At).DefaultIfEmpty(DateTimeOffset.MinValue).Max();
+            if (previous.Account != account || previous.Archive != archive?.ExportedAtUtc || previous.Observed != observed ||
+                DateTimeOffset.UtcNow - previous.Checked >= TimeSpan.FromHours(24) || _mal.LinkedMalAccountId(userId) != linked)
+                return new { ready = false };
+            // IDs are private saved list entries; card hydration freshly authorizes media.
+            return new { ready = true, items = _history.ReadWatchlist(uid) };
+        }
+        finally { gate.Release(); }
+    }
+
     public async Task<Dictionary<Guid,DateTimeOffset>> ReadWatchlistAsync(HttpRequest caller,CancellationToken cancel)
     {
         var (_,_,userId)=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);
@@ -3030,10 +3176,18 @@ public sealed partial class MisioFlixCatalogService
         if(account<=0||_mal.LinkedMalAccountId(userId)!=account)return;
         _history.ObserveWatchlistStatus(Guid.Parse(userId),account,malId,status);
     }
-    private async Task ImportMalWatchlistAsync(HttpRequest caller,string userId,Guid uid,CancellationToken cancel)
+    private sealed class WatchlistImportBusyException : Exception { }
+    private async Task ImportMalWatchlistAsync(HttpRequest caller,string userId,Guid uid,CancellationToken cancel, CatalogResponse? freshLightCatalog = null)
     {
         var gate=WatchlistImportGates.GetOrAdd(uid,_=>new SemaphoreSlim(1,1));
-        await gate.WaitAsync(cancel).ConfigureAwait(false);
+        // A combined read already traversed the catalog. Never wait behind a
+        // different import and then consume an ageing permission snapshot.
+        if (freshLightCatalog is not null)
+        {
+            if (!await gate.WaitAsync(0, cancel).ConfigureAwait(false))
+                throw new WatchlistImportBusyException();
+        }
+        else await gate.WaitAsync(cancel).ConfigureAwait(false);
         try {
             var linked=_mal.LinkedMalAccountId(userId);
             var archiveMeasure = MisioFlixDiagnostics.Begin("watchlistArchive");
@@ -3069,7 +3223,15 @@ public sealed partial class MisioFlixCatalogService
             // Capture a snapshot; concurrent additions remain untouched if not reconciled.
             var reconciliationRoots = plans.Count == 0 ? _history.WatchlistReconciliationRoots(uid, account) : null;
             if (reconciliationRoots?.Count == 0) return;
-            var catalog=await ReadForAuthenticatedUserAsync(caller,cancel,light:true,watchlistMapping:true,watchlistRoots:reconciliationRoots).ConfigureAwait(false);
+            var catalog = freshLightCatalog is null
+                ? (plans.Count == 0
+                    ? await ReadForAuthenticatedUserAsync(caller,cancel,light:true,watchlistMapping:true,watchlistRoots:reconciliationRoots).ConfigureAwait(false)
+                    : await ReadForAuthenticatedUserAsync(caller, cancel, light: true, watchlistMapping: true,
+                        watchlistPlanIds: plans, watchlistRelevantRoots: _history.WatchlistReconciliationRoots(uid, account)).ConfigureAwait(false))
+                : new CatalogResponse(WatchlistMalMappingIndex.ProjectFreshLightCatalog(freshLightCatalog.items, reconciliationRoots),
+                    new GenreSets(Array.Empty<string>(), Array.Empty<string>()), freshLightCatalog.languageRevision);
+            if (freshLightCatalog is not null && mappingMeasure is long sharedGeneration)
+                MisioFlixDiagnostics.CountWork(sharedGeneration, ("watchlistSharedCatalog", 1));
             if (mappingMeasure is long mappingGeneration)
                 MisioFlixDiagnostics.Complete("watchlistMapping", mappingGeneration, System.Diagnostics.Stopwatch.GetElapsedTime(mappingStarted).TotalMilliseconds, false);
             // The complete projection must be identical to reuse a map. The
@@ -3234,7 +3396,7 @@ public sealed partial class MisioFlixCatalogService
             .Select(x => x.GetString() ?? string.Empty).Where(x => x.Length > 0).ToList();
     }
 
-    private sealed record NfoCacheEntry(DateTime ModifiedUtc, long Length, LocalNfo Parsed, bool IsExactFirstSeason);
+    private sealed record NfoCacheEntry(DateTime ModifiedUtc, long Length, LocalNfo Parsed, bool IsExactFirstSeason, DateTime CreatedUtc);
     private sealed record LocalNfo(string OriginalTitle, string DisplayTitle, string Year, string Plot, string Kind, List<string> Genres, double? Rating, int? MalId, int? SeasonNumber, bool AnimeTag, int? AirYear, string AirSeason);
 }
 
@@ -3244,6 +3406,8 @@ public sealed record CatalogResponse(List<CatalogItem> items, GenreSets genres, 
     // Internal authenticated scope, never returned as part of the JSON protocol.
     [System.Text.Json.Serialization.JsonIgnore]
     internal string? OwnIndexScope { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal Dictionary<Guid,DateTimeOffset>? StartupWatchlist { get; init; }
 }
 
 public sealed class CatalogItem

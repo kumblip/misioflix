@@ -21,8 +21,16 @@ try {
  foreach(var e in new[]{e1,e2,e3})data.Values[(user.Id,e.Id)]=new(){Played=true};
  MisioFlixWatchHistoryService New()=>new(new Paths(dir),lib,data,users,sessions,NullLogger<MisioFlixWatchHistoryService>.Instance);
  var service=New();await service.StartAsync(default);
+ CombinedCatalogFixtures.Verify();
+ TechnicalIndexFixtures.Verify(dir);
  void Eq<T>(T actual,T expected,string label){if(!EqualityComparer<T>.Default.Equals(actual,expected))throw new Exception($"{label}: {actual} != {expected}");}
  void State(BaseItem item,string state,int count,int round){var x=service.Read(user.Id,item)??throw new Exception("Missing state");Eq(x.State,state,"state");Eq(x.Count,count,"count");Eq(x.Round,round,"round");
+   if(item is Movie or Series){
+     if(!service.TryReadRecommendationSummary(user.Id,item,out var recommendation)||recommendation is null)throw new Exception("Missing recommendation aggregate");
+     Eq(recommendation.State,x.State,"recommendation state");Eq(recommendation.MalStatus,x.MalStatus,"recommendation MAL pause");Eq(recommendation.HasLocalActivity,x.HasLocalActivity,"recommendation local activity");
+     Eq(service.TryReadRecommendationSummary(other.Id,item,out var otherSummary),true,"other profile missing aggregate is a valid result");
+     Eq(otherSummary is null,service.Read(other.Id,item,false) is null,"recommendation profile isolation");
+   }
    if(item is Movie or Series or Season){
      var calls=lib.ReadCalls;var aggregate=service.ReadSearchSummary(user.Id,item)??throw new Exception("Missing search summary");
      Eq(aggregate.State,x.State,"search summary state");Eq(aggregate.Count,x.Count,"search summary count");Eq(aggregate.Round,x.Round,"search summary round");Eq(aggregate.MalStatus,x.MalStatus,"search summary MAL pause");Eq(aggregate.MalPending,x.MalPending,"search summary pending");Eq(lib.ReadCalls,calls,"search does not inspect library rows");

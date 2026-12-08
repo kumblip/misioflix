@@ -325,6 +325,18 @@ public sealed class MisioFlixController : ControllerBase
         catch(IOException){return StatusCode(503,new{error="Lista niedostępna"});}
         catch(HttpRequestException){return StatusCode(502);}
     }
+    [HttpGet("api/home/watchlist/ready")]
+    [Authorize]
+    public async Task<IActionResult> HomeWatchlistReady(CancellationToken cancel)
+    {
+        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        try { return Ok(await _catalog.ReadReadyWatchlistAsync(Request, cancel).ConfigureAwait(false)); }
+        catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested) { return new EmptyResult(); }
+        catch (UnauthorizedAccessException) { return Forbid(); }
+        catch (Exception ex) when (ex is IOException or JsonException or InvalidOperationException or HttpRequestException)
+        { return Ok(new { ready = false }); }
+    }
     public sealed record WatchlistEdit(bool Planned);
     [HttpPost("api/home/watchlist/{id:guid}")]
     [Authorize]
@@ -608,18 +620,18 @@ public sealed class MisioFlixController : ControllerBase
     [HttpGet("api/catalog")]
     [MisioFlixMeasure("catalog")]
     [Authorize]
-    public async Task<IActionResult> Catalog([FromQuery] Guid? libraryId, CancellationToken cancellationToken, [FromQuery] bool light = false)
+    public async Task<IActionResult> Catalog([FromQuery] Guid? libraryId, CancellationToken cancellationToken, [FromQuery] bool light = false, [FromQuery] bool includeWatchlist = false)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
         try
         {
             Response.Headers.CacheControl = "private, no-store";
-            var catalog = await _catalog.ReadForAuthenticatedUserAsync(Request, cancellationToken, libraryId, light).ConfigureAwait(false);
+            var catalog = await _catalog.ReadForAuthenticatedUserAsync(Request, cancellationToken, libraryId, light, includeWatchlist: includeWatchlist).ConfigureAwait(false);
             if (!light) return Ok(catalog);
             return Ok(new { items = catalog.items.Select(item => new {
                 item.id, item.library_ids, item.anime, item.type, item.parent_series_id,
                 item.genres, item.date_added, item.pl_audio, item.pl_subtitles, item.en_subtitles, item.other_audio
-            }), catalog.genres, catalog.languageRevision });
+            }), catalog.genres, catalog.languageRevision, watchlist = catalog.StartupWatchlist });
         }
         catch (UnauthorizedAccessException)
         {
@@ -649,6 +661,12 @@ public sealed class MisioFlixController : ControllerBase
             var catalog = await _catalog.ReadForAuthenticatedUserAsync(Request, cancel, input.LibraryId, ownIndex: true).ConfigureAwait(false);
             var fingerprintMeasure = MisioFlixDiagnostics.Begin("catalogFingerprint");
             var fingerprintStarted = fingerprintMeasure.HasValue ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            if (OwnCatalogFingerprintCache.TryVerifyKnown(catalog.OwnIndexScope, catalog.items, input.Known))
+            {
+                if (fingerprintMeasure is long fastGen)
+                    MisioFlixDiagnostics.Complete("catalogFingerprint", fastGen, System.Diagnostics.Stopwatch.GetElapsedTime(fingerprintStarted).TotalMilliseconds, false);
+                return Ok(new { count = catalog.items.Count, unchanged = true, versions = Array.Empty<object>(), changed = Array.Empty<object>(), catalog.languageRevision });
+            }
             var versions = new List<object>();
             var changed = new List<object>();
             foreach (var item in catalog.items)

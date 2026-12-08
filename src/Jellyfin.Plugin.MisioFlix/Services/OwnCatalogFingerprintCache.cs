@@ -71,6 +71,26 @@ internal static class OwnCatalogFingerprintCache
         }
     }
 
+    // Fast unchanged response only when ALL rows were freshly authorized and
+    // FindRow verified every wire field. No hash or anonymous DTO construction.
+    internal static bool TryVerifyKnown(string? scope, IReadOnlyList<CatalogItem> rows, IReadOnlyDictionary<string, string>? known)
+    {
+        if (string.IsNullOrEmpty(scope) || known is null || rows.Count == 0 || known.Count != rows.Count) return false;
+        lock (Gate)
+        {
+            var now = DateTimeOffset.UtcNow;
+            foreach (var row in rows)
+                if (!known.TryGetValue(row.id, out var hash) || !Index.TryGetValue((scope, row.id), out var node) ||
+                    now - node.Value.At >= Lifetime || !ReferenceEquals(node.Value.Row, row) || node.Value.Hash != hash) return false;
+            foreach (var row in rows)
+            {
+                var node = Index[(scope, row.id)]; node.Value = node.Value with { At = now };
+                Lru.Remove(node); Lru.AddLast(node);
+            }
+            return true;
+        }
+    }
+
     public static string Get(string? authenticatedScope, CatalogItem current, Func<string> calculate)
     {
         if (string.IsNullOrEmpty(authenticatedScope)) return calculate();

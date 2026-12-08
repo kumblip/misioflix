@@ -271,7 +271,7 @@
   </div>
   <div style="margin-top:12px">
    <button type="button" id="mf-diag-cold-cache" class="raised">Wyczyść cache do testu pierwszego wejścia</button>
-   <p><small>Zamyka bieżący stan klienta przez przeładowanie ustawień, czyści lokalne katalogi tej przeglądarki oraz odtwarzalne cache MisioFlixa na serwerze. Nie usuwa historii, ocen, kont MAL, watchlist ani konfiguracji. Przed testem zamknij pozostałe karty Jellyfin i zatrzymaj odtwarzanie. Cache HTTP obrazów i dysku systemowego pozostaje poza zakresem.</small></p>
+   <p><small>Zamyka bieżący stan klienta przez przeładowanie ustawień, czyści lokalne katalogi tej przeglądarki oraz odtwarzalne cache MisioFlixa na serwerze (w tym techniczny indeks NFO/MAL). Nie usuwa historii, ocen, kont MAL, watchlist ani konfiguracji. Przed testem zamknij pozostałe karty Jellyfin i zatrzymaj odtwarzanie. Cache HTTP obrazów i dysku systemowego pozostaje poza zakresem.</small></p>
   </div>
   <p id="mf-diag-status" role="status" aria-live="polite">Otwórz panel, aby pobrać stan.</p>
   <div style="overflow-x:auto"><table style="width:100%;text-align:left"><thead><tr><th>Metryka</th><th>Próbki / łącznie</th><th>Śr. ms</th><th>P95 ms</th><th>Maks. ms</th></tr></thead><tbody id="mf-diag-metrics"></tbody></table></div>
@@ -480,7 +480,7 @@
     try{
      await Promise.all([clearColdCatalog('misioflix-search-catalog-v1','catalogs'),clearColdCatalog('misioflix-own-catalog-v1','snapshots')]);
      if(!current())throw Error('Zmieniono sesję Jellyfin');
-     const headers={Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-diagnostics", Version="0.4.264", Token="'+String(token).replace(/["\r\n]/g,'')+'"'};
+     const headers={Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-diagnostics", Version="0.4.265", Token="'+String(token).replace(/["\r\n]/g,'')+'"'};
      const response=await fetch(api.getUrl('MisioFlix/api/performance-cache/reset'),{method:'POST',headers,cache:'no-store',signal:controller.signal});
      if(!response.ok||(await response.json())?.cleared!==true)throw Error('Serwer nie potwierdził czyszczenia (HTTP '+response.status+')');
      if(!current())throw Error('Zmieniono sesję Jellyfin');

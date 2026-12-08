@@ -9,7 +9,7 @@ class CatalogSync255(unittest.TestCase):
   self.assertNotIn('File.Write',b)
  def test_compact_index_parity(self):
   b=SERVICE.split('if (ownIndex)\n',1)[1].split('if (light)',1)[0]
-  for term in ('ReadNfo(mediaPath, itemType)','nfo?.OriginalTitle ?? "Brak tytułu w NFO"','nfo?.Year','nfo?.Genres','LastPlayedDate','KnownPolishAudio','KnownSubtitles','KnownOtherLanguage'): self.assertIn(term,b)
+  for term in ('ReadCompactNfo(guid, mediaPath, itemType, technicalGeneration)','nfo?.OriginalTitle ?? "Brak tytułu w NFO"','nfo?.Year','nfo?.Genres','LastPlayedDate','KnownPolishAudio','KnownSubtitles','KnownOtherLanguage'): self.assertIn(term,b)
   self.assertNotIn('ReadWatchStatuses',b);self.assertNotIn('Overview',b)
   self.assertIn('ownIndex ? "&Recursive=true&IncludeItemTypes=Movie,Series" : "&Recursive=true&IncludeItemTypes=Movie,Series,Season"',SERVICE)
  def test_no_disk_render_and_separate_card_authorization(self):

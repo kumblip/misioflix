@@ -1761,6 +1761,26 @@
     try{return await cache.promise;}finally{cache.promise=null;}
   }
   let watchlistCache=null,watchlistShelf=null;
+  let startupWatchlist=null;
+  function finishStartupWatchlist(job,data=null){
+    if(!job||job.done)return;
+    job.done=true;if(job.timer)window.clearTimeout(job.timer);job.timer=0;job.resolve(data);
+    if(startupWatchlist===job)startupWatchlist=null;
+  }
+  function beginStartupWatchlist(serial){
+    finishStartupWatchlist(startupWatchlist);
+    const scope=watchlistScope();if(!scope)return null;
+    const job={scope,token:currentToken(),serial,claimed:false,done:false,promise:null,resolve:null,cache:null,timer:0};
+    job.promise=new Promise(resolve=>{job.resolve=resolve;});
+    // Bound the startup *decision*, not a running combined network request.
+    // Slow preferences/registry/IndexedDB must not starve the independent list.
+    job.timer=window.setTimeout(()=>finishStartupWatchlist(job),1500);
+    startupWatchlist=job;return job;
+  }
+  function startupWatchlistForCatalog(){
+    const job=startupWatchlist;
+    return job&&!job.done&&job.claimed&&job.cache===watchlistCache&&job.scope===watchlistScope()&&job.token===currentToken()&&isCurrent(job.serial)?job:null;
+  }
   const watchlistReadMetrics={hits:0,joined:0,reads:0};
   const watchlistScope=()=>typeof registryIdentity==='function'?registryIdentity():currentToken();
   let watchlistRemoveArmed=null,watchlistRemoveEvents=false;
@@ -1786,6 +1806,23 @@
       catch{if(alive()){note.textContent='Nie udało się usunąć. Spróbuj ponownie.';button.title='Usuń';button.setAttribute('aria-label',button.dataset.mfRemoveLabel);button.disabled=false;}}
     });return card;
   }
+  function normalizeWatchlistIds(data){
+    return Object.entries(data).filter(([id,date])=>validId(id)&&Number.isFinite(Date.parse(date)))
+      .sort((a,b)=>Date.parse(b[1])-Date.parse(a[1])).map(([id])=>compactId(id));
+  }
+  function refreshEarlyWatchlist(job,data){
+    if(!job?.earlyReady||!data||typeof data!=='object'||Array.isArray(data))return;
+    const cache=job.cache;
+    const apply=()=>{
+      if(cache!==watchlistCache||job.token!==currentToken()||job.scope!==watchlistScope()||!isCurrent(job.serial)||!cache.ids)return;
+      const ids=normalizeWatchlistIds(data);
+      if(ids.length===cache.ids.length&&ids.every((id,i)=>id===cache.ids[i]))return;
+      cache.ids=ids;cache.at=Date.now();
+      if(typeof paintWatchlistShelf==='function')void paintWatchlistShelf();
+      if(typeof activeSearch!=='undefined'&&activeSearch?.kind==='watchlist')activeSearch.reload?.(false,false);
+    };
+    if(cache?.promise)void cache.promise.then(apply,()=>{});else apply();
+  }
   async function loadWatchlist(force=false){
     const token=currentToken();
     if(!token||token!==owner)throw Error('Zmieniono użytkownika');
@@ -1795,11 +1832,15 @@
     if(!force&&sameScope&&watchlistCache.ids&&(watchlistCache.view===view||Date.now()-watchlistCache.at<15000)){watchlistCache.view=view;watchlistReadMetrics.hits++;return watchlistCache.ids;}
     const cache={token,scope,view,ids:null,promise:null,at:0};watchlistCache=cache;watchlistReadMetrics.reads++;
     cache.promise=(async()=>{
-      const data=await request('/home/watchlist');
+      const startup=!force&&startupWatchlist&&!startupWatchlist.claimed&&startupWatchlist.scope===scope&&startupWatchlist.token===token&&startupWatchlist.serial===view?startupWatchlist:null;
+      if(startup){startup.claimed=true;startup.cache=cache;}
+      let data=startup?await startup.promise:null;
+      if(token!==currentToken()||scope!==watchlistScope()||cache!==watchlistCache)throw Error('Zmieniono użytkownika');
+      if(startup&&!isCurrent(startup.serial))throw Error('Zmieniono widok');
+      if(!data||typeof data!=='object'||Array.isArray(data))data=await request('/home/watchlist');
       if(token!==currentToken()||scope!==watchlistScope()||cache!==watchlistCache)throw Error('Zmieniono użytkownika');
       if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Nieprawidłowa lista');
-      cache.ids=Object.entries(data).filter(([id,date])=>validId(id)&&Number.isFinite(Date.parse(date)))
-        .sort((a,b)=>Date.parse(b[1])-Date.parse(a[1])).map(([id])=>compactId(id));
+      cache.ids=normalizeWatchlistIds(data);
       cache.at=Date.now();return cache.ids;
     })();
     try{return await cache.promise;}finally{cache.promise=null;}
@@ -2501,12 +2542,19 @@
   async function fetchCurrentCatalog(libraryId=''){
     const fullKey=catalogFullKey(libraryId);
     const key=validId(libraryId)?compactId(libraryId):'all';
-    const path=libraryId==='proposals'?'/catalog?light=true':'/catalog'+(key==='all'?'':'?libraryId='+encodeURIComponent(key));
+    const startup=libraryId==='proposals'&&typeof startupWatchlistForCatalog==='function'?startupWatchlistForCatalog():null;
+    const path=libraryId==='proposals'?'/catalog?light=true'+(startup?'&includeWatchlist=true':''):'/catalog'+(key==='all'?'':'?libraryId='+encodeURIComponent(key));
     // Without an identity, do not coalesce requests across token changes.
-    if(!fullKey)return normalizeCatalogResponse(await request(path,'GET',undefined,90000));
+    if(!fullKey)return normalizeCatalogResponse(await request(libraryId==='proposals'?'/catalog?light=true':path,'GET',undefined,90000));
     const capturedToken=currentToken();
     const networkKey=fullKey+'|'+capturedToken;
     if(catalogRequests.has(networkKey))return catalogRequests.get(networkKey);
+    if(startup){
+      if(startup.timer)window.clearTimeout(startup.timer);
+      // A hanging catalog must not block the independent watchlist for its
+      // entire 90 s timeout. Normally the combined response resolves this.
+      startup.timer=window.setTimeout(()=>finishStartupWatchlist(startup),12000);
+    }
     const pending=request(path,'GET',undefined,90000).then(raw=>{
       const normalized=normalizeCatalogResponse(raw);
       // A logout, server switch or Jellyfin user switch must never save or
@@ -2518,11 +2566,23 @@
         catalogFetchedAt.set(actualKey,at);
         catalogCache.set(actualKey,Promise.resolve(normalized));
         void writeCatalogSnapshot(actualKey,normalized,at);
+        // Private watchlist is never part of normalized/persisted catalog data.
+        if(startup&&startup===startupWatchlistForCatalog())finishStartupWatchlist(startup,raw?.watchlist??null);
+        else if(startup?.earlyReady)refreshEarlyWatchlist(startup,raw?.watchlist);
         return normalized;
       }
       throw Error('Zmieniono użytkownika Jellyfin');
-    }).finally(()=>{if(catalogRequests.get(networkKey)===pending)catalogRequests.delete(networkKey);});
+    }).finally(()=>{if(startup)finishStartupWatchlist(startup);if(catalogRequests.get(networkKey)===pending)catalogRequests.delete(networkKey);});
     catalogRequests.set(networkKey,pending);
+    if(startup){
+      // A warm server can return an already reconciled private list immediately.
+      // On a cold server this probe only checks the import stamp; it never maps.
+      void request('/home/watchlist/ready','GET',undefined,5000).then(reply=>{
+        if(startup===startupWatchlistForCatalog()&&reply?.ready===true&&reply.items&&typeof reply.items==='object'&&!Array.isArray(reply.items)){
+          startup.earlyReady=true;finishStartupWatchlist(startup,reply.items);
+        }
+      }).catch(()=>{});
+    }
     return pending;
   }
   async function getCatalogForSearch(libraryId='',force=false){
@@ -2555,7 +2615,10 @@
     const key=catalogFullKey('proposals'),token=currentToken();
     return getCatalogForSearch('proposals').then(async data=>{
       const stamp=key&&catalogFetchedAt.get(key);
-      if(!stamp||Date.now()-stamp<=SEARCH_CATALOG_FRESH_MS)return data;
+      if(!stamp||Date.now()-stamp<=SEARCH_CATALOG_FRESH_MS){
+        if(token===currentToken()&&key===catalogFullKey('proposals')&&typeof startupWatchlistForCatalog==='function')finishStartupWatchlist(startupWatchlistForCatalog());
+        return data;
+      }
       try{return await getCatalogForSearch('proposals',true);}
       catch(error){if(token!==currentToken()||key!==catalogFullKey('proposals'))throw error;return data;}
     });
@@ -5646,13 +5709,18 @@
       // Full search catalogs and the global watch index are fetched on demand.
       // After foreground work, optionally hydrate one fresh local search snapshot;
       // the warmup never makes a server request or publishes a previous session.
+      const startup=beginStartupWatchlist(serial);
       const resumeReady=loadResume(serial),watchlistReady=paintWatchlistShelf(),proposalsReady=prepareRecommendations(serial);
+      // Cache hit/no selected rails/failed proposal request => ordinary watchlist.
+      void proposalsReady.then(()=>finishStartupWatchlist(startup),()=>finishStartupWatchlist(startup));
       void Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady]).then(()=>{
         if(isCurrent(serial)&&homePreferencesReady)scheduleCatalogWarmup(serial);
       });
     }finally{mounting=false;}
   }finally{mfPerfEnd243?.();}}
   function unmountHome(){
+    if(startupWatchlist?.cache&&watchlistCache===startupWatchlist.cache)watchlistCache=null;
+    finishStartupWatchlist(startupWatchlist);
     clearWatchlistRemove();closeLegend();
     closeGenrePicker();
     closeCardInfo();
