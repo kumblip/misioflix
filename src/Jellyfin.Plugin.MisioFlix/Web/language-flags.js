@@ -10,6 +10,7 @@
   const hexId = /^[0-9a-f]{32}$/;
   const selector = '.mf-home-card .mf-home-poster, .mf-home-resume-card, .card[data-id], .MuiCard-root[data-id]';
   const cache = new Map();
+  const absent = new Map(); // Short, revision-bound absence, never an invented language flag.
   const observing = new WeakMap();
   const pending = new Map();
   const inflight = new Map();
@@ -37,7 +38,7 @@
     owner = current;
     indexRevision=null;
     serial++;
-    cache.clear();
+    cache.clear();absent.clear();
     pending.clear();inflight.clear();clearTimeout(flushTimer);flushTimer=0;
     io?.disconnect();
     io = null;
@@ -53,7 +54,7 @@
   function adoptRevision(revision,fromResponse=false){
     if(typeof revision!=='string'||!/^\d+$/.test(revision)||revision===indexRevision)return false;
     if(fromResponse&&indexRevision===null&&cache.size===0){indexRevision=revision;return true;}
-    indexRevision=revision;serial++;cache.clear();pending.clear();inflight.clear();clearTimeout(flushTimer);flushTimer=0;io?.disconnect();io=null;observedReset();
+    indexRevision=revision;serial++;cache.clear();absent.clear();pending.clear();inflight.clear();clearTimeout(flushTimer);flushTimer=0;io?.disconnect();io=null;observedReset();
     for(const node of document.querySelectorAll('.mf-language-flags:not([data-mf-preview-flags])'))node.remove();
     schedule();return true;
   }
@@ -101,6 +102,7 @@
   function enqueue(id,target) {
     if (!owner||!target.isConnected) return;
     if (cache.has(id)) {queuePaint(target,cache.get(id),id);return;}
+    if(absent.has(id)){if(absent.get(id)>Date.now())return;absent.delete(id);}
     if(inflight.has(id)){inflight.get(id).add(target);return;}
     if (!pending.has(id)) pending.set(id,new Set());
     pending.get(id).add(target);
@@ -129,9 +131,17 @@
       if (serial!==requestSerial || token()!==requestOwner) return;
       const revision=response.headers?.get?.('X-MisioFlix-Language-Revision');
       if(adoptRevision(revision,true))window.dispatchEvent(new CustomEvent('misioflix-language-index-observed',{detail:{revision}}));
-      for (const result of Array.isArray(values)?values:[]) {
+      const requested=new Set(picked.map(([id])=>id)),returned=new Set();
+      if(!Array.isArray(values)||values.some(result=>!result||!hexId.test(normalizeId(result.id))))return;
+      for (const result of values) {
         const id=normalizeId(result.id);
-        if (hexId.test(id)&&picked.some(([key])=>key===id)){cache.delete(id);cache.set(id,result);}
+        if (requested.has(id)){returned.add(id);absent.delete(id);cache.delete(id);cache.set(id,result);}
+      }
+      // A server-confirmed absence during the same revision can be reused for
+      // fast recycling for five seconds. Never retain failed or unknown-revision reads.
+      if(typeof revision==='string'&&revision===indexRevision&&/^\d+$/.test(revision)){
+        for(const id of requested)if(!returned.has(id)&&!cache.has(id)){absent.delete(id);absent.set(id,Date.now()+5000);}
+        while(absent.size>512)absent.delete(absent.keys().next().value);
       }
       while(cache.size>MAX_FLAGS_CACHE)cache.delete(cache.keys().next().value);
       for (const [id,targets] of picked) {

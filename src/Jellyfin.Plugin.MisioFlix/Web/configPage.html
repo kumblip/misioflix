@@ -269,6 +269,10 @@
    <button type="button" id="mf-diag-export" class="raised">Eksport JSON</button>
    <button type="button" id="mf-diag-finish" class="raised button-submit">Zakończ i pobierz raport</button>
   </div>
+  <div style="margin-top:12px">
+   <button type="button" id="mf-diag-cold-cache" class="raised">Wyczyść cache do testu pierwszego wejścia</button>
+   <p><small>Zamyka bieżący stan klienta przez przeładowanie ustawień, czyści lokalne katalogi tej przeglądarki oraz odtwarzalne cache MisioFlixa na serwerze. Nie usuwa historii, ocen, kont MAL, watchlist ani konfiguracji. Przed testem zamknij pozostałe karty Jellyfin i zatrzymaj odtwarzanie. Cache HTTP obrazów i dysku systemowego pozostaje poza zakresem.</small></p>
+  </div>
   <p id="mf-diag-status" role="status" aria-live="polite">Otwórz panel, aby pobrać stan.</p>
   <div style="overflow-x:auto"><table style="width:100%;text-align:left"><thead><tr><th>Metryka</th><th>Próbki / łącznie</th><th>Śr. ms</th><th>P95 ms</th><th>Maks. ms</th></tr></thead><tbody id="mf-diag-metrics"></tbody></table></div>
   <p id="mf-diag-cache"></p>
@@ -369,7 +373,7 @@
     const response=await fetch(url,{method,cache:'no-store',headers,signal});
     if(!response.ok)throw Error('HTTP '+response.status+(response.status===401||response.status===403?' — wymagane uprawnienia administratora':response.status===404?' — sprawdź wersję wtyczki i restart serwera':''));
     const result=await response.json();
-    if(getApi()!==api||getToken(api)!==token)throw Error('Zmieniono sesję Jellyfin');
+    if(!current())throw Error('Zmieniono sesję Jellyfin');
     if(typeof result?.enabled!=='boolean'||!Array.isArray(result.metrics))throw Error('Nieprawidłowa odpowiedź API diagnostyki');
     return result;
    }
@@ -446,6 +450,43 @@
     }catch(e){if(active===request){tbody.replaceChildren();cache.textContent='';status.textContent=timedOut?'Brak odpowiedzi po 12 s. Odśwież wyniki, aby sprawdzić stan serwera.':'Diagnostyka niedostępna: '+e.message;}}
     finally{clearTimeout(timeout);if(active===request){active=null;buttons.forEach(b=>b.disabled=false);}}
    }
+   // Await actual IndexedDB commit; opening a missing database creates an empty store.
+   function clearColdCatalog(name,store){return new Promise((resolve,reject)=>{
+    if(!window.indexedDB){resolve();return;}
+    let db=null,tx=null,settled=false;
+    const done=error=>{if(settled)return;settled=true;clearTimeout(timer);if(error)try{tx?.abort();}catch{}db?.close();error?reject(error):resolve();};
+    const timer=setTimeout(()=>done(Error('Przekroczono czas czyszczenia '+name)),5000);
+    try{
+     const op=window.indexedDB.open(name,1);
+     op.onupgradeneeded=()=>{if(settled){op.transaction.abort();return;}if(!op.result.objectStoreNames.contains(store))op.result.createObjectStore(store,{keyPath:'key'});};
+     op.onblocked=()=>done(Error('Zamknij inne karty Jellyfin i ponów próbę.'));
+     op.onerror=()=>done(op.error||Error('Nie można otworzyć '+name));
+     op.onsuccess=()=>{db=op.result;if(settled){db.close();return;}try{tx=db.transaction(store,'readwrite');tx.oncomplete=()=>done();tx.onabort=tx.onerror=()=>done(tx.error||Error('Nie udało się wyczyścić '+name));tx.objectStore(store).clear();}catch(e){done(e);}};
+    }catch(e){done(e);}
+   });}
+   panel.querySelector('#mf-diag-cold-cache')?.addEventListener('click',async e=>{
+    e.preventDefault();if(active)return;
+    if(!window.confirm('Wyczyścić odtwarzalne cache MisioFlixa i przeładować ustawienia? Zamknij inne karty Jellyfin, zatrzymaj odtwarzanie i zapisz zmiany konfiguracji. Historia, oceny, MAL i ustawienia pozostaną.'))return;
+    const api=getApi(),token=getToken(api);if(!token){status.textContent='Brak aktywnej sesji administratora.';return;}
+    const user=api.getCurrentUserId?.(),server=typeof api.serverId==='function'?api.serverId():api.serverId;
+    const current=()=>getApi()===api&&getToken(api)===token&&api.getCurrentUserId?.()===user&&(typeof api.serverId==='function'?api.serverId():api.serverId)===server;
+    const controller=new AbortController(),request={action:'cold-cache',controller};active=request;
+    buttons.forEach(b=>b.disabled=true);window.MisioFlixColdResetInProgress=true;
+    status.textContent='Czyszczenie cache…';
+    const timer=setTimeout(()=>controller.abort(),30000);
+    let completed=false;
+    try{
+     await Promise.all([clearColdCatalog('misioflix-search-catalog-v1','catalogs'),clearColdCatalog('misioflix-own-catalog-v1','snapshots')]);
+     if(!current())throw Error('Zmieniono sesję Jellyfin');
+     const headers={Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-diagnostics", Version="0.4.264", Token="'+String(token).replace(/["\r\n]/g,'')+'"'};
+     const response=await fetch(api.getUrl('MisioFlix/api/performance-cache/reset'),{method:'POST',headers,cache:'no-store',signal:controller.signal});
+     if(!response.ok||(await response.json())?.cleared!==true)throw Error('Serwer nie potwierdził czyszczenia (HTTP '+response.status+')');
+     if(!current())throw Error('Zmieniono sesję Jellyfin');
+     status.textContent='Cache wyczyszczony. Po przeładowaniu rozpocznij nową diagnostykę przed wejściem na Home.';
+     window.location.reload();completed=true;
+    }catch(error){status.textContent='Nie potwierdzono pełnego czyszczenia: '+error.message+'. Nie rozpoczynaj pomiaru; ponów próbę.';}
+    finally{clearTimeout(timer);if(!completed){window.MisioFlixColdResetInProgress=false;active=null;buttons.forEach(b=>b.disabled=false);}}
+   });
    for(const action of ['on','off','refresh','reset','export','finish'])panel.querySelector('#mf-diag-'+action)?.addEventListener('click',e=>{e.preventDefault();void run(action);});
    panel.addEventListener('toggle',()=>{if(panel.open)void run('refresh');});
    return {activate(){if(panel.open)void run('refresh');}};

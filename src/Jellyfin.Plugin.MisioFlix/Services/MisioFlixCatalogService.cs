@@ -2179,8 +2179,20 @@ public sealed partial class MisioFlixCatalogService
         // earlier would incorrectly resurrect the old position.
         if (actualOnly) result.RemoveAll(x => x.next_up || x.position_ticks <= 0);
         if (result.Count == 0) return new ResumeResponse(new List<ResumeItem>(), new List<ResumeItem>());
-        var hidden = await ReadHiddenForUserAsync(userId, cancel).ConfigureAwait(false);
-        var removed = await ReadRemovedForUserAsync(userId, cancel).ConfigureAwait(false);
+        HashSet<string> hidden;
+        Dictionary<string, RemovedResume> removed;
+        await HiddenGate.WaitAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            // Both documents form one user-specific visibility snapshot. Read in
+            // parallel under the same gate; no cached preferences or stale positions.
+            var hiddenRead = ReadHiddenForUserAsync(userId, cancel, gateHeld: true);
+            var removedRead = ReadRemovedForUserAsync(userId, cancel, gateHeld: true);
+            await Task.WhenAll(hiddenRead, removedRead).ConfigureAwait(false);
+            hidden = await hiddenRead.ConfigureAwait(false);
+            removed = await removedRead.ConfigureAwait(false);
+        }
+        finally { HiddenGate.Release(); }
         // A removed series stays out even when other unfinished episodes exist.
         // A genuinely NEW playback later than the removal date can re-add it.
         static string NormalizedId(string value) => Guid.TryParse(value, out var parsed)
@@ -2292,16 +2304,16 @@ public sealed partial class MisioFlixCatalogService
     public sealed record RemovedResume(string resumeId, DateTimeOffset removedAtUtc);
 
     private async Task<Dictionary<string, RemovedResume>> ReadRemovedForUserAsync(string userId,
-        CancellationToken cancel)
+        CancellationToken cancel, bool gateHeld = false)
     {
-        await HiddenGate.WaitAsync(cancel).ConfigureAwait(false);
+        if (!gateHeld) await HiddenGate.WaitAsync(cancel).ConfigureAwait(false);
         try
         {
             var doc = await ReadRemovedDocumentAsync(cancel).ConfigureAwait(false);
             return doc.TryGetValue(userId, out var items) ? items
                 : new Dictionary<string, RemovedResume>(StringComparer.OrdinalIgnoreCase);
         }
-        finally { HiddenGate.Release(); }
+        finally { if (!gateHeld) HiddenGate.Release(); }
     }
 
     private async Task<Dictionary<string, Dictionary<string, RemovedResume>>> ReadRemovedDocumentAsync(
@@ -2319,15 +2331,15 @@ public sealed partial class MisioFlixCatalogService
         catch (IOException) { return new(StringComparer.OrdinalIgnoreCase); }
     }
 
-    private async Task<HashSet<string>> ReadHiddenForUserAsync(string userId, CancellationToken cancel)
+    private async Task<HashSet<string>> ReadHiddenForUserAsync(string userId, CancellationToken cancel, bool gateHeld = false)
     {
-        await HiddenGate.WaitAsync(cancel).ConfigureAwait(false);
+        if (!gateHeld) await HiddenGate.WaitAsync(cancel).ConfigureAwait(false);
         try
         {
             var doc = await ReadHiddenDocumentAsync(cancel).ConfigureAwait(false);
             return doc.TryGetValue(userId, out var ids) ? ids : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         }
-        finally { HiddenGate.Release(); }
+        finally { if (!gateHeld) HiddenGate.Release(); }
     }
 
     private async Task<Dictionary<string, HashSet<string>>> ReadHiddenDocumentAsync(CancellationToken cancel)
@@ -2771,16 +2783,24 @@ public sealed partial class MisioFlixCatalogService
         var config = Plugin.Instance?.Configuration;
         if (config?.LibraryPathsConfigured != true) return string.Empty;
         var ids = libraryIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var roles = (config.LibraryPaths ?? new())
-            .Where(mapping => Guid.TryParse(mapping.LibraryId, out var id) && ids.Contains(id.ToString("N")))
-            .Select(mapping => NormalizeLibraryRole(mapping.Role))
-            .ToHashSet(StringComparer.Ordinal);
-        // If a title belongs to both anime and ordinary libraries, prefer the anime classification.
-        if (roles.Contains("anime_both") || (roles.Contains("anime_pl") && roles.Contains("anime_eng")))
-            return "anime_both";
-        if (roles.Contains("anime_pl")) return "anime_pl";
-        if (roles.Contains("anime_eng")) return "anime_eng";
-        if (roles.Contains("other")) return "other";
+        // Fresh membership on every call, but no LINQ pipeline/second hash set per media row.
+        bool pl = false, eng = false, other = false;
+        foreach (var mapping in config.LibraryPaths ?? new())
+        {
+            if (!Guid.TryParse(mapping.LibraryId, out var id) || !ids.Contains(id.ToString("N"))) continue;
+            switch (NormalizeLibraryRole(mapping.Role))
+            {
+                case "anime_both": return "anime_both";
+                case "anime_pl": pl = true; break;
+                case "anime_eng": eng = true; break;
+                case "other": other = true; break;
+            }
+            if (pl && eng) return "anime_both";
+        }
+        // Anime takes precedence over ordinary libraries, exactly as before.
+        if (pl) return "anime_pl";
+        if (eng) return "anime_eng";
+        if (other) return "other";
         return string.Empty;
     }
 
@@ -2967,6 +2987,29 @@ public sealed partial class MisioFlixCatalogService
         if (!DateTime.TryParseExact(raw, "yyyy-MM-dd", CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out var date)) return (null, "");
         return (date.Year, date.Month switch { <= 3 => "winter", <= 6 => "spring", <= 9 => "summer", _ => "autumn" });
+    }
+
+    public async Task ResetPerformanceCachesAsync(HttpRequest caller, CancellationToken cancel)
+    {
+        var (_, _, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
+        var uid = Guid.Parse(userId);
+        var gate = WatchlistImportGates.GetOrAdd(uid, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            // Derived caches only. Do not delete the language index, MAL archive,
+            // playback history, preferences, watchlist, credentials or media files.
+            ParsedNfoCache.Clear();
+            SeasonProbes.Clear();
+            OwnCatalogFingerprintCache.Clear();
+            WatchlistMalMappingIndex.Clear();
+            // Re-evaluate the ordinary import on next read, only for this caller.
+            WatchlistImports.TryRemove(uid, out _);
+            await LanguageFlagsGate.WaitAsync(cancel).ConfigureAwait(false);
+            try { _languageFlagsLoaded = false; }
+            finally { LanguageFlagsGate.Release(); }
+        }
+        finally { gate.Release(); }
     }
 
     public async Task<object> ReadDiagnosticStorageAsync(HttpRequest caller, CancellationToken cancel)

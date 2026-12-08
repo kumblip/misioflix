@@ -13,6 +13,7 @@ internal static class WatchlistMalMappingIndex
     private sealed record Entry(Row[] Rows, Dictionary<Guid, HashSet<int>> Map, DateTimeOffset At);
     private static readonly object Gate = new();
     private static readonly Dictionary<Guid, Entry> Entries = new();
+    internal static void Clear() { lock (Gate) Entries.Clear(); }
     private const int MaxUsers = 4, MaxLinks = 8192;
     private static Row Project(CatalogItem item) => new(item.id, item.type, item.parent_series_id, item.mal_id, item.anime);
     private static void Expire(DateTimeOffset now)

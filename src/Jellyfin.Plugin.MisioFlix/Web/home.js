@@ -143,7 +143,7 @@
           if(!attempt.result.objectStoreNames.contains('catalogs'))
             attempt.result.createObjectStore('catalogs', {keyPath:'key'});
         };
-        attempt.onsuccess = () => resolve(attempt.result);
+        attempt.onsuccess = () => {attempt.result.onversionchange=()=>{attempt.result.close();catalogDatabasePromise=null;};resolve(attempt.result);};
         attempt.onerror = () => resolve(null);
         attempt.onblocked = () => resolve(null);
       }catch{resolve(null);}
@@ -176,9 +176,9 @@
     });
   }
   async function writeCatalogSnapshot(fullKey, data, savedAt){
-    if(!fullKey || catalogFullKey(fullKey.split(':').pop()) !== fullKey)return;
+    if(window.MisioFlixColdResetInProgress||!fullKey || catalogFullKey(fullKey.split(':').pop()) !== fullKey)return;
     const db = await openCatalogDatabase();
-    if(!db || catalogFullKey(fullKey.split(':').pop()) !== fullKey)return;
+    if(window.MisioFlixColdResetInProgress||!db || catalogFullKey(fullKey.split(':').pop()) !== fullKey)return;
     try{
       const tx = db.transaction('catalogs','readwrite');
       tx.objectStore('catalogs').put({key:fullKey, savedAt, data});
@@ -219,14 +219,14 @@
     return ownCatalogDeadline(new Promise(resolve=>{try{const tx=db.transaction('snapshots','readonly'),op=tx.objectStore('snapshots').get(key);op.onsuccess=()=>resolve(op.result||null);op.onerror=tx.onabort=()=>resolve(null);}catch{resolve(null);}}));
   }
   async function writeOwnCatalogSnapshot(key,rows,identity){
-    if(rows.length>OWN_CATALOG_LIMIT||identity!==registryIdentity())return;
+    if(window.MisioFlixColdResetInProgress||rows.length>OWN_CATALOG_LIMIT||identity!==registryIdentity())return;
     const at=Date.now(),bytes=2*JSON.stringify(rows).length;
     if(bytes>OWN_CATALOG_BUDGET)return;
-    const db=await ownCatalogDeadline(ownCatalogDb());if(!db||identity!==registryIdentity())return;
+    const db=await ownCatalogDeadline(ownCatalogDb());if(window.MisioFlixColdResetInProgress||!db||identity!==registryIdentity())return;
     try{
       const tx=db.transaction('snapshots','readwrite'),store=tx.objectStore('snapshots'),op=store.getAll();
       op.onsuccess=()=>{
-        if(identity!==registryIdentity()){tx.abort();return;}
+        if(window.MisioFlixColdResetInProgress||identity!==registryIdentity()){tx.abort();return;}
         let used=bytes,count=1;
         for(const row of op.result.filter(x=>x.key!==key).sort((a,b)=>b.at-a.at)){
           if(count>=6||!Number.isFinite(row.bytes)||row.bytes<0||!Number.isFinite(row.at)||at-row.at>14*86400000||row.at>at||used+row.bytes>OWN_CATALOG_BUDGET)store.delete(row.key);
@@ -444,7 +444,11 @@
   const WATCH_INDEX_TTL=20000;
   let watchIndex=null,watchIndexPending=null,watchIndexGeneration=0,watchIndexIdentity='',watchIndexDirty=new Set();
   const watchIndexMetrics={hits:0,misses:0,joined:0,invalidations:0,warmed:0,partialReads:0,partialRows:0,partialFallbacks:0};
-  function invalidateWatchIndex(){watchIndex=null;watchIndexPending=null;watchIndexDirty.clear();watchIndexGeneration++;watchIndexMetrics.invalidations++;}
+  const watchIndexControls=new Set();
+  function invalidateWatchIndex(abortPending=false){
+    if(abortPending)for(const controller of watchIndexControls)controller.abort();
+    watchIndex=null;watchIndexPending=null;watchIndexDirty.clear();watchIndexGeneration++;watchIndexMetrics.invalidations++;
+  }
   function markWatchIndexDirty(detail){
     const changes=detail?.rows;
     if(!watchIndexScope()||!watchIndex||Date.now()-watchIndex.at>=WATCH_INDEX_TTL||detail?.complete!==true||!Array.isArray(changes)||!changes.length){invalidateWatchIndex();return;}
@@ -454,7 +458,7 @@
     if(watchIndexDirty.size>80){invalidateWatchIndex();return;}
     watchIndexPending=null;watchIndexGeneration++;
   }
-  function watchIndexScope(){const identity=registryIdentity();if(identity!==watchIndexIdentity){invalidateWatchIndex();watchIndexIdentity=identity;}return identity;}
+  function watchIndexScope(){const identity=registryIdentity();if(identity!==watchIndexIdentity){invalidateWatchIndex(true);watchIndexIdentity=identity;}return identity;}
   function watchIndexFresh(){const identity=watchIndexScope();if(watchIndex&&Date.now()-watchIndex.at>=WATCH_INDEX_TTL){watchIndex=null;watchIndexDirty.clear();}return !!identity&&!!watchIndex&&!watchIndexDirty.size;}
   function readWatchIndex(path){
     const identity=watchIndexScope();
@@ -464,13 +468,15 @@
     if(watchIndexPending){watchIndexMetrics.joined++;return watchIndexPending;}
     watchIndexMetrics.misses++;
     const generation=watchIndexGeneration;
+    const controller=typeof AbortController==='function'?new AbortController():null;
+    if(controller)watchIndexControls.add(controller);
     const base=watchIndex,dirty=base?[...watchIndexDirty]:[];
     const verify=()=>{if(identity!==watchIndexScope()||generation!==watchIndexGeneration||owner!==currentToken())throw Error('Zmieniono status lub sesję Jellyfin');};
     const load=async()=>{
       if(dirty.length){
         try{
           watchIndexMetrics.partialReads++;
-          const patch=await requestUnshared(path+'?ids='+encodeURIComponent(dirty.join(',')),'GET',undefined,90000);
+          const patch=await requestUnshared(path+'?ids='+encodeURIComponent(dirty.join(',')),'GET',undefined,90000,controller?.signal);
           verify();
           if(!patch||typeof patch!=='object'||Array.isArray(patch)||Object.keys(patch).some(id=>!dirty.includes(id)))throw Error('Nieprawidłowa aktualizacja statusów');
           if(Date.now()-base.at<WATCH_INDEX_TTL){
@@ -480,14 +486,14 @@
         }catch(error){verify();if(/^HTTP (401|403)$/.test(error.message))throw error;}
         watchIndexMetrics.partialFallbacks++;
       }
-      return {data:await requestUnshared(path,'GET',undefined,90000),partial:false};
+      return {data:await requestUnshared(path,'GET',undefined,90000,controller?.signal),partial:false};
     };
     const pending=load().then(({data,partial})=>{
       if(identity!==watchIndexScope()||generation!==watchIndexGeneration||owner!==currentToken())throw Error('Zmieniono status lub sesję Jellyfin');
       if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Nieprawidłowe statusy');
       watchIndexDirty.clear();watchIndex=null;if(Object.keys(data).length<=30000)watchIndex={data,at:partial?base.at:Date.now()};
       return data;
-    }).finally(()=>{if(watchIndexPending===pending)watchIndexPending=null;});
+    }).finally(()=>{if(controller)watchIndexControls.delete(controller);if(watchIndexPending===pending)watchIndexPending=null;});
     watchIndexPending=pending;return pending;
   }
   function scheduleWatchWarmup(serial){
@@ -505,7 +511,7 @@
   }
   function clearWatchForChange(detail){
     if(detail)markWatchIndexDirty(detail);else invalidateWatchIndex();recommendationWatchSnapshot=null;recommendationWatchPending=null;libraryFilterIndex=null;
-    ownPage?.refreshWatch?.();
+    ownPage?.refreshWatch?.(detail);
   }
   async function requestUnshared(path, method='GET', payload, timeoutMs=18000, signal=null) {
     const diagOwner = owner;
@@ -5200,7 +5206,17 @@
     function clearPool(share=false){const transfer=share===true;clearPosters(transfer);clearTimeout(recycleTimer);recycleTimer=0;if(transfer)for(const p of recycled.values())shareDiscardedPosters(p.node);recycled.clear();poolStats();}
     // Decoration changes invalidate private card DOM, not the underlying poster.
     // Only the existing identity-bound image cache may accept detached images.
-    function onPoolDecoration(){adaptiveMetrics.posterPoolInvalidated+=recycled.size;clearPool(alive()&&!!sharedPosterIdentity());}
+    function onPoolDecoration(event){
+      const changes=event?.type==='misioflix-local-watch-changed'&&event.detail?.complete===true?event.detail.rows:null;
+      if(Array.isArray(changes)&&changes.length&&alive()&&sharedPosterIdentity()){
+        const roots=changes.map(row=>['Movie','Series'].includes(row?.type)&&validId(row.id)?compactId(row.id):['Season','Episode'].includes(row?.type)&&validId(row.id)&&validId(row.rootId)?compactId(row.rootId):null);
+        if(roots.every(Boolean)){
+          for(const id of new Set(roots)){const saved=recycled.get(id);if(saved){recycled.delete(id);adaptiveMetrics.posterPoolInvalidated++;shareDiscardedPosters(saved.node);}}
+          poolStats();return;
+        }
+      }
+      adaptiveMetrics.posterPoolInvalidated+=recycled.size;clearPool(alive()&&!!sharedPosterIdentity());
+    }
     function retire(node){
       resize?.unobserve(node);measuredBoxes.delete(node);const id=node.dataset.mfOwnLibraryItem,dto=node._mfOwnDto;
       const entry=cached.get(id),img=node.querySelector('.mf-home-cover');
@@ -5496,7 +5512,11 @@
     append(header,back,heading,refresh,compatibility);append(root,header,nav,toolbar,status,grid,more);host.classList.add('mf-own-library-host');host.prepend(root);
     document.documentElement.classList.add('mf-own-library-active');
     let generation=0,disposed=false,ordered=[],catalog=null,watch=null,pendingPosition=ownLibraryPositions.get(ownPositionKey(identity,window.location.hash))||null;
-    const page={identity,host,root,spec,hash:window.location.hash,library:null,updateSpec,refreshWatch(){if(!catalog)return;watch=null;if(page.spec.filters.watch!=='all'||page.spec.sort==='finish')refreshWatchOnly();},rename(lib){page.library=lib;heading.textContent=lib.name;},refreshLinks,deny,reloadForRevision(){if(catalog){pendingPosition=virtual.remember();void load();}},dispose(){saveOwnPosition(identity,page.hash,virtual.remember());disposed=true;generation++;virtual.dispose();root.remove();shareDiscardedPosters(root);host.classList.remove('mf-own-library-host');}};
+    const page={identity,host,root,spec,hash:window.location.hash,library:null,updateSpec,refreshWatch(detail){if(!catalog)return;
+      const changes=detail?.complete===true&&Array.isArray(detail.rows)&&detail.rows.length?detail.rows:null;
+      if(changes&&watch){const roots=changes.map(row=>['Movie','Series'].includes(row?.type)&&validId(row.id)?compactId(row.id):['Season','Episode'].includes(row?.type)&&validId(row.id)&&validId(row.rootId)?compactId(row.rootId):null);
+        if(roots.every(Boolean)){const changed=new Set(roots);if(!catalog.some(item=>changed.has(compactId(item.id))))return;}}
+      watch=null;if(page.spec.filters.watch!=='all'||page.spec.sort==='finish')refreshWatchOnly();},rename(lib){page.library=lib;heading.textContent=lib.name;},refreshLinks,deny,reloadForRevision(){if(catalog){pendingPosition=virtual.remember();void load();}},dispose(){saveOwnPosition(identity,page.hash,virtual.remember());disposed=true;generation++;virtual.dispose();root.remove();shareDiscardedPosters(root);host.classList.remove('mf-own-library-host');}};
     ownPage=page;
     const alive=()=>!disposed&&ownPage===page&&root.isConnected&&identity===registryIdentity()&&owner===currentToken()&&page.hash===window.location.hash&&Boolean(ownLibraryRoute())&&(page.spec.invalid?ownLibraryRoute()?.invalid:ownLibraryRoute()?.id===page.spec.id&&ownLibraryRoute()?.server===page.spec.server);
     const virtual=ownLibraryWindow(grid,more,status,alive,(ids,signal)=>request('/home/library-cards?libraryId='+encodeURIComponent(spec.id)+'&ids='+encodeURIComponent(ids.join(',')),'GET',undefined,18000,signal),()=>deny('Biblioteka nie istnieje lub nie masz do niej dostępu.'));
@@ -5668,7 +5688,7 @@
     }
     closeOwnLibraryPage();
     if(!visible||!host){
-      if(watchIndex||watchIndexPending)invalidateWatchIndex();
+      if(watchIndex||watchIndexPending||watchIndexControls.size)invalidateWatchIndex(true);
       processedGenreLink='';
       unmountHome();
       librariesCache=[];

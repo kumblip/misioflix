@@ -20,6 +20,8 @@ internal static class OwnCatalogFingerprintCache
     private static readonly LinkedList<Entry> Lru = new();
     private static long _bytes;
 
+    internal static void Clear() { lock (Gate) { Index.Clear(); Lru.Clear(); _bytes = 0; } }
+
     // Must match every field serialized by OwnCatalogSync, including order of arrays.
     private static bool Same(CatalogItem a, CatalogItem b) =>
         a.id == b.id && a.type == b.type && a.anime == b.anime && a.title == b.title &&

@@ -208,7 +208,15 @@
   function noteMutations(records){
     if(!same(identity(),owner)){schedule(0);return;}
     const scope=ownWatchScope();
-    if(!scope){schedule();return;}
+    if(!scope){
+      // Native and search surfaces still use their full scan, but unrelated admin
+      // panels, player chrome and plugin badges outside any media surface do not.
+      const selector=scopeSelector+',.mf-viewing-dialog,.card,[data-mf-detail-id],#itemDetailPage,.listItem,.episodeCard';
+      const relevant=node=>node?.nodeType===1&&(node.matches?.(selector)||node.querySelector?.(selector));
+      if(records.some(record=>record.target?.closest?.(selector)||[...record.addedNodes||[],...record.removedNodes||[]].some(relevant)))schedule();
+      else scanStats.ignoredBatches++;
+      return;
+    }
     if(dirtyScope&&dirtyScope!==scope){schedule();return;}
     const note=node=>{
       if(node.matches?.(posterSelector)&&scope.contains(node))dirtyPosters.add(node);
@@ -235,7 +243,12 @@
       for(const node of record.removedNodes||[]){
         if(node.nodeType!==1)continue;
         if(node.matches?.(scopeSelector)||node.querySelector?.(scopeSelector)){schedule();return;}
-        if(scope.contains(record.target)&&(node.matches?.(posterSelector)||node.querySelector?.(posterSelector))&&!node.isConnected){schedule();return;}
+        if(scope.contains(record.target)&&(node.matches?.(posterSelector)||node.querySelector?.(posterSelector))&&!node.isConnected){
+          // Virtual slots are replaced, not exposed by removing an off-screen card.
+          // Added/rebound cards below and the existing scroll listener cover the new window.
+          if(!scope.classList.contains('mf-own-library-root')){schedule();return;}
+          continue;
+        }
         if(scope.contains(record.target)&&node.matches?.('.mf-round-count,.mf-ap-rewatch-count')){const poster=record.target.closest?.(posterSelector);if(poster)dirtyPosters.add(poster);}
       }
       for(const node of record.addedNodes||[]){
@@ -257,12 +270,23 @@
     if(previousOwner!==owner||(only&&only.scope!==ownWatchScope()))only=null;
     if(!who||document.hidden||window.MisioFlixPlayerActive?.()||/^#\/video(?:\?|$)/i.test(location.hash||''))return;
     if(Date.now()<scrollUntil){schedule(Math.max(100,scrollUntil-Date.now()));return;}
+    // Preserve queued changes before any DOM collection while another read owns the batch.
+    if(busy){
+      if(only&&!fullPending&&(!dirtyScope||dirtyScope===only.scope)){
+        dirtyScope=only.scope;for(const node of only.nodes)dirtyPosters.add(node);schedule(400,true);
+      }else schedule(400);
+      return;
+    }
     const allRows=collect(only);scanStats[only?'partial':'full']++;scanStats.candidates+=allRows.length;paintSearchRows(allRows.filter(r=>r.search));
-    if(busy||Date.now()<retryAt)return;
     const rows=allRows.filter(r=>!r.search);paint(rows);
+    if(Date.now()<retryAt)return;
     const now=Date.now();
-    const ids=[...new Set(rows.map(r=>r.id))].filter(id=>!cache.has(id)||now-cache.get(id).at>=30000).slice(0,80);
+    const missing=[...new Set(rows.map(r=>r.id))].filter(id=>!cache.has(id)||now-cache.get(id).at>=30000);
+    const ids=missing.slice(0,80);
     if(!ids.length)return;
+    // Continue only if this batch really has unfinished work or new events arrived.
+    if(missing.length>ids.length)fullPending=true;
+    const requestScope=ownWatchScope(),requestRoute=location.hash;
     busy=true;const rev=revision;const controller=new AbortController();activeController=controller;const timeout=window.setTimeout(()=>controller.abort(),12000);
     try{
       const token=who.token.replace(/["\r\n]/g,'');
@@ -289,11 +313,13 @@
       const notify=()=>{if(changed){const event=new Event('misioflix-local-watch-changed');event.detail={rows:changedRows,complete};window.dispatchEvent(event);}};
       const prepare=()=>{
         if(rev!==revision||!same(who,identity()))return;
-        const scope=ownWatchScope(),active=!document.hidden&&!window.MisioFlixPlayerActive?.();
-        const currentRows=active?collect():[];
+        const active=!document.hidden&&!window.MisioFlixPlayerActive?.()&&requestRoute===location.hash&&requestScope===ownWatchScope();
+        // Repaint the actual requested cards; a recycled node is checked again by paint().
+        // New/rebound nodes have their own observer/scroll work queued while busy.
+        const currentRows=active?rows.filter(r=>requested.has(r.id)&&r.node.isConnected!==false&&!r.node.closest?.('[hidden],.hide')):[];
         return ()=>{
           if(rev!==revision||!same(who,identity()))return;
-          if(active&&!document.hidden&&scope===ownWatchScope()){
+          if(active&&!document.hidden&&requestRoute===location.hash&&requestScope===ownWatchScope()&&!window.MisioFlixPlayerActive?.()){
             const live=currentRows.filter(r=>r.node.isConnected!==false);
             paint(live.filter(r=>!r.search));paintSearchRows(live.filter(r=>r.search));
           }
@@ -302,10 +328,10 @@
       };
       if(window.MisioFlixFrameBatch&&!document.hidden)window.MisioFlixFrameBatch.request(prepare);
       else prepare()?.();
-    }catch{if(same(who,identity()))retryAt=Date.now()+15000;}
-    finally{clearTimeout(timeout);if(activeController===controller)activeController=null;busy=false;schedule(400);}
+    }catch{if(rev===revision&&same(who,identity()))retryAt=Date.now()+15000;}
+    finally{clearTimeout(timeout);if(activeController===controller)activeController=null;busy=false;if(fullPending||dirtyPosters.size)schedule(400,true);}
   }finally{mfPerfEnd243?.();}}
-  function invalidate(){for(const item of cache.values())item.at=0;schedule(700);}
+  function invalidate(){for(const item of cache.values())item.at=0;revision++;activeController?.abort();retryAt=0;schedule(700);}
   // Native Jellyfin manual playstate, never playback reporting or a MAL write.
   // The existing TogglePlayed history listener retains all historic counts.
   window.MisioFlixMountPopupWatch=async(host,item,alive,onChanged)=>{
@@ -378,11 +404,13 @@
   };
   function init(){
     const observer=new (window.MisioFlixBodyObserver||MutationObserver)(records=>{const end=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('local-watch.MutationObserver.1',records);try{noteMutations(records);}finally{end?.();}});observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-id','data-mf-overlay-ready','data-mf-detail-id','data-played','data-mf-local-id','data-mf-item-id']});
-    window.addEventListener('hashchange',()=>{
+    window.addEventListener('hashchange',event=>{
       for(const node of document.querySelectorAll('[data-mf-local-watch],[data-mf-local-episode-watch]')){
         node.removeAttribute('data-mf-local-watch');node.removeAttribute('data-mf-local-episode-watch');
       }
-      invalidate();schedule();
+      const homeHash=url=>/#\/(?:home)?(?:\?|$)/i.test(String(url||''));
+      if(homeHash(event?.oldURL)&&homeHash(event?.newURL))schedule();
+      else invalidate();
     });
     window.addEventListener('misioflix-search-toggle',()=>schedule());
     window.addEventListener('pageshow',invalidate);

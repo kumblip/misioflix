@@ -219,6 +219,20 @@ public sealed class MisioFlixController : ControllerBase
         return Ok(new { revision = await _catalog.ReadLanguageFlagsRevisionAsync(cancel).ConfigureAwait(false) });
     }
 
+    [HttpPost("api/performance-cache/reset")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    public async Task<IActionResult> ResetPerformanceCaches(CancellationToken cancel)
+    {
+        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        try
+        {
+            await _catalog.ResetPerformanceCachesAsync(Request, cancel).ConfigureAwait(false);
+            return Ok(new { cleared = true });
+        }
+        catch (UnauthorizedAccessException) { return Unauthorized(); }
+    }
+
     [HttpGet("api/language-flags/index-status")]
     [Authorize(Policy = Policies.RequiresElevation)]
     public async Task<IActionResult> LanguageFlagsIndexStatus(CancellationToken cancel)

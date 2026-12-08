@@ -600,8 +600,10 @@ public sealed partial class MisioFlixWatchHistoryService : IHostedService
             var r=t.Rounds[^1];
             bool localActivity=t.Changes.Any(c=>c.Action!="mal-import") || r.LastPlayback.HasValue || r.Items.Values.Any(e=>e.LastStarted.HasValue || e.Position>0);
             if(item is Movie or Episode) return r.Items.TryGetValue(item.Id,out var e)?new(e.State,e.Count,r.Number,e.Position,Pending(t,Root(item),item.Id,e),item is Movie && e.State!="watched"?PausedStatus(t,item.Id):null,HasLocalActivity:localActivity):null;
-            var entries=r.Items.Values.Where(e=>item is not Season || e.Season==item.Id).ToArray();
-            if(entries.Length==0)return null;
+            // A whole Series can use the existing dictionary value collection under
+            // _gate; only a Season needs a filtered snapshot. No new retained cache.
+            ICollection<Entry> entries=item is Season ? r.Items.Values.Where(e=>e.Season==item.Id).ToArray() : r.Items.Values;
+            if(entries.Count==0)return null;
             var state=entries.All(e=>e.State=="watched")?"watched":entries.Any(e=>e.State!="unwatched")?"started":"unwatched";
             var count=item is Season?t.SeasonCounts.GetValueOrDefault(item.Id):t.Count;
             var next=includeNext ? r.Items.Where(k=>(item is not Season || k.Value.Season==item.Id) && k.Value.State!="watched")
