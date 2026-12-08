@@ -201,9 +201,10 @@ public sealed partial class MisioFlixCatalogService
         // catalogue, never for the global movie/series search.
         // Use the same currently visible library IDs and administrator roles as
         // the Home carousels. Media paths may lag behind a Jellyfin folder rename.
-        // Read live authorized views. The normal helper loads the language index
-        // exactly once; mapping does not use flags and can skip that load.
+        // Load the administrator-maintained index explicitly before projecting rows.
+        // Mapping does not use flags. The views helper skips the already loaded index.
         // Absolutely no media stream probing or disk writes happen here.
+        if (!watchlistMapping) await EnsureLanguageIndexAsync(cancel).ConfigureAwait(false);
         var allowed = watchlistMapping
             ? await GetHomeLibrariesAsync(origin, auth, userId, cancel, includeLanguageRevision: false).ConfigureAwait(false)
             : await GetHomeLibrariesAsync(origin, auth, userId, cancel).ConfigureAwait(false);
@@ -619,7 +620,7 @@ public sealed partial class MisioFlixCatalogService
 
     private async Task<List<HomeLibrary>> GetHomeLibrariesAsync(Uri origin, string auth, string userId, CancellationToken cancel, bool includeLanguageRevision = true)
     {
-        if (includeLanguageRevision) await EnsureLanguageIndexAsync(cancel).ConfigureAwait(false);
+        if (includeLanguageRevision && !_languageFlagsLoaded) await EnsureLanguageIndexAsync(cancel).ConfigureAwait(false);
         using var doc = await GetJsonAsync(origin, $"Users/{Uri.EscapeDataString(userId)}/Views", auth, cancel).ConfigureAwait(false);
         var views = Get(doc.RootElement, "Items");
         var result = new List<HomeLibrary>();

@@ -8,14 +8,26 @@ class Selective263(unittest.TestCase):
   b=C.split('public async Task<CatalogResponse> ReadForAuthenticatedUserAsync',1)[1].split('// An unknown/incomplete index entry',1)[0]
   self.assertIn('"Users/Me"',b); self.assertIn('GetHomeLibrariesAsync(origin, auth, userId, cancel, includeLanguageRevision: false)',b);self.assertIn('selected is null) throw new UnauthorizedAccessException',b)
   self.assertIn('GetHomeLibrariesAsync(origin, auth, userId, cancel)',b)
-  self.assertNotIn('EnsureLanguageIndexAsync(cancel)',b)
+  self.assertEqual(b.count('await EnsureLanguageIndexAsync(cancel)'),1)
+  self.assertIn('if (!watchlistMapping) await EnsureLanguageIndexAsync(cancel)',b)
   self.assertLess(b.index(': await GetHomeLibrariesAsync(origin, auth, userId, cancel)'),b.index('var languageSnapshot = _languageIndex'))
   helper=C.split('private async Task<List<HomeLibrary>> GetHomeLibrariesAsync(',1)[1].split('private static readonly',1)[0]
   self.assertIn('bool includeLanguageRevision = true',helper); self.assertEqual(helper.count('EnsureLanguageIndexAsync(cancel)'),1)
-  self.assertIn('if (includeLanguageRevision) await EnsureLanguageIndexAsync(cancel)',helper)
+  self.assertIn('if (includeLanguageRevision && !_languageFlagsLoaded) await EnsureLanguageIndexAsync(cancel)',helper)
   self.assertIn('/Views',helper);self.assertIn('GetJsonAsync(origin, path, auth, cancel)',b);self.assertIn('OwnCatalogFingerprintCache.FindRow(ownScope',b)
   self.assertIn('ReadForAuthenticatedUserAsync(Request, cancel, input.LibraryId, ownIndex: true)',A)
   for phase in ('catalogAuthorization','catalogViews','catalogQuery','catalogProjection','catalogFingerprint'): self.assertIn(phase,D);self.assertIn(phase,C+A)
+ def test_legacy_catalog_contracts_and_bounded_cache_only_warmup(self):
+  # Reproduce the exact two assertions reported by GitHub without replacing the old tests.
+  mount=HOME.split('function mount(host)',1)[1].split('function unmountHome()',1)[0]
+  self.assertLess(mount.index('Promise.allSettled'),mount.index('scheduleCatalogWarmup(serial)'))
+  method=C.split('public async Task<CatalogResponse> ReadForAuthenticatedUserAsync',1)[1].split('private static bool? KnownPolishAudio',1)[0]
+  self.assertIn('await EnsureLanguageIndexAsync(cancel)',method)
+  self.assertIn('GetHomeLibrariesAsync(origin, auth, userId, cancel)',method)
+  self.assertLess(method.index('await EnsureLanguageIndexAsync(cancel)'),method.index('var languageSnapshot = _languageIndex'))
+  warm=HOME.split('async function warmCatalogSnapshot(',1)[1].split('// Library/type choices',1)[0]
+  self.assertIn('readCatalogSnapshot(key)',warm);self.assertNotIn('fetchCurrentCatalog(',warm);self.assertNotIn('getCatalogForSearch(',warm)
+  self.assertIn('const expires=Date.now()+5000',warm);self.assertIn('Date.now()>expires',warm)
  def test_watchlist_nfo_without_mapping_skips_membership_only(self):
   b=C.split('foreach (var season in deferredMappingSeasons)',1)[1].split('if (mappingDiagnostic is long gen)',1)[0]
   self.assertLess(b.index('!roots.Contains(root)'),b.index('ReadNfo(local.Path'))

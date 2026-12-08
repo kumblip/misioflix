@@ -29,12 +29,13 @@ test('local-watch coalesces dirty notifications during active request and catche
  for(let i=0;i<100;i++)ctx.schedule(200);assert.equal(timers.length,1);timers.shift().fn();assert.equal(calls.length,1);assert.equal(calls[0],null);
 });
 
-test('startup no longer issues full scoped catalog or watch-index warmups; foreground initialization stays',()=>{
- const startup=section(home,'// Full search catalogs and the global watch index are loaded on demand.','    }finally{mounting=false;}');
+test('startup keeps foreground first and only schedules cache-only warmup',()=>{
+ const startup=section(home,'// Full search catalogs and the global watch index are fetched on demand.','    }finally{mounting=false;}');
  for(const name of ['loadResume(serial)','paintWatchlistShelf()','prepareRecommendations(serial)','librariesReadyPromise'])assert.ok(startup.includes(name));
- assert.ok(!startup.includes('scheduleCatalogWarmup('));assert.ok(!startup.includes('scheduleWatchWarmup('));
- // No other callers. Helpers remain for previous compatibility tests only.
- for(const fn of ['scheduleCatalogWarmup','scheduleWatchWarmup'])assert.equal((home.match(new RegExp(fn+'\\(','g'))||[]).length,1);
+ assert.ok(startup.indexOf('Promise.allSettled')<startup.indexOf('scheduleCatalogWarmup(serial)'));
+ assert.ok(!startup.includes('scheduleWatchWarmup('));
+ const warmup=section(home,'  async function warmCatalogSnapshot(','  // Library/type choices');
+ assert.ok(warmup.includes('readCatalogSnapshot(key)'));assert.ok(!warmup.includes('getCatalogForSearch('));assert.ok(!warmup.includes('fetchCurrentCatalog('));
 });
 
 test('diagnostic summary aggregates session intervals without summing document-cumulative work counters',()=>{

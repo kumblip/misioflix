@@ -19,6 +19,6 @@ class CatalogSync255(unittest.TestCase):
  def test_watch_index_wired_to_surfaces(self):
   self.assertGreaterEqual(HOME.count("readWatchIndex('/home/recommendation-watch-status')"),5)
   self.assertNotIn('scheduleWatchWarmup(serial);scheduleCatalogWarmup(serial)',HOME)
-  self.assertIn("void Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady]);",HOME)
+  self.assertIn("void Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady]).then(",HOME)
   self.assertIn('clearWatchForChange();',HOME);self.assertIn('WATCH_INDEX_TTL=20000',HOME)
 if __name__=='__main__':unittest.main()

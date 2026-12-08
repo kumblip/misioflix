@@ -2554,6 +2554,16 @@
       catch(error){if(token!==currentToken()||key!==catalogFullKey('proposals'))throw error;return data;}
     });
   }
+  async function warmCatalogSnapshot(libraryId,alive){
+    const key=catalogFullKey(libraryId),token=currentToken();
+    if(!key||!alive()||catalogCache.has(key)||catalogRequests.has(key+'|'+token))return false;
+    const stored=await readCatalogSnapshot(key);
+    if(!alive()||token!==currentToken()||key!==catalogFullKey(libraryId)||catalogCache.has(key)||catalogRequests.has(key+'|'+token))return false;
+    if(!stored||Date.now()-stored.savedAt>SEARCH_CATALOG_FRESH_MS||languageIndexRevision===null||stored.data.languageRevision!==languageIndexRevision)return false;
+    catalogFetchedAt.set(key,stored.savedAt);
+    catalogCache.set(key,Promise.resolve(stored.data));
+    return true;
+  }
   let catalogWarmupSerial=-1, catalogInteractionUntil=0;
   window.addEventListener?.('scroll',()=>{catalogInteractionUntil=Date.now()+400;},{capture:true,passive:true});
   window.addEventListener?.('pointerdown',()=>{catalogInteractionUntil=Date.now()+400;},{capture:true,passive:true});
@@ -2565,10 +2575,11 @@
     const ids=[...new Set(librariesCache.filter(lib=>
       ['anime','movies','series','mixed'].includes(lib.category)&&validId(lib.id)).map(lib=>compactId(lib.id)))];
     const alive=()=>isCurrent(serial)&&token===currentToken()&&scope===catalogScope();
+    const expires=Date.now()+5000;
     let next=0;
-    // One speculative scope at a time; explicit search shares the existing promise.
+    // At most one persisted scope per mount; never issue speculative HTTP requests.
     const advance=async()=>{
-      if(!alive()||next>=ids.length||navigator.connection?.saveData)return;
+      if(!alive()||next>=ids.length||Date.now()>expires||navigator.connection?.saveData)return;
       const hold=adaptiveDelay();if(hold>0){adaptiveMetrics.warmupDeferred++;window.setTimeout(advance,Math.max(500,hold+20));return;}
       if(document.hidden||activeSearch||Date.now()<catalogInteractionUntil||Date.now()<nativePlayUntil||recommendationCardInFlight.size||recommendationWatchPending||(typeof watchIndexPending!=='undefined'&&watchIndexPending)||
          (typeof recommendationInitialized!=='undefined'&&recommendationInitialized&&!recommendationCatalogReady)||
@@ -2578,8 +2589,8 @@
         window.setTimeout(advance,500);return;
       }
       const id=ids[next++];
-      try{await getCatalogForSearch(id);}catch{/* Search can retry normally. */}
-      if(alive()&&next<ids.length)window.setTimeout(advance,200);
+      try{await warmCatalogSnapshot(id,alive);}catch{/* Explicit search can retry normally. */}
+      // Stop after one bounded local read, even when the snapshot is absent.
     };
     window.setTimeout(advance,600);
   }
@@ -5612,11 +5623,13 @@
       syncCollectionsPage();
       homePreferencesPromise=loadHomePreferences(serial);
       librariesReadyPromise=loadLibraries(serial).catch(()=>{});
-      // Full search catalogs and the global watch index are loaded on demand.
-      // Keep every foreground shelf and proposal initialization; don't launch
-      // speculative full-catalog or status-index scans after they settle.
+      // Full search catalogs and the global watch index are fetched on demand.
+      // After foreground work, optionally hydrate one fresh local search snapshot;
+      // the warmup never makes a server request or publishes a previous session.
       const resumeReady=loadResume(serial),watchlistReady=paintWatchlistShelf(),proposalsReady=prepareRecommendations(serial);
-      void Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady]);
+      void Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady]).then(()=>{
+        if(isCurrent(serial)&&homePreferencesReady)scheduleCatalogWarmup(serial);
+      });
     }finally{mounting=false;}
   }finally{mfPerfEnd243?.();}}
   function unmountHome(){
