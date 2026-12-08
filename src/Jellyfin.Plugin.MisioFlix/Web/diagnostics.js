@@ -73,7 +73,7 @@
   }
   function createBrowserSampler(win,{valid=()=>true,onLimit=()=>{},capacity=720,interval=5000,onSample=()=>{}}={}) {
     const perf=win.performance, doc=win.document;
-    const version=String(doc?.currentScript?.src||'').match(/[?&]v=(\d+\.\d+\.\d+\.\d+)(?:&|$)/)?.[1]||'0.4.262.0';
+    const version=String(doc?.currentScript?.src||'').match(/[?&]v=(\d+\.\d+\.\d+\.\d+)(?:&|$)/)?.[1]||'0.4.263.0';
     const liveRoute=()=>win.MisioFlixPlayerActive?.()?'player':routeKind(win.location?.hash);
     let active=false, started=0, stopped=0, timer=0, raf=0, lastFrame=0, observers=[], listeners=[], current='other', generation=0, routeSerial=0;
     let observerFailures=[], incidents=[], timeline=[], markers=[], network=new Map(), work=new Map(), intervalWork=new Map(), intervalNetwork=new Map(), errorKinds=new Map(), support=[], pages=new Map(), lastOffsets=new Set(), frame=null, windowStats=null;
@@ -236,6 +236,9 @@ if (typeof window !== 'undefined' && window.MisioFlixDiagnostics && !window.Misi
     function report(){
       const current=segment(), all=[...segments,current], incidents=all.flatMap((x,index)=>(x.performance.incidents||[]).map(e=>({...e,segment:index+1})));
       const summary={samples:all.reduce((n,x)=>n+x.performance.timeline.length,0),elapsedMs:all.reduce((n,x)=>n+x.performance.elapsedMs,0),incidentCounts:{longTasks:incidents.filter(x=>x.kind==='long-task').length,frameGaps:incidents.filter(x=>x.kind==='frame-gap').length,slowOperations:incidents.filter(x=>x.kind==='operation').length},worstIncidents:incidents.sort((a,b)=>b.durationMs-a.durationMs).slice(0,10)};
+      const pages=new Map();let hits=0,misses=0;
+      for(const x of all){hits+=x.cache?.hits||0;misses+=x.cache?.misses||0;for(const p of x.performance.pages||[]){const row=pages.get(p.route)||{route:p.route,visits:0,longTasks:0,longTaskMs:0,frameCount:0,slowFrames:0,peakDom:0,peakCards:0};for(const k of ['visits','longTasks','longTaskMs','frameCount','slowFrames'])row[k]+=p[k]||0;for(const k of ['peakDom','peakCards'])row[k]=Math.max(row[k],p[k]||0);pages.set(p.route,row);}}
+      summary.pages=[...pages.values()];summary.cache={hits,misses,hitRate:hits+misses?hits/(hits+misses):null};summary.segmentCount=all.length;summary.longTasks=summary.pages.reduce((n,p)=>n+p.longTasks,0);summary.longTaskMs=summary.pages.reduce((n,p)=>n+p.longTaskMs,0);
       return {...current,session:{state,storageStatus,lifecycle:[...lifecycle],startedUtc,remainingMs:Math.max(0,deadline-Date.now()),droppedSegments,storageTruncated,previousSegments:[...segments],serverCaptureAvailable:!!capturedServer,toolbarPresent:!!toolbar?.isConnected,summary}};
     }
     // Raw document counters retained across reloads. Same-document pauses

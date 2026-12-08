@@ -15,7 +15,7 @@
     return valid(uid)&&typeof token==='string'&&token?{uid,token,server:String(server||'')}:null;
   };
   const same=(a,b)=>a?.uid===b?.uid&&a?.token===b?.token&&a?.server===b?.server;
-  const cache=new Map();let owner=null,busy=false,timer=0,revision=0,retryAt=0,scrollUntil=0;
+  const cache=new Map();let owner=null,busy=false,timer=0,revision=0,retryAt=0,scrollUntil=0,activeController=null;
   const set=(node,attr,value)=>{if(value){if(node.getAttribute(attr)!==value)node.setAttribute(attr,value);}else if(node.hasAttribute(attr))node.removeAttribute(attr);};
   // Badge ownership matters when the page itself has no badge (e.g. 1×)
   // but nested episode cards have 2× or more.
@@ -39,7 +39,7 @@
     if(node.matches?.('.listItem,.episodeCard,.mf-mal-episode-row'))node.querySelector?.('.mf-round-episode-edges')?.remove();
   }
   function clear(){
-    cache.clear();revision++;retryAt=0;
+    cache.clear();revision++;retryAt=0;activeController?.abort();
     for(const node of document.querySelectorAll('[data-mf-round-state],[data-mf-round-count],[data-mf-round-pending]'))clearRound(node);
     for(const node of document.querySelectorAll('[data-mf-local-watch],[data-mf-local-episode-watch]')){
       node.removeAttribute('data-mf-local-watch');node.removeAttribute('data-mf-local-episode-watch');
@@ -187,7 +187,13 @@
   window.MisioFlixPaintSearchHistory=()=>{if(checkOwner())paintSearchRows(collect().filter(row=>row.search));};
   function schedule(delay=500,partial=false){
     if(!partial){fullPending=true;dirtyPosters.clear();dirtyScope=null;}
-    if(timer)return;
+    if(busy){
+      // A different profile must clear old decorations and cancel its request
+      // immediately, even while ordinary same-profile refreshes are coalesced.
+      if(!same(identity(),owner)){checkOwner();fullPending=true;dirtyPosters.clear();dirtyScope=null;}
+      return;
+    }
+    if(timer)return; // The active read schedules one catch-up scan in finally.
     timer=window.setTimeout(()=>{
       timer=0;
       const only=!fullPending&&dirtyScope&&dirtyPosters.size?{scope:dirtyScope,nodes:[...dirtyPosters]}:null;
@@ -257,7 +263,7 @@
     const now=Date.now();
     const ids=[...new Set(rows.map(r=>r.id))].filter(id=>!cache.has(id)||now-cache.get(id).at>=30000).slice(0,80);
     if(!ids.length)return;
-    busy=true;const rev=revision;const controller=new AbortController();const timeout=window.setTimeout(()=>controller.abort(),12000);
+    busy=true;const rev=revision;const controller=new AbortController();activeController=controller;const timeout=window.setTimeout(()=>controller.abort(),12000);
     try{
       const token=who.token.replace(/["\r\n]/g,'');
       const response=await fetch('/MisioFlix/api/local-watch?ids='+encodeURIComponent(ids.join(',')),{
@@ -297,7 +303,7 @@
       if(window.MisioFlixFrameBatch&&!document.hidden)window.MisioFlixFrameBatch.request(prepare);
       else prepare()?.();
     }catch{if(same(who,identity()))retryAt=Date.now()+15000;}
-    finally{clearTimeout(timeout);busy=false;schedule(400);}
+    finally{clearTimeout(timeout);if(activeController===controller)activeController=null;busy=false;schedule(400);}
   }finally{mfPerfEnd243?.();}}
   function invalidate(){for(const item of cache.values())item.at=0;schedule(700);}
   // Native Jellyfin manual playstate, never playback reporting or a MAL write.

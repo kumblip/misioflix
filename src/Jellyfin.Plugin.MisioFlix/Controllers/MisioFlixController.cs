@@ -193,8 +193,8 @@ public sealed class MisioFlixController : ControllerBase
     public async Task<IActionResult> LanguageFlags([FromQuery] string? ids, CancellationToken cancel)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
-        if (string.IsNullOrWhiteSpace(ids) || ids.Length > 500 ||
-            ids.Split(',', StringSplitOptions.RemoveEmptyEntries).Length > 12)
+        if (string.IsNullOrWhiteSpace(ids) || ids.Length > 1000 ||
+            ids.Split(',', StringSplitOptions.RemoveEmptyEntries).Length > 24)
             return BadRequest(new { error = "Nieprawidłowe identyfikatory kart" });
         Response.Headers.CacheControl = "private, no-store";
         try
@@ -633,6 +633,8 @@ public sealed class MisioFlixController : ControllerBase
         {
             // Every sync, even an empty delta, rechecks actual user and library membership.
             var catalog = await _catalog.ReadForAuthenticatedUserAsync(Request, cancel, input.LibraryId, ownIndex: true).ConfigureAwait(false);
+            var fingerprintMeasure = MisioFlixDiagnostics.Begin("catalogFingerprint");
+            var fingerprintStarted = fingerprintMeasure.HasValue ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             var versions = new List<object>();
             var changed = new List<object>();
             foreach (var item in catalog.items)
@@ -652,6 +654,8 @@ public sealed class MisioFlixController : ControllerBase
             var count = versions.Count;
             var unchanged = count > 0 && changed.Count == 0 && input.Known?.Count == count;
             if (unchanged) versions.Clear();
+            if (fingerprintMeasure is long fingerprintGen)
+                MisioFlixDiagnostics.Complete("catalogFingerprint", fingerprintGen, System.Diagnostics.Stopwatch.GetElapsedTime(fingerprintStarted).TotalMilliseconds, false);
             return Ok(new { count, unchanged, versions, changed, catalog.languageRevision });
         }
         catch (UnauthorizedAccessException) { return Forbid(); }

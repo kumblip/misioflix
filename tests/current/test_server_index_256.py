@@ -30,7 +30,7 @@ class ServerIndex256(unittest.TestCase):
   self.assertIn('parts.Length is < 1 or > 80',block);self.assertIn('Guid.TryParse',block)
   self.assertIn('if (ids is null)',block)
   block=C.split('public async Task<Dictionary<string, RecommendationFrameInput>> ReadRecommendationWatchStatusesAsync(',1)[1].split('public async Task<HomeResumeResponse>',1)[0]
-  for x in ('AuthenticatedUserAsync(caller, cancel)','ReadResumeAsync(origin, auth, userId, cancel, actualOnly: true)','ids.Select(id => id.ToString("N"))','ids is null || ids.Contains(id)','_history.Read(Guid.Parse(userId),local,false)','RecommendationFrameInput'):self.assertIn(x,block)
+  for x in ('AuthenticatedUserAsync(caller, cancel)','ReadResumeAsync(origin, auth, userId, cancel, actualOnly: true)','ids.Select(id => id.ToString("N"))','var requestedIds = ids?.ToHashSet()','requestedIds is null || requestedIds.Contains(id)','var profileId = Guid.Parse(userId)','_history.Read(profileId,local,false)','RecommendationFrameInput'):self.assertIn(x,block)
  def test_watchlist_noop_only_with_no_relevant_entries(self):
   block=C.split('private async Task ImportMalWatchlistAsync',1)[1].split('public async Task<(bool planned, string mal)>',1)[0]
   self.assertLess(block.index('plans.Count == 0 && !_history.NeedsWatchlistReconciliation(uid, account)'),block.index('ReadForAuthenticatedUserAsync(caller,cancel,light:true,watchlistMapping:true,watchlistRoots:reconciliationRoots)'))

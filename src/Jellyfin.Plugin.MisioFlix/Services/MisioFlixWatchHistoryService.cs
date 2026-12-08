@@ -610,6 +610,14 @@ public sealed partial class MisioFlixWatchHistoryService : IHostedService
                 .OrderByDescending(x=>x.Entry.State=="started").ThenByDescending(x=>x.Entry.LastStarted)
                 .ThenBy(x=>x.Episode!.ParentIndexNumber is >0?x.Episode.ParentIndexNumber:int.MaxValue)
                 .ThenBy(x=>x.Episode!.IndexNumber??int.MaxValue).FirstOrDefault() : default;
+            var root=Root(item);
+            bool? oneSeason=null;
+            bool IsOneSeason() { oneSeason ??= r.Items.Values.Select(e=>e.Season).Distinct().Take(2).Count()==1; return oneSeason.Value; }
+            bool PendingEntry(Entry entry) {
+                var scope=entry.Season!=Guid.Empty?entry.Season:root;
+                if(t.MalStates.ContainsKey(scope))return Pending(t,root,item.Id,entry);
+                return t.MalStates.ContainsKey(root)&&Pending(t,root,item.Id,entry,IsOneSeason());
+            }
             var scopedSeries=item is Series && entries.Any(e=>t.MalStates.ContainsKey(e.Season));
             var paused=state=="watched" || scopedSeries?null:PausedStatus(t,item.Id);
             if(paused is null && state!="watched" && item is Series) {
@@ -617,12 +625,12 @@ public sealed partial class MisioFlixWatchHistoryService : IHostedService
                 paused=scopes.Contains("dropped")?"dropped":scopes.Contains("on_hold")?"on_hold":null;
             }
             // A one-season series may use the root MAL mapping for its season.
-            if(paused is null && state!="watched" && item is Season && !t.MalStates.ContainsKey(item.Id) && r.Items.Values.Select(e=>e.Season).Distinct().Count()==1)
-                paused=PausedStatus(t,Root(item));
+            if(paused is null && state!="watched" && item is Season && !t.MalStates.ContainsKey(item.Id) && IsOneSeason())
+                paused=PausedStatus(t,root);
             if(state=="unwatched" && (paused is not null || (!localActivity && (
                 (t.MalStates.TryGetValue(item.Id,out var own) && own.Status=="watching") ||
                 (item is Series && entries.Any(e=>t.MalStates.TryGetValue(e.Season,out var scoped) && scoped.Status=="watching"))))))state="started";
-            return new(state,count,r.Number,0,(t.MalCounts.TryGetValue(item.Id,out var remoteCount)&&count>remoteCount)||entries.Any(e=>Pending(t,Root(item),item.Id,e)),paused,
+            return new(state,count,r.Number,0,(t.MalCounts.TryGetValue(item.Id,out var remoteCount)&&count>remoteCount)||entries.Any(PendingEntry),paused,
                 state=="started" && next.Episode is not null?next.Id:null,next.Episode is not null?next.Entry.Position:0,localActivity);
         }
     }

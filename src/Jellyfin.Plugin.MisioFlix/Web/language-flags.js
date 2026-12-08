@@ -100,7 +100,7 @@
   }
   function enqueue(id,target) {
     if (!owner||!target.isConnected) return;
-    if (cache.has(id)) {paint(target,cache.get(id),id);return;}
+    if (cache.has(id)) {queuePaint(target,cache.get(id),id);return;}
     if(inflight.has(id)){inflight.get(id).add(target);return;}
     if (!pending.has(id)) pending.set(id,new Set());
     pending.get(id).add(target);
@@ -113,7 +113,7 @@
     for(const [id,targets] of pending){for(const node of targets)if(!node.isConnected)targets.delete(node);if(!targets.size)pending.delete(id);}
     if(!pending.size)return;
     busy = true;
-    const picked=[...pending.entries()].slice(0,12);
+    const picked=[...pending.entries()].slice(0,24);
     for (const [key,targets] of picked){pending.delete(key);inflight.set(key,targets);}
     const requestOwner = owner, requestSerial = serial;
     const control = new AbortController();
@@ -183,7 +183,7 @@
       if(!cache.has(id))target.querySelector(':scope > .mf-language-flags')?.remove();
       target.setAttribute('data-mf-flag-id',id);
       observing.set(target,{id,epoch:observeEpoch});
-      if (cache.has(id)) paint(target,cache.get(id),id);
+      if (cache.has(id)) queuePaint(target,cache.get(id),id);
       else if (io) io.observe(target);
       else enqueue(id,target);
     }
