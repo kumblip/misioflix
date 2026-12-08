@@ -41,6 +41,7 @@ public sealed class MisioFlixController : ControllerBase
         // No arbitrary path segments; all files are embedded in the DLL.
         var (resource, contentType) = filename switch
         {
+            "startup.js" => ("Web.startup.js", "text/javascript; charset=utf-8"),
             "catalog-rules.js" => ("Web.catalog-rules.js", "text/javascript; charset=utf-8"),
             "marks.js" => ("Web.marks.js", "text/javascript; charset=utf-8"),
             "client.js" => ("Web.client.js", "text/javascript; charset=utf-8"),

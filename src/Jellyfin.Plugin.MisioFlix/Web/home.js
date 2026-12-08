@@ -197,7 +197,48 @@
   let collectionsLoad = {busy:false,loaded:false,offset:0,hasMore:true,requestId:0};
   const isCurrent = serial => homeRoot?.isConnected && epoch === serial && homeRoute() && !ownLibraryRoute() && currentToken() === owner;
   const authHeader = () => ({Authorization: `MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-home", Version="0.4.29", Token="${owner.replace(/["\r\n]/g, '')}"`});
+  const sharedMetadata=new Map(), sharedReads=new Map();
+  let metadataIdentity='',metadataHits=0,metadataMisses=0,readJoins=0,metadataGeneration=0,metadataBytes=0;
+  const METADATA_BYTES=4*1024*1024;
+  function dropMetadata(key){const old=sharedMetadata.get(key);if(old){metadataBytes-=old.bytes;sharedMetadata.delete(key);}}
+  const staticCardFields=['title','year','format','description','type','anime'];
+  function clearSharedMetadata(){sharedMetadata.clear();metadataBytes=0;sharedReads.clear();metadataGeneration++;}
+  function metadataScope(){const identity=registryIdentity();if(identity!==metadataIdentity){clearSharedMetadata();metadataIdentity=identity;metadataHits=metadataMisses=readJoins=0;}return identity;}
+  function shareCardMetadata(item){
+    if(!item||!validId(item.id)||!metadataScope()||!Array.isArray(item.genres)||!item.genres.every(x=>typeof x==='string'))return item;
+    const key=compactId(item.id)+'|'+String(item.type)+'|'+String(item.anime),now=Date.now();
+    const prev=sharedMetadata.get(key);let common;
+    if(item.genres.length>128||staticCardFields.some(k=>typeof item[k]==='string'&&item[k].length>16384))return item;
+    if(prev&&now-prev.at<45000&&staticCardFields.every(k=>prev.fields[k]===item[k])&&prev.fields.genres.length===item.genres.length&&prev.fields.genres.every((g,i)=>g===item.genres[i])){
+      common=prev.fields;metadataHits++;
+    }else{common=Object.fromEntries(staticCardFields.map(k=>[k,item[k]]));common.genres=Object.freeze([...item.genres]);metadataMisses++;}
+    const bytes=128+2*(staticCardFields.reduce((n,k)=>n+String(common[k]??'').length,0)+common.genres.reduce((n,g)=>n+g.length+16,0));
+    dropMetadata(key);sharedMetadata.set(key,{at:now,fields:common,bytes});metadataBytes+=bytes;
+    while(sharedMetadata.size>1152||metadataBytes>METADATA_BYTES||sharedMetadata.size&&now-sharedMetadata.values().next().value.at>=45000)dropMetadata(sharedMetadata.keys().next().value);
+    return {...item,...common}; // Never reuse user-specific or authorization fields.
+  }
+  function sharedMetadataStats(){metadataScope();const now=Date.now();for(const [key,value] of sharedMetadata)if(now-value.at>=45000)dropMetadata(key);return {size:sharedMetadata.size,estimatedBytes:metadataBytes,hits:metadataHits,misses:metadataMisses,joinedReads:readJoins};}
   async function request(path, method='GET', payload, timeoutMs=18000, signal=null) {
+    const endpoint=path.split('?')[0];
+    if(method!=='GET'||!['/home/recommendation-cards','/home/library-cards','/home/shelf','/home/recommendation-watch-status'].includes(endpoint))return requestUnshared(path,method,payload,timeoutMs,signal);
+    const identity=metadataScope(),generation=metadataGeneration;
+    if(identity&&owner!==currentToken())throw Error('Zmieniono sesję Jellyfin');
+    const join=identity&&method==='GET'&&!payload&&!signal&&path==='/home/recommendation-watch-status';
+    if(join&&sharedReads.has(path)){readJoins++;return sharedReads.get(path);}
+    const pending=requestUnshared(path,method,payload,timeoutMs,signal).then(data=>{
+      if(!identity)return data;
+      if(identity!==metadataScope())throw Error('Zmieniono sesję Jellyfin');
+      if(generation!==metadataGeneration)return data;
+      const endpoint=path.split('?')[0];
+      if(method==='GET'&&['/home/recommendation-cards','/home/library-cards'].includes(endpoint)&&Array.isArray(data))return data.map(shareCardMetadata);
+      if(method==='GET'&&endpoint==='/home/shelf'&&Array.isArray(data?.items))return {...data,items:data.items.map(shareCardMetadata)};
+      return data;
+    });
+    if(!join)return pending;
+    sharedReads.set(path,pending);
+    try{return await pending;}finally{if(sharedReads.get(path)===pending)sharedReads.delete(path);}
+  }
+  async function requestUnshared(path, method='GET', payload, timeoutMs=18000, signal=null) {
     const diagOwner = owner;
     const diagEnd = path.split('?')[0]==='/catalog' ? globalThis.window?.MisioFlixDiagnosticSession?.start('catalog','unknown') : null;
     const control = new AbortController();
@@ -211,7 +252,7 @@
         ...(payload ? {body:JSON.stringify(payload)} : {})
       });
       if (!result.ok) {
-        if([401,403].includes(result.status)&&diagOwner===owner&&diagOwner===currentToken())clearSharedPosters();
+        if([401,403].includes(result.status)&&diagOwner===owner&&diagOwner===currentToken()){clearSharedPosters();clearSharedMetadata();}
         throw new Error(`HTTP ${result.status}`);
       }
       const data = await result.json();
@@ -4600,7 +4641,7 @@
       for(const lib of list)removed.delete(lib.id);
       registry={identity,rows:list,byId,removed,signature,at:Date.now()};
       if(old?.signature!==signature){
-        if(old){clearSharedPosters();catalogCache.clear();catalogFetchedAt.clear();libraryFilterIndex=null;clearRecommendationCardCache();clearFinishFacts();}
+        if(old){clearSharedMetadata();clearSharedPosters();catalogCache.clear();catalogFetchedAt.clear();libraryFilterIndex=null;clearRecommendationCardCache();clearFinishFacts();}
         if(ownPage?.identity===identity){
           const lib=byId.get(ownPage.spec.id);
           if(!lib||!ownLibraryKinds.has(lib.category))ownPage.deny('Biblioteka została usunięta lub nie jest już dostępna.');
@@ -5096,7 +5137,7 @@
       }catch(error){if(current(job)){if(/^HTTP (401|403)$/.test(error.message)){deny('Biblioteka nie istnieje lub nie masz do niej dostępu.');return;}virtual.reset([]);status.textContent='Nie udało się otworzyć biblioteki. Odśwież lub użyj trybu Jellyfin.';refresh.hidden=false;}}
       finally{if(alive())refresh.disabled=false;}
     }
-    refresh.addEventListener('click',()=>{clearSharedPosters();pendingPosition=virtual.remember();void load();});
+    refresh.addEventListener('click',()=>{clearSharedMetadata();clearSharedPosters();pendingPosition=virtual.remember();void load();});
     compatibility.addEventListener('click',()=>{
       if(!alive()||!page.library)return;
       const href=page.library.href;
@@ -5222,11 +5263,34 @@
     window.MisioFlixDiagnosticSession?.homeMounted?.('0.4.143.0');
     mount(host);
   }finally{mfPerfEnd243?.();}}
+  // Bound retries for synchronous construction errors; never reload the document.
+  let startKey='',startFailures=0,startRetryAt=0,lastStartPhase='';
+  function startPhase(phase){if(phase!==lastStartPhase){lastStartPhase=phase;window.MisioFlixStartup?.record?.('home.js',phase);}}
+  function safeReconcile(){
+    try{
+      const token=currentToken(),key=window.location.hash+'|'+token;
+      if(key!==startKey){startKey=key;startFailures=0;startRetryAt=0;lastStartPhase='';}
+      if(homeRoute()&&token){
+        if(!window.MisioFlixMarks||!window.MisioFlixCatalogRules){startPhase('waiting-dependencies');return;}
+        if(!document.querySelector('#indexPage,.homePage,main')){startPhase('waiting-host');return;}
+      }else if(homeRoute())startPhase('waiting-session');
+      if(startFailures>=3||Date.now()<startRetryAt)return;
+      reconcile();if(homeRoot?.isConnected||ownPage?.root?.isConnected){startFailures=0;startPhase('ready');}
+    }catch{
+      startFailures++;startRetryAt=Date.now()+1000*startFailures;startPhase('mount-error');
+      try{unmountHome();}catch{}try{closeOwnLibraryPage();}catch{}
+      homeRoot?.remove();homeRoot=null;homeHost=null;ownPage?.root?.remove();ownPage=null;
+      // A failure before ownPage was assigned can leave the host marker behind.
+      for(const host of document.querySelectorAll('.mf-own-library-host')){host.querySelector(':scope > .mf-own-library-root')?.remove();host.classList.remove('mf-own-library-host');}
+      document.documentElement.classList.remove('mf-home-custom-active','mf-own-library-active');
+      startPhase(startFailures>=3?'fallback':'retry');
+    }
+  }
   let queued=false;
   function schedule(){
     if(queued)return;
     queued=true;
-    window.setTimeout(()=>{queued=false;reconcile();},180);
+    window.setTimeout(()=>{queued=false;safeReconcile();},180);
   }
   // Jellyfin 12.4 can occasionally attach its native /mixed scroll component
   // before its scroll-controller method is available on the first cold load.
@@ -5318,6 +5382,11 @@
   function start(){
     window.MisioFlixCheckHomeLanguageRevision=checkHomeLanguageRevision;
     window.MisioFlixSharedPosterStats=sharedPosterStats;
+    window.MisioFlixSharedMetadataStats=sharedMetadataStats;
+    for(const name of ['misioflix-language-index-revision','misioflix-mal-cache-changed'])window.addEventListener(name,clearSharedMetadata);
+    // Watch/rating updates invalidate only in-flight dynamic snapshots, not static descriptions.
+    for(const name of ['misioflix-local-watch-changed','misioflix-personal-rating-changed'])window.addEventListener(name,()=>{sharedReads.clear();});
+    document.addEventListener('visibilitychange',clearSharedMetadata);
     for(const name of ['misioflix-language-index-revision','misioflix-language-index-observed','misioflix-mal-cache-changed'])window.addEventListener(name,clearSharedPosters);
     document.addEventListener('visibilitychange',clearSharedPosters);
     window.addEventListener('misioflix-language-index-observed',()=>void checkHomeLanguageRevision(true));
@@ -5332,14 +5401,15 @@
     window.MisioFlixNativeCardResume=nativeCardResume;
     window.MisioFlixOpenLegend=openLegend;
     window.MisioFlixCloseLegend=closeLegend;
-    if(!normalizeLibraryRoute())reconcile();
     document.addEventListener('keydown',event=>{
       if(event.key==='Escape' && cardInfoModal){event.preventDefault();closeCardInfo();}
       else if(event.key==='Escape' && searchModal){event.preventDefault();closeSearch();}
     });
     window.addEventListener('click',interceptLibraryNavigation,true);
     // Registry heartbeat is independent of DOM mutations and user navigation.
-    window.setInterval?.(()=>{syncOwnRegistry();if(ownLibrariesEnabled()||menuOriginals.size)scheduleOwnMenu();},1000);
+    window.setInterval?.(()=>{metadataScope();syncOwnRegistry();if(ownLibrariesEnabled()||menuOriginals.size)scheduleOwnMenu();
+      if(!document.hidden&&homeRoute()){let retry=!homeRoot?.isConnected&&!ownPage?.root?.isConnected;try{retry=retry||owner!==currentToken();}catch{retry=true;}if(retry)schedule();}
+    },1000);
     syncOwnRegistry();
     window.addEventListener('focus',()=>{if(ownLibrariesEnabled()||homeRoute()){if(homeRoot?.isConnected&&!ownPage)void loadLibraries(epoch,true);else if(owner===currentToken()&&registryIdentity())void readLibraryRegistry(true).catch(()=>{});}});
     // The native header lives OUTSIDE our injected home. Clear our subtree on
@@ -5384,6 +5454,7 @@
     }finally{mfPerfEnd243?.();}});
     observer.observe(document.body,{childList:true,subtree:true});
     checkMixedScrollerError();
+    if(!normalizeLibraryRoute())safeReconcile();
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});
   else start();

@@ -986,7 +986,7 @@
   function schedule(){
     if(pending)return;
     pending=true;
-    window.setTimeout(decorate,190);
+    window.setTimeout(()=>{if(!globalThis.MisioFlixMarks){pending=false;return;}try{decorate();}catch{window.MisioFlixStartup?.record?.('client.js','mount-error');}},190);
   }
   // v0.4.80: ONE floating "Do góry" button for the native Jellyfin SPA,
   // collection/library pages and BOTH search dialogs. Only the real vertical
@@ -1098,7 +1098,6 @@
     // Optional cleanup of older pre-0.4.7 portal artifacts only.
     document.querySelector('#mf-portal')?.remove();
     document.querySelector('#mf-launch')?.remove();
-    decorate();
     // Jellyfin re-renders and lazy-loads images after SPA navigation without
     // firing DOMContentLoaded. Observe those inline image changes, but do not
     // re-scan the entire catalogue for each thumbnail or our own inline fix.
@@ -1177,6 +1176,10 @@
     document.addEventListener('viewshow',schedule);
     for(const evt of ['play','pause','ended','loadedmetadata'])
       document.addEventListener(evt,schedule,true);
+    let tries=0;
+    const first=()=>{try{if(!globalThis.MisioFlixMarks)throw Error('dependency');decorate();window.MisioFlixStartup?.record?.('client.js','ready');}
+      catch{window.MisioFlixStartup?.record?.('client.js','retry');if(++tries<5)window.setTimeout(first,500*tries);}};
+    first();
   }
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',init,{once:true});
   else init();

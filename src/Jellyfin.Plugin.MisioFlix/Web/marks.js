@@ -136,7 +136,13 @@
     if(mode==='full')return typeof value==='string'&&value.trim()?value.trim():'Brak opisu.';
     return value||'';
   }
+  // The shared metadata pool supplies frozen arrays; do not memoize mutable inputs.
+  const genreMemo=new WeakMap();
   function genreNames(values,{limit=Infinity,normalize=false,unique=false,lowercase=false}={}){
+    const memo=Array.isArray(values)&&Object.isFrozen(values)&&values.every(v=>typeof v==='string');
+    const key=[limit,normalize,unique,lowercase].join('|');
+    let variants=memo?genreMemo.get(values):null;
+    if(variants?.has(key))return variants.get(key).slice();
     const result=[];
     for(const value of (Array.isArray(values)?values:[])){
       if(typeof value!=='string'||!value.trim())continue;
@@ -145,6 +151,7 @@
       if(!unique||!result.includes(label))result.push(label);
       if(result.length>=limit)break;
     }
+    if(memo){if(!variants){variants=new Map();genreMemo.set(values,variants);}if(variants.size<8)variants.set(key,result.slice());}
     return result;
   }
   function genreChips(make,{cls,chipClass,values,options}){

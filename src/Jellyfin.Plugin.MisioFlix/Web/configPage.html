@@ -377,7 +377,7 @@
     if(window.MisioFlixDiagnosticSession)return window.MisioFlixDiagnosticSession;
     const api=getApi();if(typeof api?.getPluginConfiguration!=='function'){startupIssue='browser-module-missing';return null;}
     try{const config=await api.getPluginConfiguration(pluginId);if(config.WebDiagnosticsEnabled===false){startupIssue='browser-module-disabled';return null;}
-      await new Promise((resolve,reject)=>{const script=document.createElement('script');const timer=setTimeout(()=>{script.remove();reject(Error('timeout'));},5000);script.onload=()=>{clearTimeout(timer);resolve();};script.onerror=()=>{clearTimeout(timer);script.remove();reject(Error('load'));};script.src=api.getUrl('MisioFlix/assets/diagnostics.js')+'?v=0.4.245.0';document.head.appendChild(script);});
+      await new Promise((resolve,reject)=>{const script=document.createElement('script');const timer=setTimeout(()=>{script.remove();reject(Error('timeout'));},5000);script.onload=()=>{clearTimeout(timer);resolve();};script.onerror=()=>{clearTimeout(timer);script.remove();reject(Error('load'));};script.src=document.querySelector('script[data-misioflix="diagnostics"]')?.src||api.getUrl('MisioFlix/assets/diagnostics.js')+'?startup='+Date.now();document.head.appendChild(script);});
     }catch{startupIssue='browser-module-load-failed';return null;}
     if(!window.MisioFlixDiagnosticSession)startupIssue='browser-module-missing';
     return window.MisioFlixDiagnosticSession||null;
@@ -405,7 +405,7 @@
     }
     const c=browser?.cache;
     cache.textContent='Cache kart: '+(c?c.hits+' trafień / '+c.misses+' chybień'+(c.hitRate===null?'': ' ('+(100*c.hitRate).toFixed(1)+'%)'):'brak danych')+' · błędy API: serwer '+server.apiErrors+', przeglądarka '+(browser?.apiErrors??'—');
-    return {schemaVersion:3,server,browser,startupIssue};
+    return {schemaVersion:3,server,browser,startupIssue,startup:window.MisioFlixStartup?.snapshot?.()||null};
    }
    async function run(action){
     // A passive refresh must not swallow an explicit click. Cancel it and

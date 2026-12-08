@@ -107,6 +107,8 @@ public sealed class MisioFlixStartupFilter : IStartupFilter
     internal static string BuildWebAssets(PluginConfiguration config, string version)
     {
         var inject = new StringBuilder(InjectionMarker);
+        if (config.WebDiagnosticsEnabled)
+            inject.Append("<script data-misioflix=\"startup\" src=\"../MisioFlix/assets/startup.js?v=" + version + "\"></script>");
         if (config.WebSkinEnabled)
             inject.Append("<link data-misioflix=\"skin\" rel=\"stylesheet\" href=\"../MisioFlix/assets/theme.css?v=" + version + "\">");
         if (config.WebSkinEnabled)

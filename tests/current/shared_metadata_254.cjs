@@ -1,0 +1,23 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const text=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/home.js','utf8');
+const code=text.slice(text.indexOf('  const sharedMetadata=new Map()'),text.indexOf('  async function requestUnshared('));
+const id='a'.repeat(32),calls=[];let identity='server/user/session',now=0;
+const ctx={owner:'token',currentToken:()=> 'token',registryIdentity:()=>identity,validId:x=>/^[a-f0-9]{32}$/.test(x),compactId:x=>x,Date:{now:()=>now},requestUnshared:(path,...args)=>new Promise((resolve,reject)=>calls.push({path,args,resolve,reject}))};
+vm.createContext(ctx);vm.runInContext(code+'\nthis.api={request,shareCardMetadata,sharedMetadataStats,clearSharedMetadata};',ctx);
+const {request,shareCardMetadata,sharedMetadataStats,clearSharedMetadata}=ctx.api;
+const tile=(extra={})=>({id,type:'Series',anime:true,title:'Anime',description:'Opis',year:'2024',format:'TV',genres:[' Fantasy ','Akcja'],watchStatus:'unwatched',...extra});
+(async()=>{
+ let a=request('/home/recommendation-cards?ids='+id);calls.at(-1).resolve([tile()]);a=(await a)[0];
+ let b=request('/home/library-cards?libraryId=library&ids='+id);calls.at(-1).resolve([tile({watchStatus:'watched',userRating:9,memberCollectionName:'Other'})]);b=(await b)[0];
+ assert.equal(calls.length,2,'authorization in each endpoint must execute');assert.equal(a.genres,b.genres);assert.equal(b.watchStatus,'watched');assert.equal(b.userRating,9);assert.equal(b.memberCollectionName,'Other');
+ let c=request('/home/shelf?libraryId=library');calls.at(-1).resolve({items:[tile({description:'New'})]});c=(await c).items[0];assert.notEqual(c.genres,b.genres);assert.equal(c.description,'New');
+ assert.equal(sharedMetadataStats().hits,1);assert.equal(sharedMetadataStats().misses,2);
+ const count=calls.length;const p=request('/home/recommendation-watch-status','GET',undefined,90000),q=request('/home/recommendation-watch-status','GET',undefined,90000);assert.equal(calls.length,count+1);calls.at(-1).resolve({[id]:{watchStatus:'watched'}});assert.equal(await p,await q);assert.equal(sharedMetadataStats().joinedReads,1);
+ const fresh=request('/home/recommendation-watch-status');assert.equal(calls.length,count+2);calls.at(-1).resolve({});await fresh;
+ let denied=request('/home/library-cards?libraryId=forbidden&ids='+id);calls.at(-1).reject(Error('HTTP 403'));await assert.rejects(denied,/403/);
+ const old=request('/home/recommendation-cards?ids='+id);identity='other-user';calls.at(-1).resolve([tile()]);await assert.rejects(old,/Zmieniono sesję/);assert.equal(sharedMetadataStats().size,0);
+ const newItem=shareCardMetadata(tile());assert.notEqual(newItem.genres,b.genres);assert.equal(sharedMetadataStats().size,1);now=46000;assert.equal(sharedMetadataStats().size,0);
+ for(let i=0;i<2000;i++)shareCardMetadata(tile({id:i.toString(16).padStart(32,'0'),description:'x'.repeat(4000)}));assert.ok(sharedMetadataStats().size<=1152);assert.ok(sharedMetadataStats().estimatedBytes<=4*1024*1024);clearSharedMetadata();assert.equal(sharedMetadataStats().size,0);
+ const marks=require('../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js');let result=marks.genreNames(newItem.genres,{normalize:true,unique:true});assert.deepEqual(result,['Fantasy','Akcja']);result.push('Bad');assert.deepEqual(marks.genreNames(newItem.genres,{normalize:true,unique:true}),['Fantasy','Akcja']);
+ console.log('PASS 254: fresh authorization, static metadata sharing, independent user state, concurrent status coalescing, TTL, scope isolation and budget');
+})().catch(e=>{console.error(e);process.exitCode=1;});
