@@ -131,7 +131,10 @@
           if(!seasons.has(id))seasons.set(id,new Set());
           seasons.get(id).add(season);
         }
+        const sameSet=(a,b)=>a.size===b.size&&[...a].every(x=>b.has(x));
+        const same=sameSet(malResumeCatalogs,catalogs)&&sameSet(malResumeEpisodes,episodes)&&malResumeSeasons.size===seasons.size&&[...seasons].every(([id,set])=>malResumeSeasons.has(id)&&sameSet(malResumeSeasons.get(id),set));
         malResumeCatalogs=catalogs;malResumeSeasons=seasons;malResumeEpisodes=episodes;
+        if(same){malPaintStats.unchangedResume++;return;}
         if(window.MisioFlixPlayerActive?.())return;
         decorateMalCards();
         decorateMalEpisodeFrames();
@@ -980,7 +983,7 @@
   let fullMalTick=true;
   const dirtyMalCards=new Set();
   const malCardSelector='.mf-home-poster[data-mf-item-id], .card[data-mf-card="1"][data-mf-anime="1"]';
-  const malPaintStats={partial:0,full:0,candidates:0};
+  const malPaintStats={partial:0,full:0,candidates:0,ignoredOwnedUi:0,unchangedResume:0};
   window.MisioFlixMalPaintStats=()=>({...malPaintStats});
   function tick(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('mal.tick');try{
     timer=0;const previousUser=currentUser;onUserSwitch();
@@ -1007,8 +1010,11 @@
       // Both carousel types and both listing popouts use the same owned
       // poster renderer. Native/details/search/history keep the full path.
       const ownedSurface='.mf-own-library-grid,#mf-home-0412 .mf-home-shelf-scroll,.mf-home-recommendation-dialog:not(.mf-home-history-dialog):not(.mf-viewing-dialog) .mf-home-recommendation-grid';
-      if(!relevant.every(c=>c.target?.closest?.(ownedSurface))){schedule();return;}
-      for(const change of relevant)for(const node of change.addedNodes||[]){
+      const leafUI='.mf-own-library-root .mf-home-search-status,#mf-diagnostics-recorder,.mf-home-card-info-button,.mf-home-genre,.mf-language-flags';
+      const effective=relevant.filter(c=>{const target=c.target;if(target?.closest?.(ownedSurface))return true;if(target?.closest?.(leafUI)){malPaintStats.ignoredOwnedUi++;return false;}return true;});
+      if(!effective.length)return;
+      if(!effective.every(c=>c.target?.closest?.(ownedSurface))){schedule();return;}
+      for(const change of effective)for(const node of change.addedNodes||[]){
         if(node.nodeType!==1)continue;
         if(node.matches?.(malCardSelector))dirtyMalCards.add(node);
         for(const card of node.querySelectorAll?.(malCardSelector)||[])dirtyMalCards.add(card);

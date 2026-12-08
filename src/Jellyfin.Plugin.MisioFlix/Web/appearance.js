@@ -309,7 +309,7 @@
 
     render();const ro=new ResizeObserver(entries=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('appearance.ResizeObserver.1',entries);try{if(!overlay.isConnected){ro.disconnect();return;}refreshPreview();}finally{mfPerfEnd243?.();}});ro.observe(preview);header.querySelector('button').focus();
   }
-  window.MisioFlixAppearance={open};
+  window.MisioFlixAppearance={open,renderContext(category){if(!Object.hasOwn(CATS,category))return null;const view=currentView(),effective=settings(state,view,category);return {view,category,ready:ready&&account()?.key===session&&lastView===view,settings:clone(effective),geometry:dimensions(view,category,effective),dpr:window.devicePixelRatio||1};}};
   function start(){apply();void sync();window.addEventListener('resize',()=>{if(lastView!==currentView())apply();});window.addEventListener('hashchange',()=>{editor?.close();void sync();});window.addEventListener('pageshow',()=>void sync());setInterval(()=>void sync(),2500);}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
 })();

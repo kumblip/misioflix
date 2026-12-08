@@ -997,6 +997,9 @@
     image.appendChild(grid);card.classList.add('mf-collection-has-preview');
   }
 
+  const clientScanStats={full:0,ownedBatchesSkipped:0};
+  window.MisioFlixClientScanStats=()=>({...clientScanStats});
+  const ownedChanges260='.mf-own-library-grid,#mf-home-0412 .mf-home-shelf-scroll,.mf-home-recommendation-dialog:not(.mf-home-history-dialog):not(.mf-viewing-dialog) .mf-home-recommendation-grid';
   let pending=false;
   let observer;
   function playerIsVisible(){
@@ -1025,6 +1028,7 @@
     syncPlayerSkin();
     accountGuard();
     if(window.MisioFlixPlayerActive())return;
+    clientScanStats.full++;
     installFloatingLegend();
     markSections();
     markCards();
@@ -1151,8 +1155,9 @@
     // firing DOMContentLoaded. Observe those inline image changes, but do not
     // re-scan the entire catalogue for each thumbnail or our own inline fix.
     observer=new (window.MisioFlixBodyObserver||MutationObserver)(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('client.MutationObserver.3',changes);try{
-      let needsScan=false;
+      let needsScan=false,skippedOwned=false;const ownedSafe=apiToken()===ownerToken&&!previouslyPlaying;
       for(const change of changes){
+        if(ownedSafe&&change.target?.closest?.(ownedChanges260)&&![...change.addedNodes||[]].some(n=>n.matches?.('video,.videoPlayerContainer')||n.querySelector?.('video,.videoPlayerContainer'))){skippedOwned=true;continue;}
         if(change.type==='attributes' && change.attributeName==='style'){
           const image=change.target;
           if(!image.classList?.contains('cardImageContainer'))continue;
@@ -1165,7 +1170,7 @@
           needsScan=true;
         }
       }
-      if(needsScan)schedule();
+      if(needsScan)schedule();else if(skippedOwned)clientScanStats.ownedBatchesSkipped++;
     }finally{mfPerfEnd243?.();}});
     observer.observe(document.body,{childList:true,subtree:true,attributes:true,
       attributeFilter:['data-played','aria-valuenow','data-id','style']});
