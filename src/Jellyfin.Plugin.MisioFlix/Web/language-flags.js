@@ -58,6 +58,19 @@
     schedule();return true;
   }
   window.MisioFlixLegendLanguageFlag=(language,mode)=>globalThis.MisioFlixMarks.flagSvg(document,language,mode);
+  const queuedPaints=new Map();let paintJob=null;
+  function queuePaint(element,info,itemId){
+    const frame=window.MisioFlixFrameBatch;
+    if(!frame){paint(element,info,itemId);return;}
+    queuedPaints.set(element,{info,itemId,serial,owner});
+    if(paintJob)return;
+    paintJob=frame.request(()=>{const player=window.MisioFlixPlayerActive?.();return ()=>{
+      paintJob=null;const jobs=[...queuedPaints];queuedPaints.clear();
+      if(owner!==token())return;
+      if(player||document.hidden){for(const [target,job] of jobs)if(job.serial===serial&&job.owner===owner)observing.delete(target);return;}
+      for(const [target,job] of jobs)if(job.serial===serial&&job.owner===owner)paint(target,job.info,job.itemId);
+    };});
+  }
   function paint(element, info, itemId) {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('language-flags.paint');try{
     if (!element.isConnected || element.getAttribute('data-mf-flag-id') !== itemId) return;
     const old=element.querySelector(':scope > .mf-language-flags');
@@ -125,7 +138,7 @@
         const info=cache.get(id);
         // Absence is valid (permissions or media metadata missing); don't invent flags.
         if (!info) continue;
-        if(!window.MisioFlixPlayerActive?.())for (const target of targets) paint(target,info,id);
+        if(!window.MisioFlixPlayerActive?.())for (const target of targets) queuePaint(target,info,id);
       }
     } catch (_) {
       // Read-only decoration: network failure does not affect playback or navigation.

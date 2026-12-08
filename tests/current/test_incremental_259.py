@@ -6,7 +6,7 @@ class Incremental259(unittest.TestCase):
   block=C.split('public async Task<CatalogResponse> ReadForAuthenticatedUserAsync',1)[1]
   self.assertLess(block.index('GetJsonAsync(origin, path, auth, cancel)'),block.index('watchlistRoots.Contains(rootId)'))
   self.assertLess(block.index('watchlistRoots.Contains(rootId)'),block.index('_library.GetItemById(guid)'))
-  self.assertIn('plans.Count == 0 ? _history.ReadWatchlist(uid).Keys.ToHashSet() : null',C)
+  self.assertIn('plans.Count == 0 ? _history.WatchlistReconciliationRoots(uid, account) : null',C)
   self.assertIn('reconciliationRoots is null && WatchlistMalMappingIndex.TryRead(uid, catalog.items, out savedMap)',C)
   self.assertIn('if (reconciliationRoots is null) WatchlistMalMappingIndex.Store(uid, catalog.items, mapped)',C)
   self.assertIn('includeLanguageRevision: false',C)

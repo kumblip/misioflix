@@ -150,6 +150,12 @@ public sealed partial class MisioFlixWatchHistoryService : IHostedService
         lock (_gate) return Planned.TryGetValue(user, out var list) &&
             list.Entries.Keys.Any(root => !list.Sources.TryGetValue(root, out var source) || source == account);
     }
+    public HashSet<Guid> WatchlistReconciliationRoots(Guid user, int account)
+    {
+        lock (_gate) return Planned.TryGetValue(user, out var list)
+            ? list.Entries.Keys.Where(root => !list.Sources.TryGetValue(root, out var source) || source == account).ToHashSet()
+            : new HashSet<Guid>();
+    }
     public bool SetWatchlist(Guid user,Guid root,bool add)
     {
         if(user==Guid.Empty||root==Guid.Empty)throw new ArgumentException("Invalid watchlist identity");
@@ -598,12 +604,12 @@ public sealed partial class MisioFlixWatchHistoryService : IHostedService
             if(entries.Length==0)return null;
             var state=entries.All(e=>e.State=="watched")?"watched":entries.Any(e=>e.State!="unwatched")?"started":"unwatched";
             var count=item is Season?t.SeasonCounts.GetValueOrDefault(item.Id):t.Count;
-            var next=r.Items.Where(k=>includeNext && (item is not Season || k.Value.Season==item.Id) && k.Value.State!="watched")
+            var next=includeNext ? r.Items.Where(k=>(item is not Season || k.Value.Season==item.Id) && k.Value.State!="watched")
                 .Select(k=>(Id:k.Key,Entry:k.Value,Episode:_library.GetItemById(k.Key) as Episode))
                 .Where(x=>x.Episode is not null)
                 .OrderByDescending(x=>x.Entry.State=="started").ThenByDescending(x=>x.Entry.LastStarted)
                 .ThenBy(x=>x.Episode!.ParentIndexNumber is >0?x.Episode.ParentIndexNumber:int.MaxValue)
-                .ThenBy(x=>x.Episode!.IndexNumber??int.MaxValue).FirstOrDefault();
+                .ThenBy(x=>x.Episode!.IndexNumber??int.MaxValue).FirstOrDefault() : default;
             var scopedSeries=item is Series && entries.Any(e=>t.MalStates.ContainsKey(e.Season));
             var paused=state=="watched" || scopedSeries?null:PausedStatus(t,item.Id);
             if(paused is null && state!="watched" && item is Series) {

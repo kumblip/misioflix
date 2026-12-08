@@ -17,6 +17,9 @@ public static class MisioFlixDiagnostics
     private static readonly Dictionary<string, long> Counts = new();
     private static readonly Dictionary<string, long> Errors = new(), Canceled = new();
     private static readonly Dictionary<string, double> TotalMs = new();
+    private static readonly Dictionary<string, long> WorkCounts = new();
+    private static readonly HashSet<string> AllowedWork = new(StringComparer.Ordinal)
+    { "watchlistPlans", "watchlistNoPlanImports", "watchlistReconcileRoots", "watchlistMapScans", "watchlistMappedRoots", "watchlistCandidates", "watchlistEmptyCandidates", "watchlistSeasonRows", "watchlistSkippedSeasons" };
     private static bool _enabled;
     private static long _generation, _errors;
     private static long _started;
@@ -28,7 +31,7 @@ public static class MisioFlixDiagnostics
     private static double _cpuStartMs;
     private static int[] _gcStart = new int[3];
     private static readonly HashSet<string> Allowed = new(StringComparer.Ordinal)
-        { "catalog", "shelf", "shelves", "recommendationCards", "libraryCards", "recommendationGenres", "resume", "libraries", "collections", "viewingHistory", "pendingMal", "carouselFacts", "finishFacts", "viewingStatistics", "localWatch", "overlays", "languageFlags", "languageRevision", "carouselLayout", "preferences", "watchlist", "watchlistArchive", "watchlistMapping", "watchlistIndexReuse", "watchlistIndexBuild", "ratingOffers", "historyIndex", "recommendationOptions", "recommendationWatchStatus", "nativeResume", "actualResume", "itemRating", "malStatus", "malResolve", "malItem", "itemDetails" };
+        { "catalog", "shelf", "shelves", "recommendationCards", "libraryCards", "recommendationGenres", "resume", "libraries", "collections", "viewingHistory", "pendingMal", "carouselFacts", "finishFacts", "viewingStatistics", "localWatch", "overlays", "languageFlags", "languageRevision", "carouselLayout", "preferences", "watchlist", "watchlistArchive", "watchlistMapping", "watchlistMappingQuery", "watchlistMappingMembership", "watchlistMappingNfo", "watchlistIndexReuse", "watchlistIndexBuild", "watchlistIndexDelta", "ratingOffers", "historyIndex", "recommendationOptions", "recommendationWatchStatus", "recommendationWatchResume", "recommendationWatchQuery", "recommendationWatchProjection", "nativeResume", "actualResume", "itemRating", "malStatus", "malResolve", "malItem", "itemDetails" };
 
     public static void SetEnabled(bool enabled)
     {
@@ -58,7 +61,7 @@ public static class MisioFlixDiagnostics
     private static void ResetLocked()
     {
         _expiry?.Dispose(); _expiry = null; _finalProcess = null; _startedUtc = _stoppedUtc = null; _stopReason = null;
-        _generation++; _errors = 0; Samples.Clear(); Counts.Clear(); Errors.Clear(); Canceled.Clear(); TotalMs.Clear();
+        _generation++; _errors = 0; Samples.Clear(); Counts.Clear(); Errors.Clear(); Canceled.Clear(); TotalMs.Clear(); WorkCounts.Clear();
         _started = _enabled ? Stopwatch.GetTimestamp() : 0;
         if (_enabled)
         {
@@ -118,6 +121,16 @@ public static class MisioFlixDiagnostics
                 Canceled[operation] = Canceled.GetValueOrDefault(operation) + 1;
         }
     }
+    public static void CountWork(long generation, params (string Name, long Count)[] counts)
+    {
+        lock (Gate)
+        {
+            ExpireLocked();
+            if (!_enabled || generation != _generation) return;
+            foreach (var (name, count) in counts)
+                if (count >= 0 && AllowedWork.Contains(name)) WorkCounts[name] = WorkCounts.GetValueOrDefault(name) + count;
+        }
+    }
     public static object Snapshot()
     {
         lock (Gate) { ExpireLocked(); return SnapshotLocked(); }
@@ -125,6 +138,7 @@ public static class MisioFlixDiagnostics
     private static object SnapshotLocked()
     {
         return new { enabled = _enabled, startedUtc = _startedUtc, stoppedUtc = _stoppedUtc, stopReason = _stopReason, sampleCapacityPerMetric = Capacity, apiErrors = _errors, process = _enabled ? ProcessSnapshot() : _finalProcess,
+            workCounts = new Dictionary<string, long>(WorkCounts),
             operations = Allowed.OrderBy(x => x).Select(operation => new { operation, success = Counts.GetValueOrDefault(operation), errors = Errors.GetValueOrDefault(operation), canceled = Canceled.GetValueOrDefault(operation), totalSuccessMs = TotalMs.GetValueOrDefault(operation) }).ToArray(),
             metrics = Samples.OrderBy(pair => pair.Key).Select(pair => {
                 var values = pair.Value.OrderBy(v => v).ToArray();

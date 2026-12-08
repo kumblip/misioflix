@@ -5053,7 +5053,7 @@
   // to paint a card. Keep the existing renderer and native playback controls.
   let retainedFilterCards=0;
   window.MisioFlixRetainedFilterStats=()=>({retained:retainedFilterCards});
-  const windowWork260={started:0,completed:0,canceled:0,scopeCanceled:0,errors:0,reusedInFlight:0,grace:0,deferredOverscan:0,observerHeights:0,layoutReads:0,readMs:0,commitMs:0,readCount:0,commitCount:0,anchorReads:0,unchangedSlots:0,slotWrites:0,priorityPages:0,measuredRows:0,skippedRows:0,placeholderSlotsDeferred:0,skippedSlots:0};
+  const windowWork260={started:0,completed:0,canceled:0,scopeCanceled:0,errors:0,reusedInFlight:0,grace:0,deferredOverscan:0,observerHeights:0,layoutReads:0,readMs:0,commitMs:0,readCount:0,commitCount:0,anchorReads:0,unchangedSlots:0,slotWrites:0,priorityPages:0,measuredRows:0,skippedRows:0,placeholderSlotsDeferred:0,skippedSlots:0,cancelVisibleNear:0,cancelVisibleFar:0,cancelScopeReset:0,cancelScopeDispose:0,cancelSpeculative:0,cancelForeground:0,cancelAgeMs:0,keptOverscan:0,coalescedVisible:0,visiblePromotions:0};
   window.MisioFlixWindowWorkStats=()=>({...windowWork260});
   function ownLibraryWindow(grid,more,status,alive,fetchBatch,onDenied,{metric='own-library',maxAge=120000,render=(dto,poster)=>renderPreparedCard(dto,false,poster),afterMount=null}={}){
     const BATCH=24,MAX_BATCHES=48,BUFFER=1.25,MAX_AGE=maxAge;
@@ -5067,7 +5067,7 @@
     let rows=[],generation=0,dead=false,raf=0,frameTicket=null,layout=null,heights=new Map(),prefix=[0],range=[0,0],busy=null,failed=false;
     const changedIds=new Set();let reconcileAll=true;
     let cached=new Map(),mounted=new Map(),prefetchTimer=0,scrollAt=0,dirty=true,measure=true,restore=null,layoutDirty=false,lastPosition=null,prefetchRetryAt=0,prefetchKey=-1,lastScrollY=null,direction=1;
-    let motionAt=0,reverseUntil=0,fastUntil=0,latency=0;
+    let motionAt=0,reverseUntil=0,fastUntil=0,latency=0,lastPreemptAt=0;
     const top=own('div','mf-own-library-spacer'),bottom=own('div','mf-own-library-spacer');
     top.setAttribute('aria-hidden','true');bottom.setAttribute('aria-hidden','true');
     // Ignore spacer-only height changes, but retain real card size changes.
@@ -5195,7 +5195,7 @@
     }
     function clearMounted(){clearPool();for(const node of mounted.values())resize?.unobserve(node);mounted.clear();grid.replaceChildren();}
     function reset(items,position=null,preserve=false,retainMounted=false){
-      generation++;changedIds.clear();reconcileAll=true;rows=items||[];if(!preserve)cached.clear();if(busy){busy.control.abort();windowWork260.scopeCanceled++;}busy=null;
+      generation++;changedIds.clear();reconcileAll=true;rows=items||[];if(!preserve)cached.clear();if(busy){abortPage("reset");}busy=null;
       if(preserve&&retainMounted&&rows.length){
         // Only same-page, local filter/sort changes may keep a confirmed DTO's DOM.
         // All scope/revision/status reloads still use the original full reset.
@@ -5209,7 +5209,7 @@
         }
         mounted=kept;dirty=true;
       }else clearMounted();
-      failed=false;cancelPrefetch();lastScrollY=null;direction=1;motionAt=0;reverseUntil=0;fastUntil=0;layout=null;heights.clear();measureRows.clear();measureAll=true;prefix=[0];range=[0,0];restore=position;dirty=true;measure=true;layoutDirty=false;lastPosition=null;prefetchRetryAt=0;
+      failed=false;cancelPrefetch();lastScrollY=null;direction=1;lastPreemptAt=0;motionAt=0;reverseUntil=0;fastUntil=0;layout=null;heights.clear();measureRows.clear();measureAll=true;prefix=[0];range=[0,0];restore=position;dirty=true;measure=true;layoutDirty=false;lastPosition=null;prefetchRetryAt=0;
       more.hidden=true;more.disabled=false;more.textContent='Spróbuj ponownie';grid.dataset.mfOwnLibraryTotal=String(rows.length);grid.dataset.mfOwnLibraryCached=String(cached.size);
       if(rows.length){top.hidden=true;bottom.hidden=true;if(top.parentNode!==grid)grid.prepend(top);if(bottom.parentNode!==grid)grid.append(bottom);resize?.observe(grid);if(!position){const v=viewport(),y=v.top-grid.getBoundingClientRect().top;if(y>0)adjust(v,-y);}queue();}else{resize?.unobserve(grid);status.textContent='Brak pozycji pasujących do filtrów.';}
     }
@@ -5222,6 +5222,14 @@
       const protectedIds=new Set(rows.slice(a,b).map(x=>compactId(x.id)));
       for(const id of cached.keys()){if(cached.size<=MAX_BATCHES*BATCH)break;if(!protectedIds.has(id))cached.delete(id);}
       const count=String(cached.size);if(grid.dataset.mfOwnLibraryCached!==count)grid.dataset.mfOwnLibraryCached=count;
+    }
+    function abortPage(reason){
+      const p=busy;if(!p)return;
+      if(reason==='reset'||reason==='dispose'){windowWork260.scopeCanceled++;windowWork260[reason==='reset'?'cancelScopeReset':'cancelScopeDispose']++;}
+      else{lastPreemptAt=Date.now();windowWork260.canceled++;windowWork260[reason==='near'?'cancelVisibleNear':'cancelVisibleFar']++;}
+      windowWork260[p.speculative?'cancelSpeculative':'cancelForeground']++;
+      windowWork260.cancelAgeMs+=Math.max(0,performance.now()-p.started);
+      busy=null;p.control.abort();
     }
     function requestPage(key,speculative=false){
       if(dead||!alive()||busy||failed||document.hidden||key<0||key*BATCH>=rows.length)return;
@@ -5240,33 +5248,58 @@
       }).catch(error=>{
         if(dead||!alive()||job!==generation||busy!==pending||pending.control.signal.aborted)return;
         windowWork260.errors++;if(/^HTTP (401|403)$/.test(error.message)){onDenied();return;}
-        if(speculative){prefetchRetryAt=Date.now()+15000;return;}
+        if(pending.speculative){prefetchRetryAt=Date.now()+15000;return;}
         failed=true;more.hidden=false;status.textContent='Nie udało się pobrać kart. Spróbuj ponownie.';
       }).finally(()=>{finish?.();if(busy===pending){busy=null;queue();}});
     }
     function scheduleData(v,start,end,origin=grid.getBoundingClientRect().top+layout.padding){
       if(failed||document.hidden)return;
       const first=Math.max(start,rowAt(Math.max(0,v.top-origin))),last=Math.min(end,rowAt(Math.max(0,v.bottom-origin))+1);
-      // Actual viewport first, then overscan; fetch by page, never per card.
-      for(const [a,b,visible] of [[first,last,true],[start,end,false]])for(let i=a*layout.cols;i<Math.min(rows.length,b*layout.cols);i=(Math.floor(i/BATCH)+1)*BATCH){
-        const key=Math.floor(i/BATCH);if(!missingInPage(key))continue;
+      // Select by missing slots INSIDE the requested interval, not by
+      // unrelated missing items in the same 24-item page. Never preempt a
+      // useful foreground read merely to fill a non-visible buffer.
+      function missingPage(a,b,foreground){
+        const lo=Math.max(0,a*layout.cols),hi=Math.min(rows.length,b*layout.cols);
+        let best=-1,bestScore=Infinity;
+        const left=Math.floor(first*layout.cols/BATCH),right=Math.floor(Math.max(first*layout.cols,last*layout.cols-1)/BATCH);
+        for(let i=lo;i<hi;i++)if(need(i)){
+          const key=Math.floor(i/BATCH);
+          const score=foreground?(direction>0?-key:key):Math.max(left-key,key-right,0)*2+((direction<0?key<left:key>right)?0:1);
+          if(score<bestScore){best=key;bestScore=score;}
+        }
+        return best;
+      }
+      const visibleKey=missingPage(first,last,true),bufferKey=visibleKey<0?missingPage(start,end,false):-1;
+      const key=visibleKey>=0?visibleKey:bufferKey;
+      if(key>=0){
+        const visible=visibleKey>=0;
         cancelPrefetch();
-        if(busy&&busy.key!==key){
+        if(busy){
           const overlaps=(lo,hi)=>busy.key*BATCH<hi*layout.cols&&(busy.key+1)*BATCH>lo*layout.cols;
-          if(overlaps(first,last)||(!visible&&overlaps(start,end))){if(!busy.reused){busy.reused=true;windowWork260.reusedInFlight++;}return;}
+          if(busy.key===key||overlaps(first,last)){
+            if(visible&&busy.speculative){busy.speculative=false;windowWork260.visiblePromotions++;}
+            if(!busy.reused){busy.reused=true;windowWork260.reusedInFlight++;}return;
+          }
+          if(!visible){if(!busy.keptOverscan){busy.keptOverscan=true;windowWork260.keptOverscan++;}return;}
+          const nearby=overlaps(start,end)||Math.abs(busy.key-key)<=1;
           const age=performance.now()-busy.started;
-          // Brief grace for nearby reads nearing their measured completion.
-          if(visible&&overlaps(start,end)&&latency>0&&latency<=250&&age>=latency*.65&&age<latency+90){
-            if(!busy.grace){busy.grace=true;busy.graceUntil=performance.now()+Math.min(90,Math.max(1,latency+90-age));windowWork260.grace++;}
+          // Give a nearby request a single, bounded opportunity to finish.
+          // The deadline belongs to the request, never extends on scroll.
+          if(nearby&&latency>0&&latency<=350&&age<latency+90){
+            if(!busy.grace){busy.grace=true;busy.graceUntil=performance.now()+Math.min(90,Math.max(1,latency+30-age));windowWork260.grace++;}
             if(performance.now()<busy.graceUntil){prefetchTimer=setTimeout(()=>{prefetchTimer=0;queue();},Math.max(1,busy.graceUntil-performance.now()));return;}
           }
-          if(!overlaps(start,end)||visible){busy.control.abort();busy=null;windowWork260.canceled++;}
+          abortPage(nearby?'near':'far');
         }
-        if(!busy){
-          if(!visible&&Date.now()-scrollAt<100){windowWork260.deferredOverscan++;prefetchTimer=setTimeout(()=>{prefetchTimer=0;queue();},100);return;}
-          if(visible)windowWork260.priorityPages++;
-          requestPage(key);
-        }return;
+        // During rapid scroll coalesce successive visible misses only after
+        // a preemption; first paint and stable viewport are never delayed.
+        if(visible&&lastPreemptAt&&Date.now()-lastPreemptAt<110&&Date.now()-scrollAt<35){
+          windowWork260.coalescedVisible++;prefetchTimer=setTimeout(()=>{prefetchTimer=0;queue();},35);return;
+        }
+        if(!visible&&Date.now()<prefetchRetryAt){prefetchTimer=setTimeout(()=>{prefetchTimer=0;queue();},Math.max(1,prefetchRetryAt-Date.now()));return;}
+        if(!visible&&Date.now()-scrollAt<100){windowWork260.deferredOverscan++;prefetchTimer=setTimeout(()=>{prefetchTimer=0;queue();},100);return;}
+        if(visible)windowWork260.priorityPages++;
+        requestPage(key,!visible);return;
       }
       if(busy)return;
       // Data-only buffer: three rows on BOTH sides of the actual viewport.
@@ -5415,7 +5448,7 @@
     posterConnection?.addEventListener?.('change',onPosterConnection);
     for(const name of recycleEvents)window.addEventListener(name,clearPool);
     window.addEventListener('scroll',scroll,{capture:true,passive:true});window.addEventListener('resize',invalidateLayout);window.addEventListener('misioflix-appearance-changed',invalidateLayout);document.addEventListener('visibilitychange',onVisibility);more.addEventListener('click',retry);
-    return {reset,remember,dispose(){dead=true;generation++;if(busy){busy.control.abort();windowWork260.scopeCanceled++;busy=null;}cancelPrefetch();if(raf)cancelAnimationFrame(raf);if(frameTicket)window.MisioFlixFrameBatch?.cancel(frameTicket);resize?.disconnect();clearPool(true);grid.removeEventListener('load',schedulePosters,true);grid.removeEventListener('error',schedulePosters,true);posterConnection?.removeEventListener?.('change',onPosterConnection);for(const name of recycleEvents)window.removeEventListener(name,clearPool);window.removeEventListener('scroll',scroll,true);window.removeEventListener('resize',invalidateLayout);window.removeEventListener('misioflix-appearance-changed',invalidateLayout);document.removeEventListener('visibilitychange',onVisibility);more.removeEventListener('click',retry);cached.clear();mounted.clear();}};
+    return {reset,remember,dispose(){dead=true;generation++;if(busy)abortPage("dispose");cancelPrefetch();if(raf)cancelAnimationFrame(raf);if(frameTicket)window.MisioFlixFrameBatch?.cancel(frameTicket);resize?.disconnect();clearPool(true);grid.removeEventListener('load',schedulePosters,true);grid.removeEventListener('error',schedulePosters,true);posterConnection?.removeEventListener?.('change',onPosterConnection);for(const name of recycleEvents)window.removeEventListener(name,clearPool);window.removeEventListener('scroll',scroll,true);window.removeEventListener('resize',invalidateLayout);window.removeEventListener('misioflix-appearance-changed',invalidateLayout);document.removeEventListener('visibilitychange',onVisibility);more.removeEventListener('click',retry);cached.clear();mounted.clear();}};
   }
   const ownLibraryPositions=new Map();let ownPositionOwner='';
   function ownPositionKey(identity,hash){if(identity!==ownPositionOwner){ownLibraryPositions.clear();ownPositionOwner=identity;}return hash;}

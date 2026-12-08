@@ -280,8 +280,22 @@
       }
       // Bound the in-memory cache; never save private viewing state to browser storage.
       while(cache.size>1200)cache.delete(cache.keys().next().value);
-      const currentRows=collect();paint(currentRows.filter(r=>!r.search));paintSearchRows(currentRows.filter(r=>r.search));
-      if(changed){const event=new Event('misioflix-local-watch-changed');event.detail={rows:changedRows,complete};window.dispatchEvent(event);}
+      const notify=()=>{if(changed){const event=new Event('misioflix-local-watch-changed');event.detail={rows:changedRows,complete};window.dispatchEvent(event);}};
+      const prepare=()=>{
+        if(rev!==revision||!same(who,identity()))return;
+        const scope=ownWatchScope(),active=!document.hidden&&!window.MisioFlixPlayerActive?.();
+        const currentRows=active?collect():[];
+        return ()=>{
+          if(rev!==revision||!same(who,identity()))return;
+          if(active&&!document.hidden&&scope===ownWatchScope()){
+            const live=currentRows.filter(r=>r.node.isConnected!==false);
+            paint(live.filter(r=>!r.search));paintSearchRows(live.filter(r=>r.search));
+          }
+          notify();
+        };
+      };
+      if(window.MisioFlixFrameBatch&&!document.hidden)window.MisioFlixFrameBatch.request(prepare);
+      else prepare()?.();
     }catch{if(same(who,identity()))retryAt=Date.now()+15000;}
     finally{clearTimeout(timeout);busy=false;schedule(400);}
   }finally{mfPerfEnd243?.();}}

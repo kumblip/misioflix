@@ -985,7 +985,7 @@
   let fullMalTick=true;
   const dirtyMalCards=new Set();
   const malCardSelector='.mf-home-poster[data-mf-item-id], .card[data-mf-card="1"][data-mf-anime="1"]';
-  const malPaintStats={partial:0,full:0,candidates:0,ignoredOwnedUi:0,unchangedResume:0,ignoredDecoration:0};
+  const malPaintStats={partial:0,full:0,candidates:0,ignoredOwnedUi:0,unchangedResume:0,ignoredDecoration:0,ignoredUnrelated:0};
   window.MisioFlixMalPaintStats=()=>({...malPaintStats});
   function tick(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('mal.tick');try{
     timer=0;const previousUser=currentUser;onUserSwitch();
@@ -1020,7 +1020,17 @@
         if(nodes.length&&nodes.every(n=>n.nodeType===1&&n.matches?.(decoration))){malPaintStats.ignoredDecoration++;return false;}
         if(target?.closest?.(ownedSurface))return true;if(target?.closest?.(leafUI)){malPaintStats.ignoredOwnedUi++;return false;}return true;});
       if(!effective.length)return;
-      if(!effective.every(c=>c.target?.closest?.(ownedSurface))){schedule();return;}
+      const outside=effective.filter(c=>!c.target?.closest?.(ownedSurface));
+      if(outside.length){
+        const relevantSelector=malCardSelector+',#itemDetailPage,.detailPagePrimaryContainer,.mf-home-hero,.mf-home-folder-buttons,.mf-home-mal-button,.card,.listItem,.episodeCard,.mf-home-resume-card';
+        const touches=node=>node?.nodeType===1&&(node.matches?.(relevantSelector)||node.querySelector?.(relevantSelector));
+        // On owned pages only, skip unrelated text/admin/toolbar changes.
+        // Any route change, native card/detail change or removal of the MAL
+        // button retains the full path; ambiguous native routes are untouched.
+        const owned=document.querySelector('.mf-own-library-root,#mf-home-0412,.mf-home-recommendation-dialog');
+        if(!owned||!/^#\/home(?:\?|$)/i.test(location.hash||'')||outside.some(c=>c.target?.closest?.(relevantSelector)||[...c.addedNodes||[],...c.removedNodes||[]].some(touches))){schedule();return;}
+        malPaintStats.ignoredUnrelated+=outside.length;
+      }
       for(const change of effective)for(const node of change.addedNodes||[]){
         if(node.nodeType!==1)continue;
         if(node.matches?.(malCardSelector))dirtyMalCards.add(node);

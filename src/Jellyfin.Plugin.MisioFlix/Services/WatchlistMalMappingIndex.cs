@@ -36,6 +36,49 @@ internal static class WatchlistMalMappingIndex
             return true;
         }
     }
+    // A delta is accepted only against a complete, freshly authorized projection.
+    // Rebuild changed roots (including old and new parents of moved seasons),
+    // not every root. Never reuse an entry after failed/partial traversal.
+    internal static bool TryUpdate(Guid user, IReadOnlyList<CatalogItem> current, out Dictionary<Guid, HashSet<int>>? map)
+    {
+        map = null;
+        if (current.Count > MaxLinks) return false;
+        lock (Gate)
+        {
+            Expire(DateTimeOffset.UtcNow);
+            if (!Entries.TryGetValue(user, out var previous)) return false;
+            var old = new Dictionary<Guid, Row>();
+            foreach (var row in previous.Rows)
+                if (!Guid.TryParse(row.Id, out var id) || !old.TryAdd(id, row)) return false;
+            var fresh = new Dictionary<Guid, Row>();
+            var changed = new HashSet<Guid>();
+            static Guid Root(Row row) => Guid.TryParse(row.Type == "Season" ? row.Parent : row.Id, out var root) ? root : Guid.Empty;
+            foreach (var item in current)
+            {
+                var row = Project(item);
+                if (!Guid.TryParse(row.Id, out var id) || !fresh.TryAdd(id, row)) return false;
+                if (!old.Remove(id, out var prior)) changed.Add(Root(row));
+                else if (prior != row) { changed.Add(Root(prior)); changed.Add(Root(row)); }
+            }
+            foreach (var row in old.Values) changed.Add(Root(row));
+            changed.Remove(Guid.Empty);
+            if (changed.Count > 128) return false;
+            var roots = fresh.Values.Where(row => row.Anime && row.Type is ("Movie" or "Series"))
+                .Select(Root).ToHashSet();
+            var updated = new Dictionary<Guid, HashSet<int>>(previous.Map);
+            foreach (var root in changed) updated.Remove(root);
+            foreach (var row in fresh.Values)
+            {
+                if (!row.Anime || row.MalId is not int mid || row.Type is not ("Movie" or "Series" or "Season")) continue;
+                var root = Root(row);
+                if (!changed.Contains(root) || !roots.Contains(root)) continue;
+                if (!updated.TryGetValue(root, out var ids)) updated[root] = ids = new();
+                ids.Add(mid);
+            }
+            map = updated;
+            return true;
+        }
+    }
     internal static void Store(Guid user, IReadOnlyList<CatalogItem> current, Dictionary<Guid, HashSet<int>> map)
     {
         if (current.Count > MaxLinks || map.Values.Sum(x => (long)x.Count) > MaxLinks) return;
