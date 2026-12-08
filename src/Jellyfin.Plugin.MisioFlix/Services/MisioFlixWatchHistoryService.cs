@@ -592,6 +592,32 @@ public sealed partial class MisioFlixWatchHistoryService : IHostedService
             return t.SearchSummaries.GetValueOrDefault(item.Id);
         }
     }
+    // A single locked read of the already-authorized startup roots/seasons.
+    // Do not look up Jellyfin entities, query episode rows, repair history or
+    // write to the canonical DB. No other user's titles enter the result.
+    internal Dictionary<Guid,SearchSummary> ReadStartupSummaries(Guid userId, IReadOnlyDictionary<Guid,Guid> itemRoots)
+    {
+        lock (_gate)
+        {
+            var result = new Dictionary<Guid,SearchSummary>();
+            try
+            {
+                if (!Db.TryGetValue(userId, out var titles)) return result;
+                foreach (var (id,root) in itemRoots)
+                {
+                    if (!titles.TryGetValue(root, out var title)) continue;
+                    title.SearchSummaries ??= BuildSearchSummaries(title,root);
+                    if (title.SearchSummaries.TryGetValue(id,out var summary)) result[id]=summary;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+            {
+                _log.LogWarning(ex,"MisioFlix startup history unavailable");
+                result.Clear(); // unknown, never "unwatched"
+            }
+            return result;
+        }
+    }
     // Only the three fields used by recommendation frames are read from the
     // existing saved aggregate. Old finale rules must still go through Read.
     public bool TryReadRecommendationSummary(Guid userId, BaseItem item, out SearchSummary? summary)

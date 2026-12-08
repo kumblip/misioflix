@@ -34,7 +34,60 @@
   // from an anime-detail visit; missing information stays unknown, not Jellyfin-owned.
   const indexKey=uid=>`misioflix-mal-index-v2:${compact(uid)}`;
   const mappingKey=uid=>`misioflix-mal-bindings-v1:${compact(uid)}`;
-  function indexState(uid){try{const x=JSON.parse(localStorage.getItem(indexKey(uid))||'null');return x&&x.entries&&typeof x.entries==='object'?x:{entries:{},full:false};}catch{return {entries:{},full:false};}}
+  function storedIndexState(uid){try{const x=JSON.parse(localStorage.getItem(indexKey(uid))||'null');return x&&x.entries&&typeof x.entries==='object'?x:{entries:{},full:false};}catch{return {entries:{},full:false};}}
+  // Home uses an account-confirmed, server/user/token-scoped memory projection.
+  // Detail editors retain their original caches and API behavior.
+  let homeArchive=null,homeArchiveGeneration=0,homeArchiveOverrides=new Map();
+  function homeArchiveScope(){const api=apiClient(),server=typeof api?.serverId==='function'?api.serverId():api?.serverId;
+    return valid(server)&&valid(userId())&&token()?JSON.stringify([compact(server),compact(userId()),token()]):'';}
+  function currentHomeArchive(uid){return homeRoute()&&homeArchive?.scope&&homeArchive.scope===homeArchiveScope()&&compact(uid)===compact(userId())?{...homeArchive,entries:homeArchive.displayEntries||homeArchive.entries}:null;}
+  function indexState(uid){return currentHomeArchive(uid)||storedIndexState(uid);}
+  function resetHomeArchive(){homeArchive=null;homeArchiveOverrides.clear();homeArchiveGeneration++;}
+  window.MisioFlixStartupMalGeneration=()=>{onUserSwitch();return homeArchiveGeneration;};
+  window.MisioFlixApplyStartupMal=(packet,generation)=>{
+    const scope=homeArchiveScope(),uid=compact(userId());
+    if(!scope||!homeRoute()||generation!==homeArchiveGeneration||!packet||!Number.isInteger(packet.account)||packet.account<0)return null;
+    const prior=homeArchive?.scope===scope?homeArchive:null;
+    if(packet.complete!==true){
+      // An unavailable or disconnected account is not an authoritative empty MAL list.
+      if(prior?.account===packet.account&&prior.full)return {account:prior.account,versions:prior.versions,changed:false,changedIds:[]};
+      homeArchiveOverrides.clear();
+      homeArchive={scope,account:packet.account,entries:{},versions:null,full:false,serverSnapshot:true};
+      decorateMalCards([...document.querySelectorAll('.mf-home-poster[data-mf-item-id], .card[data-mf-card="1"][data-mf-anime="1"]')]);
+      return {account:packet.account,versions:null,changed:!!prior,changedIds:prior?Object.keys(prior.entries).map(Number):[]};
+    }
+    if(packet.account<=0||!packet.entries||typeof packet.entries!=='object'||Array.isArray(packet.entries)||!packet.versions||typeof packet.versions!=='object'||!Array.isArray(packet.removed)||!Number.isInteger(packet.count)||packet.count<0||packet.count>20000)return null;
+    if(packet.full!==true&&(!prior?.full||prior.account!==packet.account||!prior.versions))return null;
+    const entries=packet.full===true?{}:{...prior.entries},versions=packet.full===true?{}:{...prior.versions};
+    const changedIds=new Set(),removed=new Set();
+    for(const id of packet.removed){if(!Number.isSafeInteger(id)||id<=0||removed.has(id)||!(id in entries))return null;removed.add(id);delete entries[id];delete versions[id];changedIds.add(id);}
+    for(const [key,value] of Object.entries(packet.entries)){
+      const id=Number(key),hash=packet.versions[key];
+      if(!Number.isSafeInteger(id)||id<=0||String(id)!==key||removed.has(id)||!value||value.mal_id!==id||typeof value.status!=='string'||!/^[a-f0-9]{64}$/i.test(hash||''))return null;
+      if(prior?.account!==packet.account||prior?.versions?.[key]!==hash)changedIds.add(id);
+      entries[id]=value;versions[id]=hash;
+    }
+    if(Object.keys(entries).length!==packet.count||Object.keys(packet.versions).length!==Object.keys(packet.entries).length)return null;
+    if(packet.full===true)for(const id of Object.keys(prior?.entries||{}))if(!(id in entries)||prior.account!==packet.account)changedIds.add(Number(id));
+    // A detail read/edit during the request increments generation. It may not
+    // be overwritten by this older archive. Do not write archive data into the
+    // editor's localStorage or into MAL/Jellyfin history.
+    const asOf=Date.parse(packet.asOf),displayEntries={...entries};
+    for(const [id,override] of homeArchiveOverrides){
+      if(override.scope!==scope||override.account!==packet.account||asOf>=override.at){homeArchiveOverrides.delete(id);changedIds.add(id);continue;}
+      if(override.entry==null)delete displayEntries[id];else displayEntries[id]=override.entry;
+    }
+    homeArchive={scope,account:packet.account,entries,displayEntries,versions,full:true,serverSnapshot:true,asOf};
+    if(changedIds.size||!prior?.full){
+      const bindings=loadBindings(uid);
+      const cards=[...document.querySelectorAll('.mf-home-poster[data-mf-item-id], .card[data-mf-card="1"][data-mf-anime="1"]')].filter(card=>{
+        const id=Number(card.dataset.mfMalId||bindings[compact(card.dataset.mfItemId||card.getAttribute('data-id'))]||0);
+        return !prior?.full||prior.account!==packet.account||changedIds.has(id);
+      });
+      decorateMalCards(cards);
+    }
+    return {account:packet.account,versions,changed:changedIds.size>0,changedIds:[...changedIds]};
+  };
   function loadIndex(uid){return indexState(uid).entries;}
   function storeIndex(uid,entries,full=false){try{localStorage.setItem(indexKey(uid),JSON.stringify({at:Date.now(),entries,full}));}catch{}}
   function loadBindings(uid){try{return JSON.parse(localStorage.getItem(mappingKey(uid))||'{}')||{};}catch{return {};}}
@@ -272,7 +325,7 @@
     }
   }finally{mfPerfEnd243?.();}}
   function saveIndexEntry(uid,malId,entry){
-    const state=indexState(uid),data=state.entries;if(entry)data[malId]=entry;else delete data[malId];storeIndex(uid,data,state.full);
+    const state=storedIndexState(uid),data=state.entries;if(entry)data[malId]=entry;else delete data[malId];storeIndex(uid,data,state.full);
     window.dispatchEvent(new Event('misioflix-mal-cache-changed'));
   }
   let indexRequest=null,indexRequestedUser='';
@@ -290,7 +343,7 @@
   function malRatingPaw(){return globalThis.MisioFlixMarks.paw(document,globalThis.MisioFlixMarks.colors.rating,'mf-home-paw','mf-mal-rating-paw');}
   function malCardStatus(uid, snapshot, bindings, mediaId, suppliedMalId){
     const malId=Number(suppliedMalId||bindings[mediaId]||0);
-    const entry=malId>0?snapshot.entries[malId]||loadCache(uid,malId)?.entry:null;
+    const entry=malId>0?snapshot.entries[malId]||(!snapshot.serverSnapshot?loadCache(uid,malId)?.entry:null):null;
     const state=entry?statusState(entry):(malId>0&&snapshot.full?'unwatched':'unknown');
     return {malId,entry,state};
   }
@@ -340,6 +393,7 @@
   }finally{mfPerfEnd243?.();}}
 
   const clearCache=uid=>{
+    resetHomeArchive();
     try{for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i);if((k?.startsWith(`misioflix-mal-v3:${compact(uid)}:`)||k?.startsWith(`misioflix-mal-v2:${compact(uid)}:`)||k?.startsWith(`misioflix-mal-v1:${compact(uid)}:`))||k===indexKey(uid)||k===mappingKey(uid))localStorage.removeItem(k);}}catch{}
     window.dispatchEvent(new Event('misioflix-mal-cache-changed'));
   };
@@ -380,6 +434,7 @@
   function onUserSwitch(){
     const uid=compact(userId());
     if(uid===currentUser)return;
+    resetHomeArchive();
     document.querySelectorAll('[data-mf-mal-pause]').forEach(n=>n.removeAttribute('data-mf-mal-pause'));
     currentUser=uid;connection=null;connectionPromise=null;homeButton=null;
     malResumeCatalogs=new Set();malResumeSeasons=new Map();malResumeEpisodes=new Set();malResumeReadAt=0;malResumePromise=null;malResumeRevision++;
@@ -394,7 +449,7 @@
     if(connection&&!force)return connection;
     if(connectionPromise&&!force)return connectionPromise;
     const user=currentUser;
-    const work=request('/connection').then(data=>{
+    const work=request(homeRoute()&&!force?'/connection/local':'/connection').then(data=>{
       if(user===currentUser){connection=data;syncHomeButton();}
       return data;
     }).finally(()=>{if(user===currentUser)connectionPromise=null;});
@@ -433,6 +488,7 @@
     window.setTimeout(()=>URL.revokeObjectURL(url),30000);
   }
   async function archivePulse(){
+    if(homeRoute()&&typeof window.MisioFlixHomeUsesStartupMal==='function'&&window.MisioFlixHomeUsesStartupMal()!==false)return; // Home schedules refresh after initial rendering.
     const uid=userId();if(!valid(uid)||!token())return;
     if(archivePulseUser===uid&&Date.now()-lastArchivePulse<90000)return;
     archivePulseUser=uid;lastArchivePulse=Date.now();
@@ -555,7 +611,18 @@
     const arr=[...document.querySelectorAll('#itemDetailPage.mf-detail-compact')];
     return arr.reverse().find(p=>p.isConnected&&p.dataset.mfDetailId===id&&p.getClientRects().length>0)||null;
   }
-  function storeVisible(uid,malId,entry){saveCache(uid,malId,entry);saveIndexEntry(uid,malId,entry);sessionValidated.add(`${uid}:${malId}`);}
+  function storeVisible(uid,malId,entry){
+    homeArchiveGeneration++;
+    const scope=homeArchiveScope(),account=homeArchive?.scope===scope?homeArchive.account:0;
+    if(scope&&compact(uid)===compact(userId())&&Number.isInteger(account)&&account>0){
+      homeArchiveOverrides.set(Number(malId),{scope,account,entry,at:Date.now()});
+      if(homeArchive?.scope===scope&&homeArchive.account===account){
+        const displayEntries={...(homeArchive.displayEntries||homeArchive.entries)};
+        if(entry==null)delete displayEntries[malId];else displayEntries[malId]=entry;
+        homeArchive.displayEntries=displayEntries;
+      }
+    }
+    saveCache(uid,malId,entry);saveIndexEntry(uid,malId,entry);sessionValidated.add(`${uid}:${malId}`);}
   function showDetailMalRating(panel,entry,ctx){
     const page=panel.closest('#itemDetailPage');if(!page)return;
     // Only MAL-backed anime detail pages. Do not overwrite Jellyfin's stored rating.

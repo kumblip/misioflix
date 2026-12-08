@@ -462,6 +462,12 @@ public sealed class MisioFlixMalService
         return null;
     }
 
+    public async Task<MalConnection> ReadLocalConnectionAsync(string userId, CancellationToken cancel)
+    {
+        var token = await ReadTokenAsync(UserId(userId), cancel).ConfigureAwait(false);
+        return token is null ? new MalConnection(false, null, null) : new MalConnection(true, token.MalUserId > 0 ? token.MalUserId : null, token.MalUsername);
+    }
+
     public async Task<Dictionary<int, MalEntry>> ReadAllAsync(string userId, bool refresh, CancellationToken cancel)
     {
         var user = UserId(userId);

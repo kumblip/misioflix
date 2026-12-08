@@ -1,11 +1,11 @@
 {
   "guid": "97d15b37-b868-492b-83da-eb67b16a0d44",
   "name": "MisioFlix",
-  "description": "MisioFlix 0.4.265: wspólny odczyt, trwały indeks techniczny NFO/MAL i szybka watchlista",
+  "description": "MisioFlix 0.4.266: trwały katalog startowy, lokalne MAL, synchronizacja różnicowa",
   "overview": "Native Jellyfin 12.4 skin, native cards, NFO anime overlays and personalized ratings",
   "owner": "kumblip",
   "category": "General",
-  "version": "0.4.265.0",
+  "version": "0.4.266.0",
   "targetAbi": "12.4.0.0",
   "status": "Active",
   "autoUpdate": false,

@@ -221,13 +221,14 @@ public sealed class MisioFlixController : ControllerBase
 
     [HttpPost("api/performance-cache/reset")]
     [Authorize(Policy = Policies.RequiresElevation)]
-    public async Task<IActionResult> ResetPerformanceCaches(CancellationToken cancel)
+    public async Task<IActionResult> ResetPerformanceCaches(CancellationToken cancel, [FromQuery] bool full = true)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
         Response.Headers.CacheControl = "private, no-store";
         try
         {
-            await _catalog.ResetPerformanceCachesAsync(Request, cancel).ConfigureAwait(false);
+            if (full) await _catalog.ResetPerformanceCachesAsync(Request, cancel).ConfigureAwait(false);
+            else await _catalog.ResetPerformanceCachesAsync(Request, cancel, full:false).ConfigureAwait(false);
             return Ok(new { cleared = true });
         }
         catch (UnauthorizedAccessException) { return Unauthorized(); }
@@ -643,6 +644,58 @@ public sealed class MisioFlixController : ControllerBase
         }
     }
 
+    [HttpGet("api/catalog/startup")]
+    [Authorize]
+    [MisioFlixMeasure("catalog")]
+    public async Task<IActionResult> StartupCatalog(CancellationToken cancel)
+    {
+        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        try { return Ok(await _catalog.ReadStartupCatalogAsync(Request, cancel).ConfigureAwait(false)); }
+        catch (UnauthorizedAccessException) { return Unauthorized(); }
+        catch (HttpRequestException) { return StatusCode(502); }
+    }
+
+    public sealed record StartupCatalogRefreshRequest(Dictionary<string,string>? Known, bool RecheckCatalog, int KnownMalAccount = 0, Dictionary<int,string>? KnownMal = null);
+    [HttpPost("api/catalog/startup/refresh")]
+    [Authorize]
+    [RequestSizeLimit(4_000_000)]
+    public async Task<IActionResult> StartupCatalogRefresh([FromBody] StartupCatalogRefreshRequest input, CancellationToken cancel)
+    {
+        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        if (input.Known is null || input.Known.Count > 30000 || input.Known.Any(x => !Guid.TryParse(x.Key, out _) || x.Value is null || x.Value.Length != 64) || !ValidStartupMalKnown(input.KnownMal)) return BadRequest();
+        try { return Ok(await _catalog.RefreshStartupCatalogAsync(Request, input.Known, input.RecheckCatalog, input.KnownMalAccount, input.KnownMal, cancel).ConfigureAwait(false)); }
+        catch (UnauthorizedAccessException) { return Unauthorized(); }
+        catch (HttpRequestException) { return StatusCode(502); }
+    }
+
+    private static bool ValidStartupMalKnown(Dictionary<int,string>? known) => known is null ||
+        (known.Count <= 20000 && known.All(x => x.Key > 0 && x.Value is not null && x.Value.Length == 64));
+    public sealed record StartupMalRefreshRequest(int KnownMalAccount = 0, Dictionary<int,string>? KnownMal = null);
+    [HttpGet("api/home/startup-mal")]
+    [Authorize]
+    public async Task<IActionResult> StartupMal(CancellationToken cancel)
+    {
+        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        try { return Ok(await _catalog.ReadStartupMalAsync(Request, cancel).ConfigureAwait(false)); }
+        catch (UnauthorizedAccessException) { return Unauthorized(); }
+        catch (HttpRequestException) { return StatusCode(502); }
+    }
+    [HttpPost("api/home/startup-mal/refresh")]
+    [Authorize]
+    [RequestSizeLimit(2_000_000)]
+    public async Task<IActionResult> StartupMalRefresh([FromBody] StartupMalRefreshRequest input, CancellationToken cancel)
+    {
+        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        if (!ValidStartupMalKnown(input.KnownMal)) return BadRequest();
+        try { return Ok(await _catalog.RefreshStartupMalAsync(Request, input.KnownMalAccount, input.KnownMal, cancel).ConfigureAwait(false)); }
+        catch (UnauthorizedAccessException) { return Unauthorized(); }
+        catch (HttpRequestException) { return StatusCode(502); }
+    }
+
     public sealed record OwnCatalogSyncRequest(Guid LibraryId, Dictionary<string, string>? Known);
 
     [HttpPost("api/catalog/sync")]
@@ -902,6 +955,19 @@ public sealed class MisioFlixController : ControllerBase
         catch (UnauthorizedAccessException) { return Unauthorized(); }
         catch (InvalidOperationException e) { return BadRequest(new { error = e.Message }); }
         catch (HttpRequestException) { return StatusCode(502, new { error = "Nie można sprawdzić połączenia MAL" }); }
+    }
+
+    [HttpGet("api/mal/connection/local")]
+    [Authorize]
+    public async Task<IActionResult> MalConnectionLocal(CancellationToken cancel)
+    {
+        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        try {
+            var user = await _catalog.GetAuthenticatedUserIdAsync(Request, cancel).ConfigureAwait(false);
+            var connection = await _mal.ReadLocalConnectionAsync(user, cancel).ConfigureAwait(false);
+            return Ok(new { connected = connection.Connected, username = connection.Username, malUserId = connection.MalUserId });
+        } catch (UnauthorizedAccessException) { return Unauthorized(); }
     }
 
     // Fast user-scoped NFO lookup; does not load a whole Jellyfin catalogue or MAL list.

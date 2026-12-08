@@ -101,6 +101,10 @@ internal sealed class TechnicalNfoIndex
             finally { try { File.Delete(temp); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } }
         }
     }
+    internal void DropMemory()
+    {
+        lock (Gate) { _file = null; _entries.Clear(); _dirty = false; _bytes = 0; _generation++; }
+    }
     internal void Clear()
     {
         lock (Gate)

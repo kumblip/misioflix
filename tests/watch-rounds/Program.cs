@@ -23,6 +23,7 @@ try {
  var service=New();await service.StartAsync(default);
  CombinedCatalogFixtures.Verify();
  TechnicalIndexFixtures.Verify(dir);
+ StartupCatalogFixtures.Verify(dir);
  void Eq<T>(T actual,T expected,string label){if(!EqualityComparer<T>.Default.Equals(actual,expected))throw new Exception($"{label}: {actual} != {expected}");}
  void State(BaseItem item,string state,int count,int round){var x=service.Read(user.Id,item)??throw new Exception("Missing state");Eq(x.State,state,"state");Eq(x.Count,count,"count");Eq(x.Round,round,"round");
    if(item is Movie or Series){
@@ -59,6 +60,16 @@ try {
  sessions.Start(other,e1,"g");Eq(service.Read(other.Id,e1)!.Count,0,"other user");State(e1,"unwatched",6,3);
  var movie=new Movie();lib.Items.Add(movie);sessions.Start(user,movie,"m");sessions.Stop(user,movie,"m",true);State(movie,"watched",1,1);
  sessions.Start(user,movie,"m2");State(movie,"started",1,2);sessions.Stop(user,movie,"m2",true);State(movie,"watched",2,2);
+ // 266: private startup aggregates are scoped even with identical requested IDs.
+ var startupRoots266=new Dictionary<Guid,Guid>{{movie.Id,movie.Id},{series.Id,series.Id},{s1.Id,series.Id}};
+ var startupCalls266=lib.ReadCalls;
+ var startupA266=service.ReadStartupSummaries(user.Id,startupRoots266);
+ var startupB266=service.ReadStartupSummaries(other.Id,startupRoots266);
+ Eq(startupA266[movie.Id].Count,2,"startup movie count A");Eq(startupA266[movie.Id].Round,2,"startup movie round A");
+ Eq(startupB266.ContainsKey(movie.Id),false,"startup movie not inherited by B");
+ Eq(startupA266[series.Id],service.ReadSearchSummary(user.Id,series)!,"startup series A");
+ Eq(startupB266[series.Id],service.ReadSearchSummary(other.Id,series)!,"startup series B");
+ Eq(lib.ReadCalls,startupCalls266,"startup aggregate avoids library reads");
  // Local history retains stored rounds and is user-scoped.
  var movieHistory=service.ReadViewingHistory(user.Id,movie)!;
  Eq(movieHistory.summary.count,2,"history total completions");Eq(movieHistory.rounds.Length,2,"stored rounds");

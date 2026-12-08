@@ -141,7 +141,7 @@ public sealed class MisioFlixMalArchiveService
 
     /// <summary>Schedule a nonblocking refresh on first activity or when 72 hours passed.
     /// Only one sync per user; errors never delete the previous snapshot.</summary>
-    public void CheckDue(string userId, bool force = false)
+    public void CheckDue(string userId, bool force = false, TimeSpan? maxAge = null)
     {
         var user = Normalize(userId);
         if (!_mal.Connected(user)) return;
@@ -152,7 +152,7 @@ public sealed class MisioFlixMalArchiveService
         if (!force)
         {
             var old = ReadState(user);
-            if (old is not null && now - old.LastSuccessUtc < DueInterval)
+            if (old is not null && now - old.LastSuccessUtc < (maxAge ?? DueInterval))
                 return;
             if (_attempts.TryGetValue(user, out var last) && now - last < RetryInterval) return;
         }
@@ -191,6 +191,34 @@ public sealed class MisioFlixMalArchiveService
                 if (_rerun.TryRemove(user, out _)) CheckDue(user, force:true);
             }
         });
+    }
+
+    // Called after the initial Home paint. Join the existing archive scheduler;
+    // never start a second MAL read on every tab/route change. Old complete data
+    // is retained on errors. Manual edits still use the existing forced rerun.
+    public async Task<bool> RefreshForHomeAsync(string userId, CancellationToken cancel)
+    {
+        var user = Normalize(userId);
+        var account = _mal.LinkedMalAccountId(user);
+        if (!_mal.Connected(user)) return false;
+        var before = ReadState(user);
+        if (before is not null && DateTimeOffset.UtcNow - before.LastSuccessUtc < RetryInterval && !_running.ContainsKey(user)) return false;
+        var old = ReadWatchStatuses(user);
+        CheckDue(user, maxAge: RetryInterval);
+        var until = DateTimeOffset.UtcNow.AddSeconds(35);
+        while (_running.ContainsKey(user) && DateTimeOffset.UtcNow < until)
+            await Task.Delay(250, cancel).ConfigureAwait(false);
+        if (_running.ContainsKey(user) || _mal.LinkedMalAccountId(user) != account) return false;
+        var after = ReadState(user);
+        if (after is null || after.LastSuccessUtc == before?.LastSuccessUtc) return false;
+        var fresh = ReadWatchStatuses(user);
+        if (fresh is null) return false;
+        // Ignore export timestamps; these alone must not trigger a catalog refresh.
+        static string Signature(ArchivedWatchStatuses row) => JsonSerializer.Serialize(new {
+            Entries = row.Entries.OrderBy(x => x.Key), Scores = row.Scores.OrderBy(x => x.Key),
+            Progress = row.Progress.OrderBy(x => x.Key), Rewatches = row.RewatchCounts.OrderBy(x => x.Key), Plans = row.PlanDates.OrderBy(x => x.Key),
+            Premiere = row.PremiereDates.OrderBy(x => x.Key), Dates = row.ViewingDates.OrderBy(x => x.Key) });
+        return old is null || Signature(old) != Signature(fresh);
     }
 
     public async Task RefreshAsync(string userId, CancellationToken cancel)
@@ -270,7 +298,9 @@ public sealed class MisioFlixMalArchiveService
     public sealed record ArchivedWatchStatuses(int MalUserId, string? Username,
         string? ExportedAtUtc, Dictionary<int, string> Entries, Dictionary<int,MisioFlixWatchHistoryService.MalProgress> Progress)
     {
+        public bool Complete { get; init; }
         public Dictionary<int,int> Scores { get; init; } = new();
+        public Dictionary<int,int> RewatchCounts { get; init; } = new();
         public Dictionary<int,DateTimeOffset> ViewingDates { get; init; } = new();
         public Dictionary<int,DateTimeOffset> PlanDates { get; init; } = new();
         public DateTimeOffset ReadStartedAtUtc { get; init; } = DateTimeOffset.MinValue;
@@ -327,6 +357,7 @@ public sealed class MisioFlixMalArchiveService
                 ? stamp : DateTimeOffset.MinValue;
             var statuses = new Dictionary<int, string>();
             var scores = new Dictionary<int,int>();
+            var rewatchesRaw = new Dictionary<int,int>();
             var completions = new Dictionary<int,MisioFlixWatchHistoryService.MalProgress>();
             var viewingDates = new Dictionary<int,DateTimeOffset>();
             var planDates = new Dictionary<int,DateTimeOffset>();
@@ -352,6 +383,7 @@ public sealed class MisioFlixMalArchiveService
                     premiereDates[id] = premiereText;
                 var rewatching=info.TryGetProperty("is_rewatching",out var rw) && rw.ValueKind==JsonValueKind.True;
                 int? episodes=info.TryGetProperty("num_episodes_watched",out var eps)&&eps.TryGetInt32(out var ep)&&ep>=0?ep:null;
+                if (info.TryGetProperty("num_times_rewatched",out var rawRewatches) && rawRewatches.ValueKind == JsonValueKind.Number && rawRewatches.TryGetInt32(out var rawCount) && rawCount >= 0) rewatchesRaw[id]=rawCount;
                 int? count=info.TryGetProperty("num_times_rewatched",out var rewatches)&&rewatches.TryGetInt32(out var n)&&n>=0
                     ?n+((n>0||statuses[id]=="completed"||rewatching)?1:0):statuses[id]=="completed"?1:null;
                 completions[id]=new(count??(rewatching?1:0),episodes,rewatching,statuses[id]);
@@ -366,7 +398,7 @@ public sealed class MisioFlixMalArchiveService
             var currentLinked = _mal.LinkedMalAccountId(user);
             if (currentLinked != linkedId) return null;
             return new ArchivedWatchStatuses(accountId, state.MalUsername,
-                state.LastSuccessUtc.ToString("O", CultureInfo.InvariantCulture), statuses, completions) { Scores=scores, ViewingDates=viewingDates, PremiereDates=premiereDates, PlanDates=planDates,ReadStartedAtUtc=readStarted };
+                state.LastSuccessUtc.ToString("O", CultureInfo.InvariantCulture), statuses, completions) { Complete=statuses.Count==expected, Scores=scores, RewatchCounts=rewatchesRaw, ViewingDates=viewingDates, PremiereDates=premiereDates, PlanDates=planDates,ReadStartedAtUtc=readStarted };
         }
         catch (JsonException) { return null; }
         catch (IOException) { return null; }

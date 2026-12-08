@@ -6,6 +6,8 @@ public sealed class CatalogItem
     public string type { get; set; } = "";
     public string parent_series_id { get; set; } = "";
     public int? mal_id { get; set; }
+    internal StartupPersonalState? StartupPersonal { get; set; }
+    public List<string> library_ids { get; set; } = new();
     public bool anime { get; set; }
     public string title { get; set; } = "";
     public List<string> search_titles { get; set; } = new();

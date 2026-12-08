@@ -41,6 +41,7 @@ public sealed partial class MisioFlixCatalogService
     private static readonly ConcurrentDictionary<string, NfoCacheEntry> ParsedNfoCache = new(
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly TechnicalNfoIndex _technicalNfoIndex;
+    private readonly StartupCatalogStore _startupCatalog;
     private readonly string _homePreferencesPath;
     private static readonly SemaphoreSlim HomePreferencesGate = new(1, 1);
     private readonly string _hiddenResumePath;
@@ -62,6 +63,7 @@ public sealed partial class MisioFlixCatalogService
         _mediaSources = mediaSources;
         _history=history; _mal=mal; _malArchive=malArchive;
         // Separate JSON state, never the Jellyfin database, media or NFO files.
+        _startupCatalog = new StartupCatalogStore(Path.Combine(applicationPaths.DataPath, "misioflix", "startup-catalog-v1"));
         _technicalNfoIndex = new TechnicalNfoIndex(Path.Combine(applicationPaths.DataPath, "misioflix", "technical-nfo-index.json"));
         _homePreferencesPath = Path.Combine(applicationPaths.DataPath, "misioflix", "home-preferences.json");
         _hiddenResumePath = Path.Combine(applicationPaths.DataPath, "misioflix", "hidden-resume.json");
@@ -168,8 +170,12 @@ public sealed partial class MisioFlixCatalogService
         finally { HomePreferencesGate.Release(); }
     }
 
-    public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, Guid? libraryId = null, bool light = false, bool carouselFacts = false, bool ownIndex = false, bool watchlistMapping = false, IReadOnlySet<Guid>? watchlistRoots = null, bool includeWatchlist = false, IReadOnlySet<int>? watchlistPlanIds = null, IReadOnlySet<Guid>? watchlistRelevantRoots = null)
+    public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, Guid? libraryId = null, bool light = false, bool carouselFacts = false, bool ownIndex = false, bool watchlistMapping = false, IReadOnlySet<Guid>? watchlistRoots = null, bool includeWatchlist = false, IReadOnlySet<int>? watchlistPlanIds = null, IReadOnlySet<Guid>? watchlistRelevantRoots = null, bool includeStartupPersonal = false)
     {
+        // Only the startup route persists private projections. Legacy light reads
+        // must not overwrite a complete profile snapshot with a technical-only one.
+        var startupGeneration = includeStartupPersonal && light && !libraryId.HasValue && !watchlistMapping && !carouselFacts && !ownIndex ? _startupCatalog.Begin() : -1;
+        var startupStarted = DateTimeOffset.UtcNow;
         var catalogDiagnostic = watchlistMapping ? null : MisioFlixDiagnostics.Begin("catalog");
         var catalogStarted = catalogDiagnostic.HasValue ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         double catalogQueryMs = 0, catalogProjectionMs = 0;
@@ -229,6 +235,7 @@ public sealed partial class MisioFlixCatalogService
         if (catalogDiagnostic is long viewsGen)
             MisioFlixDiagnostics.Complete("catalogViews", viewsGen, System.Diagnostics.Stopwatch.GetElapsedTime(viewsStarted).TotalMilliseconds, false);
         var result = new List<CatalogItem>();
+        var startupUser = startupGeneration >= 0 ? Guid.Parse(userId) : Guid.Empty;
         var ownScope = ownIndex ? origin.AbsoluteUri + "|" + Guid.Parse(userId).ToString("N") + "|" + libraryId?.ToString("N") : string.Empty;
         // Only consult the existing offline MAL archive for missing NFO air dates.
         // Never start a MAL request or use personal viewing dates for release filters.
@@ -255,7 +262,9 @@ public sealed partial class MisioFlixCatalogService
                        (includeAnimeFolders ? ",Folder" : string.Empty) +
                        (watchlistMapping
                            ? "&Fields=ParentId&EnableUserData=false&EnableImages=false"
-                           : light ? "&Fields=Genres,DateCreated,ParentId&EnableUserData=false&EnableImages=false"
+                           : light ? (startupGeneration >= 0
+                               ? "&Fields=Genres,DateCreated,ParentId,RecursiveItemCount&EnableUserData=true&EnableImages=false"
+                               : "&Fields=Genres,DateCreated,ParentId&EnableUserData=false&EnableImages=false")
                            : ownIndex ? "&Fields=Genres,DateCreated,ParentId&EnableUserData=true&EnableImages=false"
                            : "&Fields=Genres,Overview,DateCreated,ChildCount,RecursiveItemCount,ParentId&EnableUserData=true") +
                        "&EnableTotalRecordCount=false" +
@@ -396,6 +405,7 @@ public sealed partial class MisioFlixCatalogService
                             ? NormalizeCatalogGuid(Get(json, "SeriesId"), Get(json, "ParentId")) : string.Empty,
                         genres = isAnime ? local?.Genres ?? new List<string>() : Strings(Get(json, "Genres")),
                         mal_id = local?.MalId,
+                        StartupPersonal = startupGeneration >= 0 ? ReadStartupNative(json, isAnime) : null,
                         date_added = Text(Get(json, "DateCreated")),
                         pl_audio = KnownPolishAudio(itemId, languageSnapshot), pl_subtitles = KnownSubtitles(itemId, "pl", languageSnapshot),
                         en_subtitles = KnownSubtitles(itemId, "en", languageSnapshot),
@@ -613,6 +623,14 @@ public sealed partial class MisioFlixCatalogService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(x => x, StringComparer.CurrentCultureIgnoreCase).ToArray();
         var response = new CatalogResponse(result, new GenreSets(animeGenres, mediaGenres), languageSnapshot.Revision);
+        if (startupGeneration >= 0)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var startupRows = AttachStartupHistory(startupUser,result.Select(StartupCatalogRow.From).ToArray());
+            response = response with { StartupProfile = startupUser, StartupRows = startupRows };
+            _startupCatalog.Save(startupGeneration, new StartupCatalogStore.Snapshot(2, StartupScope(origin, userId),
+                StartupViews(allowed), languageSnapshot.Revision, startupStarted, startupRows));
+        }
         // Reuse only this request's complete authorized light projection, never
         // a persisted catalog or a permission result from another request.
         if (includeWatchlist && light && !libraryId.HasValue && !carouselFacts && !watchlistMapping)
@@ -3101,7 +3119,7 @@ public sealed partial class MisioFlixCatalogService
         return (date.Year, date.Month switch { <= 3 => "winter", <= 6 => "spring", <= 9 => "summer", _ => "autumn" });
     }
 
-    public async Task ResetPerformanceCachesAsync(HttpRequest caller, CancellationToken cancel)
+    public async Task ResetPerformanceCachesAsync(HttpRequest caller, CancellationToken cancel, bool full = true)
     {
         var (_, _, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
         var uid = Guid.Parse(userId);
@@ -3111,7 +3129,8 @@ public sealed partial class MisioFlixCatalogService
         {
             // Derived caches only. Do not delete the language index, MAL archive,
             // playback history, preferences, watchlist, credentials or media files.
-            _technicalNfoIndex.Clear();
+            if (full) { _technicalNfoIndex.Clear(); _startupCatalog.Clear(); }
+            else _technicalNfoIndex.DropMemory();
             ParsedNfoCache.Clear();
             SeasonProbes.Clear();
             OwnCatalogFingerprintCache.Clear();
@@ -3408,6 +3427,10 @@ public sealed record CatalogResponse(List<CatalogItem> items, GenreSets genres, 
     internal string? OwnIndexScope { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     internal Dictionary<Guid,DateTimeOffset>? StartupWatchlist { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal Guid? StartupProfile { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal StartupCatalogRow[]? StartupRows { get; init; }
 }
 
 public sealed class CatalogItem
@@ -3455,6 +3478,8 @@ public sealed class CatalogItem
     public int? completed_count { get; set; }
     public int? cycle { get; set; }
     public int? mal_id { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal StartupPersonalState? StartupPersonal { get; set; }
     public string watch_status { get; set; } = "unwatched";
 }
 
@@ -3507,7 +3532,7 @@ public sealed class OverlayInfo
 // Personal home rows; every instance is derived from an allowed user-scoped Jellyfin item.
 public sealed record HistoryIndexRow(string id,string type,string watchStatus,int count,int round,bool malPending,string? malStatus,
     DateTimeOffset? lastPlayed,string[] libraryIds,string name,bool anime);
-public sealed record HomeLibrary(string id, string name, string category, string href, string catalogRevision = "", string animeRole = "", bool catalogSync = true);
+public sealed record HomeLibrary(string id, string name, string category, string href, string catalogRevision = "", string animeRole = "", bool catalogSync = true, bool startupCatalog = true);
 public sealed record HomeShelfResponse(string libraryId, string libraryName, string mode,
     int startIndex, bool hasMore, List<HomeTile> items, int? nextStartIndex = null);
 public sealed class HomeTile
