@@ -53,7 +53,7 @@ const browser={ApiClient:{getCurrentUserId:()=>user,accessToken:()=> 'token'},lo
  setTimeout:()=>1,clearTimeout(){},addEventListener(){},dispatchEvent(){}};
 let reads=0;
 const fetch=async(url,options)=>{
- if(url==='/MisioFlix/api/resume'){
+ if(url==='/MisioFlix/api/resume/active'){
    assert.equal(options.cache,'no-store');
    return {ok:true,json:async()=>({items:[
      {catalog_id:series,id:ids[1],season:1,position_ticks:1500000,next_up:false},

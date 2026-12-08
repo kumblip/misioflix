@@ -53,7 +53,7 @@ let payload={items:[
  ],hidden:[{catalog_id:'f'.repeat(32),position_ticks:400,next_up:false}]};
 let fetchCount=0;
 const fakeFetch=async(url,opts)=>{
- assert.equal(url,'/MisioFlix/api/resume');
+ assert.equal(url,'/MisioFlix/api/resume/active');
  assert.ok(!opts.method || opts.method==='GET');
  assert.equal(opts.cache,'no-store');fetchCount++;
  return {ok:true,json:async()=>payload};

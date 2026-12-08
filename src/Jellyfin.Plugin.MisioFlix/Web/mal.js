@@ -90,7 +90,7 @@
     malResumeReadAt=Date.now();
     const work=(async()=>{
       try{
-        const response=await fetch('/MisioFlix/api/resume',{headers:headers(),cache:'no-store',credentials:'same-origin'});
+        const response=await fetch('/MisioFlix/api/resume/active',{headers:headers(),cache:'no-store',credentials:'same-origin'});
         if(!response.ok)throw new Error(`Jellyfin resume: HTTP ${response.status}`);
         const body=await response.json();
         if(uid!==currentUser)return;

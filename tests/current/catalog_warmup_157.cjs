@@ -7,15 +7,15 @@ function extract(a,b){const i=src.indexOf(a),j=src.indexOf(b,i+a.length);assert.
 const id=n=>n.toString(16).padStart(32,'0');
 const A=id(1),B=id(2),C=id(3),D=id(4);
 function setup(){
-  const timers=[],calls=[],jobs=[],token={value:'token-a'},scope={value:'user-a'},now={serial:1};
-  const context={window:{setTimeout:(fn,ms)=>timers.push({fn,ms})},document:{hidden:false},
+  const timers=[],calls=[],jobs=[],token={value:'token-a'},scope={value:'user-a'},now={serial:1,ms:1000};
+  const context={Date:{now:()=>now.ms},navigator:{connection:{}},window:{setTimeout:(fn,ms)=>timers.push({fn,ms})},document:{hidden:false},
     currentToken:()=>token.value,catalogFullKey:()=>'',catalogScope:()=>scope.value,isCurrent:s=>s===now.serial,
     validId:x=>/^[a-f0-9]{32}$/i.test(x),compactId:x=>x,
     librariesCache:[{id:A,category:'anime'},{id:B,category:'movies'},{id:A,category:'anime'},{id:C,category:'collections'},{id:D,category:'series'}],
     nativePlayUntil:0,activeSearch:null,recommendationCardInFlight:new Map(),recommendationWatchPending:null,
     rows:new Map(),recommendationRows:new Map(),recommendationInitialized:false,recommendationCatalogReady:false,homePreferencesBusy:false,
     getCatalogForSearch:key=>{calls.push(key);if(key==='proposals')return Promise.resolve({items:[]});return new Promise((resolve,reject)=>jobs.push({resolve,reject}));}};
-  vm.createContext(context);vm.runInContext(extract('  function getRecommendationCatalog(){','  // Library/type choices'),context);
+  vm.createContext(context);vm.runInContext(extract('  const adaptiveMetrics=','  let homeRoot = null;')+extract('  function getRecommendationCatalog(){','  // Library/type choices'),context);
   return {context,timers,calls,jobs,token,scope,now,run:()=>{assert.ok(timers.length);return timers.shift().fn();}};
 }
 test('light request first, then one authorized search scope at a time; visible work wins',async()=>{
@@ -52,4 +52,12 @@ test('real cache isolates light/full and coalesces concurrent foreground and bac
   assert.equal((await light).items[0].title,undefined);assert.equal((await full).items[0].title,'Full');assert.equal((await same).items[0].title,'Full');
   await ctx.getRecommendationCatalog();await ctx.getCatalogForSearch(C);assert.equal(calls.length,2);
   const stale=ctx.getCatalogForSearch(D,true);token='b';pending[2].resolve({items:[],genres:{}});await assert.rejects(stale,/Zmieniono użytkownika/);
+});
+
+test('adaptive hold defers speculative catalogs only; Save-Data stops queued work',async()=>{
+  const h=setup(),c=h.context;
+  c.scheduleCatalogWarmup(1);c.adaptiveNoteRead(800);await h.run();assert.equal(h.calls.length,0);assert.equal(c.adaptiveDelay(),1600);
+  h.now.ms+=1700;const first=h.run();assert.deepEqual(h.calls,[A]);h.jobs[0].resolve();await first;
+  c.navigator.connection.saveData=true;await h.run();assert.deepEqual(h.calls,[A]);assert.equal(h.timers.length,0);
+  const h2=setup();h2.context.navigator.connection.saveData=true;h2.context.scheduleCatalogWarmup(1);assert.equal(h2.timers.length,0);
 });

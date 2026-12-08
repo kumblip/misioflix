@@ -33,7 +33,7 @@ class TestHome0412(unittest.TestCase):
     self.assertIn('Items?UserId=',method)
     self.assertIn('catalogId:N',method)
     self.assertIn('HiddenGate',method)
-    self.assertIn('ReadResumeForAuthenticatedUserAsync(caller',SERV)
+    self.assertIn('ReadResumeAsync(origin, auth, userId, cancel)',SERV)
   def test_not_new_portal(self):
     self.assertIn("document.querySelector('main')",WEB)
     self.assertIn("homeRoute()",WEB)

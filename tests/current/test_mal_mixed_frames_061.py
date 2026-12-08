@@ -34,7 +34,7 @@ class MALGoldGreenFrame061(unittest.TestCase):
         self.assertNotIn('simklSeriesId',CATALOG)
         self.assertIn('malResumeSeasons.get(catalog)?.has(number)',MAL)
     def test_read_only_resume_with_authenticated_user_and_safe_failure(self):
-        self.assertIn("fetch('/MisioFlix/api/resume'",MAL)
+        self.assertIn("fetch('/MisioFlix/api/resume/active'",MAL)
         self.assertIn('headers:headers()',MAL)
         self.assertIn('if(uid!==currentUser)return',MAL)
         self.assertIn('malResumeReadAt=Date.now()-30000',MAL)

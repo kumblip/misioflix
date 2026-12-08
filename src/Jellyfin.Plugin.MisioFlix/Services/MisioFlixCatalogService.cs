@@ -1293,7 +1293,7 @@ public sealed partial class MisioFlixCatalogService
         var result = new Dictionary<string, RecommendationFrameInput>(StringComparer.OrdinalIgnoreCase);
         var malEnabled = Plugin.Instance?.Configuration.WebMalEnabled != false;
         // Exactly the visible Resume entries used by both frame decorators.
-        var resume = await ReadResumeForAuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
+        var resume = await ReadResumeAsync(origin, auth, userId, cancel, actualOnly: true).ConfigureAwait(false);
         var localResuming = resume.items.Concat(resume.hidden).Where(x => !x.next_up && x.position_ticks > 0)
             .Select(x => Guid.TryParse(x.catalog_id, out var id) ? id.ToString("N") : x.catalog_id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -1353,7 +1353,7 @@ public sealed partial class MisioFlixCatalogService
     public async Task<HomeResumeResponse> ReadHomeResumeAsync(HttpRequest caller, CancellationToken cancel)
     {
         var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
-        var entries = await ReadResumeForAuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
+        var entries = await ReadResumeAsync(origin, auth, userId, cancel).ConfigureAwait(false);
         var all = entries.items.Concat(entries.hidden).ToList();
         var cards = new Dictionary<string, HomeTile>(StringComparer.OrdinalIgnoreCase);
         // One bounded Items call per batch, no entire-library lookup or NFO scan.
@@ -1896,9 +1896,17 @@ public sealed partial class MisioFlixCatalogService
     /// Text/genre metadata still comes only from the authorised catalogue / anime NFO.
     /// Hidden entries are per user and never alter Jellyfin's playback history.
     /// </summary>
-    public async Task<ResumeResponse> ReadResumeForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, bool includeRemoved=false)
+    public async Task<ResumeResponse> ReadResumeForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, bool includeRemoved=false, bool actualOnly=false)
     {
         var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
+        return await ReadResumeAsync(origin, auth, userId, cancel, includeRemoved, actualOnly).ConfigureAwait(false);
+    }
+
+    // Callers already authenticated by this service reuse that identity for this
+    // request only. No cross-request cache of playback positions or credentials.
+    private async Task<ResumeResponse> ReadResumeAsync(Uri origin, string auth, string userId,
+        CancellationToken cancel, bool includeRemoved=false, bool actualOnly=false)
+    {
         var result = new List<ResumeItem>();
         var byCatalog = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -1943,31 +1951,36 @@ public sealed partial class MisioFlixCatalogService
             }
         }
 
-        // Shows/NextUp also contains serials between episodes where no specific episode
-        // has a resumable position. Resume entries take precedence for each series.
-        try
+        // A visual resume indicator only consumes real positions. NextUp
+        // cannot contribute to it; keep the full query for playback consumers.
+        if (!actualOnly)
         {
-            const int batchSize = 200;
-            for (var offset = 0; offset < 3000; offset += batchSize)
+            // Shows/NextUp also contains serials between episodes where no specific episode
+            // has a resumable position. Resume entries take precedence for each series.
+            try
             {
-                using var doc = await GetJsonAsync(origin,
-                    $"Shows/NextUp?UserId={Uri.EscapeDataString(userId)}&StartIndex={offset}&Limit={batchSize}&EnableUserData=true",
-                    auth, cancel).ConfigureAwait(false);
-                var items = Get(doc.RootElement, "Items");
-                if (items.ValueKind != JsonValueKind.Array) break;
-                var received = 0;
-                foreach (var item in items.EnumerateArray())
+                const int batchSize = 200;
+                for (var offset = 0; offset < 3000; offset += batchSize)
                 {
-                    received++;
-                    var entry = ToResumeItem(item, isNextUp: true);
-                    if (entry is not null && byCatalog.Add(entry.catalog_id)) result.Add(entry);
+                    using var doc = await GetJsonAsync(origin,
+                        $"Shows/NextUp?UserId={Uri.EscapeDataString(userId)}&StartIndex={offset}&Limit={batchSize}&EnableUserData=true",
+                        auth, cancel).ConfigureAwait(false);
+                    var items = Get(doc.RootElement, "Items");
+                    if (items.ValueKind != JsonValueKind.Array) break;
+                    var received = 0;
+                    foreach (var item in items.EnumerateArray())
+                    {
+                        received++;
+                        var entry = ToResumeItem(item, isNextUp: true);
+                        if (entry is not null && byCatalog.Add(entry.catalog_id)) result.Add(entry);
+                    }
+                    if (received < batchSize) break;
                 }
-                if (received < batchSize) break;
             }
-        }
-        catch (HttpRequestException e) when (e.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.BadRequest)
-        {
-            // Do not break the resumable movie list if the NextUp route is unavailable.
+            catch (HttpRequestException e) when (e.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.BadRequest)
+            {
+                // Do not break the resumable movie list if the NextUp route is unavailable.
+            }
         }
 
         // A rewatch may have no native NextUp because all episodes are already marked Played.
@@ -1991,6 +2004,11 @@ public sealed partial class MisioFlixCatalogService
         // A finale can credit skipped episodes locally. Native Jellyfin may still
         // advertise their old resume points. Keep unknown/new episodes eligible.
         result.RemoveAll(x=>Guid.TryParse(x.id,out var id) && _library.GetItemById(id) is BaseItem media && _history.IsLocallyWatched(Guid.Parse(userId),media));
+        // Apply after local round candidates have replaced native entries.
+        // A local NextUp can supersede an obsolete native resume; filtering it
+        // earlier would incorrectly resurrect the old position.
+        if (actualOnly) result.RemoveAll(x => x.next_up || x.position_ticks <= 0);
+        if (result.Count == 0) return new ResumeResponse(new List<ResumeItem>(), new List<ResumeItem>());
         var hidden = await ReadHiddenForUserAsync(userId, cancel).ConfigureAwait(false);
         var removed = await ReadRemovedForUserAsync(userId, cancel).ConfigureAwait(false);
         // A removed series stays out even when other unfinished episodes exist.

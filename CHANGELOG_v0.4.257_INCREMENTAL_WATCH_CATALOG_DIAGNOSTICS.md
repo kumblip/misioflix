@@ -1,0 +1,50 @@
+# 0.4.257.0 — statusy przyrostowe, katalog, watchlista, diagnostyka
+
+Aktualizacja różnicowa względem 0.4.255.0. Nie zmienia CSS, ustawień personalizacji ani jakości obrazów.
+
+## Indeks oglądania
+- Kompletne zdarzenie lokalnego statusu oznacza tylko zmienione filmy/seriale; odcinek lub sezon z potwierdzonym `rootId` wskazuje serial. Zdarzenie niekompletne, brak powiązania, zmiana konta, MAL lub uprawnień, przekroczenie limitu 80 korzeni i wygaśnięcie wymagają pełnego odczytu.
+- Autoryzowany GET `home/recommendation-watch-status?ids=...` używa tej samej projekcji i reguł historii, włącznie z danymi Resume; nie ufa wartości statusu dostarczonej przez przeglądarkę. Brak pozycji w odpowiedzi usuwa odpowiedni wpis. Wynik innego użytkownika lub generacji jest odrzucany.
+- Częściowy odczyt nie przedłuża 20-sekundowej ważności pozostałej części indeksu. Nie ma trwałego zapisu statusów. Liczniki `watchIndex.partialReads`, `partialRows`, `partialFallbacks`.
+
+## Katalog
+- W autoryzowanym katalogu kompaktowym konkretnej biblioteki anime nie wykonujemy zbędnego odwrotnego odczytu przynależności każdego elementu; inne ścieżki zachowują poprzednie mapowanie. Nie agregujemy zestawów gatunków, których endpoint sync nie zwraca.
+- Serwerowy indeks odcisków SHA-256: klucz obejmuje potwierdzoną tożsamość serwera, użytkownika, bibliotekę i ID pozycji. Ponowne wykorzystanie odcisku tylko po porównaniu wszystkich 14 pól aktualnego autoryzowanego wiersza, z uwzględnieniem kolejności tablic i statusu dostępności języka. Limit 8192 wpisów, 8 MiB szacowanego rozmiaru, 2 minuty bez użycia (wygasłe wpisy sprzątane podczas odczytów). Indeks nie zapisuje tokenów.
+- Nadal wykonujemy autoryzowany odczyt całego katalogu i sprawdzanie NFO; nie jest to jeszcze pełna przyrostowa aktualizacja serwerowego katalogu. Protokół IndexedDB z 0.4.255.0 bez zmian.
+
+## Watchlista
+- Jeżeli nie ma planów MAL i nie ma lokalnych wpisów wymagających uzgodnienia z tym kontem MAL, pomijamy kosztowny odczyt katalogu. Celowo lokalne wpisy pozostają bez zmian. Wpisy starszego typu bez źródła i wpisy pochodzące z aktualnego konta MAL nadal podlegają uzgodnieniu.
+- Jeżeli uzgodnienie jest potrzebne, projekcja mapowania pobiera tylko ID, typ, powiązanie sezonu z serialem i MAL ID. Zachowuje autoryzację, klasyfikację anime, źródło NFO oraz dotychczasowe reguły importu. Bez obliczania zbędnych flag i zestawów gatunków. Nie odczytuje historii odtwarzania, gdy nie ma kandydatów do importu.
+
+## Diagnostyka
+- Wcześniej uruchomiony rejestrator zachowuje checkpoint podczas przejściowego braku tokenu poza ekranem logowania. Odzyskuje pomiar na pageshow, focus i powrocie widoczności. Zmiana użytkownika, jawny ekran logowania i limit sesji nadal chronią przed mieszaniem danych.
+- Eksport z panelu najpierw podłącza aktualny getter API; raport tylko serwerowy otrzymuje czytelny powód braku aktywnej sesji przeglądarkowej. Nie uruchamiamy diagnostyki bez zgody.
+
+## Rozszerzenie: odczyt rzeczywistych wznowień
+- Autoryzowany GET `api/resume/active` zwraca rzeczywiste pozycje wznowienia bez pobierania `Shows/NextUp`. Używają go ramki MAL; indeks statusów propozycji używa tej samej wewnętrznej projekcji. Odczyt pozostaje bieżący, bez nowego cache pozycji odtwarzania.
+- Zachowane są natywne Resume, awaryjne wyszukiwanie IsResumable, autoryzacja kandydatów lokalnej rundy, nadpisanie nieaktualnych wznowień, ukrycia i usunięcia. Filtrowanie NextUp następuje dopiero po uzgodnieniu lokalnej rundy, aby nie przywracać starego wznowienia.
+- Home i odtwarzanie ze szczegółów nadal otrzymują pełny Resume/NextUp. Home i indeks statusów nie powtarzają wewnątrz tego samego żądania sprawdzenia Users/Me.
+- Oddzielna metryka `actualResume` oraz kategoria sieciowa `mf:resume/active` pozwalają odróżnić lekkie odczyty od pełnych. Zmiana nie obejmuje CSS, ustawień ani jakości plakatów.
+- Regresja rozszerzenia: 631 testów Python, 135 skryptów Node.js, testy pełnego startu oraz katalogu i indeksu statusów w Chromium z mock API. Nie wykonano kompilacji C# ani pomiarów Jellyfina na NAS-ie.
+
+## Weryfikacja
+- 628 testów Python (w tym statyczne kontrakty C#), 135 skryptów Node.js.
+- Chromium z symulowanym API: 7 scenariuszy uruchamiania; odzyskanie pomiarów po czasowym braku tokenu i przeładowaniu, odtworzenie segmentów, izolacja użytkowników, jawne logowanie; katalog 603 pozycji, potwierdzenie bez ponownego przesyłania, usunięcie, odmowa dostępu; przełącznik z przygotowanym indeksem, częściowy odczyt statusu i pełny odczyt po niejednoznacznym zdarzeniu; wirtualizowane karuzele i popouty na 4 rozmiarach ekranu.
+- Testy trwałości korzystają z symulowanego sessionStorage/IndexedDB. Brak SDK .NET 10 i realnego NAS w środowisku testowym; nie wykonano kompilacji C# ani pomiarów oszczędności serwera. Nowa logika serwerowa zweryfikowana testami źródłowymi, wymaga testu integracyjnego na Jellyfinie.
+
+## Rozszerzenie: wspólne autoryzowane dane kart
+- Biblioteki, oba rodzaje popoutów i oba rodzaje karuzel wykorzystują opcjonalny protokół `cardSync` w istniejących API `library-cards`, `recommendation-cards`, `shelf` oraz `shelves`. Dotychczasowy format odpowiedzi pozostaje dostępny dla starszych klientów.
+- Serwer po każdym dotychczasowym, autoryzowanym odczycie oblicza SHA-256 całej aktualnej karty (również statusu, oceny i danych zależnych od kontekstu). Potwierdza tylko identyczne wpisy, zwraca pełne dane zmienionych/nowych, nigdy nie odtwarza brakujących lub niedostępnych identyfikatorów. Zachowuje kolejność, zakres bibliotek, paginację i sortowanie wybrane przez serwer.
+- Pula RAM: maksymalnie 768 wpisów, 2 MiB szacowanego rozmiaru tekstu z narzutem wpisów, 120 s od ostatniego potwierdzenia. Izolacja kont i sesji, unieważnienie przy zmianie widoczności i rewizji, odrzucanie anulowanych i spóźnionych odpowiedzi po zmianie sesji. Zdarzenie zmiany statusu lub oceny wymusza świeżą odpowiedź, jeśli potwierdzanie już trwało. Brak trwałego zapisu kart lub tokenów.
+- Dla karuzel, których identyfikatory nie są jeszcze znane klientowi, wysyłamy maksymalnie 25 ostatnich kandydatów; nie zastępują one listy serwera. Nieprawidłowa odpowiedź protokołu i błędy limitu URL 400/414/431 wywołują zwykły autoryzowany odczyt. Odmowa dostępu nie jest obchodzona przez fallback.
+- Nowa diagnostyka `cardSync`: confirmed, received, omitted, reads, legacy, retries, size, estimatedBytes. Nie są to liczniki rzeczywistego transferu. Zimny odczyt dodaje odciski, ciepły może ograniczyć odpowiedź, ale wysyła mapę znanych odcisków. Serwer nadal tworzy aktualne DTO i oblicza ich odciski. Nie gwarantujemy skrócenia czasu odpowiedzi ani redukcji całkowitego CPU/RAM. Nie obejmuje natywnego Jellyfina, globalnych kolekcji ani osobnych API historii/watchlisty.
+- Testy: 634 Python, 136 Node; Chromium z mock API: 50 potwierdzeń dziesięciu kart podczas przejść między pięcioma powierzchniami, zachowanie kolejności zbiorczych karuzel, zmiana oceny/statusu, pominięcie pozycji, odmowa dostępu, izolacja użytkowników, anulowanie, TTL i budżet. Zaliczone 7 scenariuszy pełnego startu oraz oba rodzaje karuzel i popoutów na czterech rozmiarach ekranu. Nie wykonano kompilacji .NET 10 ani testu rzeczywistego transferu/latencji na NAS-ie.
+
+## Rozszerzenie: adaptacyjne przygotowywanie zasobów
+- Wspólny regulator pracy spekulacyjnej na stronie. Jeżeli przeglądarka wspiera Long Tasks API, pasywnie obserwuje długie zadania bez ciągłej pętli RAF. Pojedyncze zadanie co najmniej 80 ms lub dwa zadania co najmniej 50 ms w odstępie do 1 s uruchamiają okres ochronny 1,5 s; zadanie co najmniej 120 ms — 3 s. Przy braku Long Tasks API pomiarem zastępczym jest czas synchronicznego renderowania okna biblioteki/popoutu. Nie jest to bezpośredni pomiar CPU, GPU ani FPS.
+- Udany odczyt wybranych API katalogu, kart i statusów o czasie co najmniej 600 ms uruchamia okres ochronny 1,5–5 s (zależnie od zmierzonego czasu; obejmuje także przetwarzanie i oczekiwanie, nie tylko sieć). Nie używamy etykiet LAN/WAN ani deklarowanego typu łącza.
+- Dodatkowe kierunkowe rzędy danych są wyłączane podczas okresu ochronnego; podstawowy bufor trzech rzędów w obie strony i priorytet widocznych kart pozostają. W warunkach ograniczenia spekulacyjna partia danych startuje po dłuższej ciszy (350–400 ms zamiast 100–120 ms). Ponowna kontrola przed startem timera uwzględnia presję, która wystąpiła po zaplanowaniu.
+- Przygotowywanie odłączonych plakatów jest odraczane do końca okresu ochronnego; już gotowe obrazy nie są usuwane wyłącznie z powodu chwilowej presji. Zamiast cyklicznie sprawdzać oczekujące widoczne obrazy, wykorzystujemy zdarzenia load/error oraz kolejne renderowanie po zakończeniu pobierania danych. Istniejące limity, adresy i jakość obrazów pozostają bez zmian.
+- Spekulacyjne przygotowanie katalogów wyszukiwania i indeksu oglądania jest odraczane przy presji, nie blokuje jawnych zapytań użytkownika. Save-Data zatrzymuje również automatyczne przygotowywanie katalogów wyszukiwania; nie zmienia zwykłego pobierania na żądanie. Połączenie istniejących priorytetów Home i ograniczeń wirtualizowanych siatek, nie przebudowa poziomego okna karuzel.
+- Diagnostyka `adaptive`: longTasks, slowPaints, slowReads, dataConstrained, posterDeferred, warmupDeferred, observer, cpuHoldMs, readHoldMs, saveData. Liczniki dotyczą bieżącego dokumentu, także kiedy główne nagrywanie jest wyłączone. Nie zapisują danych użytkownika ani adresów. Nie są pomiarem faktycznych oszczędności zasobów.
+- Testy: symulowany zegar i zdarzenia, rzeczywiste zadanie timera 180 ms w Chromium, symulowana odpowiedź API z opóźnieniem 700 ms, priorytet kart po przeskoku, automatyczny powrót przygotowywania plakatów, niezmieniony URL obrazu, wirtualizacja, trzy rzędy po obu stronach przy opóźnieniach 25/150/750 ms. Testy zimnego startu, obu karuzel i popoutów. Brak pomiaru rzeczywistego GPU, RAM, zewnętrznej sieci lub NAS oraz kompilacji .NET 10. Utrzymanie okresów ochronnych może wydłużyć pierwsze użycie nieprzygotowanego filtra, ale nie blokuje jawnego zapytania.
