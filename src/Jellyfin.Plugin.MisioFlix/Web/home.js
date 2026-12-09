@@ -90,10 +90,14 @@
   let recommendationObserver = null;
   // v0.4.140: bounded per-Home cache. Never share tiles across user sessions,
   // and revalidate with the authenticated Jellyfin endpoint after the TTL.
+  // 268: 200 MiB estimated retained client data budget, not a JS heap quota.
+  // 96 cards + 24 hydrated recommendation cards + 24 library indices +
+  // 8 shared metadata + 8 shelves + 16 startup + <=24 decoded posters.
   const recommendationCardCache = new Map();
+  const RECOMMENDATION_CARD_BYTES=24*1024*1024;
   const recommendationCardInFlight = new Map();
   const RECOMMENDATION_CARD_TTL_MS = 45_000;
-  const RECOMMENDATION_CARD_CACHE_LIMIT = 500;
+  const RECOMMENDATION_CARD_CACHE_LIMIT = 4096;
   let recommendationCardGeneration = 0;
   let recommendationGenresById = new Map();
   let recommendationAnimeIds = new Set();
@@ -196,6 +200,43 @@
   const OWN_CATALOG_DB='misioflix-own-catalog-v1',OWN_CATALOG_BUDGET=12*1024*1024,OWN_CATALOG_LIMIT=10000;
   let ownCatalogDbPromise=null;
   const ownCatalogRequests=new Map();
+  const ownCatalogMemory=new Map(),OWN_MEMORY_BYTES=24*1024*1024;
+  let ownMemoryIdentity='';
+  function ownMemoryScope(identity){if(identity!==ownMemoryIdentity){ownCatalogMemory.clear();ownMemoryIdentity=identity;}return !!identity;}
+  function rememberOwnCatalog(key,entries,languageRevision,identity,revision){
+    if(identity!==registryIdentity()||!ownMemoryScope(identity)||entries.length>OWN_CATALOG_LIMIT)return;
+    const bytes=2*JSON.stringify(entries).length+entries.length*160;
+    if(bytes>OWN_MEMORY_BYTES)return;
+    ownCatalogMemory.delete(key);ownCatalogMemory.set(key,{entries,items:entries.map(x=>x.row),bytes,languageRevision,revision,at:Date.now()});
+    let used=[...ownCatalogMemory.values()].reduce((n,x)=>n+x.bytes,0);
+    while(ownCatalogMemory.size>16||used>OWN_MEMORY_BYTES){const k=ownCatalogMemory.keys().next().value;used-=ownCatalogMemory.get(k).bytes;ownCatalogMemory.delete(k);}
+  }
+  function knownOwnCatalog(lib,identity){
+    if(!ownMemoryScope(identity))return null;
+    const key=ownCatalogKey(identity,lib.id),entry=ownCatalogMemory.get(key);
+    return entry?.revision===String(lib.catalogRevision||'')?entry:null;
+  }
+  async function cachedOwnCatalog(lib,identity){
+    const saved=knownOwnCatalog(lib,identity);if(saved)return saved;
+    const key=ownCatalogKey(identity,lib.id),stored=await readOwnCatalogSnapshot(key),known=validateOwnCatalogSnapshot(stored,key);
+    if(!known?.size||identity!==registryIdentity())return null;
+    return {entries:[...known.values()],languageRevision:stored.languageRevision??null,revision:stored.revision??null,at:0};
+  }
+  // A positive result is used only by the current view, never persisted as a grant.
+  async function verifyCachedAccess(ids,libraryId,identity,signal=null,types=null,parents=null){
+    if(!ids.length||ids.length>30000||identity!==registryIdentity())return null;
+    try{
+      const answer=await request('/catalog/access','POST',{ids,libraryId:libraryId||null,types,parents},18000,signal);
+      if(identity!==registryIdentity()||owner!==currentToken()||signal?.aborted)throw Error('Zmieniono sesję Jellyfin');
+      if(!answer||!validId(answer.profile)||compactId(answer.profile)!==currentUserId()||typeof answer.allowed!=='boolean'||!Array.isArray(answer.libraries))return null;
+      return answer;
+    }catch(error){if(identity!==registryIdentity()||signal?.aborted||/^HTTP (401|403)$/.test(error.message))throw error;return null;}
+  }
+  function accessMatchesRegistry(answer,registryRows){
+    if(!answer||!Array.isArray(registryRows))return false;
+    const signature=xs=>JSON.stringify(xs.map(x=>[compactId(x.id),x.category,String(x.catalogRevision||''),String(x.animeRole||'')]).sort((a,b)=>a[0].localeCompare(b[0])));
+    return signature(answer.libraries)===signature(registryRows);
+  }
   const ownCatalogMetrics={full:0,delta:0,unchanged:0,changedRows:0,removedRows:0,storageHits:0,storageMisses:0};
   function ownCatalogKey(identity,lib){const [server,user]=JSON.parse(identity);return server+':'+user+':'+compactId(lib);}
   function ownCatalogDb(){
@@ -220,7 +261,7 @@
     const db=await ownCatalogDeadline(ownCatalogDb());if(!db)return null;
     return ownCatalogDeadline(new Promise(resolve=>{try{const tx=db.transaction('snapshots','readonly'),op=tx.objectStore('snapshots').get(key);op.onsuccess=()=>resolve(op.result||null);op.onerror=tx.onabort=()=>resolve(null);}catch{resolve(null);}}));
   }
-  async function writeOwnCatalogSnapshot(key,rows,identity){
+  async function writeOwnCatalogSnapshot(key,rows,identity,revision=null,languageRevision=null){
     if(window.MisioFlixColdResetInProgress||rows.length>OWN_CATALOG_LIMIT||identity!==registryIdentity())return;
     const at=Date.now(),bytes=2*JSON.stringify(rows).length;
     if(bytes>OWN_CATALOG_BUDGET)return;
@@ -234,7 +275,7 @@
           if(count>=6||!Number.isFinite(row.bytes)||row.bytes<0||!Number.isFinite(row.at)||at-row.at>14*86400000||row.at>at||used+row.bytes>OWN_CATALOG_BUDGET)store.delete(row.key);
           else{used+=row.bytes;count++;}
         }
-        store.put({key,at,bytes,rows});
+        store.put({key,at,bytes,rows,revision,languageRevision});
       };
     }catch{/* IndexedDB disabled or full: authenticated full response still works. */}
   }
@@ -255,7 +296,7 @@
     if([...changed.keys()].some(id=>!seen.has(id)))throw Error('Nadmiarowy wiersz katalogu');
     return rows;
   }
-  function readOwnCatalog(lib){
+  function readOwnCatalog(lib,baseline=null){
     const identity=registryIdentity(),id=compactId(lib.id);
     const legacy=()=>request('/catalog?libraryId='+encodeURIComponent(id),'GET',undefined,90000);
     if(!identity||lib.catalogSync!==true)return legacy();
@@ -263,9 +304,10 @@
     if(ownCatalogRequests.has(networkKey))return ownCatalogRequests.get(networkKey);
     const alive=()=>identity===registryIdentity()&&owner===currentToken()&&ownRegistryCurrent()?.byId.get(id)?.catalogRevision===lib.catalogRevision;
     const pending=(async()=>{
-      const stored=await readOwnCatalogSnapshot(key);
+      const memory=baseline||knownOwnCatalog(lib,identity);
+      const stored=memory?null:await readOwnCatalogSnapshot(key);
       if(!alive())throw Error('Zmieniono sesję Jellyfin');
-      const known=validateOwnCatalogSnapshot(stored,key)||new Map();
+      const known=memory?new Map(memory.entries.map(x=>[x.id,x])):validateOwnCatalogSnapshot(stored,key)||new Map();
       if(known.size)ownCatalogMetrics.storageHits++;else ownCatalogMetrics.storageMisses++;
       try{
         const raw=await request('/catalog/sync','POST',{libraryId:id,known:Object.fromEntries([...known].map(([k,v])=>[k,v.hash]))},90000);
@@ -276,15 +318,16 @@
           const full=await request('/catalog/sync','POST',{libraryId:id,known:{}},90000);
           if(!alive())throw Error('Zmieniono sesję Jellyfin');
           merged=mergeOwnCatalogDelta(full,new Map());ownCatalogMetrics.full++;ownCatalogMetrics.changedRows+=merged.length;
-          void writeOwnCatalogSnapshot(key,merged,identity);return {items:merged.map(x=>x.row),languageRevision:full.languageRevision};
+          rememberOwnCatalog(key,merged,full.languageRevision,identity,revision);void writeOwnCatalogSnapshot(key,merged,identity,revision,full.languageRevision);return {items:merged.map(x=>x.row),languageRevision:full.languageRevision};
         }
         if(!known.size)ownCatalogMetrics.full++;else if(raw.unchanged===true)ownCatalogMetrics.unchanged++;else ownCatalogMetrics.delta++;
         const ids=new Set(merged.map(x=>x.id));ownCatalogMetrics.changedRows+=raw.changed.length;ownCatalogMetrics.removedRows+=[...known.keys()].filter(k=>!ids.has(k)).length;
-        void writeOwnCatalogSnapshot(key,merged,identity);
-        return {items:merged.map(x=>x.row),languageRevision:raw.languageRevision};
+        rememberOwnCatalog(key,merged,raw.languageRevision,identity,revision);
+        if(raw.unchanged!==true||!memory||memory.revision!==revision||!memory.languageRevision)void writeOwnCatalogSnapshot(key,merged,identity,revision,raw.languageRevision);
+        return {items:merged.map(x=>x.row),languageRevision:raw.languageRevision,unchanged:raw.unchanged===true};
       }catch(error){
         if(!alive())throw error;
-        if(/^HTTP (401|403)$/.test(error.message)){void deleteOwnCatalogSnapshot(key);throw error;}
+        if(/^HTTP (401|403)$/.test(error.message)){ownCatalogMemory.delete(key);void deleteOwnCatalogSnapshot(key);throw error;}
         // Older server or unavailable sync endpoint: never fall back to unverified disk data.
         if(/^HTTP (404|405)$/.test(error.message))return legacy();
         throw error;
@@ -344,21 +387,34 @@
   const authHeader = () => ({Authorization: `MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-home", Version="0.4.29", Token="${owner.replace(/["\r\n]/g, '')}"`});
   const sharedMetadata=new Map(), sharedReads=new Map();
   let metadataIdentity='',metadataHits=0,metadataMisses=0,readJoins=0,metadataGeneration=0,metadataBytes=0;
-  const METADATA_BYTES=4*1024*1024;
+  const METADATA_BYTES=8*1024*1024;
   function dropMetadata(key){const old=sharedMetadata.get(key);if(old){metadataBytes-=old.bytes;sharedMetadata.delete(key);}}
   const staticCardFields=['title','year','format','description','type','anime'];
   // Full tile payloads are reusable only after the current authorized endpoint
   // confirms an identical fingerprint. A missing ID is never filled from RAM.
   const sharedCardPayloads=new Map();let sharedCardBytes=0,sharedCardGeneration=0;
   const cardSyncMetrics={confirmed:0,received:0,omitted:0,reads:0,legacy:0,retries:0};
-  const SHARED_CARD_LIMIT=4096,SHARED_CARD_BYTES=24*1024*1024;
+  const SHARED_CARD_LIMIT=16000,SHARED_CARD_BYTES=96*1024*1024;
   const sharedShelfPages=new Map(),SHARED_SHELF_PAGE_LIMIT=256;
   const validCardHash=hash=>typeof hash==='string'&&/^[0-9a-f]{64}$/.test(hash);
-  function dropSharedCard(id){const old=sharedCardPayloads.get(id);if(old){sharedCardBytes-=old.bytes;sharedCardPayloads.delete(id);}}
-  function clearSharedCards(){sharedCardPayloads.clear();sharedShelfPages.clear();sharedCardBytes=0;sharedCardGeneration++;}
-  function trimSharedCards(){while(sharedCardPayloads.size>SHARED_CARD_LIMIT||sharedCardBytes>SHARED_CARD_BYTES)dropSharedCard(sharedCardPayloads.keys().next().value);}
-  function saveSharedCard(id,hash,json){const bytes=2*(json.length+id.length+hash.length)+96;dropSharedCard(id);if(bytes>SHARED_CARD_BYTES)return;sharedCardPayloads.set(id,{hash,json,bytes,at:Date.now()});sharedCardBytes+=bytes;while(sharedCardPayloads.size>SHARED_CARD_LIMIT||sharedCardBytes>SHARED_CARD_BYTES)dropSharedCard(sharedCardPayloads.keys().next().value);}
-  function sharedCardStats(){metadataScope();trimSharedCards();return {...cardSyncMetrics,size:sharedCardPayloads.size,estimatedBytes:sharedCardBytes};}
+  const sharedCardVariants=new Map();let sharedVariantBytes=0;
+  function dropVariant(key){const e=sharedCardVariants.get(key);if(e){sharedVariantBytes-=e.bytes;sharedCardVariants.delete(key);}}
+  function dropSharedCard(id){const old=sharedCardPayloads.get(id);if(old){sharedCardBytes-=old.bytes;sharedCardPayloads.delete(id);}for(const key of sharedCardVariants.keys())if(key.endsWith('/'+id))dropVariant(key);}
+  function clearSharedCards(){sharedCardPayloads.clear();sharedCardVariants.clear();sharedShelfPages.clear();sharedCardBytes=0;sharedVariantBytes=0;sharedCardGeneration++;}
+  function trimSharedCards(){while(sharedCardPayloads.size+sharedCardVariants.size>SHARED_CARD_LIMIT||sharedCardBytes+sharedVariantBytes>SHARED_CARD_BYTES){if(sharedCardVariants.size)dropVariant(sharedCardVariants.keys().next().value);else dropSharedCard(sharedCardPayloads.keys().next().value);}}
+  function saveSharedCard(id,hash,json,library=null){
+    const bytes=2*(json.length+id.length+String(hash||'').length)+96,old=sharedCardPayloads.get(id);
+    if(bytes>SHARED_CARD_BYTES)return;
+    if(old){sharedCardBytes-=old.bytes;sharedCardPayloads.delete(id);
+      if(old.library&&old.library!==library&&(old.json!==json||library)){const key=old.library+'/'+id;dropVariant(key);sharedCardVariants.set(key,old);sharedVariantBytes+=old.bytes;}
+      // A byte-identical result preserves the previous explicitly checked scope.
+      if(!library&&old.library&&old.json===json)library=old.library;
+    }
+    if(library)dropVariant(library+'/'+id);
+    sharedCardPayloads.set(id,{hash,json,bytes,at:Date.now(),library});sharedCardBytes+=bytes;trimSharedCards();
+  }
+  function scopedSharedCard(id,library){const e=sharedCardPayloads.get(id);return e?.library===library?e:sharedCardVariants.get(library+'/'+id);}
+  function sharedCardStats(){metadataScope();trimSharedCards();return {...cardSyncMetrics,size:sharedCardPayloads.size+sharedCardVariants.size,estimatedBytes:sharedCardBytes+sharedVariantBytes};}
   function shelfPageKey(path){
     const query=new URLSearchParams(path.split('?')[1]||'');
     const lib=path.startsWith('/home/collections?')?'collections':compactId(query.get('libraryId'));
@@ -385,24 +441,30 @@
     const preferredIds=[...new Set(preferred)].filter(id=>sharedCardPayloads.has(id));
     const batchSync=shelves&&preferredIds.length>25;
     const candidates=rail?[...new Set([...preferredIds,...[...sharedCardPayloads.keys()].reverse()])].filter(id=>sharedCardPayloads.has(id)).slice(0,batchSync?300:25):ids;
-    for(const id of candidates){const e=sharedCardPayloads.get(id);if(e)known.set(id,e);}
+    const scoped=endpoint==='/home/library-cards'&&lib?compactId(decodeURIComponent(lib[1])):null;
+    for(const id of candidates){const e=scoped?scopedSharedCard(id,scoped)||sharedCardPayloads.get(id):sharedCardPayloads.get(id);if(e&&validCardHash(e.hash))known.set(id,e);}
+    const rememberLegacyCards=data=>{
+      if(scoped&&Array.isArray(data))for(const item of data){const id=compactId(item?.id);if(allowed.has(id))saveSharedCard(id,null,JSON.stringify(item),scoped);}
+      if(rail)for(const row of shelf?[data]:data){const scope=compactId(row?.libraryId);if(!validId(scope)||!(shelf?scope===compactId(decodeURIComponent(lib?.[1]||'')):allowed.has(scope))||!Array.isArray(row.items))continue;for(const item of row.items)if(validId(item?.id)&&['Movie','Series'].includes(item.type))saveSharedCard(compactId(item.id),null,JSON.stringify(item),scope);}
+      return data;
+    };
     const query=path+'&cardSync=true'+(known.size?'&known='+[...known].map(([id,e])=>id+':'+e.hash).join(','):'');
     const check=()=>{if(identity!==metadataScope()||owner!==currentToken())throw Error('Zmieniono sesję Jellyfin');if(signal?.aborted)throw Error('Anulowano odczyt kart');};
     const isLegacy=data=>shelf?Array.isArray(data?.items):Array.isArray(data);
     // Any invalid/mixed-version protocol response triggers a fresh authorized
     // legacy read, never an optimistic display of cached private data.
-    const fallback=async()=>{cardSyncMetrics.retries++;const fallbackGeneration=sharedCardGeneration;const fresh=await requestUnshared(path,method,payload,timeoutMs,signal);check();if(fallbackGeneration!==sharedCardGeneration)throw Error('Dane kart zostały odświeżone');if(!isLegacy(fresh))throw Error('Nieprawidłowe karty');return fresh;};
+    const fallback=async()=>{cardSyncMetrics.retries++;const fallbackGeneration=sharedCardGeneration;const fresh=await requestUnshared(path,method,payload,timeoutMs,signal);check();if(fallbackGeneration!==sharedCardGeneration)throw Error('Dane kart zostały odświeżone');if(!isLegacy(fresh))throw Error('Nieprawidłowe karty');return rememberLegacyCards(fresh);};
     let data;try{
       data=batchSync?await requestUnshared('/home/shelves/sync','POST',{ids,known:Object.fromEntries([...known].map(([id,e])=>[id,e.hash]))},timeoutMs,signal):await requestUnshared(query,method,payload,timeoutMs,signal);
     }catch(error){check();if(/^HTTP (400|404|405|413|414|431)$/.test(error.message))return fallback();throw error;}
     check();if(generation!==sharedCardGeneration)return fallback();
-    if(isLegacy(data)){cardSyncMetrics.legacy++;return data;}
+    if(isLegacy(data)){cardSyncMetrics.legacy++;return rememberLegacyCards(data);}
     const prepared=[],omitted=[],counts={confirmed:0,received:0};
-    function decode(response,requested,order=null){
+    function decode(response,requested,order=null,sourceLibrary=scoped){
       if(response?.cardSync!==1||!Array.isArray(response.unchanged)||!Array.isArray(response.changed)||response.unchanged.length+response.changed.length>25)return null;
       const rows=new Map();
-      for(const id of response.unchanged){const e=known.get(id);if(!requested.has(id)||!e||rows.has(id))return null;try{rows.set(id,JSON.parse(e.json));prepared.push([id,e.hash,e.json]);}catch{return null;}}
-      for(const entry of response.changed){const id=compactId(entry?.item?.id);if(!requested.has(id)||rows.has(id)||!validCardHash(entry?.hash))return null;const json=JSON.stringify(entry.item);rows.set(id,entry.item);prepared.push([id,entry.hash,json]);}
+      for(const id of response.unchanged){const e=known.get(id);if(!requested.has(id)||!e||rows.has(id))return null;try{rows.set(id,JSON.parse(e.json));prepared.push([id,e.hash,e.json,sourceLibrary]);}catch{return null;}}
+      for(const entry of response.changed){const id=compactId(entry?.item?.id);if(!requested.has(id)||rows.has(id)||!validCardHash(entry?.hash))return null;const json=JSON.stringify(entry.item);rows.set(id,entry.item);prepared.push([id,entry.hash,json,sourceLibrary]);}
       if(order&&(rows.size!==order.length||order.some(id=>!rows.has(id))))return null;
       if(!order)for(const id of requested)if(!rows.has(id))omitted.push(id);
       counts.confirmed+=response.unchanged.length;counts.received+=response.changed.length;
@@ -411,7 +473,7 @@
     function decodeShelf(row){
       if(!row||(collection?row.libraryId!=='collections':!validId(row.libraryId)||(shelf?compactId(row.libraryId)!==compactId(decodeURIComponent(lib[1])):!allowed.has(compactId(row.libraryId)))))return null;
       if(!Array.isArray(row.order)||row.order.length>25||row.order.some(id=>!validId(id)||compactId(id)!==id)||new Set(row.order).size!==row.order.length)return null;
-      const items=decode(row.cardPayload,new Set(row.order),row.order);if(!items)return null;
+      const items=decode(row.cardPayload,new Set(row.order),row.order,validId(row.libraryId)?compactId(row.libraryId):null);if(!items)return null;
       const {order,cardPayload,...rest}=row;return {...rest,items};
     }
     let result;
@@ -420,7 +482,7 @@
     else{result=decode(data,allowed);if(!result)return fallback();}
     check();if(generation!==sharedCardGeneration)return fallback();
     for(const id of omitted)dropSharedCard(id);
-    for(const [id,hash,json] of prepared)saveSharedCard(id,hash,json);
+    for(const [id,hash,json,sourceLibrary] of prepared)saveSharedCard(id,hash,json,sourceLibrary);
     if(shelf)rememberSharedShelfPage(result);else if(shelves)for(const row of result)rememberSharedShelfPage(row);
     trimSharedCards();cardSyncMetrics.reads++;cardSyncMetrics.confirmed+=counts.confirmed;cardSyncMetrics.received+=counts.received;cardSyncMetrics.omitted+=omitted.length;
     return result;
@@ -437,7 +499,7 @@
     }else{common=Object.fromEntries(staticCardFields.map(k=>[k,item[k]]));common.genres=Object.freeze([...item.genres]);metadataMisses++;}
     const bytes=128+2*(staticCardFields.reduce((n,k)=>n+String(common[k]??'').length,0)+common.genres.reduce((n,g)=>n+g.length+16,0));
     dropMetadata(key);sharedMetadata.set(key,{at:now,fields:common,bytes});metadataBytes+=bytes;
-    while(sharedMetadata.size>1152||metadataBytes>METADATA_BYTES)dropMetadata(sharedMetadata.keys().next().value);
+    while(sharedMetadata.size>4096||metadataBytes>METADATA_BYTES)dropMetadata(sharedMetadata.keys().next().value);
     return {...item,...common}; // Never reuse user-specific or authorization fields.
   }
   function sharedMetadataStats(){metadataScope();return {size:sharedMetadata.size,estimatedBytes:metadataBytes,hits:metadataHits,misses:metadataMisses,joinedReads:readJoins};}
@@ -554,7 +616,7 @@
       });
       if(!sameRequestSession())throw Error('Zmieniono sesję Jellyfin');
       if (!result.ok) {
-        if([401,403].includes(result.status)&&diagOwner===owner&&diagOwner===currentToken()){invalidateWatchIndex();clearSharedPosters();clearSharedMetadata();if(typeof clearRetainedHome==='function'){clearRetainedHome();clearRecommendationCardCache();}}
+        if([401,403].includes(result.status)&&diagOwner===owner&&diagOwner===currentToken()){ownCatalogMemory.clear();invalidateWatchIndex();clearSharedPosters();clearSharedMetadata();if(typeof clearRetainedHome==='function'){clearRetainedHome();clearRecommendationCardCache();}}
         throw new Error(`HTTP ${result.status}`);
       }
       const data = await result.json();
@@ -1107,7 +1169,7 @@
       if(!scroll.clientWidth)return;
       const endMetric=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.virtualRail');
       try{
-        let left=scroll.scrollLeft;
+        let left=row.syncScroll??scroll.scrollLeft;
         if(layoutDirty||!step){
           layoutDirty=false;
           const live=cards(),sample=live[0];if(!sample)return;
@@ -1144,7 +1206,7 @@
         gapNode(entries.length-cursor);for(let i=used;i<spacers.length;i++)spacers[i].remove();
         let before=Array.from(scroll.children).find(n=>n.classList.contains('mf-home-empty'))||null;for(let i=nodes.length-1;i>=0;i--){const n=nodes[i];if(n.parentNode!==scroll||n.nextSibling!==before){if(!n.contains(focused))scroll.insertBefore(n,before);}before=n;}
         if(built){layoutDirty=true;queue();}
-        if(Math.abs(scroll.scrollLeft-left)>1)scroll.scrollLeft=left;
+        if(Math.abs(scroll.scrollLeft-left)>1)scroll.scrollLeft=left;delete row.syncScroll;
         scroll.dataset.mfVirtualRailTotal=String(entries.length);scroll.dataset.mfVirtualRailMounted=String(mounted.size);
         const firstNode=nodes.find(n=>byNode.has(n));if(observer&&firstNode!==probe){if(probe)observer.unobserve(probe);probe=firstNode;if(probe)observer.observe(probe);}
       }finally{endMetric?.();}
@@ -1157,8 +1219,21 @@
       if(!active){active=true;observer=new ResizeObserver(()=>{layoutDirty=true;queue();});observer.observe(scroll);window.addEventListener('misioflix-appearance-changed',measureAgain);window.addEventListener('resize',measureAgain);navigator.connection?.addEventListener?.('change',queue);}
       layoutDirty=true;paint();
     }
-    scroll.addEventListener('scroll',queue,{passive:true});scroll.addEventListener('focusin',queue);scroll.addEventListener('focusout',queue);
-    return {record,sync,clear};
+    scroll.addEventListener('scroll',()=>{queue();if(row.retainedProposalRestored)refreshRestoredProposalCards(row);},{passive:true});scroll.addEventListener('focusin',queue);scroll.addEventListener('focusout',queue);
+    function hydrate(items,mode,rendered=null){
+      clear();scroll.replaceChildren();
+      if(items.length<THRESHOLD||typeof ResizeObserver!=='function'){
+        for(const item of items){const entry=rendered?.get(compactId(item.id))||{item,mode,node:null};entry.mode=mode;const node=build(entry);record(node,item,mode,entry);scroll.appendChild(node);}
+        sync();if(row.syncScroll!==undefined&&scroll.clientWidth){scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}return;
+      }
+      entries=items.map(item=>{const e=rendered?.get(compactId(item.id))||{item,node:null};e.mode=mode;return e;});known=new Set(entries);
+      // A single measuring card is sufficient: the existing rail renderer
+      // creates the remaining viewport and spacers, including a distant anchor.
+      const first=entries[0],node=build(first);mounted.set(0,first);scroll.appendChild(node);
+      active=true;observer=new ResizeObserver(()=>{layoutDirty=true;queue();});observer.observe(scroll);
+      window.addEventListener('misioflix-appearance-changed',measureAgain);window.addEventListener('resize',measureAgain);navigator.connection?.addEventListener?.('change',queue);paint();
+    }
+    return {record,sync,clear,hydrate};
   }
   function connectShelfNavigation(scroll,row,{pageWidth=false}={}){
     // Only the standard library/proposal adapters expose row.scroll. Resume
@@ -1851,7 +1926,7 @@
     const scope=watchlistScope(),view=typeof epoch==='number'?epoch:0;
     const sameScope=Boolean(scope)&&watchlistCache?.scope===scope&&watchlistCache.token===token;
     if(sameScope&&watchlistCache.promise){watchlistReadMetrics.joined++;return watchlistCache.promise;}
-    if(!force&&sameScope&&watchlistCache.ids&&(watchlistCache.view===view||Date.now()-watchlistCache.at<15000)){watchlistCache.view=view;watchlistReadMetrics.hits++;return watchlistCache.ids;}
+    if(!force&&sameScope&&watchlistCache.ids&&(watchlistCache.view===view||Date.now()-watchlistCache.at<300000)){watchlistCache.view=view;watchlistReadMetrics.hits++;return watchlistCache.ids;}
     const cache={token,scope,view,ids:null,promise:null,at:0};watchlistCache=cache;watchlistReadMetrics.reads++;
     cache.promise=(async()=>{
       const startup=!force&&startupWatchlist&&!startupWatchlist.claimed&&startupWatchlist.scope===scope&&startupWatchlist.token===token&&startupWatchlist.serial===view?startupWatchlist:null;
@@ -2022,7 +2097,7 @@
   }
   function acceptShelfResponse(row,data,mode,start){
     if(typeof rememberInitialShelf==='function'&&!row.restoringInitialShelf)rememberInitialShelf(row,data,mode,start);
-    row.loaded=true;row.rail?.clear();row.scroll.replaceChildren();
+    row.loaded=true;if(row.section.style)row.section.style.minHeight="";row.rail?.clear();row.scroll.replaceChildren();
     const list=Array.isArray(data?.items)?data.items:[];
     if(mode==='recent')list.forEach(item=>{const card=historyCard(item);row.rail?.record(card,item,mode);row.scroll.appendChild(card);});
     else list.forEach(item=>{const card=makeCard(item);row.rail?.record(card,item,mode);row.scroll.appendChild(card);});
@@ -2031,16 +2106,22 @@
       ?data.nextStartIndex:start+list.length;
     row.hasMore=Boolean(data.hasMore)&&list.length>0;
     row.mode=mode;
-    syncShelfSort(row);
+    syncShelfSort(row);if(row.syncScroll!==undefined){row.scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}
     if(!row.scroll.childElementCount)
       row.scroll.appendChild(own('p','mf-home-empty',mode==='recent'?'Brak historii oglądania w tej karuzeli.':mode==='finish'?'Brak rozpoczętych seriali z potwierdzoną liczbą pozostałych odcinków.':'Brak pozycji w tej bibliotece.'));
   }
 
   // Shared authentication and /Views scope for visible first-page carousels.
   // Existing single-shelf API stays the fallback and handles paging/shuffle.
-  async function loadInitialShelfRowsBatch(selected){
+  async function loadInitialShelfRowsBatch(selected,skipRestore=false){
     selected=selected.filter(row=>row.section.isConnected&&!row.busy);
-    if(typeof restoreInitialShelf==='function')selected=selected.filter(row=>!restoreInitialShelf(row));
+    if(!skipRestore&&typeof restoreRetainedShelf==='function'){
+      const warm=selected.filter(row=>retainedShelves.has(shelfRetentionKey(row))),cold=selected.filter(row=>!warm.includes(row));
+      if(warm.length){
+        if(cold.length)void loadInitialShelfRowsBatch(cold,true);
+        startRetainedShelfAccess(epoch,warm);const restored=await Promise.all(warm.map(row=>restoreRetainedShelf(row)));selected=warm.filter((row,i)=>!restored[i]&&row.section.isConnected&&!row.busy);
+      }
+    }
     if(!selected.length)return;
     const filtered=selected.filter(row=>row.filtered);
     for(const row of filtered)void loadShelf(row,'latest',true);
@@ -2081,18 +2162,7 @@
       if(row.section.isConnected&&isCurrent(serial))void loadShelf(row,'latest',true);
   }
 
-  async function loadShelf(row,mode,reset){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.loadShelf');try{
-    if(row.busy || !homeRoot?.isConnected || !row.section.isConnected)return;
-    if(reset&&mode==='latest'&&typeof restoreInitialShelf==='function'&&restoreInitialShelf(row))return;
-    const serial=epoch;
-    row.busy=true;
-    const start=reset?0:row.offset;
-    if(reset){
-      row.rail?.clear();row.scroll.replaceChildren(own('p','mf-home-empty','Ładowanie…'));
-      row.scroll.scrollLeft=0;
-    }
-    setShelfSortBusy(row,true);
-    try{
+  async function fetchShelfData(row,mode,start,reset,serial){
       // Only the synthetic "collections" ID uses the global BoxSet endpoint.
       // A real Jellyfin Collections library uses the same ID-scoped shelf
       // API as every other media library; never duplicate the global feed.
@@ -2115,10 +2185,27 @@
         data=await historyCardPage(row.historyRows,start,reset?SHELF_LIMIT:SHELF_MORE_LIMIT,()=>isCurrent(serial)&&row.section.isConnected);
       }else data=await request(endpoint+
         `mode=${mode}&startIndex=${start}&limit=${mode==='random'?RANDOM_LIMIT:(reset?SHELF_LIMIT:SHELF_MORE_LIMIT)}`);
+      return data;
+  }
+  async function loadShelf(row,mode,reset){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.loadShelf');try{
+    if(row.busy || !homeRoot?.isConnected || !row.section.isConnected)return;
+    if(reset&&mode===row.mode&&!row.loaded&&typeof restoreRetainedShelf==='function'&&await restoreRetainedShelf(row))return;
+    if(row.busy||!homeRoot?.isConnected||!row.section.isConnected)return;
+    const serial=epoch;
+    row.busy=true;
+    const start=reset?0:row.offset;
+    if(reset){
+      row.rail?.clear();row.scroll.replaceChildren(own('p','mf-home-empty','Ładowanie…'));
+      row.scroll.scrollLeft=0;
+    }
+    setShelfSortBusy(row,true);
+    try{
+      const data=await fetchShelfData(row,mode,start,reset,serial);if(!data)return;
       if(!isCurrent(serial)||!row.section.isConnected)return;
       const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('carouselRender');
       if(reset)acceptShelfResponse(row,data,mode,start);
       else {
+        if(typeof rememberInitialShelf==='function')rememberInitialShelf(row,data,mode,start);
         const list=Array.isArray(data.items)?data.items:[];
         if(mode==='recent')list.forEach(item=>{const card=historyCard(item);row.rail?.record(card,item,mode);row.scroll.appendChild(card);});
         else list.forEach(item=>{const card=makeCard(item);row.rail?.record(card,item,mode);row.scroll.appendChild(card);});
@@ -4159,7 +4246,7 @@
       for(const control of homeRoot?.querySelectorAll?.('.mf-home-library-filter-control')||[])control.hidden=showProposals;
       closeGenrePicker();
       if(!showProposals&&typeof libraryChoicesReady!=='undefined'&&libraryChoicesReady){if(libraryFilters.watch!=='all'&&!libraryFilterIndex)renderLibraryRows();else renderLibraryRows(true);}
-      if(showProposals&&!recommendationInitialized)void prepareRecommendations(epoch);
+      if(showProposals&&!recommendationInitialized){const serial=epoch;void Promise.resolve(prepareRecommendations(serial)).then(()=>{if(typeof scheduleStartupSync==='function'&&isCurrent(serial))scheduleStartupSync(serial);});}
     }
     // Initial visual state agrees with the Home mount's visible sections.
     button.dataset.mfHomeMode='recommendations';
@@ -4167,6 +4254,7 @@
     button.setAttribute('aria-label','Propozycje. Kliknij, aby pokazać biblioteki.');
     button.title='Pokaż biblioteki';
     icon.textContent='💡';label.textContent='Propozycje';
+    button.mfRestoreMode=setMode;
     button.addEventListener('click',()=>{
       if(!homeRoot?.isConnected)return;
       const nextMode=button.dataset.mfHomeMode==='recommendations'?'libraries':'recommendations';if(genrePicker?.mfRequestExit){genrePicker.mfRequestExit(button,()=>setMode(nextMode));return;}setMode(nextMode);
@@ -4180,7 +4268,7 @@
     const control=own('div','mf-home-libraries-control mf-home-anime-control mf-home-proposal-filter-control');
     const button=own('button','mf-home-libraries-toggle mf-home-anime-toggle');
     button.type='button';button.setAttribute('role','switch');
-    button.setAttribute('aria-checked','true');
+    button.setAttribute('aria-checked',String(recommendationIncludeAnime));
     button.setAttribute('aria-label','Uwzględnij anime w propozycjach');
     const track=own('span','mf-home-libraries-track');track.setAttribute('aria-hidden','true');
     const label=own('span','mf-home-libraries-label','Uwzględnij anime');
@@ -4391,10 +4479,10 @@
           const id=compactId(item?.id);
           if(!allowed.has(id))continue;
           recommendationCardCache.delete(id);
-          recommendationCardCache.set(id,{at:Date.now(),item});
+          recommendationCardCache.set(id,{at:Date.now(),item,bytes:2*JSON.stringify(item).length+192});
         }
-        while(recommendationCardCache.size>RECOMMENDATION_CARD_CACHE_LIMIT)
-          recommendationCardCache.delete(recommendationCardCache.keys().next().value);
+        let bytes=[...recommendationCardCache.values()].reduce((n,x)=>n+(x.bytes||0),0);
+        while(recommendationCardCache.size>RECOMMENDATION_CARD_CACHE_LIMIT||bytes>(typeof RECOMMENDATION_CARD_BYTES==='number'?RECOMMENDATION_CARD_BYTES:24*1024*1024)){const id=recommendationCardCache.keys().next().value;bytes-=recommendationCardCache.get(id).bytes||0;recommendationCardCache.delete(id);}
       }
       for(const job of jobs)job.resolve();
     }catch(error){
@@ -4417,13 +4505,20 @@
     scheduleRecommendationCardFlush();
     return promise;
   }
+  function recommendationCardUsable(id,entry,now=Date.now()){
+    if(!entry)return false;
+    const job=typeof startupCatalogJob!=='undefined'?startupCatalogJob:null;
+    // Same mounted, freshly authorized baseline only. Individual card edits
+    // and catalogue diffs remove entries; this is not a permission TTL.
+    return now-entry.at<RECOMMENDATION_CARD_TTL_MS||!!(job?.accessRestored&&job.validated&&job.identity===registryIdentity()&&job.serial===epoch&&job.rows?.has(id)&&now-entry.at<300000);
+  }
   async function recommendationCards(ids,alive=null){
     const requested=[...new Set(ids.filter(validId).map(compactId))].slice(0,25);
     if(!requested.length)return [];
     const now=Date.now();
     const missing=requested.filter(id=>{
       const saved=recommendationCardCache.get(id);
-      return !saved||now-saved.at>=RECOMMENDATION_CARD_TTL_MS;
+      return !(typeof recommendationCardUsable==='function'?recommendationCardUsable(id,saved,now):saved&&now-saved.at<RECOMMENDATION_CARD_TTL_MS);
     });
     const diag=globalThis.window?.MisioFlixDiagnosticSession;
     const diagGeneration=recommendationCardGeneration;
@@ -4437,9 +4532,7 @@
       await Promise.all(missing.map(id=>queueRecommendationCard(id,diagGeneration,alive)));
       if(diagGeneration!==recommendationCardGeneration)throw new Error('Dane propozycji zostały odświeżone');
       const current=Date.now();
-      return requested.map(id=>recommendationCardCache.get(id))
-        .filter(entry=>entry&&current-entry.at<RECOMMENDATION_CARD_TTL_MS)
-        .map(entry=>entry.item);
+      return requested.filter(id=>typeof recommendationCardUsable==='function'?recommendationCardUsable(id,recommendationCardCache.get(id),current):recommendationCardCache.has(id)&&current-recommendationCardCache.get(id).at<RECOMMENDATION_CARD_TTL_MS).map(id=>recommendationCardCache.get(id).item);
     }finally{
       if(diagGeneration===recommendationCardGeneration)diagEnd?.();
     }
@@ -4552,7 +4645,7 @@
     row.mfSyncSort=()=>syncShelfSort(row);
     const swap=mode=>{
       if(row.busy){row.mfSyncSort?.();return;}
-      const changedHistoryMode=(row.mode==='recent')!==(mode==='recent');
+      row.retainedRail=null;row.retainedProposalRestored=false;const changedHistoryMode=(row.mode==='recent')!==(mode==='recent');
       row.mode=mode;
       if(changedHistoryMode){row.rail?.clear();row.renderedCards.clear();row.scroll.replaceChildren();}
       if(mode==='random')row.randomPool=randomizeRecommendations(row.randomPool);
@@ -4563,11 +4656,13 @@
       void loadRecommendationPage(row,true);
     };
     row.mfSwap=swap;connectShelfSort(row,swap);
+    if(typeof restoreRailView==='function'&&restoreRailView(row)){row.ordered=row.mode==='random'?row.randomPool.filter(item=>eligible.has(compactId(item.id))):row.mode==='recent'||row.mode==='finish'?[]:row.base;row.hasMore=!!row.ordered.length;row.mfSyncSort();}
     return row;
   }
   async function loadRecommendationPage(row,reset){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.loadRecommendationPage');try{
     if(row.busy||!homeRoot?.isConnected||!row.section.isConnected)return;
     reset=reset||row.needsLoad===true;
+    if(reset&&typeof restoreProposalPages==='function'&&restoreProposalPages(row))return;
     row.busy=true;
     const serial=epoch,generation=row.generation;
     const alive=()=>isCurrent(serial)&&row.section.isConnected&&row.generation===generation;
@@ -4639,7 +4734,7 @@
         }
         row.rail?.sync();if(row.syncScroll!==undefined){row.scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}diagEnd?.();
       }
-      row.hasMore=row.offset<row.ordered.length;
+      if(row.section.style)row.section.style.minHeight="";row.hasMore=row.offset<row.ordered.length;
       if(reset){row.scroll.replaceChildren();row.renderedCards.clear();}
       row.needsLoad=false;
       for(const stale of row.scroll.querySelectorAll('.mf-home-empty'))stale.remove();
@@ -4721,7 +4816,7 @@
         let row=recommendationRows.get(id);const signature=JSON.stringify(definition);
         if(row&&row.customSignature!==signature){row.generation++;row.section.remove();row=null;}
         if(row){const changed=row.customFacts!==facts;row.customFacts=facts;if(changed)row.matching=[];updateRecommendationRow(row,matching);}
-        else{row=recommendationShelf(definition.name,matching,matching,id);row.customSignature=signature;row.customFacts=facts;row.mode=definition.sort||'random';row.ordered=row.mode==='random'?row.randomPool:customOrdered(matching,row.mode,facts);row.hasMore=!!row.ordered.length;row.mfSyncSort?.();const edit=own('button','mf-home-button','✎');edit.type='button';edit.setAttribute('aria-label','Edytuj '+definition.name);edit.addEventListener('click',()=>{openGenrePicker(id);});row.finish?.parentNode?.insertBefore(edit,row.finish);row.customSort=own('select','mf-custom-sort');row.customSort.setAttribute('aria-label','Sortowanie '+definition.name);for(const [v,t] of customSortOptions){const opt=own('option','',t);opt.value=v;row.customSort.appendChild(opt);}row.customSort.value=row.mode;row.customSort.addEventListener('change',()=>row.mfSwap?.(row.customSort.value));row.finish?.parentNode?.insertBefore(row.customSort,row.finish);}
+        else{row=recommendationShelf(definition.name,matching,matching,id);row.customSignature=signature;row.customFacts=facts;row.mode=(typeof homeViewSaved==='function'&&homeViewSaved()?.rails.get(id)?.mode)||definition.sort||'random';row.ordered=row.mode==='random'?row.randomPool:customOrdered(matching,row.mode,facts);row.hasMore=!!row.ordered.length;row.mfSyncSort?.();const edit=own('button','mf-home-button','✎');edit.type='button';edit.setAttribute('aria-label','Edytuj '+definition.name);edit.addEventListener('click',()=>{openGenrePicker(id);});row.finish?.parentNode?.insertBefore(edit,row.finish);row.customSort=own('select','mf-custom-sort');row.customSort.setAttribute('aria-label','Sortowanie '+definition.name);for(const [v,t] of customSortOptions){const opt=own('option','',t);opt.value=v;row.customSort.appendChild(opt);}row.customSort.value=row.mode;row.customSort.addEventListener('change',()=>row.mfSwap?.(row.customSort.value));row.finish?.parentNode?.insertBefore(row.customSort,row.finish);}
         if(['finish','recent','oldest-played'].includes(definition.sort)&&row.mode===definition.sort&&!row.ordered.length){row.generation++;row.section.remove();continue;}
         row.section.dataset.mfGenreKey=id;nextRows.set(id,row);continue;
       }
@@ -4767,7 +4862,7 @@
       const current=area.children[i];
       if(current!==section)area.insertBefore(section,current||null);
     });
-    syncPinButtons();
+    syncPinButtons();if(typeof restoreHomePositionSoon==='function')restoreHomePositionSoon();
     if(!recommendationRows.size){
       if(customPresets.length){area.appendChild(own('p','mf-home-empty',!facts||needsPending&&facts.pending===null&&!carouselFactsCache?.pendingSettled?'Wczytywanie własnych karuzel…':needsPending&&facts.pending===null?'Brak dostępnego stanu MAL dla wybranych karuzel.':'Brak wyników dla aktywnych karuzel i filtrów.'));return;}
       if(homePreferences.genres!==null&&!homePreferences.genres.length)area.appendChild(own('p','mf-home-empty','Nie wybrano gatunków. Użyj przycisku 🎞️ Karuzele.'));
@@ -4802,12 +4897,12 @@
     const now=Date.now();
     const fresh=(id,entry)=>{
       const cached=recommendationCardCache.get(id);
-      return cached?.item===entry.item&&now-cached.at<RECOMMENDATION_CARD_TTL_MS;
+      return cached?.item===entry.item&&(typeof recommendationCardUsable==='function'?recommendationCardUsable(id,cached,now):cached&&now-cached.at<RECOMMENDATION_CARD_TTL_MS);
     };
     if(row.matching.length===matching.length&&row.matching.every((item,i)=>item===matching[i])&&
       !row.section.hidden&&Array.from(row.renderedCards).every(([id,entry])=>fresh(id,entry)))return;
     if(typeof startupSyncApplying!=='undefined'&&startupSyncApplying)row.syncScroll=row.scroll.scrollLeft;
-    row.rail?.clear();row.matching=matching;
+    row.retainedProposalRestored=false;row.rail?.clear();row.matching=matching;
     row.generation++; // invalidate ANY in-flight page before touching its state
     row.busy=false;row.needsLoad=true;setShelfSortBusy(row,false);
     row.base=[...matching].sort((a,b)=>String(b.date_added||'').localeCompare(String(a.date_added||'')));
@@ -4837,11 +4932,66 @@
   // path remains available for older servers, including all 265 cold-start guards.
   let startupCatalogJob=null,startupSyncApplying=false,startupSyncMutation=0,startupMountComplete=-1;
   // Retain data, not DOM. The retained catalogue is a delta baseline, NOT an authorization.
-  let retainedStartup=null,retainedOrder=null;
-  const HOME_SHELF_BYTES=2*1024*1024; // bounded retained first pages; no navigation/idle eviction
+  let retainedStartup=null,retainedOrder=null,retainedView=null,homeAccessPending=null;
+  const STARTUP_RECHECK_MS=60000,STARTUP_MEMORY_BYTES=16*1024*1024;
+  function verifyStartupAccess(previous,identity,signal=null){
+    const types={},parents={};for(const [id,value] of previous.rows){types[id]=value.row.type;if(value.row.type==='Season')parents[id]=value.row.parent_series_id;}
+    return verifyCachedAccess([...previous.rows.keys()],null,identity,signal,types,parents);
+  }
+  function startHomeAccess(serial){
+    const previous=retainedStartup,identity=registryIdentity(),scope=catalogFullKey('proposals');
+    if(!retainableStartup(previous,identity,scope))return null;
+    const entry={previous,identity,scope,serial,promise:null};
+    entry.promise=verifyStartupAccess(previous,identity).then(answer=>{entry.answer=answer;return answer;});
+    // Consumer may disappear before the promise is joined by proposals.
+    entry.promise.catch(()=>{});homeAccessPending=entry;return entry;
+  }
+  function currentHomeAccess(serial,previous){const entry=homeAccessPending;return entry?.serial===serial&&entry.previous===previous&&entry.identity===registryIdentity()&&entry.scope===catalogFullKey('proposals')?entry.promise:null;}
+  let homePositionPending=null,homePositionFrame=0;
+  function homeViewport(){
+    for(let n=homeRoot?.parentElement;n&&n!==document.body&&n!==document.documentElement;n=n.parentElement)if(/^(auto|scroll|overlay)$/.test(getComputedStyle(n).overflowY)&&n.clientHeight>0)return {node:n,top:n.getBoundingClientRect().top+n.clientTop};
+    return {node:window,top:0};
+  }
+  function rememberHomePosition(){
+    if(!homeRoot?.isConnected)return null;const v=homeViewport();
+    const sections=[...homeRoot.querySelectorAll("#mf-home-rows > [data-mf-pin],#mf-home-recommendations > [data-mf-pin]")].filter(n=>n.getClientRects().length&&n.getBoundingClientRect().height>0);
+    const heights=new Map(sections.map(n=>[n.dataset.mfPin,n.getBoundingClientRect().height]));
+    const anchor=sections.find(n=>n.getBoundingClientRect().bottom>v.top);
+    return {key:anchor?.dataset.mfPin||null,offset:anchor?anchor.getBoundingClientRect().top-v.top:0,y:v.node===window?window.scrollY:v.node.scrollTop,heights};
+  }
+  function restoreHomePositionSoon(){
+    if(!homePositionPending||homePositionFrame)return;
+    homePositionFrame=requestAnimationFrame(()=>{homePositionFrame=0;const p=homePositionPending;
+      if(!p||!isCurrent(p.serial))return;
+      const container=homeRoot.querySelector(homeViewSaved()?.mode==='libraries'?'#mf-home-rows':'#mf-home-recommendations');
+      if(!container||container.hidden)return;
+      const sections=[...container.children].filter(n=>n.dataset.mfPin);
+      if(!sections.length)return;
+      // Reserve earlier rail heights without constructing their cards. Clear
+      // each reservation when that rail is hydrated by its normal observer.
+      for(const section of sections){const h=p.position.heights.get(section.dataset.mfPin);if(h&&!section.querySelector('.mf-home-card'))section.style.minHeight=h+'px';}
+      const anchor=sections.find(n=>n.dataset.mfPin===p.position.key),v=homeViewport();
+      if(anchor){const dy=anchor.getBoundingClientRect().top-v.top-p.position.offset;if(v.node===window)window.scrollBy(0,dy);else v.node.scrollTop+=dy;}
+      else if(v.node===window)window.scrollTo(0,p.position.y);else v.node.scrollTop=p.position.y;
+      homePositionPending=null;
+    });
+  }
+  function rememberHomeView(){
+    if(!homeRoot?.isConnected||!registryIdentity()||homeViewIdentity!==registryIdentity()||owner!==currentToken())return;
+    const rails=new Map();let count=0;for(const row of [...rows.values(),...recommendationRows.values()]){const key=row.section?.dataset?.mfPin;if(!key)continue;
+      const saved={mode:row.mode,scroll:row.syncScroll??row.scroll?.scrollLeft??0};
+      if(row.isGenre&&row.renderedCards?.size&&count+row.renderedCards.size+(row.ordered?.length||0)<=30000){saved.ids=[...row.renderedCards.keys()];saved.order=row.ordered.map(x=>compactId(x.id));saved.offset=row.offset;count+=saved.ids.length+saved.order.length;}
+      rails.set(key,saved);
+    }
+    retainedView={identity:registryIdentity(),scope:catalogFullKey('proposals'),mode:homeRoot.querySelector('.mf-home-content-mode-toggle')?.dataset.mfHomeMode||'recommendations',anime:recommendationIncludeAnime,audio:recommendationAudioMode,subtitles:recommendationSubtitlesMode,watch:recommendationWatchMode,libraryFilters:{...libraryFilters},rails,position:rememberHomePosition(),mutation:startupSyncMutation};
+  }
+  function homeViewSaved(){return typeof registryIdentity==='function'&&retainedView?.identity===registryIdentity()&&retainedView.scope===catalogFullKey('proposals')?retainedView:null;}
+  function restoreRailView(row){const saved=homeViewSaved()?.rails.get(row.section?.dataset?.mfPin);if(saved){row.mode=saved.mode||row.mode;row.syncScroll=saved.scroll;row.retainedRail=saved;return true;}return false;}
+
+  const HOME_SHELF_BYTES=8*1024*1024; // bounded retained loaded pages; no navigation/idle eviction
   const retainedShelves=new Map();let retainedShelfBytes=0;
   function dropRetainedShelf(id){const old=retainedShelves.get(id);if(old){retainedShelfBytes-=old.bytes;retainedShelves.delete(id);}}
-  function clearRetainedHome(){if(retainedStartup)clearRecommendationCardCache();retainedStartup=null;retainedOrder=null;retainedShelves.clear();retainedShelfBytes=0;}
+  function clearRetainedHome(){if(retainedStartup)clearRecommendationCardCache();retainedStartup=null;retainedOrder=null;retainedView=null;homeAccessPending=null;retainedShelfAccess=null;retainedShelves.clear();retainedShelfBytes=0;}
   function retainableStartup(job,identity,scope,now=Date.now()){
     return !!identity&&!!scope&&job?.identity===identity&&job.scope===scope&&!!job.rows&&!!job.data&&job.profileBound===true&&Number.isFinite(job.validatedAt);
   }
@@ -4854,6 +5004,43 @@
   function retireRecommendationReads(){
     recommendationCardGeneration++;recommendationCardInFlight.clear();
     for(const task of recommendationCardQueue.splice(0))task.resolve();
+  }
+  function restoreProposalPages(row){
+    const saved=row.retainedRail,job=startupCatalogJob,view=homeViewSaved();
+    if(!saved?.ids?.length||!job?.validated||!job.accessRestored||!isCurrent(job.serial)||view?.mutation!==startupSyncMutation||saved.mode!==row.mode)return false;
+    const candidates=new Map(row.base.map(item=>[compactId(item.id),item]));
+    if(saved.order.some(id=>!candidates.has(id)))return false;
+    const expected=row.customFacts&&['recent','finish'].includes(row.mode)?customOrdered(row.base,row.mode,row.customFacts):row.ordered;
+    if((row.customFacts||!['recent','finish'].includes(row.mode))&&(saved.order.length!==expected.length||saved.order.some((id,i)=>id!==compactId(expected[i]?.id))))return false;
+    // Fresh scope/ID authorization precedes any display. Cache age alone is
+    // not grounds to discard a loaded rail or its horizontal anchor.
+    const items=[];for(const id of saved.ids){const e=recommendationCardCache.get(id);if(!candidates.has(id)||!job.rows.has(id)||!e)return false;items.push(e.item);}
+    row.section.style.minHeight="";row.ordered=saved.order.map(id=>candidates.get(id));row.offset=saved.offset;row.hasMore=row.offset<row.ordered.length;row.needsLoad=false;row.section.hidden=false;
+    row.renderedCards=new Map(items.map(item=>[compactId(item.id),{item,node:null}]));
+    row.retainedProposalRestored=true;row.rail.hydrate(items,row.mode,row.renderedCards);row.retainedRail=null;restoreHomePositionSoon();refreshRestoredProposalCards(row);return true;
+  }
+  function refreshRestoredProposalCards(row){
+    if(!row.retainedProposalRestored||row.retainedRefreshTimer||row.retainedRefreshBusy)return;
+    const serial=epoch,generation=row.generation,mutation=startupSyncMutation,identity=registryIdentity(),job=startupCatalogJob;
+    const alive=()=>row.retainedProposalRestored&&isCurrent(serial)&&identity===registryIdentity()&&startupCatalogJob===job&&job?.accessRestored&&job.validated&&generation===row.generation&&mutation===startupSyncMutation&&row.section.isConnected;
+    row.retainedRefreshTimer=setTimeout(async()=>{
+      row.retainedRefreshTimer=0;if(!alive()||row.busy||document.hidden||!row.section.getClientRects().length)return;
+      const ids=[...row.renderedCards].filter(([id,e])=>e.node?.isConnected&&!recommendationCardUsable(id,recommendationCardCache.get(id))).map(([id])=>id).slice(0,25);
+      if(!ids.length)return;row.retainedRefreshBusy=true;
+      try{
+        const items=await recommendationCards(ids,alive);if(!alive()||row.busy)return;
+        const byId=new Map(items.map(item=>[compactId(item.id),item]));let changed=false;
+        for(const id of ids){const old=row.renderedCards.get(id),item=byId.get(id);if(!old)continue;
+          if(!item){row.renderedCards.delete(id);changed=true;continue;}
+          if(JSON.stringify(old.item)!==JSON.stringify(item)){changed=true;old.node=null;}
+          old.item=item;
+        }
+        if(changed){row.syncScroll=row.scroll.scrollLeft;row.rail.hydrate([...row.renderedCards.values()].map(e=>e.item),row.mode,row.renderedCards);}
+        // Refresh additional mounted stale cards, never all unmounted pages.
+        if([...row.renderedCards].some(([id,e])=>e.node?.isConnected&&!recommendationCardUsable(id,recommendationCardCache.get(id)))){row.retainedRefreshBusy=false;refreshRestoredProposalCards(row);}
+      }catch(error){if(alive()&&/^HTTP (401|403)$/.test(error.message)){row.rail.clear();row.renderedCards.clear();row.scroll.replaceChildren(own('p','mf-home-empty','Propozycje niedostępne.'));row.hasMore=false;}}
+      finally{row.retainedRefreshBusy=false;}
+    },500);
   }
   function retainedRecommendationPool(key,pool){
     const saved=retainedOrder;
@@ -4893,22 +5080,107 @@
     }
     return {ids,libs,watch:[...watch.values()]};
   }
-  function rememberInitialShelf(row,data,mode,start){
-    const job=startupCatalogJob,identity=registryIdentity(),scope=catalogFullKey('proposals');
-    if(!retainableStartup(job,identity,scope)||!isCurrent(job.serial)||row.filtered||mode!=='latest'||start!==0||!validId(row.lib.id)||row.lib.category==='collections'||!Array.isArray(data?.items)||data.items.length>SHELF_LIMIT)return;
-    if(data.items.some(item=>!validId(item?.id)||!job.rows.get(compactId(item.id))?.row.library_ids.some(lib=>compactId(lib)===compactId(row.lib.id))))return;
-    const bytes=2*JSON.stringify(data).length;if(bytes>HOME_SHELF_BYTES)return;
-    const id=compactId(row.lib.id);dropRetainedShelf(id);retainedShelves.set(id,{identity,scope,at:Date.now(),data,bytes});retainedShelfBytes+=bytes;
-    while(retainedShelves.size>48||retainedShelfBytes>HOME_SHELF_BYTES)dropRetainedShelf(retainedShelves.keys().next().value);
+  function shelfRetentionKey(row,mode=row.mode){return row.lib.id+'|'+mode+'|'+JSON.stringify(row.filtered||null);}
+  let retainedShelfAccess=null;
+  function dropRetainedLibrary(id){for(const [key,e] of retainedShelves)if(compactId(e.lib)===compactId(id))dropRetainedShelf(key);}
+  function startRetainedShelfAccess(serial,requested){
+    const identity=registryIdentity(),scope=catalogFullKey('proposals');
+    if(!identity||!scope)return null;
+    if(retainedShelfAccess?.serial!==serial||retainedShelfAccess.identity!==identity||retainedShelfAccess.scope!==scope)retainedShelfAccess={serial,identity,scope,reads:new Map()};
+    const reads=retainedShelfAccess.reads,groups={},covered=new Map();let total=0;
+    for(const row of requested){const key=shelfRetentionKey(row),entry=retainedShelves.get(key);
+      if(!entry?.data.items.length||entry.identity!==identity||entry.scope!==scope||reads.get(key)?.covered.get(key)===entry)continue;
+      const group=groups[entry.lib]||(groups[entry.lib]={});
+      const add=entry.data.items.filter(item=>!Object.prototype.hasOwnProperty.call(group,compactId(item.id)));
+      if(total+add.length>6000){if(!Object.keys(group).length)delete groups[entry.lib];continue;}
+      for(const item of add)group[compactId(item.id)]=item.type;
+      total+=add.length;covered.set(key,entry);
+    }
+    if(!Object.keys(groups).length)return reads;
+    const mutation=startupSyncMutation,entry={identity,scope,serial,covered,mutation,promise:null};
+    entry.promise=request('/catalog/shelf-access','POST',{groups},18000).then(answer=>{
+      if(!isCurrent(serial)||identity!==registryIdentity()||mutation!==startupSyncMutation||!validId(answer?.profile)||compactId(answer.profile)!==currentUserId()||!Array.isArray(answer.libraries)||!answer.allowed||typeof answer.allowed!=='object')return null;
+      return answer;
+    }).catch(()=>null);
+    for(const key of covered.keys())reads.set(key,entry);
+    return reads;
   }
-  function restoreInitialShelf(row){
-    const job=startupCatalogJob,identity=registryIdentity(),scope=catalogFullKey('proposals');
-    if(!retainableStartup(job,identity,scope)||!isCurrent(job.serial)||!job.validated||row.loaded||row.filtered||row.mode!=='latest'||!validId(row.lib.id))return false;
-    const id=compactId(row.lib.id),entry=retainedShelves.get(id);
-    if(!entry||entry.identity!==identity||entry.scope!==scope||Date.now()-entry.at>=RECOMMENDATION_CARD_TTL_MS)return false;
-    if(entry.data.items.some(item=>!job.rows.get(compactId(item.id))?.row.library_ids.some(lib=>compactId(lib)===id))){dropRetainedShelf(id);return false;}
+  function rememberInitialShelf(row,data,mode,start){
+    const identity=registryIdentity(),scope=catalogFullKey('proposals');
+    if(!identity||!scope||!isCurrent(epoch)||!row.section?.isConnected||!Array.isArray(data?.items)||data.items.some(item=>!validId(item?.id)||!['Movie','Series','BoxSet'].includes(item.type)))return;
+    const key=shelfRetentionKey(row,mode),prior=start===0?null:row.retainedShelf;
+    if(start!==0&&(!prior||prior.key!==key||prior.data.nextStartIndex!==start))return;
+    const items=[...(prior?.data.items||[]),...data.items];
+    const nextStartIndex=Number.isInteger(data.nextStartIndex)&&data.nextStartIndex>start?data.nextStartIndex:start+data.items.length;
+    const saved={items,nextStartIndex,hasMore:!!data.hasMore&&!!data.items.length};
+    const ordered=mode==='finish'?row.finishOrder:row.filtered?row.filteredOrder:row.historyRows;
+    const source=Array.isArray(ordered)?ordered:null;
+    const bytes=2*JSON.stringify({saved,source}).length+items.length*64;
+    if(bytes>HOME_SHELF_BYTES)return;
+    const entry={key,lib:row.lib.id,identity,scope,at:Date.now(),mutation:startupSyncMutation,languageRevision:languageIndexRevision,malAccount:typeof startupCatalogJob!=='undefined'&&startupCatalogJob?.rows&&startupCatalogJob.profileBound?startupCatalogJob.malAccount:null,data:saved,source,bytes,mode};
+    dropRetainedShelf(key);retainedShelves.set(key,entry);retainedShelfBytes+=bytes;row.retainedShelf=entry;
+    while(retainedShelves.size>128||retainedShelfBytes>HOME_SHELF_BYTES)dropRetainedShelf(retainedShelves.keys().next().value);
+  }
+  async function restoreRetainedShelf(row){
+    if(row.loaded||row.busy||!row.section?.isConnected)return false;
+    const key=shelfRetentionKey(row),entry=retainedShelves.get(key),serial=epoch;
+    if(!entry||!entry.data.items.length||entry.identity!==registryIdentity()||entry.scope!==catalogFullKey('proposals'))return false;
+    const grant=startRetainedShelfAccess(serial,[row])?.get(key);if(!grant||grant.covered.get(key)!==entry)return false;
+    const answer=await grant.promise;
+    if(!isCurrent(serial)||!row.section.isConnected||row.loaded||row.busy||retainedShelves.get(key)!==entry||grant.mutation!==startupSyncMutation||answer?.allowed?.[entry.lib]!==true||String(answer.languageRevision)!==String(entry.languageRevision)||(entry.malAccount!=null&&answer.malAccount!==entry.malAccount)||!accessMatchesRegistry(answer,ownRegistryCurrent()?.rows))return false;
     row.restoringInitialShelf=true;
-    try{acceptShelfResponse(row,entry.data,'latest',0);return true;}finally{row.restoringInitialShelf=false;}
+    try{
+      row.loaded=true;row.section.style.minHeight="";row.retainedShelf=entry;row.offset=entry.data.nextStartIndex;row.hasMore=entry.data.hasMore;
+      if(row.mode==='finish')row.finishOrder=entry.source;else if(row.filtered){row.filteredOrder=entry.source;row.filteredOrderMode=row.mode;}else if(row.mode==='recent')row.historyRows=entry.source;
+      row.rail.hydrate(entry.data.items,row.mode);syncShelfSort(row);restoreHomePositionSoon();
+      // The authorized snapshot is visible before a stale metadata/order check.
+      if(Date.now()-entry.at>=STARTUP_RECHECK_MS||entry.mutation!==startupSyncMutation)refreshRetainedShelfLater(row,entry,serial);
+      return true;
+    }finally{row.restoringInitialShelf=false;}
+  }
+  // Retain original mode/order on ordinary navigation. Rechecking old
+  // deterministic pages never clears visible cards or moves the scroll anchor.
+  function refreshRetainedShelfLater(row,entry,serial){
+    setTimeout(async()=>{
+      if(!isCurrent(serial)||!row.section.isConnected||row.retainedShelf!==entry||row.busy||row.mode!==entry.mode||document.hidden)return;
+      if(row.mode==='random'&&!row.filtered){
+        // Refresh exact drawn IDs, never ask the random endpoint to draw again.
+        try{
+          const mutation=startupSyncMutation,ids=entry.data.items.map(x=>compactId(x.id)),items=[];
+          for(let i=0;i<ids.length;i+=25){const batch=ids.slice(i,i+25),group=Object.fromEntries(batch.map(id=>[id,entry.data.items.find(x=>compactId(x.id)===id).type]));
+            const answer=await request('/catalog/shelf-access','POST',{groups:{[entry.lib]:group},hydrate:true});
+            if(!isCurrent(serial)||row.retainedShelf!==entry||row.mode!==entry.mode||row.busy||startupSyncMutation!==mutation||compactId(answer?.profile)!==currentUserId())return;
+            if(answer.allowed?.[entry.lib]!==true){dropRetainedShelf(entry.key);row.rail.clear();row.scroll.replaceChildren(own('p','mf-home-empty','Biblioteka niedostępna.'));row.hasMore=false;return;}
+            if(!Array.isArray(answer.cards?.[entry.lib]))return;
+            const byId=new Map(answer.cards[entry.lib].map(x=>[compactId(x.id),x]));if(batch.some(id=>!byId.has(id)))return;items.push(...batch.map(id=>byId.get(id)));
+          }
+          const data={...entry.data,items};rememberInitialShelf(row,data,row.mode,0);
+          if(JSON.stringify(items)!==JSON.stringify(entry.data.items)){row.syncScroll=row.scroll.scrollLeft;row.rail.hydrate(items,row.mode);}
+        }catch{/* existing authorized draw remains; next request may retry */}
+        return;
+      }
+      const mutation=startupSyncMutation,copy={...row,historyRows:null,finishOrder:null,filteredOrder:null};
+      try{
+        const items=[];let start=0,more=false;
+        if(row.mode==='random'&&row.filtered){
+          const pool=await libraryOrderedPool(copy,'random');
+          const eligible=new Map(pool.map(x=>[compactId(x.id),x]));const prior=entry.data.items.map(x=>compactId(x.id));
+          if(prior.every(id=>eligible.has(id))){copy.filteredOrder=prior.map(id=>eligible.get(id)).concat(pool.filter(x=>!prior.includes(compactId(x.id))));copy.filteredOrderMode='random';}
+        }
+        do{
+          const data=await fetchShelfData(copy,row.mode,start,start===0&&!(row.mode==='random'&&copy.filteredOrder),serial);
+          if(!data||!isCurrent(serial)||!row.section.isConnected||row.retainedShelf!==entry||mutation!==startupSyncMutation||row.busy||row.mode!==entry.mode)return;
+          items.push(...data.items);const next=Number.isInteger(data.nextStartIndex)&&data.nextStartIndex>start?data.nextStartIndex:start+data.items.length;
+          more=!!data.hasMore&&next>start&&!!data.items.length;start=next;
+        }while(more&&items.length<entry.data.items.length&&start<40000);
+        const data={items,hasMore:more,nextStartIndex:start};
+        if(row.mode==='finish')row.finishOrder=copy.finishOrder;else if(row.filtered){row.filteredOrder=copy.filteredOrder;row.filteredOrderMode=row.mode;}else if(row.mode==='recent')row.historyRows=copy.historyRows;
+        const changed=JSON.stringify(data)!==JSON.stringify(entry.data);rememberInitialShelf(row,data,row.mode,0);
+        if(!changed)return;
+        row.syncScroll=row.scroll.scrollLeft;row.offset=start;row.hasMore=more;row.rail.hydrate(items,row.mode);syncShelfSort(row);
+        if(!items.length)row.scroll.appendChild(own('p','mf-home-empty','Brak pozycji w tej bibliotece.'));
+      }catch(error){if(isCurrent(serial)&&row.section.isConnected&&/^HTTP (401|403)$/.test(error.message)){dropRetainedShelf(entry.key);row.rail.clear();row.scroll.replaceChildren(own('p','mf-home-empty','Biblioteka niedostępna.'));row.hasMore=false;}}
+    },500);
   }
   function invalidateHomeMutation(detail){
     const changed=detail?.rows;
@@ -4992,7 +5264,7 @@
     trimRetainedHome();
     const previous=retainableStartup(retainedStartup,identity,scope)?retainedStartup:null;
     if(!previous)retainedStartup=null;
-    if(!previous&&retainedOrder){retainedOrder=null;clearRecommendationCardCache();retainedShelves.clear();retainedShelfBytes=0;}
+    if(!previous&&retainedOrder){retainedOrder=null;clearRecommendationCardCache();}
     const startup=startupWatchlistForCatalog(),job={serial,identity,scope,rows:null,malVersions:previous?.malVersions??null,malAccount:previous?.malAccount??0,malGeneration:window.MisioFlixStartupMalGeneration?.(),list:startup?.cache||watchlistCache,started:Date.now(),controller:new AbortController()};
     if(startupCatalogJob?.controller)startupCatalogJob.controller.abort();
     startupCatalogJob=job;
@@ -5008,6 +5280,18 @@
         const mutation=startupSyncMutation;
         let raw;
         if(previous){
+          const pendingAccess=currentHomeAccess(serial,previous);
+          const access=await (pendingAccess||verifyStartupAccess(previous,identity,job.controller.signal));
+          if(startupCatalogJob!==job||identity!==registryIdentity()||!isCurrent(serial)||scope!==catalogFullKey('proposals'))throw Error('Zmieniono sesję Jellyfin');
+          if(access?.allowed===true&&access.languageRevision===previous.data.languageRevision&&access.malAccount===previous.malAccount&&accessMatchesRegistry(access,ownRegistryCurrent()?.rows)){
+            job.rows=previous.rows;job.data=previous.data;job.profileBound=true;job.accessRestored=true;job.validated=true;job.validatedAt=Date.now();job.fullAt=previous.fullAt||0;job.syncAt=previous.syncAt||0;job.checkedMutation=previous.checkedMutation;
+            job.recheck=!!access.newRoots||!job.fullAt||Date.now()-job.fullAt>=STARTUP_RECHECK_MS||job.checkedMutation!==startupSyncMutation;
+            catalogCache.set(scope,Promise.resolve(job.data));retainedStartup=null;
+            // Ready probe uses the local archive only. Never hold the display
+            // on a watchlist or MAL request, and let the existing job finish it.
+            if(startupMountComplete===serial)setTimeout(()=>{if(startupCatalogJob===job)scheduleStartupSync(serial);},0);
+            return job.data;
+          }
           try{raw=await request('/catalog/startup/validate','POST',{known:Object.fromEntries([...previous.rows].map(([id,value])=>[id,value.hash])),recheckCatalog:false,knownMalAccount:job.malAccount,knownMal:job.malVersions},90000,job.controller.signal);}
           catch(error){if(!/^HTTP (400|404|405|413)$/.test(error.message))throw error;raw=await request('/catalog/startup','GET',undefined,90000,job.controller.signal);}
         }else raw=await request('/catalog/startup','GET',undefined,90000,job.controller.signal);
@@ -5016,12 +5300,12 @@
         job.profileBound=raw.profile!==undefined;
         if(previous&&Array.isArray(raw.changed)&&raw.unchanged===true&&(raw.count!==previous.rows.size||raw.changed.length||!Array.isArray(raw.removed)||raw.removed.length))throw Error('Niepełna walidacja katalogu');
         job.rows=previous&&Array.isArray(raw.changed)?mergeStartupCatalog(previous.rows,raw):startupVersionMap(raw.items,raw.versions);
-        job.recheck=raw.snapshot===true;
+        job.recheck=raw.snapshot===true;job.fullAt=job.recheck?0:Date.now();job.checkedMutation=mutation;
         if(previous){
           const changes=changedStartupRecords(previous.rows,job.rows);
           if(mutation!==startupSyncMutation)invalidateHomeCards();
           else if(changes.ids.size)invalidateHomeCards(changes.ids);
-          for(const lib of changes.libs)dropRetainedShelf(lib);
+          for(const lib of changes.libs)dropRetainedLibrary(lib);
           if(changes.watch.length){recommendationWatchSnapshot=null;recommendationWatchPending=null;libraryFilterIndex=null;markWatchIndexDirty({complete:true,rows:changes.watch});}
         }
         const malChange=acceptStartupMal(job,raw.mal);
@@ -5065,12 +5349,14 @@
     if(!job||job.serial!==serial){
       job={serial,identity:registryIdentity(),scope:catalogFullKey('proposals'),rows:null,malVersions:null,malAccount:0,malGeneration:window.MisioFlixStartupMalGeneration?.(),list:watchlistCache,controller:new AbortController()};startupCatalogJob=job;
     }
-    if(job.scheduled||!job.identity)return;job.scheduled=true;
+    if(job.scheduled||!job.identity)return;
+    if(job.rows&&!job.recheck&&job.checkedMutation===startupSyncMutation&&job.syncAt&&Date.now()-job.syncAt<STARTUP_RECHECK_MS)return;
+    job.scheduled=true;
     const started=Date.now();
     const run=async()=>{
       if(!startupAlive(job))return;
       // Do not compete with the first visible batch or a user who is scrolling.
-      if(Date.now()-started<6000&&(recommendationCardInFlight.size||recommendationCardQueue.length||watchIndexPending||Date.now()<catalogInteractionUntil||adaptiveDelay()>0)){
+      if(Date.now()-started<6000&&(recommendationCardInFlight.size||recommendationCardQueue.length||[...rows.values()].some(row=>row.busy)||watchIndexPending||Date.now()<catalogInteractionUntil||adaptiveDelay()>0)){
         job.timer=setTimeout(run,350);return;
       }
       if(activeSearch){job.scheduled=false;return;}
@@ -5079,7 +5365,7 @@
         if(!job.rows&&!job.malVersions){const local=await request('/home/startup-mal','GET',undefined,5000,job.controller.signal);if(!startupAlive(job))return;acceptStartupMal(job,local);}
         const input={knownMalAccount:job.malAccount,knownMal:job.malVersions};
         const path=job.rows?'/catalog/startup/refresh':'/home/startup-mal/refresh';
-        if(job.rows){input.known=Object.fromEntries([...job.rows].map(([id,value])=>[id,value.hash]));input.recheckCatalog=job.recheck;}
+        if(job.rows){input.known=Object.fromEntries([...job.rows].map(([id,value])=>[id,value.hash]));input.recheckCatalog=job.recheck||job.checkedMutation!==startupSyncMutation||!job.fullAt||Date.now()-job.fullAt>=STARTUP_RECHECK_MS;}
         const mutation=startupSyncMutation;
         const reply=await request(path,'POST',input,90000,job.controller.signal);
         if(!startupAlive(job))return;
@@ -5092,8 +5378,7 @@
         if(job.rows&&reply.unchanged!==true){
           const old=job.rows,next=mergeStartupCatalog(old,reply);
           const invalidated=changedStartupRecords(old,next);
-          for(const lib of invalidated.libs)dropRetainedShelf(lib);
-          if(invalidated.ids.size)invalidateHomeCards(invalidated.ids);
+          for(const lib of invalidated.libs)dropRetainedLibrary(lib);
           const technicalChanged=reply.changed.filter(row=>old.get(row.id)?.technical!==next.get(row.id)?.technical);
           const changed=technicalChanged.length>0||reply.removed.length>0||reply.languageRevision!==job.data.languageRevision;
           const personalChanges=sameMutation?startupPersonalChanges(old,next,reply.changed):new Map();
@@ -5102,14 +5387,16 @@
             for(const lib of row?.library_ids||[])affectedLibraries.add(compactId(lib));
           job.rows=next;
           if(changed){
-            if(technicalChanged.length||reply.removed.length){invalidateWatchIndex();recommendationWatchSnapshot=null;recommendationWatchPending=null;if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();else scheduleWatchWarmup(serial);}
+            if(invalidated.ids.size)invalidateHomeCards(invalidated.ids);
+            for(const change of personalChanges.values())for(const lib of change.libraries)affectedLibraries.add(lib);
+            if(invalidated.watch.length){markWatchIndexDirty({complete:true,rows:invalidated.watch});recommendationWatchSnapshot=null;recommendationWatchPending=null;if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();else scheduleWatchWarmup(serial);}
             const data=normalizeCatalogResponse({items:[...next.values()].map(x=>x.technical),genres:reply.genres,languageRevision:reply.languageRevision});
             saveStartupClient(job,data);libraryFilterIndex=null;
             startupSyncApplying=true;
             try{if(recommendationInitialized)applyRecommendationCatalog(data);}finally{startupSyncApplying=false;}
             if(libraryChoicesReady)refreshStartupLibraryRows(affectedLibraries);
           }
-          if(personalChanges.size)void refreshStartupPersonalCards(job,personalChanges,mutation).catch(()=>{});
+          if(personalChanges.size&&!changed)void refreshStartupPersonalCards(job,personalChanges,mutation).catch(()=>{});
         }
         if(sameMutation)applyStartupWatchlist(job,reply.watchlist);
         if(malChanged?.changed===true){
@@ -5123,6 +5410,8 @@
           if(libraryFilters.watch!=='all')refreshLibraryWatchFilter();
           if(recommendationPresets.some(p=>p.definition))invalidateCustomCarouselFacts();
         }
+        job.syncAt=Date.now();job.checkedMutation=mutation;
+        if(job.rows&&input.recheckCatalog){job.fullAt=job.syncAt;job.recheck=false;}
       }catch{/* Preserve the last complete projection. Explicit retry/next entry still works. */}
     };
     job.timer=setTimeout(run,800);
@@ -5159,15 +5448,15 @@
     for(const [id,row] of rows){
       if(!affected.has(compactId(id)))continue;
       const next=shelfShell(row.lib);next.mode=row.mode;
-      row.hasMore=false;row.rail?.clear();row.section.replaceWith(next.section);rows.set(id,next);
+      row.hasMore=false;row.retainedShelf=null;row.rail?.clear();row.section.replaceWith(next.section);rows.set(id,next);
     }
     if(homeRoot?.querySelector('#mf-home-rows')?.hidden===false)renderLibraryRows(true);
   }
   function cancelStartupSync(preserve=false){
     const job=startupCatalogJob;startupCatalogJob=null;
     if(job){clearTimeout(job.timer);job.controller.abort();}
-    if(preserve&&retainableStartup(job,registryIdentity(),catalogFullKey('proposals'))){
-      rememberHomeOrder(job);retainedStartup={identity:job.identity,scope:job.scope,rows:job.rows,data:job.data,validatedAt:job.validatedAt,retainedAt:Date.now(),profileBound:job.profileBound,malVersions:job.malVersions,malAccount:job.malAccount};
+    if(preserve&&retainableStartup(job,registryIdentity(),catalogFullKey('proposals'))&&2*JSON.stringify([...job.rows.values()].map(x=>x.row)).length+job.rows.size*512<=STARTUP_MEMORY_BYTES){
+      rememberHomeOrder(job);retainedStartup={identity:job.identity,scope:job.scope,rows:job.rows,data:job.data,validatedAt:job.validatedAt,retainedAt:Date.now(),profileBound:job.profileBound,malVersions:job.malVersions,malAccount:job.malAccount,fullAt:job.fullAt||0,syncAt:job.syncAt||0,checkedMutation:job.checkedMutation};
       retireRecommendationReads();
     }else if(!preserve){clearRetainedHome();clearRecommendationCardCache();}
   }
@@ -5195,7 +5484,10 @@
       if(!homePreferencesReady)throw Error('Nie udało się odczytać preferencji');
       const data=await getRecommendationCatalog();
       if(!alive())return;
+      if(recommendationWatchMode!=='all'&&watchIndexFresh())await refreshRecommendationWatchStatuses(true);
+      if(!alive())return;
       applyRecommendationCatalog(data);
+      if(recommendationWatchMode!=='all'&&!recommendationWatchSnapshot)void refreshRecommendationWatchStatuses();
       // Scoped search catalogs are loaded on demand.
       diagEnd?.();
     }catch(e){
@@ -5281,18 +5573,20 @@
     const selected=selectedLibraryChoices(libraryChoices,homePreferences.libraries);
     for(const lib of selected){
       const old=prior.get(lib.id);const row=reuse&&old?old:shelfShell(lib);
-      if(row!==old)row.mode=old?.mode||'latest';next.set(lib.id,row);
+      if(row!==old){row.mode=old?.mode||'latest';if(!old&&typeof restoreRailView==='function')restoreRailView(row);}next.set(lib.id,row);
     }
     for(const [id,row] of prior)if(next.get(id)!==row){row.hasMore=false;row.rail?.clear();row.section.remove();}
     rows.clear();for(const [id,row] of next)rows.set(id,row);
     const sections=[...rows.values()].map(row=>row.section);const keep=new Set(sections);
     for(const child of [...container.children])if(!keep.has(child))child.remove();
     sections.forEach((section,i)=>{const current=container.children[i];if(current!==section)container.insertBefore(section,current||null);});
+    if(typeof restoreHomePositionSoon==='function')restoreHomePositionSoon();
     if(!rows.size){container.appendChild(own('p','mf-home-empty','Nie wybrano bibliotek. Użyj przycisku 🎞️ Karuzele.'));return;}
     if(typeof IntersectionObserver==='function'){
       const observer=new IntersectionObserver(entries=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('home.IntersectionObserver.3',entries);try{
         if(libraryObserver!==observer)return;const ready=[];
         for(const entry of entries){if(!entry.isIntersecting)continue;const row=rows.get(entry.target.getAttribute('data-mf-library'));if(!row||row.section!==entry.target||row.loaded||row.busy)continue;observer.unobserve(entry.target);ready.push(row);}
+        if(ready.length&&typeof startRetainedShelfAccess==='function')startRetainedShelfAccess(epoch,ready);
         const latest=ready.filter(row=>row.mode==='latest');for(let i=0;i<latest.length;i+=12)void loadInitialShelfRowsBatch(latest.slice(i,i+12));
         for(const row of ready.filter(row=>row.mode!=='latest'))void loadShelf(row,row.mode,true);
       }finally{mfPerfEnd243?.();}},{rootMargin:'600px 0px'});libraryObserver=observer;for(const row of rows.values())if(!row.loaded&&!row.busy)observer.observe(row.section);
@@ -5302,7 +5596,7 @@
     const container=homeRoot?.querySelector('.mf-home-rows');
     if(!container)return;
     try{
-      const libs=registryIdentity()?await readLibraryRegistry(true):libraryRegistryRows(await request('/home/libraries'));
+      const libs=registryIdentity()?await readLibraryRegistry(true,!background&&typeof homeAccessPending!=='undefined'&&homeAccessPending?.serial===serial?homeAccessPending.promise:null):libraryRegistryRows(await request('/home/libraries'));
       if(!isCurrent(serial))return;
       const nextSignature=JSON.stringify(libs);
       const changed=libraryChoicesReady&&homeLibrarySignature!==nextSignature;
@@ -5383,13 +5677,13 @@
     return [...byId.values()];
   }
   function ownRegistryCurrent(){return registry?.identity===registryIdentity()&&registry?.rows?registry:null;}
-  async function readLibraryRegistry(force=false){
+  async function readLibraryRegistry(force=false,accessPromise=null){
     const identity=registryIdentity();if(!identity||owner!==currentToken())throw Error('Brak sesji Jellyfin');
     const previous=ownRegistryCurrent();
     if(!force&&previous&&Date.now()-previous.at<30000)return previous.rows;
     if(registryPending?.identity===identity)return registryPending.promise;
     const pending={identity,promise:null};
-    pending.promise=request('/home/libraries').then(raw=>{
+    pending.promise=(accessPromise?Promise.resolve(accessPromise).then(answer=>answer?.libraries||request('/home/libraries')):request('/home/libraries')).then(raw=>{
       const list=libraryRegistryRows(raw);
       if(identity!==registryIdentity()||owner!==currentToken()||registryPending!==pending)throw Error('Zmieniono sesję Jellyfin');
       const old=ownRegistryCurrent(),signature=JSON.stringify(list);
@@ -5397,8 +5691,12 @@
       for(const lib of old?.rows||[])if(!byId.has(lib.id))removed.add(lib.id);
       for(const lib of list)removed.delete(lib.id);
       registry={identity,rows:list,byId,removed,signature,at:Date.now()};
+      // Establish the language generation before the first scoped card read,
+      // including a direct deep link to an independent library.
+      const revision=/:audio:(\d+)$/.exec(String(list[0]?.catalogRevision||''))?.[1];
+      if(revision!==undefined&&typeof setLanguageIndexRevision==='function')setLanguageIndexRevision(revision);
       if(old?.signature!==signature){
-        if(old){clearRetainedHome();clearWatchForChange();clearSharedMetadata();clearSharedPosters();catalogCache.clear();catalogFetchedAt.clear();libraryFilterIndex=null;clearRecommendationCardCache();clearFinishFacts();}
+        if(old){ownCatalogMemory.clear();clearRetainedHome();clearWatchForChange();clearSharedMetadata();clearSharedPosters();catalogCache.clear();catalogFetchedAt.clear();libraryFilterIndex=null;clearRecommendationCardCache();clearFinishFacts();}
         if(ownPage?.identity===identity){
           const lib=byId.get(ownPage.spec.id);
           if(!lib||!ownLibraryKinds.has(lib.category))ownPage.deny('Biblioteka została usunięta lub nie jest już dostępna.');
@@ -5496,7 +5794,14 @@
   // No card data from an old snapshot is shown until the current session has
   // fetched the permitted library catalogue. Sorting/filtering does not read
   // the catalogue again during this visit; card hydration is independently scoped.
+  const ownOrderedCache=new WeakMap();
   function ownLibraryOrder(items,spec,watch){
+    // Watch-dependent orders always use the current watch index.
+    const cacheable=!watch&&spec.filters.watch==='all'&&spec.sort!=='finish';
+    const key=cacheable?JSON.stringify([spec.filters,spec.genre,spec.search,spec.sort]):null;
+    let cached=cacheable?ownOrderedCache.get(items):null;
+    if(cached?.has(key))return cached.get(key);
+    const keep=result=>{if(cacheable){if(!cached){cached=new Map();ownOrderedCache.set(items,cached);}cached.set(key,result);while(cached.size>4)cached.delete(cached.keys().next().value);}return result;};
     const seen=new Set(),rows=[],searchText=normalized(spec.search);
     for(const item of items){
       if(!validId(item?.id)||!['Movie','Series'].includes(item.type)||seen.has(compactId(item.id)))continue;
@@ -5512,9 +5817,9 @@
     const name=(a,b)=>collator.compare(String(a.title||''),String(b.title||''))||String(a.id).localeCompare(String(b.id));
     const date=(a,b,k)=>String(a[k]||'').localeCompare(String(b[k]||''));
     const year=x=>Number(String(x.year||'').match(/\d{4}/)?.[0]||0);
-    if(spec.sort==='random')return randomizeRecommendations(rows);
+    if(spec.sort==='random')return keep(randomizeRecommendations(rows));
     const compare={title:name,'title-desc':(a,b)=>name(b,a),latest:(a,b)=>date(b,a,'date_added'),oldest:(a,b)=>date(a,b,'date_added'),recent:(a,b)=>date(b,a,'last_played'),finish:(a,b)=>date(b,a,'last_played'),'year-desc':(a,b)=>year(b)-year(a),'year-asc':(a,b)=>year(a)-year(b)}[spec.sort]||name;
-    return rows.sort((a,b)=>compare(a,b)||name(a,b));
+    return keep(rows.sort((a,b)=>compare(a,b)||name(a,b)));
   }
   // 0.4.250: bounded DOM, variable-height virtual rows. Only the authenticated
   // page adapter supplies card DTOs; the catalogue is never used as permission
@@ -5523,7 +5828,7 @@
   window.MisioFlixRetainedFilterStats=()=>({retained:retainedFilterCards});
   const windowWork260={started:0,completed:0,canceled:0,scopeCanceled:0,errors:0,reusedInFlight:0,grace:0,deferredOverscan:0,observerHeights:0,layoutReads:0,readMs:0,commitMs:0,readCount:0,commitCount:0,anchorReads:0,unchangedSlots:0,slotWrites:0,priorityPages:0,measuredRows:0,skippedRows:0,placeholderSlotsDeferred:0,skippedSlots:0,cancelVisibleNear:0,cancelVisibleFar:0,cancelScopeReset:0,cancelScopeDispose:0,cancelSpeculative:0,cancelForeground:0,cancelAgeMs:0,keptOverscan:0,coalescedVisible:0,visiblePromotions:0};
   window.MisioFlixWindowWorkStats=()=>({...windowWork260});
-  function ownLibraryWindow(grid,more,status,alive,fetchBatch,onDenied,{metric='own-library',maxAge=120000,render=(dto,poster)=>renderPreparedCard(dto,false,poster),afterMount=null}={}){
+  function ownLibraryWindow(grid,more,status,alive,fetchBatch,onDenied,{metric='own-library',maxAge=120000,render=(dto,poster)=>renderPreparedCard(dto,false,poster),afterMount=null,readRetained=null}={}){
     const BATCH=24,MAX_BATCHES=48,BUFFER=1.25,MAX_AGE=maxAge;
     const POOL_LIMIT=navigator.deviceMemory>0&&navigator.deviceMemory<=4?24:48,POOL_AGE=20000;
     const recycled=new Map();let recycleTimer=0,reuseCount=0;
@@ -5649,6 +5954,10 @@
     // Only the existing identity-bound image cache may accept detached images.
     function onPoolDecoration(event){
       const changes=event?.type==='misioflix-local-watch-changed'&&event.detail?.complete===true?event.detail.rows:null;
+      if(metric==='own-library'&&readRetained&&['misioflix-local-watch-changed','misioflix-personal-rating-changed','misioflix-mal-cache-changed','misioflix-language-index-revision'].includes(event?.type)){
+        const ids=event.type==='misioflix-personal-rating-changed'&&validId(event.detail?.id)?[compactId(event.detail.id)]:Array.isArray(changes)&&changes.length?changes.map(r=>compactId(r.rootId||r.id)):null;
+        if(ids&&ids.every(validId)){const relevant=ids.filter(id=>cached.has(id));for(const id of relevant){cached.delete(id);changedIds.add(id);}if(relevant.length){if(busy)abortPage('reset');dirty=true;queue();}}else{cached.clear();reconcileAll=true;if(busy)abortPage('reset');dirty=true;queue();}
+      }
       if(Array.isArray(changes)&&changes.length&&alive()&&sharedPosterIdentity()){
         const roots=changes.map(row=>['Movie','Series'].includes(row?.type)&&validId(row.id)?compactId(row.id):['Season','Episode'].includes(row?.type)&&validId(row.id)&&validId(row.rootId)?compactId(row.rootId):null);
         if(roots.every(Boolean)){
@@ -5698,7 +6007,8 @@
     }
     function remember(){return lastPosition;}
     const itemKey=i=>compactId(rows[i]?.id);
-    function need(i){const value=cached.get(itemKey(i));return !value||Date.now()-value.at>=MAX_AGE;}
+    function readKnown(i){const id=itemKey(i);let value=cached.get(id);if(!value&&readRetained){value=readRetained(id,rows[i]);if(value)cached.set(id,value);}return value;}
+    function need(i){const value=readKnown(i);return !value||Date.now()-value.at>=MAX_AGE;}
     function missingInPage(key){for(let i=key*BATCH;i<Math.min(rows.length,(key+1)*BATCH);i++)if(need(i))return true;return false;}
     function trim(){
       const a=range[0]*(layout?.cols||1),b=Math.min(rows.length,range[1]*(layout?.cols||1));
@@ -5900,8 +6210,8 @@
             // A confirmed batch only changes its own rows. Other rows retain
             // their nodes, order, handlers and measurements.
             if(partial&&!affectedRows.has(Math.floor(i/layout.cols))&&mounted.has(i)&&mounted.get(i).nextSibling===cursor){cursor=mounted.get(i);windowWork260.skippedSlots++;continue;}
-            const id=itemKey(i),entry=cached.get(id);let node=mounted.get(i);
-            const known=entry&&(Date.now()-entry.at<MAX_AGE||node?.dataset.mfOwnLibraryItem),dto=known?entry.dto:null;
+            const id=itemKey(i),entry=readKnown(i);let node=mounted.get(i);
+            const known=entry&&(entry.authorized||Date.now()-entry.at<MAX_AGE||node?.dataset.mfOwnLibraryItem),dto=known?entry.dto:null;
             if(entry){cached.delete(id);cached.set(id,entry);}
             if(!node||dto&&node._mfOwnDto!==dto||!dto&&!node.classList.contains('mf-own-library-placeholder')){
               if(node){resize?.unobserve(node);measuredBoxes.delete(node);node.remove();shareDiscardedPosters(node);}
@@ -5931,7 +6241,7 @@
     posterConnection?.addEventListener?.('change',onPosterConnection);
     for(const name of recycleEvents)window.addEventListener(name,onPoolDecoration);
     window.addEventListener('scroll',scroll,{capture:true,passive:true});window.addEventListener('resize',invalidateLayout);window.addEventListener('misioflix-appearance-changed',invalidateLayout);document.addEventListener('visibilitychange',onVisibility);more.addEventListener('click',retry);
-    return {reset,remember,dispose(){dead=true;generation++;if(busy)abortPage("dispose");cancelPrefetch();if(raf)cancelAnimationFrame(raf);if(frameTicket)window.MisioFlixFrameBatch?.cancel(frameTicket);resize?.disconnect();clearPool(true);grid.removeEventListener('load',schedulePosters,true);grid.removeEventListener('error',schedulePosters,true);posterConnection?.removeEventListener?.('change',onPosterConnection);for(const name of recycleEvents)window.removeEventListener(name,onPoolDecoration);window.removeEventListener('scroll',scroll,true);window.removeEventListener('resize',invalidateLayout);window.removeEventListener('misioflix-appearance-changed',invalidateLayout);document.removeEventListener('visibilitychange',onVisibility);more.removeEventListener('click',retry);cached.clear();mounted.clear();}};
+    return {reset,remember,invalidate(ids){for(const id of ids){cached.delete(id);changedIds.add(id);}if(busy)abortPage("reset");dirty=true;queue();},dispose(){dead=true;generation++;if(busy)abortPage("dispose");cancelPrefetch();if(raf)cancelAnimationFrame(raf);if(frameTicket)window.MisioFlixFrameBatch?.cancel(frameTicket);resize?.disconnect();clearPool(true);grid.removeEventListener('load',schedulePosters,true);grid.removeEventListener('error',schedulePosters,true);posterConnection?.removeEventListener?.('change',onPosterConnection);for(const name of recycleEvents)window.removeEventListener(name,onPoolDecoration);window.removeEventListener('scroll',scroll,true);window.removeEventListener('resize',invalidateLayout);window.removeEventListener('misioflix-appearance-changed',invalidateLayout);document.removeEventListener('visibilitychange',onVisibility);more.removeEventListener('click',retry);cached.clear();mounted.clear();}};
   }
   const ownLibraryPositions=new Map();let ownPositionOwner='';
   function ownPositionKey(identity,hash){if(identity!==ownPositionOwner){ownLibraryPositions.clear();ownPositionOwner=identity;}return hash;}
@@ -5952,7 +6262,7 @@
     const refresh=own('button','mf-home-button','Odśwież');refresh.type='button';refresh.hidden=true;
     append(header,back,heading,refresh,compatibility);append(root,header,nav,toolbar,status,grid,more);host.classList.add('mf-own-library-host');host.prepend(root);
     document.documentElement.classList.add('mf-own-library-active');
-    let generation=0,disposed=false,ordered=[],catalog=null,watch=null,pendingPosition=ownLibraryPositions.get(ownPositionKey(identity,window.location.hash))||null;
+    let accessRows=null;let generation=0,disposed=false,ordered=[],catalog=null,watch=null,pendingPosition=ownLibraryPositions.get(ownPositionKey(identity,window.location.hash))||null;
     const page={identity,host,root,spec,hash:window.location.hash,library:null,updateSpec,refreshWatch(detail){if(!catalog)return;
       const changes=detail?.complete===true&&Array.isArray(detail.rows)&&detail.rows.length?detail.rows:null;
       if(changes&&watch){const roots=changes.map(row=>['Movie','Series'].includes(row?.type)&&validId(row.id)?compactId(row.id):['Season','Episode'].includes(row?.type)&&validId(row.id)&&validId(row.rootId)?compactId(row.rootId):null);
@@ -5960,7 +6270,11 @@
       watch=null;if(page.spec.filters.watch!=='all'||page.spec.sort==='finish')refreshWatchOnly();},rename(lib){page.library=lib;heading.textContent=lib.name;},refreshLinks,deny,reloadForRevision(){if(catalog){pendingPosition=virtual.remember();void load();}},dispose(){saveOwnPosition(identity,page.hash,virtual.remember());disposed=true;generation++;virtual.dispose();root.remove();shareDiscardedPosters(root);host.classList.remove('mf-own-library-host');}};
     ownPage=page;
     const alive=()=>!disposed&&ownPage===page&&root.isConnected&&identity===registryIdentity()&&owner===currentToken()&&page.hash===window.location.hash&&Boolean(ownLibraryRoute())&&(page.spec.invalid?ownLibraryRoute()?.invalid:ownLibraryRoute()?.id===page.spec.id&&ownLibraryRoute()?.server===page.spec.server);
-    const virtual=ownLibraryWindow(grid,more,status,alive,(ids,signal)=>request('/home/library-cards?libraryId='+encodeURIComponent(spec.id)+'&ids='+encodeURIComponent(ids.join(',')),'GET',undefined,18000,signal),()=>deny('Biblioteka nie istnieje lub nie masz do niej dostępu.'));
+    const virtual=ownLibraryWindow(grid,more,status,alive,(ids,signal)=>request('/home/library-cards?libraryId='+encodeURIComponent(spec.id)+'&ids='+encodeURIComponent(ids.join(',')),'GET',undefined,18000,signal),()=>deny('Biblioteka nie istnieje lub nie masz do niej dostępu.'),{readRetained:(id,row)=>{
+      if(!accessRows?.has(id)||identity!==registryIdentity()||metadataIdentity!==identity)return null;
+      const e=scopedSharedCard(id,spec.id);if(!e)return null;
+      try{const dto=JSON.parse(e.json);return compactId(dto.id)===id&&dto.type===row.type?{dto,at:e.at,authorized:true}:null;}catch{return null;}
+    }});
     function current(job){return alive()&&job===generation;}
     function refreshLinks(){
       if(!alive())return;
@@ -5968,7 +6282,7 @@
       for(const lib of registry?.rows||[]){if(!ownLibraryKinds.has(lib.category))continue;const a=set(own('a','mf-home-folder-button',lib.name),'href',ownLibraryHref(lib.id));if(lib.id===spec.id)a.setAttribute('aria-current','page');nav.append(a);}
     }
     function deny(message){
-      generation++;ordered=[];catalog=null;watch=null;pendingPosition=null;ownLibraryPositions.delete(ownPositionKey(identity,page.hash));virtual.reset([]);toolbar.hidden=true;more.hidden=true;more.disabled=false;refresh.hidden=false;compatibility.hidden=true;page.library=null;heading.textContent='Biblioteka niedostępna';status.textContent=message;
+      generation++;accessRows=null;ordered=[];catalog=null;watch=null;pendingPosition=null;ownLibraryPositions.delete(ownPositionKey(identity,page.hash));virtual.reset([]);toolbar.hidden=true;more.hidden=true;more.disabled=false;refresh.hidden=false;compatibility.hidden=true;page.library=null;heading.textContent='Biblioteka niedostępna';status.textContent=message;
       closeCardInfo();
     }
     function applyOptions(){
@@ -6007,8 +6321,14 @@
       if(!statuses||typeof statuses!=='object'||Array.isArray(statuses))throw Error('Nieprawidłowe statusy');
       const map=new Map(),malFrame=window.MisioFlixMalProposalFrames?.();for(const [id,value] of Object.entries(statuses))if(validId(id))map.set(compactId(id),normalizeRecommendationWatchStatus(recommendationFrameStatus(id,value,malFrame)));return map;
     }
-    async function load(){
-      const job=++generation;ordered=[];catalog=null;watch=null;virtual.reset([]);toolbar.hidden=true;more.hidden=true;status.textContent='Sprawdzanie dostępu do biblioteki…';refresh.disabled=true;
+    function setOwnCatalog(raw,statuses,needsWatch){
+      if(!Array.isArray(raw?.items))throw Error('Nieprawidłowy katalog');
+      const savedItems=knownOwnCatalog(page.library||{id:spec.id},identity)?.items;catalog=savedItems?.length===raw.items.length&&savedItems.every((x,i)=>x===raw.items[i])?savedItems:raw.items;watch=needsWatch?makeWatchMap(statuses):null;
+      const names=[...new Set(catalog.filter(x=>['Movie','Series'].includes(x.type)).flatMap(x=>Array.isArray(x.genres)?x.genres:[]).filter(x=>typeof x==='string'&&x.trim()))].sort((a,b)=>a.localeCompare(b,'pl'));
+      genre.replaceChildren(optionNode('','Wszystkie'),...names.map(name=>optionNode(name,name)));if(page.spec.genre&&!names.includes(page.spec.genre))genre.append(optionNode(page.spec.genre,page.spec.genre));genre.value=page.spec.genre;
+    }
+    async function load(force=false){
+      const job=++generation;accessRows=null;ordered=[];catalog=null;watch=null;virtual.reset([]);toolbar.hidden=true;more.hidden=true;status.textContent='Sprawdzanie dostępu do biblioteki…';refresh.disabled=true;
       try{
         if(spec.invalid||!identity||spec.server!==JSON.parse(identity)[0]){deny('Nieprawidłowy adres biblioteki lub inny serwer.');return;}
         const libs=await readLibraryRegistry(false);if(!current(job))return;
@@ -6016,16 +6336,46 @@
         page.rename(lib);refreshLinks();compatibility.hidden=false;refresh.hidden=false;
         status.textContent='Ładowanie katalogu biblioteki…';
         const needsWatch=page.spec.filters.watch!=='all'||page.spec.sort==='finish';
-        const [raw,statuses]=await Promise.all([readOwnCatalog(lib),needsWatch?readWatchIndex('/home/recommendation-watch-status'):null]);
-        if(!current(job))return;if(!Array.isArray(raw?.items))throw Error('Nieprawidłowy katalog');
-        catalog=raw.items;watch=needsWatch?makeWatchMap(statuses):null;
-        const names=[...new Set(catalog.filter(x=>['Movie','Series'].includes(x.type)).flatMap(x=>Array.isArray(x.genres)?x.genres:[]).filter(x=>typeof x==='string'&&x.trim()))].sort((a,b)=>a.localeCompare(b,'pl'));
-        genre.replaceChildren(optionNode('','Wszystkie'),...names.map(name=>optionNode(name,name)));if(page.spec.genre&&!names.includes(page.spec.genre))genre.append(optionNode(page.spec.genre,page.spec.genre));genre.value=page.spec.genre;
+        const statusRead=needsWatch?readWatchIndex('/home/recommendation-watch-status'):Promise.resolve(null);statusRead.catch(()=>{});
+        const saved=!force&&lib.startupCatalog===true&&lib.catalogSync===true?await cachedOwnCatalog(lib,identity):null;
+        if(!current(job))return;
+        if(saved?.entries.length&&saved.revision===String(lib.catalogRevision||'')&&saved.languageRevision!=null){
+          const access=await verifyCachedAccess(saved.entries.map(x=>x.id),lib.id,identity,null,Object.fromEntries(saved.entries.map(x=>[x.id,x.row.type])));
+          if(!current(job))return;
+          const live=access?.libraries.find(x=>compactId(x.id)===lib.id);
+          if(access?.allowed===true&&live?.catalogRevision===lib.catalogRevision&&saved.revision===String(lib.catalogRevision||'')&&saved.languageRevision!=null&&saved.languageRevision===access.languageRevision){
+            const statuses=await statusRead;if(!current(job))return;
+            accessRows=new Set(saved.entries.map(x=>x.id));setOwnCatalog({items:saved.items||saved.entries.map(x=>x.row)},statuses,needsWatch);renderOrdered();
+            // Background metadata check after the visible window starts. Never
+            // reset the grid for an unchanged response, even if the user scrolls.
+            const shownCatalog=catalog,mutation=startupSyncMutation;
+            if(!saved.at||Date.now()-saved.at>=STARTUP_RECHECK_MS||access.newRoots||saved.checkedMutation!==mutation){
+              setTimeout(()=>{if(!alive()||catalog!==shownCatalog)return;
+                void readOwnCatalog(lib,saved).then(next=>{
+                  if(!alive()||catalog!==shownCatalog||mutation!==startupSyncMutation)return;
+                  const cached=knownOwnCatalog(lib,identity);if(cached)cached.checkedMutation=mutation;
+                  if(next.unchanged===true)return;
+                  const oldRows=new Map(shownCatalog.map(x=>[compactId(x.id),x]));const changedIds=new Set(next.items.filter(x=>oldRows.get(compactId(x.id))!==x).map(x=>compactId(x.id)));
+                  for(const id of changedIds)dropSharedCard(id);virtual.invalidate?.(changedIds);
+                  pendingPosition=virtual.remember();const currentWatch=watch;setOwnCatalog(next,null,false);watch=currentWatch;renderOrdered(true);
+                }).catch(error=>{if(alive()&&/^HTTP (401|403)$/.test(error.message))deny('Biblioteka nie istnieje lub nie masz do niej dostępu.');});
+              },500);
+            }
+            return;
+          }
+        }
+        const [raw,statuses]=await Promise.all([readOwnCatalog(lib,saved),statusRead]);
+        if(!current(job))return;
+        // A successful canonical scoped sync also authorizes its current rows.
+        // Reuse cards obtained from the same library's shelves on first entry.
+        if(lib.catalogSync===true&&raw.languageRevision!=null&&String(raw.languageRevision)===String(languageIndexRevision)&&Array.isArray(raw.items))accessRows=new Set(raw.items.map(x=>compactId(x.id)));
+        setOwnCatalog(raw,statuses,needsWatch);
+        const cached=knownOwnCatalog(lib,identity);if(cached)cached.checkedMutation=startupSyncMutation;
         renderOrdered();
       }catch(error){if(current(job)){if(/^HTTP (401|403)$/.test(error.message)){deny('Biblioteka nie istnieje lub nie masz do niej dostępu.');return;}virtual.reset([]);status.textContent='Nie udało się otworzyć biblioteki. Odśwież lub użyj trybu Jellyfin.';refresh.hidden=false;}}
       finally{if(alive())refresh.disabled=false;}
     }
-    refresh.addEventListener('click',()=>{invalidateWatchIndex();clearSharedMetadata();clearSharedPosters();pendingPosition=virtual.remember();void load();});
+    refresh.addEventListener('click',()=>{invalidateWatchIndex();clearSharedMetadata();clearSharedPosters();pendingPosition=virtual.remember();void load(true);});
     compatibility.addEventListener('click',()=>{
       if(!alive()||!page.library)return;
       const href=page.library.href;
@@ -6053,11 +6403,12 @@
       resumeData={items:[],hidden:[]};nativePlayUntil=0;
       homeRoot.appendChild(resumeShelf());
       homeRoot.appendChild(makeWatchlistShelf());
-      recommendationIncludeAnime=true; // ON by default on every Home mount.
-      recommendationAudioMode='default'; // Inherit the saved carousel audio selection.
-      recommendationSubtitlesMode='default'; // Inherit the saved carousel subtitle selection.
-      recommendationWatchMode='all';resetRecommendationWatchStatuses();
-      libraryObserver?.disconnect();libraryObserver=null;libraryChoices=[];libraryChoicesReady=false;libraryFilters={audio:"default",subtitles:"default",watch:"all"};libraryFilterIndex=null;
+      const savedView=homeViewSaved();homePositionPending=savedView?.position?{serial,position:savedView.position}:null;
+      recommendationIncludeAnime=savedView?.anime??true;
+      recommendationAudioMode=savedView?.audio||'default';
+      recommendationSubtitlesMode=savedView?.subtitles||'default';
+      recommendationWatchMode=savedView?.watch||'all';resetRecommendationWatchStatuses();
+      libraryObserver?.disconnect();libraryObserver=null;libraryChoices=[];libraryChoicesReady=false;libraryFilters=savedView?.libraryFilters?{...savedView.libraryFilters}:{audio:"default",subtitles:"default",watch:"all"};libraryFilterIndex=null;
       const switches=own('div','mf-home-switches');
       append(switches,homeContentModeToggle(),recommendationAnimeToggle());
       switches.appendChild(recommendationAudioToggle());
@@ -6083,22 +6434,29 @@
       document.documentElement.classList.add('mf-home-custom-active');
       syncCollectionsPage();
       homePreferencesPromise=loadHomePreferences(serial);
+      if(savedView?.mode!=='libraries')startHomeAccess(serial);
       librariesReadyPromise=loadLibraries(serial).catch(()=>{});
+      if(savedView?.mode==='libraries')homeRoot.querySelector('.mf-home-content-mode-toggle')?.mfRestoreMode?.('libraries');
       // Full search catalogs and the global watch index are fetched on demand.
       // The shared watch index is also prepared after visible foreground work.
       // Search warmup only hydrates a fresh local snapshot (no server request).
       const startup=beginStartupWatchlist(serial);
-      const resumeReady=loadResume(serial),watchlistReady=paintWatchlistShelf(),proposalsReady=prepareRecommendations(serial);
+      const resumeReady=loadResume(serial),watchlistReady=paintWatchlistShelf(),proposalsReady=savedView?.mode==='libraries'?Promise.resolve():prepareRecommendations(serial);
       // Cache hit/no selected rails/failed proposal request => ordinary watchlist.
       void proposalsReady.then(()=>finishStartupWatchlist(startup),()=>finishStartupWatchlist(startup));
       void Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady]).then(()=>{
-        if(isCurrent(serial)&&homePreferencesReady){scheduleCatalogWarmup(serial);startupMountComplete=serial;scheduleWatchWarmup(serial);scheduleStartupSync(serial);}
+        if(isCurrent(serial)&&homePreferencesReady)scheduleCatalogWarmup(serial);
+      });
+      void Promise.allSettled([librariesReadyPromise,proposalsReady]).then(()=>{
+        if(isCurrent(serial)&&homePreferencesReady){startupMountComplete=serial;scheduleWatchWarmup(serial);scheduleStartupSync(serial);}
       });
     }finally{mounting=false;}
   }finally{mfPerfEnd243?.();}}
   function unmountHome(){
-    cancelStartupSync(true);
-    if(startupWatchlist?.cache&&watchlistCache===startupWatchlist.cache)watchlistCache=null;
+    if(homeRoot)rememberHomeView();
+    homePositionPending=null;if(homePositionFrame)cancelAnimationFrame(homePositionFrame);homePositionFrame=0;
+    cancelStartupSync(true);homeAccessPending=null;retainedShelfAccess=null;
+    if(startupWatchlist?.cache&&watchlistCache===startupWatchlist.cache&&(!watchlistCache.ids||watchlistCache.promise))watchlistCache=null;
     finishStartupWatchlist(startupWatchlist);
     clearWatchlistRemove();closeLegend();
     closeGenrePicker();
@@ -6120,7 +6478,7 @@
   function reconcile(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.reconcile');try{
     const token=currentToken();
     const identityNow=registryIdentity(),identityChanged=homeCacheIdentity!==identityNow;
-    if(identityChanged){homeCacheIdentity=identityNow;clearRetainedHome();clearSharedMetadata();clearSharedPosters();clearRecommendationCardCache();watchlistCache=null;invalidateWatchIndex(true);catalogCache.clear();catalogFetchedAt.clear();}
+    if(identityChanged){homeCacheIdentity=identityNow;ownMemoryScope(identityNow);clearRetainedHome();clearSharedMetadata();clearSharedPosters();clearRecommendationCardCache();watchlistCache=null;invalidateWatchIndex(true);catalogCache.clear();catalogFetchedAt.clear();}
     if(globalThis.window?.MisioFlixPlayerActive?.())return;
     const visible=homeRoute() && Boolean(token);
     const host=visible ? (document.querySelector('#indexPage') || document.querySelector('.homePage') || document.querySelector('main')) : null;
@@ -6357,7 +6715,9 @@
       if(!homeRoute())unmountHome();
       const target=ownLibraryRoute();
       if(!target||ownPage&&(target.invalid||target.id!==ownPage.spec.id||target.server!==ownPage.spec.server))closeOwnLibraryPage();
-      if(!normalizeLibraryRoute())schedule();
+      if(!normalizeLibraryRoute()){
+        if(homeRoute()&&owner===currentToken()&&registryIdentity()===homeCacheIdentity&&(retainedStartup||ownCatalogMemory.size))window.setTimeout(safeReconcile,0);else schedule();
+      }
       checkMixedScrollerError();
     });
     window.addEventListener('pageshow',schedule);

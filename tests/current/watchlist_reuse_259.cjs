@@ -9,10 +9,11 @@ vm.createContext(ctx);vm.runInContext(js.slice(a,b)+'\nthis.read=loadWatchlist;t
  const results=await Promise.all([ctx.read(),ctx.read()]);assert.equal(calls,1);assert.equal(results[0][0],id);assert.equal(results[1][0],id);
  now+=5000;ctx.epoch++;await ctx.read();assert.equal(calls,1);
  now+=20000;await ctx.read();assert.equal(calls,1); // same view keeps prior semantics
- ctx.epoch++;await ctx.read();assert.equal(calls,2); // expired across views
+ ctx.epoch++;await ctx.read();assert.equal(calls,1); // retained across ordinary navigation
+ now+=300001;ctx.epoch++;await ctx.read();assert.equal(calls,2); // freshness expired across views
  await ctx.read(true);assert.equal(calls,3); // explicit refresh
  scope='server2-user1-token1';await ctx.read();assert.equal(calls,4); // same token but different server
  ctx.invalidate();await ctx.read();assert.equal(calls,5);
- assert.equal(ctx.metrics().joined,1);assert.equal(ctx.metrics().hits,2);
- console.log('PASS 259: joined read, 15 s cross-view reuse, expiry, explicit refresh, server scope, invalidation');
+ assert.equal(ctx.metrics().joined,1);assert.equal(ctx.metrics().hits,3);
+ console.log('PASS 259: joined read, 5 min cross-view reuse, expiry, explicit refresh, server scope, invalidation');
 })().catch(e=>{console.error(e);process.exitCode=1;});

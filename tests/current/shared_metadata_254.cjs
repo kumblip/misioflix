@@ -17,7 +17,7 @@ const tile=(extra={})=>({id,type:'Series',anime:true,title:'Anime',description:'
  let denied=request('/home/library-cards?libraryId=forbidden&ids='+id);calls.at(-1).reject(Error('HTTP 403'));await assert.rejects(denied,/403/);
  const old=request('/home/recommendation-cards?ids='+id);identity='other-user';calls.at(-1).resolve([tile()]);await assert.rejects(old,/Zmieniono sesję/);assert.equal(sharedMetadataStats().size,0);
  const newItem=shareCardMetadata(tile());assert.notEqual(newItem.genres,b.genres);assert.equal(sharedMetadataStats().size,1);now=46000;assert.equal(sharedMetadataStats().size,1);
- for(let i=0;i<2000;i++)shareCardMetadata(tile({id:i.toString(16).padStart(32,'0'),description:'x'.repeat(4000)}));assert.ok(sharedMetadataStats().size<=1152);assert.ok(sharedMetadataStats().estimatedBytes<=4*1024*1024);clearSharedMetadata();assert.equal(sharedMetadataStats().size,0);
+ for(let i=0;i<2000;i++)shareCardMetadata(tile({id:i.toString(16).padStart(32,'0'),description:'x'.repeat(4000)}));assert.ok(sharedMetadataStats().size<=4096);assert.ok(sharedMetadataStats().estimatedBytes<=8*1024*1024);clearSharedMetadata();assert.equal(sharedMetadataStats().size,0);
  const marks=require('../../src/Jellyfin.Plugin.MisioFlix/Web/marks.js');let result=marks.genreNames(newItem.genres,{normalize:true,unique:true});assert.deepEqual(result,['Fantasy','Akcja']);result.push('Bad');assert.deepEqual(marks.genreNames(newItem.genres,{normalize:true,unique:true}),['Fantasy','Akcja']);
  console.log('PASS 254: fresh authorization, static metadata sharing, independent user state, concurrent status coalescing, TTL, scope isolation and budget');
 })().catch(e=>{console.error(e);process.exitCode=1;});

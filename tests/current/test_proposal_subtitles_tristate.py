@@ -9,7 +9,7 @@ class ProposalSubtitlesTristate(unittest.TestCase):
         cls.css=(ROOT/'src/Jellyfin.Plugin.MisioFlix/Web/theme.css').read_text(encoding='utf-8')
     def test_modes_labels_and_defaults(self):
         self.assertIn("recommendationSubtitlesMode = 'default'",self.web)
-        self.assertIn("recommendationSubtitlesMode='default'",self.web)
+        self.assertIn("recommendationSubtitlesMode=savedView?.subtitles||'default'",self.web)
         self.assertIn("const titles={default:'Napisy',pl:'PL',other:'niePL',all:'Wszystkie'}",self.web)
         self.assertIn("const modes=['default','pl','other','all']",self.web)
         self.assertIn("modes[(modes.indexOf(recommendationSubtitlesMode)+1)%modes.length]",self.web)

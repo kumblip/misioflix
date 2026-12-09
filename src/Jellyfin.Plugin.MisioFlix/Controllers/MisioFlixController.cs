@@ -678,6 +678,68 @@ public sealed class MisioFlixController : ControllerBase
         }
     }
 
+    public sealed record CachedShelfAccessRequest(Dictionary<string,Dictionary<string,string>>? Groups, bool Hydrate = false);
+    [HttpPost("api/catalog/shelf-access")]
+    [Authorize]
+    [RequestSizeLimit(600_000)]
+    public async Task<IActionResult> CachedShelfAccess([FromBody] CachedShelfAccessRequest input, CancellationToken cancel)
+    {
+        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        if (input.Groups is null || input.Groups.Count is < 1 or > 128) return BadRequest();
+        var groups = new Dictionary<string,Dictionary<Guid,string>>(StringComparer.Ordinal);
+        var total = 0;
+        foreach (var (key, rows) in input.Groups)
+        {
+            var scope = key;
+            if (scope != "collections")
+            {
+                if (!Guid.TryParse(scope,out var lib) || lib == Guid.Empty) return BadRequest();
+                scope = lib.ToString("N");
+            }
+            if (rows is null || rows.Count == 0 || (total += rows.Count) > 6000) return BadRequest();
+            var types = new Dictionary<Guid,string>();
+            foreach (var (id,type) in rows)
+                if (!Guid.TryParse(id,out var parsed) || parsed == Guid.Empty || type is not ("Movie" or "Series" or "BoxSet") || !types.TryAdd(parsed,type)) return BadRequest();
+            if (!groups.TryAdd(scope,types)) return BadRequest();
+        }
+        if (input.Hydrate && total > 25) return BadRequest();
+        try { return Ok(await _catalog.ReadCachedShelfAccessAsync(Request,groups,input.Hydrate,cancel).ConfigureAwait(false)); }
+        catch (UnauthorizedAccessException) { return Forbid(); }
+        catch (HttpRequestException) { return StatusCode(502); }
+        catch (InvalidOperationException) { return StatusCode(503); }
+    }
+
+    public sealed record CachedCatalogAccessRequest(string? LibraryId, string[]? Ids, Dictionary<string,string>? Types, Dictionary<string,string>? Parents);
+    [HttpPost("api/catalog/access")]
+    [Authorize]
+    [RequestSizeLimit(2_000_000)]
+    public async Task<IActionResult> CachedCatalogAccess([FromBody] CachedCatalogAccessRequest input, CancellationToken cancel)
+    {
+        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
+        Response.Headers.CacheControl = "private, no-store";
+        if (input.Ids is null || input.Ids.Length is < 1 or > 30000 || input.Types is null || input.Types.Count != input.Ids.Length || (input.Parents?.Count ?? 0) > input.Ids.Length) return BadRequest();
+        Guid? libraryId = null;
+        if (input.LibraryId is not null)
+        {
+            if (!Guid.TryParse(input.LibraryId, out var lib) || lib == Guid.Empty) return BadRequest();
+            libraryId = lib;
+        }
+        var ids = new HashSet<Guid>();
+        var types = new Dictionary<Guid,string>();
+        var parents = new Dictionary<Guid,Guid>();
+        foreach (var id in input.Ids)
+            if (!Guid.TryParse(id, out var parsed) || parsed == Guid.Empty || !ids.Add(parsed)) return BadRequest();
+        foreach (var (id,type) in input.Types)
+            if (!Guid.TryParse(id,out var parsed) || !ids.Contains(parsed) || type is not ("Movie" or "Series" or "Season") || !types.TryAdd(parsed,type)) return BadRequest();
+        foreach (var (id,parent) in input.Parents ?? new Dictionary<string,string>())
+            if (!Guid.TryParse(id,out var parsed) || !ids.Contains(parsed) || !Guid.TryParse(parent,out var root) || !ids.Contains(root) || !parents.TryAdd(parsed,root)) return BadRequest();
+        try { return Ok(await _catalog.ReadCachedCatalogAccessAsync(Request, libraryId, ids.ToArray(), types, parents, cancel).ConfigureAwait(false)); }
+        catch (UnauthorizedAccessException) { return Forbid(); }
+        catch (HttpRequestException) { return StatusCode(502); }
+        catch (InvalidOperationException) { return StatusCode(503); }
+    }
+
     [HttpGet("api/catalog/startup")]
     [Authorize]
     [MisioFlixMeasure("catalog")]

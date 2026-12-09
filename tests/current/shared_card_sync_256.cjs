@@ -27,6 +27,6 @@ const rec='/home/recommendation-cards?ids='+id+','+other,lib='/home/library-card
  legacy=true;rows=await request(lib);assert.equal(rows.length,1);assert.equal(sharedCardStats().legacy,1);legacy=false;
  clearSharedMetadata();await request(lib);assert.equal(sharedCardStats().size,1);clearSharedMetadata();assert.equal(sharedCardStats().size,0);
  const ctl=new AbortController();let releaseAbort;delay=new Promise(r=>releaseAbort=r);const aborted=request(lib,'GET',undefined,18000,ctl.signal);ctl.abort();releaseAbort();await assert.rejects(aborted,/Anulowano odczyt/);assert.equal(sharedCardStats().size,0);
- for(let i=0;i<3000;i++)ctx.api.saveSharedCard(i.toString(16).padStart(32,'0'),hash(i),JSON.stringify(tile(id,{description:'x'.repeat(5000)})));assert.ok(sharedCardStats().size<=4096);assert.ok(sharedCardStats().estimatedBytes<=24*1024*1024);
+ for(let i=0;i<11000;i++)ctx.api.saveSharedCard(i.toString(16).padStart(32,'0'),hash(i),JSON.stringify(tile(id,{description:'x'.repeat(5000)})));assert.ok(sharedCardStats().size<=16000);assert.ok(sharedCardStats().estimatedBytes<=96*1024*1024);
  console.log('PASS 256: authenticated conditional payloads, fresh changed fields, omitted IDs, denial, malformed fallback, generation and identity isolation, TTL, legacy');
 })().catch(e=>{console.error(e);process.exitCode=1;});

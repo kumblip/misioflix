@@ -13,9 +13,9 @@ class CatalogSync255(unittest.TestCase):
   self.assertNotIn('ReadWatchStatuses',b);self.assertNotIn('Overview',b)
   self.assertIn('ownIndex ? "&Recursive=true&IncludeItemTypes=Movie,Series" : "&Recursive=true&IncludeItemTypes=Movie,Series,Season"',SERVICE)
  def test_no_disk_render_and_separate_card_authorization(self):
-  body=HOME.split('function readOwnCatalog(lib){',1)[1].split('const rows = new Map();',1)[0]
+  body=HOME.split('function readOwnCatalog(lib,baseline=null){',1)[1].split('const rows = new Map();',1)[0]
   self.assertIn("request('/catalog/sync','POST'",body);self.assertIn('if(!alive())throw',body);self.assertIn('mergeOwnCatalogDelta(raw,known)',body);self.assertIn('deleteOwnCatalogSnapshot(key)',body)
-  self.assertIn("readOwnCatalog(lib),needsWatch?readWatchIndex",HOME);self.assertIn("request('/home/library-cards?",HOME)
+  self.assertIn("statusRead=needsWatch?readWatchIndex",HOME);self.assertIn("request('/home/library-cards?",HOME)
  def test_watch_index_wired_to_surfaces(self):
   self.assertGreaterEqual(HOME.count("readWatchIndex('/home/recommendation-watch-status')"),5)
   self.assertNotIn('scheduleWatchWarmup(serial);scheduleCatalogWarmup(serial)',HOME)

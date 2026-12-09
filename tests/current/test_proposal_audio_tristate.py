@@ -46,7 +46,7 @@ class ProposalAudioTristate(unittest.TestCase):
         self.assertNotIn("original:'Tylko oryginał'",self.web)
 
     def test_proposal_only_and_four_states(self):
-        self.assertIn("recommendationAudioMode='default'",self.web)
+        self.assertIn("recommendationAudioMode=savedView?.audio||'default'",self.web)
         self.assertIn("const modes=['default','pl','original','all']",self.web)
         self.assertIn("modes[(modes.indexOf(recommendationAudioMode)+1)%modes.length]",self.web)
         self.assertIn('if(!recommendationHasRequestedAudio(item))return false;',self.web)

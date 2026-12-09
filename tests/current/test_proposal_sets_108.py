@@ -93,10 +93,10 @@ class ProposalSets108(unittest.TestCase):
         mount=HOME.split('  function mount(host){',1)[1].split('  function unmountHome(){',1)[0]
         self.assertIn("const switches=own('div','mf-home-switches')",mount)
         self.assertIn('append(switches,homeContentModeToggle(),recommendationAnimeToggle())',mount)
-        self.assertIn('recommendationIncludeAnime=true',mount)
+        self.assertIn('recommendationIncludeAnime=savedView?.anime??true',mount)
         self.assertIn('display:flex;flex-flow:row nowrap',CSS)
         self.assertIn('overflow-x:auto',CSS)
-        self.assertIn("button.setAttribute('aria-checked','true')",HOME.split('function recommendationAnimeToggle(){',1)[1].split('function randomizeRecommendations(',1)[0])
+        self.assertIn("button.setAttribute('aria-checked',String(recommendationIncludeAnime))",HOME.split('function recommendationAnimeToggle(){',1)[1].split('function randomizeRecommendations(',1)[0])
         shelf=HOME.split('  function recommendationShelf(',1)[1].split('  async function loadRecommendationPage(',1)[0]
         self.assertIn("mode:'random'",shelf)
         self.assertIn('ordered:randomPool.filter(',shelf)

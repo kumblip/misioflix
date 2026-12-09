@@ -17,10 +17,10 @@ class CardInfoAndVisibleProposals111(unittest.TestCase):
         self.assertIn("genreArea.hidden=false",mount)
         self.assertIn("button.setAttribute('aria-checked','true')",toggle)
         self.assertIn("label.textContent=showProposals?'Propozycje':'Biblioteki'",toggle)
-        self.assertIn("proposalsReady=prepareRecommendations(serial)",mount)
+        self.assertIn("proposalsReady=savedView?.mode==='libraries'?Promise.resolve():prepareRecommendations(serial)",mount)
         self.assertIn('recommendations.hidden=!showProposals',toggle)
         self.assertIn('libraries.hidden=showProposals',toggle)
-        self.assertIn('if(showProposals&&!recommendationInitialized)void prepareRecommendations(epoch)',toggle)
+        self.assertIn('if(showProposals&&!recommendationInitialized){const serial=epoch;void Promise.resolve(prepareRecommendations(serial))',toggle)
 
     def test_all_home_cards_use_one_info_dialog(self):
         card=HOME.split('function renderCard(item,preview=false){',1)[1].split('function enableShelfDrag(',1)[0]
