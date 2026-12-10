@@ -1,0 +1,49 @@
+# United — brama A, prototyp magazynu trwałego
+
+**NIE WDRAŻAĆ. Nie wgrywać na main.** Baza kodu 0.4.279.0, bez nowego numeru wydania. Ten katalog to izolowany projekt .NET 10, nie część kompilacji pluginu. Nie otwiera rzeczywistej bazy NAS-a. Uruchomienie testów tworzy tymczasową SQLite i usuwa ją po zakończeniu. W docelowej integracji tabele mają trafić do tej samej `misioflix-united.db`, ale migracja produkcyjna i zgodność z backupem/rollbackiem to odrębna brama G.
+
+## Uruchomienie
+
+```
+python test_engine_sql.py
+dotnet run --project EngineTests.csproj --configuration Release
+```
+
+Pierwsze polecenie wykonuje dokładne instrukcje SQL pobrane z `EngineSql.cs` w Python sqlite3. Drugie uruchamia rzeczywisty kod C# z Microsoft.Data.Sqlite, jest obowiązkowe przed zamknięciem A. W środowisku przygotowania nie było dotnet ani csc; nie wykonywano drugiego polecenia. Nie jest to dowód kompilacji ani działania całej wtyczki. Stare testy `tools/run_tests.py`: 767 Python / 152 Node, bez zmian istniejących plików.
+
+## Zakres
+
+- 7 tabel (w tym wersja schematu modułu), klucze i indeksy, addytywna transakcja inicjalizacji; `PRAGMA user_version` legacy pozostaje 1; częściowy schemat jest błędem, nie jest automatycznie zerowany.
+- `Scope(Server, Profile)` — prywatny zakres GUID, wspólny zakres z `Guid.Empty`. Sekwencja monotoniczna **w obrębie zakresu**, nie globalny zegar między serwerami. `serial` zmienia się przy zdarzeniu, luce i commit; `generation` wyłącznie przy zmianie treści (ustalanej przez przyszły producer). Kursor wskazuje zatwierdzone zdarzenia, `head` ostatnie zapisane. Dostęp nie jest przechowywany ani przyznawany przez te stany.
+- `Register`, `Append`, `MarkGap`, `Capture`, `Commit`, `InvalidateProjection`. Deduplikacja po GUID zdarzenia w oknie retencji; konflikt znanego ID oznacza lukę. Brak globalnej semantyki exactly-once. Własne źródło może być zapisane callbackiem w transakcji zdarzenia; callback musi być idempotentny również po przepełnieniu lub wygaśnięciu deduplikacji. Nie wywołuje MAL/HTTP. Przy przepełnieniu zachowuje zmianę własnego źródła i zapisuje lukę zamiast zgubić źródło.
+- Capture czyta spójny stan zakresu i wspólnego stanu, bez utrzymywania transakcji w czasie obliczeń. Commit używa SQLite BEGIN IMMEDIATE i ponownie porównuje oba stany. Zmiana równoległa powoduje Superseded, bez wywołania zapisu projekcji. Bez zmian nie ma nowej generacji. Transakcja obejmuje zapis projekcji (zaufany callback), fingerprinty, zależności, checkpointy, deltę, kursor i retencję. `synchronous=FULL` — bez zmniejszania trwałości.
+- Nieprzygotowany zakres, luka lub niezgodność wspólnej generacji blokują zwykły batch; jawne uzgodnienie wymaga checkpointów 9 domen. Są to typy robocze, docelowa macierz domen i rzeczywista kompletność źródeł zostaną ustalone w B/C. Nie wystarczy wyliczyć hash z dowolnej wartości: producer musi udowodnić pokrycie. Shared jest osobną kolejką; zmiana jego generacji wymusza uzgodnienie prywatnych zakresów (konserwatywnie; jeszcze nie ma przyrostowego fan-out). Restart nie gwarantuje kompletności: adapter ma oznaczyć lukę przed wznowieniem (nie jest podłączony).
+- Retencja: domyślnie 4096 oczekujących zdarzeń per zakres (konfigurowalna); 1024 ostatnie potwierdzone; 256 generacji delty, do 4096 ID w jednej delcie, większy wynik wymaga jawnego uzgodnienia z Reset. Nie usuwa niepotwierdzonych zdarzeń. Przy brakującym wpisie zwykły Capture zapisuje lukę i zwraca null. Brak globalnego limitu liczby profili i łącznych bajtów, brak mechanizmu backoff — do doprecyzowania przed integracją. Retencja nie jest jeszcze kontraktem klienta.
+- `InvalidateProjection` unieważnia wyłącznie stan oraz indeksy nowego modułu, nie usuwa tabel historii ani starej projekcji. Kolejny commit wymaga Reset. Właściwe usunięcie materializowanych wierszy należy do producer/migracji. Brak drugiej bazy katalogowej lub tabel z duplikatami kart.
+
+## Co nie zostało zweryfikowane
+
+- C# nie skompilowano, nie wykonano testów rzeczywistych metod Store. Testy Python potwierdzają zachowanie SQLite, a nie poprawność wywołań C#. Testy C# są przygotowane, obejmują m.in. zdarzenia zduplikowane, współbieżność, retry, checkpointy, zapis własnego źródła, awarię po zapisie, reset bez usuwania historii i uszkodzony schemat.
+- Testowy callback zapisu jest umyślnie ogólny; kontrakt wymaga zaufanego wywołującego (bez commit/rollback, bez efektów zewnętrznych). W C należy zastąpić go konkretnym writerem istniejących tabel i zweryfikować kompletność wejść, porównanie wyniku i brak zmian poza zakresem. Nie jest to zabezpieczenie przed złośliwym kodem wewnętrznym. Nie ma połączenia z produkcją, autoryzacją, eventami Jellyfin, SSE, czytnikiem ani UI.
+- Wydajność: test 50 000 wpisów dziennika, pobranie jednego oczekującego wpisu używa indeksu PK i 44 instrukcji maszyny SQLite. To nie jest test 50 000 produkcji, pełnego katalogu, NAS-a ani pierwszego startu. Testy dużych katalogów pozostają w F.
+
+**Brama A pozostaje otwarta do zaliczenia testów C# oraz przeglądu kontraktu producenta. Nie rozpoczynać B przed odbiorem.**
+
+## A.2 – ciągłość po restarcie i kontrola checkpointów
+
+- `MarkServerRestart(server)` ustawia lukę atomowo dla zakresu wspólnego i wszystkich zarejestrowanych profili jednego serwera, zachowując generację, kursor, dane i historię. Zmienia serial, więc batch sprzed restartu nie może zostać zatwierdzony. Nowy zakres i tak startuje z luką. Przyszły host musi wykonać tę operację **przed** udostępnieniem odczytów i uruchomieniem workera. Jeśli operacja się nie powiedzie, nie uruchamiać nowego silnika. To nie jest jeszcze adapter zdarzeń ani procedura włączona w pluginie.
+- `CheckpointCoverage` sprawdza dziewięć wpisów domenowych: kompletność, zakres sekwencji względem zatwierdzonego kursora i format skrótu. Capture wykrywa brak także przy pustej kolejce; Commit kontroluje ponownie przed callbackiem zapisu. Brak lub nieprawidłowy checkpoint blokuje zwykłą aktualizację i wymusza uzgodnienie; prywatne uzgodnienie jest blokowane, gdy niespójny jest zakres wspólny. To kontrola strukturalna, nie dowód prawdziwości skrótu ani kompletności rzeczywistych zdarzeń Jellyfin.
+- Zapis luki po zakończeniu transakcji odczytu jest warunkowy względem zaobserwowanego serialu (`GapIfSerial`), żeby nie unieważnić nowszego, prawidłowo uzgodnionego stanu. W przypadku równoległego zapisu następny odczyt ponownie sprawdza aktualny stan.
+- Dodatkowe testy SQL: atomowość restartu i izolacja serwera, brak/nieprawidłowy checkpoint, wyścig zapisu luki oraz rzeczywiste zakończenie osobnego procesu (`os._exit`) w otwartej transakcji. Wszystkie 14 testów SQLite zaliczone; 767 Python / 152 Node regresji zaliczone. Nowe scenariusze C# przygotowane, nadal nie wykonane.
+- Bez zmiany schematu, wersji pluginu, kodu produkcyjnego i workflow. **A.2 nadal nie jest instalacyjnym FIX-em.**
+
+### Odbiór C# (bez instalacji)
+
+W katalogu pełnych źródeł, na komputerze z SDK .NET 10 i dostępem do NuGet, wykonaj:
+
+```
+python3 development/united-engine/test_engine_sql.py
+dotnet run --project development/united-engine/EngineTests.csproj --configuration Release
+```
+
+Wynik drugiego polecenia musi zakończyć się `All C# engine tests passed.` i kodem wyjścia 0. Nie tworzy DLL pluginu ani wydania. Można uruchomić te same polecenia na osobnej gałęzi testowej GitHub Actions. Nie uruchamiać workflow publikacji; nie scalać gałęzi do main. Brak SDK i DNS NuGet w środowisku roboczym jest rzeczywistą blokadą odbioru A. Nie uznawać testów SQL za test C#.
