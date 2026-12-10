@@ -284,5 +284,55 @@ internal static class StartupAccessInputTests
         var large=Enumerable.Range(0,StartupAccessInput.RestrictedFamilyMemberLimit+1).Select(_=>Guid.NewGuid()).ToArray();
         Check(!StartupAccessInput.SameFamilyMembers(large,large),"family inventory cap enforced");
         Console.WriteLine("All C# restricted family access input tests passed.");
+        var visible=new[]{library.ToString("N"),foreign.ToString("N")};
+        StartupAccessInput.ContentRestrictions? Content(JsonElement user)=>StartupAccessInput.RestrictedContentPolicy(user,scope.Profile);
+        JsonElement Change(JsonElement user,string field,object? value)
+        {
+            var n=JsonNode.Parse(user.GetRawText())!.AsObject();
+            n["Policy"]![field]=JsonSerializer.SerializeToNode(value);
+            return JsonSerializer.SerializeToElement(n);
+        }
+        Check(Content(Restricted()) is null,"plain folder restrictions retain original mode");
+        var age=Content(Restricted(all:true,rating:12));
+        Check(age is not null&&age.GrantedFolders(visible)!.SetEquals(visible),"age restricted all-folder policy uses live views");
+        var tagged=Content(Restricted(tags:["blocked"],allowedTags:["safe"]));
+        Check(tagged is not null&&tagged.GrantedFolders(visible)!.SetEquals([library.ToString("N")]),"combined tag and library restriction");
+        Check(Content(Restricted(unrated:["Movie"])) is not null,"unrated restriction recognized");
+        Check(Content(Restricted(admin:true,rating:12)) is null&&Content(Restricted(disabled:true,rating:12)) is null&&
+            Content(Restricted(playback:false,rating:12)) is null,"content mode requires active non-admin playback");
+        Check(Content(Restricted(rating:-1)) is null,"malformed rating rejected");
+        Check(Content(Change(Restricted(all:true),"MaxParentalRating","12")) is null,"string rating rejected");
+        foreach(var name in new[]{"MaxParentalAgeRating","MaxParentalSubRating"})
+        {
+            var user=Change(Restricted(all:true),name,12);
+            Check(Content(user) is not null&&!StartupAccessInput.EligibleUnrestrictedUser(user,scope.Profile),"additional rating field "+name+" is restricted");
+            Check(StartupAccessInput.RestrictedFolders(Change(Restricted(),name,12),scope.Profile) is null,"folder-only gate rejects "+name);
+        }
+        var excluded=Content(Restricted(all:true,blocked:[foreign.ToString("D")]));
+        Check(excluded is not null&&excluded.GrantedFolders(visible)!.SetEquals([library.ToString("N")]),"blocked folder removed from live grants");
+        var exclusion=Content(Restricted(all:true,excluded:[foreign.ToString("N")]));
+        Check(exclusion is not null&&exclusion.GrantedFolders(visible)!.SetEquals([library.ToString("N")]),"explicit exclusion removed");
+        Check(Content(Restricted(blocked:["invalid"])) is null,"malformed exclusion rejected");
+        Check(Content(Restricted(rating:12,folders:[])) is null,"no explicit folder grant refused");
+        Check(age!.GrantedFolders([visible[0],visible[0]]) is null&&age.GrantedFolders(["invalid"]) is null,"malformed or duplicate live registry refused");
+        Check(exclusion!.GrantedFolders([visible[1]]) is null,"no remaining visible grant refused");
+        var scheduled=Change(Restricted(all:true),"AccessSchedules",new[]{new{DayOfWeek="Monday",StartHour=8,EndHour=20}});
+        Check(Content(scheduled) is not null,"schedule shape recognized without local time emulation");
+        Check(Content(Restricted(schedule:["night"])) is null,"malformed schedule refused");
+        Check(Content(Change(scheduled,"AccessSchedules",new[]{new{DayOfWeek="Monday",StartHour=-1,EndHour=20}})) is null,"invalid schedule hour refused");
+        Check(Content(Restricted(tags:[" "])) is null,"empty tag refused");
+        Check(Content(Restricted(rating:12,user:foreign)) is null,"foreign content policy refused");
+        bool ContentRead(bool pending=false,string? key=null)=>StartupAccessInput.ContentRestrictedMovieRows([Movie()],[Movie()],grants!,key,pending);
+        Check(ContentRead(),"content restricted standalone movie candidate");
+        Check(!ContentRead(pending:true),"pending content projection refused");
+        Check(!ContentRead(key:"library:"+library.ToString("N")),"content restricted pagination deferred");
+        movieRow["remaining"]=1;
+        Check(!ContentRead(),"unexpected derived remainder refused");
+        movieRow.AsObject().Remove("remaining");
+        movieRow["anime"]=true;
+        Check(!ContentRead(),"anime aggregate remains deferred under parental policy");
+        movieRow["anime"]=false;
+        Check(!StartupAccessInput.ContentRestrictedMovieRows([Root()],[Root(),Box()],familyGrants,null,false),"content restricted family remains deferred");
+        Console.WriteLine("All C# content restricted access input tests passed.");
     }
 }

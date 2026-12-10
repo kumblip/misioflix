@@ -1,4 +1,7 @@
 using System.Text.Json;
+#if UNITED_ENGINE_DEVELOPMENT
+using Jellyfin.Data;
+#endif
 using MediaBrowser.Controller.Entities;
 using Jellyfin.Data.Enums;
 using MediaBrowser.Controller.Entities.TV;
@@ -177,7 +180,7 @@ public sealed partial class MisioFlixCatalogService
         return true;
     }
 #endif
-    private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null,long? diagnostic=null,bool allowUnrestrictedEngineUser=false,bool verifyEngineRelations=false,bool allowRestrictedEngineMovies=false,bool allowRestrictedEngineFamily=false)
+    private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null,long? diagnostic=null,bool allowUnrestrictedEngineUser=false,bool verifyEngineRelations=false,bool allowRestrictedEngineMovies=false,bool allowRestrictedEngineFamily=false,bool allowContentRestrictedEngineMovies=false)
     {
         var phase="unitedStartupPolicy";var phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         void Next(string next){observe?.Invoke(phase,System.Diagnostics.Stopwatch.GetElapsedTime(phaseStarted).TotalMilliseconds);phase=next;phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();}
@@ -196,17 +199,22 @@ public sealed partial class MisioFlixCatalogService
             // The engine-only opt-in is a separate live access decision, never
             // a claim that the saved policy or source freshness was proven.
             // Legacy callers retain the original policy-evidence requirement.
-            bool engineUser=false,engineRestricted=false,engineFamily=false;
+            bool engineUser=false,engineRestricted=false,engineFamily=false,engineContent=false;
 #if UNITED_ENGINE_DEVELOPMENT
             engineUser=allowUnrestrictedEngineUser&&authenticatedUser is { } currentUser&&
                 global::MisioFlix.United.Development.StartupAccessInput.EligibleUnrestrictedUser(currentUser,scope.Profile);
             engineRestricted=(allowRestrictedEngineMovies||allowRestrictedEngineFamily)&&authenticatedUser is { } restrictedUser&&
                 global::MisioFlix.United.Development.StartupAccessInput.RestrictedFolders(restrictedUser,scope.Profile) is not null;
             engineFamily=engineRestricted&&allowRestrictedEngineFamily&&!allowRestrictedEngineMovies;
+            engineContent=allowContentRestrictedEngineMovies&&!allowRestrictedEngineMovies&&!allowRestrictedEngineFamily&&
+                authenticatedUser is { } contentUser&&
+                global::MisioFlix.United.Development.StartupAccessInput.RestrictedContentPolicy(contentUser,scope.Profile) is not null;
+            engineRestricted|=engineContent;
+            if((engineUser||engineRestricted)&&!UnitedEngineScheduleCurrent(scope.Profile))return false;
 #endif
             if(!engineRestricted&&(!policy.Value.Unrestricted||(oldPolicy!=policy.Value.Hash&&!policy.Value.Administrator&&!engineUser)))return false;
             if(allowUnrestrictedEngineUser&&!engineUser||allowRestrictedEngineMovies&&!engineRestricted||allowRestrictedEngineFamily&&!engineFamily||
-                verifyEngineRelations&&!engineUser&&!engineRestricted)return false;
+                allowContentRestrictedEngineMovies&&!engineContent||verifyEngineRelations&&!engineUser&&!engineRestricted)return false;
             using var h=JsonDocument.Parse(baseline.HeaderJson);var header=h.RootElement;
             var account=Get(header,"malAccount");if(!account.TryGetInt32(out var linked)||linked!=_mal.LinkedMalAccountId(uid))return false;
             var oldViews=Get(header,"libraries").Deserialize<HomeLibrary[]>();if(oldViews is null)return false;
@@ -241,7 +249,9 @@ public sealed partial class MisioFlixCatalogService
             {
                 // Defense in depth: no alternate caller can pass a full header
                 // or complex aggregate through the limited restricted path.
-                var allowed=global::MisioFlix.United.Development.StartupAccessInput.RestrictedFolders(authenticatedUser!.Value,scope.Profile);
+                var allowed=engineContent?
+                    global::MisioFlix.United.Development.StartupAccessInput.RestrictedContentPolicy(authenticatedUser!.Value,scope.Profile)?.GrantedFolders(views.Select(v=>v.id)):
+                    global::MisioFlix.United.Development.StartupAccessInput.RestrictedFolders(authenticatedUser!.Value,scope.Profile);
                 var bounded=baseline.Entries.Select(x=>new global::MisioFlix.United.Development.ReadProjectionRow(Guid.Parse(x.Key),x.Value.Json)).ToArray();
                 if(allowed is null)return false;
                 if(engineFamily)
@@ -250,6 +260,12 @@ public sealed partial class MisioFlixCatalogService
                         global::MisioFlix.United.Development.StartupAccessInput.PageVerificationHeader(
                             new global::MisioFlix.United.Development.Scope(scope.Server,scope.Profile),linked,baseline.HeaderJson,bounded,null,bounded) is null)return false;
                  }
+                else if(engineContent)
+                {
+                    if(!global::MisioFlix.United.Development.StartupAccessInput.ContentRestrictedMovieRows(bounded,bounded,allowed,null,false)||
+                        global::MisioFlix.United.Development.StartupAccessInput.PageVerificationHeader(
+                            new global::MisioFlix.United.Development.Scope(scope.Server,scope.Profile),linked,baseline.HeaderJson,bounded,null,bounded) is null)return false;
+                }
                 else if(!global::MisioFlix.United.Development.StartupAccessInput.RestrictedMovieRows(bounded,bounded,allowed,null))return false;
             }
 #endif
@@ -435,8 +451,39 @@ public sealed partial class MisioFlixCatalogService
                 var finalSorted=finalViews.OrderBy(x=>x.id).ToArray();
                 if(!sortedLive.SequenceEqual(finalSorted))return false;
             }
+#if UNITED_ENGINE_DEVELOPMENT
+            if(engineContent)
+            {
+                // Independent native check AFTER positive authenticated ID and
+                // scoped-library reads. Do not reproduce Jellyfin rating/tag logic.
+                var rules=global::MisioFlix.United.Development.StartupAccessInput.RestrictedContentPolicy(authenticatedUser!.Value,scope.Profile);
+                var grants=rules?.GrantedFolders(views.Select(v=>v.id));
+                var currentUser=_users.GetUserById(scope.Profile);
+                if(rules is null||grants is null||currentUser is null||!currentUser.IsParentalScheduleAllowed())return false;
+                foreach(var (id,row) in rows)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    if(_library.GetItemById(id) is not MediaBrowser.Controller.Entities.Movies.Movie movie||
+                        !movie.IsVisible(currentUser))return false;
+                    // Physical inventory can only DENY, never grant access.
+                    var physical=_library.GetCollectionFolders(movie).Select(f=>f.Id.ToString("N")).Distinct().ToArray();
+                    var saved=Strings(Get(row,"library_ids")).ToHashSet(StringComparer.Ordinal);
+                    if(physical.Length==0||physical.Any(p=>!grants.Contains(p))||!saved.SetEquals(physical))return false;
+                    // Additional exclusions can identify a nested folder, not
+                    // just a top-level user view. Walk only this movie's chain.
+                    var seen=new HashSet<Guid>();
+                    for(BaseItem? item=movie;item is not null;item=item.GetParent())
+                    {
+                        if(seen.Count>=64||!seen.Add(item.Id)||rules.Excluded.Contains(item.Id.ToString("N")))return false;
+                    }
+                }
+            }
+#endif
             Next("unitedStartupFinalPolicy");
             var finalPolicy=await UnitedStartupPolicyAsync(origin,auth,scope.Profile,cancel).ConfigureAwait(false);
+#if UNITED_ENGINE_DEVELOPMENT
+            if((engineUser||engineRestricted)&&!UnitedEngineScheduleCurrent(scope.Profile))return false;
+#endif
             return finalPolicy==policy&&_mal.LinkedMalAccountId(uid)==linked&&UnitedSourceClock.Current(scope.Profile)==clock&&UnitedSourceClock.Ticket(scope.Profile)==ticket&&
                 caller.Headers.Authorization.ToString()==auth&&Plugin.Instance?.Configuration.Enabled==true;
         }

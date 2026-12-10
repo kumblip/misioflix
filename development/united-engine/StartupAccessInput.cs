@@ -37,9 +37,107 @@ internal static class StartupAccessInput
             Get(policy,"IsDisabled").ValueKind==JsonValueKind.False&&
             Get(policy,"EnableMediaPlayback").ValueKind==JsonValueKind.True&&
             Get(policy,"EnableAllFolders").ValueKind==JsonValueKind.True&&
-            Get(policy,"MaxParentalRating").ValueKind is (JsonValueKind.Null or JsonValueKind.Undefined)&&
+            NoAgeRestriction(policy)&&
             Empty("BlockedTags")&&Empty("AllowedTags")&&Empty("BlockUnratedItems")&&
             Empty("AccessSchedules")&&Empty("BlockedMediaFolders")&&Empty("ExcludedFolders");
+    }
+
+    // Jellyfin versions expose additional age/subrating fields. Never
+    // classify a policy with one of these populated as unrestricted.
+    private static readonly string[] AgeFields=["MaxParentalRating","MaxParentalSubRating","MaxParentalAgeRating"];
+    private static bool NoAgeRestriction(JsonElement policy)=>AgeFields.All(k=>
+        Get(policy,k).ValueKind is JsonValueKind.Undefined or JsonValueKind.Null);
+
+    // D.3b.3c: content-restricted policy classification only. Native Jellyfin
+    // decides ratings, inherited tags, unrated rules and server-local schedules.
+    // These parsed grants are a conservative additional intersection, not ACL.
+    internal sealed record ContentRestrictions(bool AllFolders,HashSet<string> Enabled,HashSet<string> Excluded)
+    {
+        internal HashSet<string>? GrantedFolders(IEnumerable<string> liveViews)
+        {
+            var views=liveViews.ToArray();
+            if(views.Length>1024||views.Any(v=>!CanonicalGuid(v))||
+                views.Distinct(StringComparer.Ordinal).Count()!=views.Length)return null;
+            var grants=views.Where(v=>(AllFolders||Enabled.Contains(v))&&!Excluded.Contains(v)).ToHashSet(StringComparer.Ordinal);
+            return grants.Count==0?null:grants;
+        }
+    }
+
+    internal static ContentRestrictions? RestrictedContentPolicy(JsonElement user,Guid profile)
+    {
+        var policy=Get(user,"Policy");
+        if(!Id(user,"Id",profile)||Get(policy,"IsAdministrator").ValueKind!=JsonValueKind.False||
+            Get(policy,"IsDisabled").ValueKind!=JsonValueKind.False||
+            Get(policy,"EnableMediaPlayback").ValueKind!=JsonValueKind.True||
+            Get(policy,"EnableAllFolders").ValueKind is not (JsonValueKind.True or JsonValueKind.False))return null;
+        bool active=false;
+        foreach(var key in AgeFields)
+        {
+            var v=Get(policy,key);
+            if(v.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)continue;
+            if(v.ValueKind!=JsonValueKind.Number||!v.TryGetInt32(out int rating)||rating<0)return null;
+            active=true;
+        }
+        foreach(var key in new[]{"BlockedTags","AllowedTags","BlockUnratedItems","AccessSchedules"})
+        {
+            var v=Get(policy,key);
+            if(v.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)continue;
+            if(v.ValueKind!=JsonValueKind.Array||v.GetArrayLength()>1024)return null;
+            foreach(var item in v.EnumerateArray())
+            {
+                bool valid=key switch
+                {
+                    "AccessSchedules"=>ScheduleShape(item),
+                    "BlockUnratedItems"=>StringValue(item)||item.ValueKind==JsonValueKind.Number&&item.TryGetInt32(out int n)&&n>=0,
+                    _=>StringValue(item)
+                };
+                if(!valid)return null;
+                active=true;
+            }
+        }
+        var enabled=GuidSet(Get(policy,"EnabledFolders"));
+        var blocked=GuidSet(Get(policy,"BlockedMediaFolders"));
+        var excluded=GuidSet(Get(policy,"ExcludedFolders"));
+        if(enabled is null||blocked is null||excluded is null)return null;
+        active|=blocked.Count!=0||excluded.Count!=0;
+        blocked.UnionWith(excluded);
+        bool all=Get(policy,"EnableAllFolders").ValueKind==JsonValueKind.True;
+        if(!active||!all&&enabled.Count==0)return null;
+        return new(all,enabled,blocked);
+
+        static bool StringValue(JsonElement v)=>v.ValueKind==JsonValueKind.String&&
+            v.GetString() is {Length:>0 and <=1024} s&&!string.IsNullOrWhiteSpace(s);
+        static bool ScheduleShape(JsonElement v)
+        {
+            if(v.ValueKind!=JsonValueKind.Object)return false;
+            var day=Get(v,"DayOfWeek");
+            bool Hour(string key)=>Get(v,key).ValueKind==JsonValueKind.Number&&Get(v,key).TryGetDouble(out double n)&&
+                double.IsFinite(n)&&n>=0&&n<=24;
+            return (StringValue(day)||day.ValueKind==JsonValueKind.Number&&day.TryGetInt32(out int d)&&d>=0)&&
+                Hour("StartHour")&&Hour("EndHour");
+        }
+        static HashSet<string>? GuidSet(JsonElement v)
+        {
+            var result=new HashSet<string>(StringComparer.Ordinal);
+            if(v.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)return result;
+            if(v.ValueKind!=JsonValueKind.Array||v.GetArrayLength()>1024)return null;
+            foreach(var item in v.EnumerateArray())
+                if(item.ValueKind!=JsonValueKind.String||!Guid.TryParse(item.GetString(),out var id)||id==Guid.Empty||
+                    !result.Add(id.ToString("N")))return null;
+            return result;
+        }
+    }
+
+    internal static bool ContentRestrictedMovieRows(IReadOnlyList<ReadProjectionRow> rows,
+        IReadOnlyList<ReadProjectionRow>? closure,IReadOnlySet<string> grants,string? key,bool pending)
+    {
+        if(pending||!RestrictedMovieRows(rows,closure,grants,key))return false;
+        foreach(var row in rows)
+        {
+            using var doc=JsonDocument.Parse(row.Json);
+            if(!RestrictedCounts(doc.RootElement,0,0,0))return false;
+        }
+        return true;
     }
 
     // D.3b.3a: folder-only restriction, explicitly listed native folders.
@@ -54,7 +152,7 @@ internal static class StartupAccessInput
             Get(policy,"IsDisabled").ValueKind!=JsonValueKind.False||
             Get(policy,"EnableMediaPlayback").ValueKind!=JsonValueKind.True||
             Get(policy,"EnableAllFolders").ValueKind!=JsonValueKind.False||
-            Get(policy,"MaxParentalRating").ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)||
+            !NoAgeRestriction(policy)||
             !Empty("BlockedTags")||!Empty("AllowedTags")||!Empty("BlockUnratedItems")||
             !Empty("AccessSchedules")||!Empty("BlockedMediaFolders")||!Empty("ExcludedFolders"))return null;
         var folders=Get(policy,"EnabledFolders");

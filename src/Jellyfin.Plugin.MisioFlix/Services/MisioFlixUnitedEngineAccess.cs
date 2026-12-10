@@ -1,5 +1,6 @@
 #if UNITED_ENGINE_DEVELOPMENT
 using System.Text.Json;
+using Jellyfin.Data;
 using Microsoft.AspNetCore.Http;
 using MisioFlix.United.Development;
 
@@ -7,6 +8,11 @@ namespace Jellyfin.Plugin.MisioFlix.Services;
 
 public sealed partial class MisioFlixCatalogService
 {
+    // Native server-local schedule, re-evaluated at the read guard including
+    // after asynchronous authorization. No client time or cached decision.
+    private bool UnitedEngineScheduleCurrent(Guid profile)
+        =>_users.GetUserById(profile) is { } user&&user.IsParentalScheduleAllowed();
+
     // Opt-in compile only on the test branch. No route, no production switch,
     // no initialization or writes to the existing store. The host must keep
     // the old authorized route for null and guard actual HTTP publication.
@@ -27,7 +33,7 @@ public sealed partial class MisioFlixCatalogService
             var clock=UnitedSourceClock.Current(profile);var ticket=UnitedSourceClock.Ticket(profile);
             var account=_mal.LinkedMalAccountId(uid);
             var loopback=Plugin.Instance?.Configuration.JellyfinLoopbackUrl;
-            bool Current()=>clock.Active&&Plugin.Instance?.Configuration.Enabled==true&&
+            bool Current()=>clock.Active&&UnitedEngineScheduleCurrent(profile)&&Plugin.Instance?.Configuration.Enabled==true&&
                 Plugin.Instance?.Configuration.JellyfinLoopbackUrl==loopback&&
                 caller.Headers.Authorization.ToString()==auth&&
                 UnitedSourceClock.Current(profile)==clock&&UnitedSourceClock.Ticket(profile)==ticket&&
@@ -93,7 +99,15 @@ public sealed partial class MisioFlixCatalogService
             if(!Guid.TryParse(uid,out var profile)||profile==Guid.Empty)return null;
             var policy=UnitedStartupPolicy(me,profile);if(policy is null)return null;
             var restricted=StartupAccessInput.RestrictedFolders(me,profile);
-            if(policy.Value.Unrestricted)
+            var content=StartupAccessInput.RestrictedContentPolicy(me,profile);
+            if(content is not null)
+            {
+                if(ids is null||key is not null||!UnitedEngineScheduleCurrent(profile))return null;
+                var views=await GetHomeLibrariesAsync(origin,auth,uid,cancel).ConfigureAwait(false);
+                restricted=content.GrantedFolders(views.Select(v=>v.id));
+                if(restricted is null)return null;
+            }
+            else if(policy.Value.Unrestricted)
             {
                 if(!StartupAccessInput.EligibleUnrestrictedUser(me,profile))return null;
                 restricted=null;
@@ -104,7 +118,7 @@ public sealed partial class MisioFlixCatalogService
             var scope=new Scope(server,profile);var nativeScope=new UnitedCatalogScope(server,profile);
             var clock=UnitedSourceClock.Current(profile);var ticket=UnitedSourceClock.Ticket(profile);
             var account=_mal.LinkedMalAccountId(uid);var loopback=Plugin.Instance?.Configuration.JellyfinLoopbackUrl;
-            bool Current()=>clock.Active&&Plugin.Instance?.Configuration.Enabled==true&&
+            bool Current()=>clock.Active&&UnitedEngineScheduleCurrent(profile)&&Plugin.Instance?.Configuration.Enabled==true&&
                 Plugin.Instance?.Configuration.JellyfinLoopbackUrl==loopback&&caller.Headers.Authorization.ToString()==auth&&
                 UnitedSourceClock.Current(profile)==clock&&UnitedSourceClock.Ticket(profile)==ticket&&_mal.LinkedMalAccountId(uid)==account;
             if(!Current())return null;
@@ -115,7 +129,8 @@ public sealed partial class MisioFlixCatalogService
             {
                 if(!Current()||actual!=scope||linked!=account)return false;
                 if(closure is null)return false;
-                restrictedFamily=restricted is not null&&!StartupAccessInput.RestrictedMovieRows(rows,closure,restricted,viewKey);
+                if(content is not null&&!StartupAccessInput.ContentRestrictedMovieRows(rows,closure,restricted!,viewKey,pending))return false;
+                restrictedFamily=content is null&&restricted is not null&&!StartupAccessInput.RestrictedMovieRows(rows,closure,restricted,viewKey);
                 if(restrictedFamily&&(pending||!StartupAccessInput.RestrictedFamilyRows(rows,closure,restricted!,viewKey)))return false;
                 var header=StartupAccessInput.PageVerificationHeader(actual,linked,context,rows,viewKey,closure);if(header is null)return false;
                 using var meta=JsonDocument.Parse(header);
@@ -130,8 +145,8 @@ public sealed partial class MisioFlixCatalogService
                 var entries=closure.ToDictionary(row=>row.Id.ToString("N"),row=>new UnitedCatalogEntry(row.Id.ToString("N"),UnitedDigest(row.Json),row.Json),StringComparer.Ordinal);
                 if(!await VerifyUnitedStartupAccessAsync(caller,origin,auth,uid,nativeScope,new UnitedPatchBaseline(entries,header),
                     null,ct,authenticatedUser:me,allowUnrestrictedEngineUser:restricted is null,
-                    verifyEngineRelations:true,allowRestrictedEngineMovies:restricted is not null&&!restrictedFamily,
-                    allowRestrictedEngineFamily:restrictedFamily).ConfigureAwait(false))return false;
+                    verifyEngineRelations:true,allowRestrictedEngineMovies:restricted is not null&&!restrictedFamily&&content is null,
+                    allowRestrictedEngineFamily:restrictedFamily,allowContentRestrictedEngineMovies:content is not null).ConfigureAwait(false))return false;
                 // The saved shelf is not itself proof of a current native
                 // direct-child edge. Validate the requested library page live.
                 if(viewKey is not null&&viewKey.StartsWith("library:",StringComparison.Ordinal)&&viewKey!="library:collections"&&rows.Count!=0)
@@ -154,7 +169,7 @@ public sealed partial class MisioFlixCatalogService
                     key,offset,limit,revision,()=>DateTimeOffset.UtcNow,cancel).ConfigureAwait(false);
             else return null;
             cancel.ThrowIfCancellationRequested();
-            if(restrictedFamily&&result is ProjectionSlice {ReconciliationPending:true})return null;
+            if((restrictedFamily||content is not null)&&result is ProjectionSlice {ReconciliationPending:true})return null;
             return Current()?result as T:null;
         }
         catch(Exception ex) when(ex is HttpRequestException or UnauthorizedAccessException or JsonException or
