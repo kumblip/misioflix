@@ -105,6 +105,7 @@ try
     TemporalIndexTests.Run(directory);
     TimedViewTests.Run(directory);
     ResumeCalculationTests.Run(directory);
+    PendingCalculationTests.Run(directory);
     Console.WriteLine("All C# engine tests passed.");
 }
 finally{Directory.Delete(directory,true);}
