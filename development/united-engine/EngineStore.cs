@@ -15,7 +15,11 @@ internal readonly record struct Scope(Guid Server, Guid Profile)
     internal string S => Server.ToString("N");
     internal string P => Profile.ToString("N");
 }
-internal sealed record Change(Guid EventId, Domain Domain, EventKind Kind, Guid Root);
+internal sealed record Change(Guid EventId, Domain Domain, EventKind Kind, Guid Root, Guid Source=default)
+{
+    // Existing own-source callers may use root as their source identity.
+    internal Guid SourceId => Source==Guid.Empty?Root:Source;
+}
 internal sealed record JournalEntry(long Sequence, Change Change);
 internal sealed record State(long Generation,long Serial,long Head,long Cursor,bool Gap,int GapReason,bool Prepared,long SharedGeneration);
 internal sealed record Batch(Scope Scope,State Base,State Shared,IReadOnlyList<JournalEntry> Entries,bool Reconcile);
@@ -66,7 +70,7 @@ internal sealed class EngineStore
         {
             if(tables!=7)throw new InvalidOperationException("Incomplete engine schema; restore or repair explicitly");
             using var check=Command(db,tx,"SELECT version FROM united_engine_schema WHERE id=1");
-            if(Convert.ToInt64(check.ExecuteScalar())!=1)throw new InvalidOperationException("Unknown engine schema");
+            if(Convert.ToInt64(check.ExecuteScalar())!=2)throw new InvalidOperationException("Unknown engine schema");
         }
         Run(db,tx,EngineSql.Schema);tx.Commit(); // PRAGMA user_version deliberately untouched
     }
@@ -98,6 +102,15 @@ internal sealed class EngineStore
         using var db=Open();using var tx=db.BeginTransaction(deferred:false);Ensure(db,tx,scope);
         var affected=Run(db,tx,EngineSql.RestartServer,("$s",scope.S));tx.Commit();return affected;
     }
+    // Unknown scope/source coverage can affect private data even if shared content is unchanged.
+    // Invalidate all known scopes atomically rather than only the shared generation.
+    internal int MarkServerGap(Guid server,GapReason reason)
+    {
+        var scope=new Scope(server,Guid.Empty);Validate(scope);
+        if(!Enum.IsDefined(reason))throw new ArgumentException("Invalid reason");
+        using var db=Open();using var tx=db.BeginTransaction(deferred:false);Ensure(db,tx,scope);
+        int affected=Run(db,tx,EngineSql.ServerGap,("$s",scope.S),("$reason",(int)reason));tx.Commit();return affected;
+    }
     private static bool HasCheckpointCoverage(SqliteConnection db,SqliteTransaction tx,Scope scope,State state)
     {
         using var cmd=Command(db,tx,EngineSql.CheckpointCoverage,Args(scope,("$cursor",state.Cursor)));
@@ -119,13 +132,21 @@ internal sealed class EngineStore
         bool duplicate=false,conflict=false;
         using(var cmd=Command(db,tx,EngineSql.Existing,Args(scope,("$id",change.EventId.ToString("N")))))
         using(var r=cmd.ExecuteReader())if(r.Read())
-        {duplicate=r.GetInt32(0)==(int)change.Domain&&r.GetInt32(1)==(int)change.Kind&&r.GetString(2)==change.Root.ToString("N");conflict=!duplicate;}
+        {duplicate=r.GetInt32(0)==(int)change.Domain&&r.GetInt32(1)==(int)change.Kind&&r.GetString(2)==change.Root.ToString("N")&&r.GetString(3)==change.SourceId.ToString("N");conflict=!duplicate;}
         if(duplicate){tx.Commit();return AppendResult.Duplicate;}
         var state=Read(db,tx,scope);
         if(conflict||state.Head-state.Cursor>=_pendingLimit)
-        {if(!conflict)writeOwnSource?.Invoke(db,tx);MarkGap(db,tx,scope,conflict?GapReason.EventConflict:GapReason.Overflow);tx.Commit();return AppendResult.Gap;}
+        {
+            if(!conflict)writeOwnSource?.Invoke(db,tx);
+            var reason=conflict?GapReason.EventConflict:GapReason.Overflow;
+            // Lost shared notifications may affect all profiles, even if a later shared
+            // reconciliation finds no difference in the shared projection.
+            if(scope.IsShared)Run(db,tx,EngineSql.ServerGap,("$s",scope.S),("$reason",(int)reason));
+            else MarkGap(db,tx,scope,reason);
+            tx.Commit();return AppendResult.Gap;
+        }
         writeOwnSource?.Invoke(db,tx);
-        Run(db,tx,EngineSql.Append,Args(scope,("$seq",checked(state.Head+1)),("$id",change.EventId.ToString("N")),("$domain",(int)change.Domain),("$kind",(int)change.Kind),("$root",change.Root.ToString("N"))));
+        Run(db,tx,EngineSql.Append,Args(scope,("$seq",checked(state.Head+1)),("$id",change.EventId.ToString("N")),("$domain",(int)change.Domain),("$kind",(int)change.Kind),("$root",change.Root.ToString("N")),("$source",change.SourceId.ToString("N"))));
         Run(db,tx,EngineSql.AdvanceHead,Args(scope));tx.Commit();return AppendResult.Added;
     }
     // Mark an existing projection invalid without touching source_records or the old projection.
@@ -154,7 +175,7 @@ internal sealed class EngineStore
         {tx.Commit();MarkObservedGap(scope,state,GapReason.Overflow);return null;}
         var entries=new List<JournalEntry>();
         using(var cmd=Command(db,tx,EngineSql.Pending,Args(scope,("$cursor",state.Cursor),("$limit",_pendingLimit))))
-        using(var r=cmd.ExecuteReader())while(r.Read())entries.Add(new(r.GetInt64(0),new(Guid.ParseExact(r.GetString(1),"N"),(Domain)r.GetInt32(2),(EventKind)r.GetInt32(3),Guid.ParseExact(r.GetString(4),"N"))));
+        using(var r=cmd.ExecuteReader())while(r.Read())entries.Add(new(r.GetInt64(0),new(Guid.ParseExact(r.GetString(1),"N"),(Domain)r.GetInt32(2),(EventKind)r.GetInt32(3),Guid.ParseExact(r.GetString(4),"N"),Guid.ParseExact(r.GetString(5),"N"))));
         if(entries.Count!=state.Head-state.Cursor || entries.Where((e,i)=>e.Sequence!=state.Cursor+i+1).Any())
         {if(!reconcile){tx.Commit();MarkObservedGap(scope,state,GapReason.Unknown);return null;}}
         return new(scope,state,shared,entries.AsReadOnly(),reconcile);

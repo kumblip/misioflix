@@ -27,7 +27,7 @@ Pierwsze polecenie wykonuje dokładne instrukcje SQL pobrane z `EngineSql.cs` w 
 - Testowy callback zapisu jest umyślnie ogólny; kontrakt wymaga zaufanego wywołującego (bez commit/rollback, bez efektów zewnętrznych). W C należy zastąpić go konkretnym writerem istniejących tabel i zweryfikować kompletność wejść, porównanie wyniku i brak zmian poza zakresem. Nie jest to zabezpieczenie przed złośliwym kodem wewnętrznym. Nie ma połączenia z produkcją, autoryzacją, eventami Jellyfin, SSE, czytnikiem ani UI.
 - Wydajność: test 50 000 wpisów dziennika, pobranie jednego oczekującego wpisu używa indeksu PK i 44 instrukcji maszyny SQLite. To nie jest test 50 000 produkcji, pełnego katalogu, NAS-a ani pierwszego startu. Testy dużych katalogów pozostają w F.
 
-**Brama A pozostaje otwarta do zaliczenia testów C# oraz przeglądu kontraktu producenta. Nie rozpoczynać B przed odbiorem.**
+**Archiwalny stan A: brama wymagała wykonania C#. Użytkownik potwierdził zielony wynik workflow A.2 na gałęzi testowej; patrz B.1 niżej.**
 
 ## A.2 – ciągłość po restarcie i kontrola checkpointów
 
@@ -47,3 +47,26 @@ dotnet run --project development/united-engine/EngineTests.csproj --configuratio
 ```
 
 Wynik drugiego polecenia musi zakończyć się `All C# engine tests passed.` i kodem wyjścia 0. Nie tworzy DLL pluginu ani wydania. Można uruchomić te same polecenia na osobnej gałęzi testowej GitHub Actions. Nie uruchamiać workflow publikacji; nie scalać gałęzi do main. Brak SDK i DNS NuGet w środowisku roboczym jest rzeczywistą blokadą odbioru A. Nie uznawać testów SQL za test C#.
+
+
+## B.1 – trwały adapter przyjmowania zdarzeń Jellyfin (moduł roboczy)
+
+**A.2:** użytkownik potwierdził wykonanie workflow bez problemów. Nie otrzymano pełnego logu; odbiór A.2 opiera się na tej informacji. B.1 wymaga ponownego wykonania całej bramy A po zmianach oraz nowych testów.
+
+- `EventIngress` przyjmuje sygnał po starcie, synchronicznie zapisuje w rejestrze, nie uruchamia projekcji i nie używa tokenu. Każde powiadomienie bez trwałego ID dostaje nowe GUID; nie deduplikuje po samym root. Do testów/źródeł z wiarygodnym ID istnieje jawny parametr `stableEventId`.
+- Dziennik przechowuje rzeczywiste ID źródłowe i wskazówkę root. Dla Movie/Series root=ID; dla Season/Episode root=SeriesId. Wszystkie sygnały to `Invalidate`, nie polecenie skasowania rodziny. Przyszły producer musi odczytać bieżący stan i dawną zależność po source_id (np. przeniesienie odcinka do innej rodziny). Nie można jeszcze uznać zakresu za kompletny.
+- Zdarzenia `UserDataSaved` trafiają wyłącznie do profilu z args.UserId. Brak identyfikatora profilu oznacza lukę serwera, nie zapis danych prywatnych w shared. Brak root przy znanym profilu oznacza lukę tylko tego profilu. Zdarzenia biblioteki trafiają do shared, nierozpoznawalny typ/rodzic do luki serwera. Zdarzenia kolekcji i użytkownika na razie konserwatywnie oznaczają lukę całego serwera (nie mamy zweryfikowanego mapowania ich zakresu). To nie jest optymalizacja tych zdarzeń.
+- `JellyfinAdapter` ma typowane subskrypcje siedmiu zdarzeń bibliotek/kolekcji/użytkownika oraz `UserDataSaved` (3+3+1+1). Kod w oddzielnym projekcie `development/united-jellyfin-adapter/AdapterCompile.csproj` odwołuje się do tych samych pakietów 12.4.0 co produkcja. Brak rejestracji DI/hosted service w pluginie. Start dopina zdarzenia przed barierą restartu; zdarzenia przed aktywacją nie są potwierdzone i muszą być objęte uzgodnieniem. Po zatrzymaniu zapisuje barierę restartu i odłącza subskrypcje. Wymaga jednego właściciela na serwer. Nie używać jako dowodu dostępu.
+- Nieznana luka wspólna lub przepełnienie/konflikt wspólnej kolejki atomowo oznacza lukę wszystkich znanych zakresów tego serwera (nie zmienia innych serwerów, nawet gdy późniejsze uzgodnienie shared jest no-op). Błąd zapisu przełącza ingress do trwałego w obrębie procesu stanu Faulted i próbuje zapisać lukę. Jeśli SQLite jest niedostępne, sam brak trwałego markera nie oznacza poprawności. Przyszły host musi blokować publikację i processing, a po restarcie wymagać uzgodnienia. Nie ma jeszcze zintegrowanej bramki publikacji; sam `Status` nie zapewnia atomowej autoryzacji.
+- Schemat **wyłącznie prototypu** z 1 na 2: dodatkowa kolumna `source_id` w `united_change_log`, kontrola deduplikacji obejmuje również source_id. Stare tymczasowe bazy A.2 nie są automatycznie migrowane. Testy tworzą świeże bazy, nigdy nie otwierają bazy NAS. `PRAGMA user_version=1` legacy i oryginalny schema pluginu pozostają nietknięte. Migracja produkcyjna nadal odrębna brama G.
+- Wąskie gardło: zapis każdego powiadomienia z `synchronous=FULL` i blokadą serializującą może kosztować dużo przy częstym progress. Nie obniżać trwałości i nie gubić zdarzeń; zmierzyć na hoście przed integracją. Brak gwarancji kompletności zdarzeń Jellyfin między transakcją źródła i callbackiem. Brak rejestracji zdarzeń NFO, plików, własnych źródeł, MAL, preferencji i czasu; adaptery odczytu bez tokena oraz rzeczywista autoryzacja nadal niezaimplementowane. Nie uruchamiać producer ani czytnika z tego prototypu.
+
+### Odbiór B.1
+
+```
+python3 development/united-engine/test_engine_sql.py
+dotnet run --project development/united-engine/EngineTests.csproj --configuration Release
+dotnet build development/united-jellyfin-adapter/AdapterCompile.csproj --configuration Release
+```
+
+Lokalnie 15 testów SQL, bez SDK .NET 10. C# przygotowany: ponowny A.2, nowe przypadki tożsamości źródła, wielu profili, konfliktu, równoległości, overflow, braku rodzica, restartu, błędu zapisu i błędu zapisu samej luki. Oczekiwane `All C# ingress tests passed.` i `All C# engine tests passed.`, a następnie udany build AdapterCompile. Kompilacja w CI nie zastąpi testu wywołań przez prawdziwy host Jellyfin. B.1 nie zamyka bramy B; nie rozpoczynać C.

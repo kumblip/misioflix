@@ -1,4 +1,4 @@
-name: United — testy fundamentu A.2
+name: United — testy adaptera B.1
 
 on:
   push:
@@ -21,5 +21,7 @@ jobs:
         run: dotnet --info
       - name: Testy SQLite
         run: python3 development/united-engine/test_engine_sql.py
-      - name: Kompilacja i testy C# United A.2
+      - name: Kompilacja i testy C# United A.2 i B.1
         run: dotnet run --project development/united-engine/EngineTests.csproj --configuration Release
+      - name: Kompilacja adaptera zdarzeń Jellyfin 12.4
+        run: dotnet build development/united-jellyfin-adapter/AdapterCompile.csproj --configuration Release

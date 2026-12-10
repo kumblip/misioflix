@@ -18,7 +18,7 @@ class Storage(unittest.TestCase):
     def ensure(self,**kw):self.runsql('Ensure',**kw)
     def state(self,**kw):return self.runsql('State',**kw).fetchone()
     def append(self,seq,**kw):
-        self.runsql('Append',seq=seq,id=f'{seq:032x}',domain=3,kind=1,root=R,**kw);self.runsql('AdvanceHead',**kw)
+        self.runsql('Append',seq=seq,id=f'{seq:032x}',domain=3,kind=1,root=R,source=R,**kw);self.runsql('AdvanceHead',**kw)
     def commitstate(self,generation,**kw):
         st=self.state(**kw);return self.runsql('CommitState',generation=generation,cursor=st[2],shared=0,serial=st[1],base=st[0],head=st[2],**kw)
     def prepared(self):self.commitstate(1)
@@ -30,7 +30,7 @@ class Storage(unittest.TestCase):
         other.executescript('BEGIN;'+SQL['Schema']);other.rollback();self.assertEqual(other.execute("SELECT count(*) FROM sqlite_master WHERE name LIKE 'united_%'").fetchone()[0],0);other.close()
     def test_event_unique_and_scope(self):
         self.append(1);self.append(1,p=Q);self.append(1,s='f'*32)
-        with self.assertRaises(sqlite3.IntegrityError):self.runsql('Append',seq=2,id=f'{1:032x}',domain=3,kind=1,root=R)
+        with self.assertRaises(sqlite3.IntegrityError):self.runsql('Append',seq=2,id=f'{1:032x}',domain=3,kind=1,root=R,source=R)
         self.assertEqual(self.state()[2],1);self.assertEqual(len(self.runsql('Pending',cursor=0,limit=2).fetchall()),1)
     def test_atomic_rollback_and_reopen(self):
         self.prepared();self.append(1);self.db.execute('BEGIN IMMEDIATE');self.db.execute('INSERT INTO test_projection VALUES(?,?)',(P,'new'));self.runsql('Checkpoint',domain=3,seq=1,hash=H);self.runsql('Revision',generation=2,ordinal=0,kind=1,id=R);self.commitstate(2);self.db.close();self.db=self.open()
@@ -38,7 +38,7 @@ class Storage(unittest.TestCase):
         self.db.execute('BEGIN IMMEDIATE');self.db.execute('INSERT INTO test_projection VALUES(?,?)',(P,'new'));self.runsql('Checkpoint',domain=3,seq=1,hash=H);self.runsql('Revision',generation=2,ordinal=0,kind=1,id=R);self.commitstate(2);self.db.commit();self.db.close();self.db=self.open()
         self.assertEqual(self.state()[0:4],(2,3,1,1));self.assertEqual(self.db.execute('SELECT count(*) FROM united_revision_log').fetchone()[0],1)
     def test_compare_and_swap_after_other_connection(self):
-        self.prepared();old=self.state();d=self.open();d.execute('BEGIN IMMEDIATE');d.execute(SQL['Append'],dict(s=S,p=P,seq=1,id='1'*32,domain=3,kind=1,root=R));d.execute(SQL['AdvanceHead'],dict(s=S,p=P));d.commit();d.close()
+        self.prepared();old=self.state();d=self.open();d.execute('BEGIN IMMEDIATE');d.execute(SQL['Append'],dict(s=S,p=P,seq=1,id='1'*32,domain=3,kind=1,root=R,source=R));d.execute(SQL['AdvanceHead'],dict(s=S,p=P));d.commit();d.close()
         self.assertEqual(self.runsql('CommitState',generation=2,cursor=old[2],shared=0,serial=old[1],base=old[0],head=old[2]).rowcount,0)
     def test_gap_and_noop_checkpoint(self):
         self.prepared();self.append(1);self.runsql('Gap',reason=3);self.assertEqual(self.state()[4:6],(1,3));self.assertEqual(self.state()[3],0)
@@ -55,7 +55,7 @@ class Storage(unittest.TestCase):
         if self.db.in_transaction:self.db.rollback()
         self.assertEqual(self.state(),before)
     def test_retention_and_scale(self):
-        self.prepared();self.db.execute('BEGIN');self.db.executemany(SQL['Append'],[dict(s=S,p=P,seq=i,id=f'{i:032x}',domain=3,kind=1,root=f'{i:032x}') for i in range(1,50001)]);self.db.execute('UPDATE united_engine_state SET head=50000,cursor=49999 WHERE server=? AND scope=?',(S,P));self.db.commit()
+        self.prepared();self.db.execute('BEGIN');self.db.executemany(SQL['Append'],[dict(s=S,p=P,seq=i,id=f'{i:032x}',domain=3,kind=1,root=f'{i:032x}',source=f'{i:032x}') for i in range(1,50001)]);self.db.execute('UPDATE united_engine_state SET head=50000,cursor=49999 WHERE server=? AND scope=?',(S,P));self.db.commit()
         # One pending entry lookup should use a B-tree range rather than walk the journal.
         args=dict(s=S,p=P,cursor=49999,limit=10);plan=self.db.execute('EXPLAIN QUERY PLAN '+SQL['Pending'],args).fetchall();self.assertIn('SEARCH',str(plan));self.assertIn('sequence>?',str(plan));steps=0
         def progress():
@@ -76,6 +76,20 @@ class Storage(unittest.TestCase):
             st=self.state(p=p);self.assertEqual(st[0],old[0]);self.assertEqual(st[1],old[1]+1);self.assertEqual(st[2:4],old[2:4]);self.assertEqual(st[4:7],(1,2,1))
         self.assertEqual(self.state(s=other),before_other)
         self.ensure(p='9'*32);self.assertEqual(self.state(p='9'*32)[4:7],(1,1,0))
+    def test_source_identity_and_server_gap(self):
+        shared='0'*32;self.ensure(p=shared)
+        self.commitstate(1,p=shared);self.prepared();self.commitstate(1,p=Q)
+        before_other=self.state(s='f'*32)
+        self.runsql('Append',p=shared,seq=1,id='1'*32,domain=1,kind=3,root=R,source='9'*32)
+        self.runsql('AdvanceHead',p=shared)
+        self.assertEqual(self.runsql('Pending',p=shared,cursor=0,limit=1).fetchone()[4:],(R,'9'*32))
+        self.assertEqual(self.runsql('Existing',p=shared,id='1'*32).fetchone(),(1,3,R,'9'*32))
+        self.db.execute('BEGIN IMMEDIATE');self.runsql('ServerGap',reason=4);self.db.rollback()
+        self.assertEqual(self.state()[4],0);self.assertEqual(self.state(p=Q)[4],0)
+        self.db.execute('BEGIN IMMEDIATE');self.assertEqual(self.runsql('ServerGap',reason=4).rowcount,3);self.db.commit()
+        for p in (P,Q,shared):self.assertEqual(self.state(p=p)[4:6],(1,4))
+        self.assertEqual(self.state(s='f'*32),before_other)
+        self.assertEqual(self.db.execute('SELECT version FROM united_engine_schema').fetchone()[0],2)
     def test_checkpoint_coverage(self):
         self.prepared();self.commitstate(1,p=Q)
         for domain in range(1,10):
@@ -117,7 +131,7 @@ os._exit(37)
         self.assertEqual(self.db.execute('SELECT count(*) FROM united_source_checkpoint').fetchone()[0],0)
         self.assertEqual(self.db.execute('SELECT count(*) FROM united_revision_log').fetchone()[0],0)
     def test_fk_constraints(self):
-        with self.assertRaises(sqlite3.IntegrityError):self.runsql('Append',s='0'*32,seq=1,id='1'*32,domain=3,kind=1,root=R)
+        with self.assertRaises(sqlite3.IntegrityError):self.runsql('Append',s='0'*32,seq=1,id='1'*32,domain=3,kind=1,root=R,source=R)
         with self.assertRaises(sqlite3.IntegrityError):self.db.execute('UPDATE united_engine_state SET cursor=1 WHERE server=? AND scope=?',(S,P))
 
 if __name__=='__main__':unittest.main(verbosity=2)

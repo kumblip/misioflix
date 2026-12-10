@@ -93,6 +93,7 @@ try
     using(var db=new SqliteConnection($"Data Source={path};Pooling=False")){db.Open();using var c=db.CreateCommand();c.CommandText="DROP TABLE united_dependency";c.ExecuteNonQuery();}
     try{store.Initialize();throw new Exception("partial schema accepted");}catch(InvalidOperationException){}
     Check(Scalar("SELECT count(*) FROM sqlite_master WHERE name='united_dependency'")==0,"damaged schema not silently recreated");
+    EventIngressTests.Run(directory);
     Console.WriteLine("All C# engine tests passed.");
 }
 finally{Directory.Delete(directory,true);}
