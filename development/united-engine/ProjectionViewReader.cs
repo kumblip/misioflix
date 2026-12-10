@@ -1,0 +1,197 @@
+using Microsoft.Data.Sqlite;
+using System.Text;
+using System.Text.Json;
+
+namespace MisioFlix.United.Development;
+
+// Membership order is canonical ID order, not the final UI ranking.
+// Do not expose an unauthenticated total or list of remaining members.
+internal sealed record ProjectionViewPage(Scope Scope,string Revision,int MalAccount,string Key,int Offset,
+    IReadOnlyList<ReadProjectionRow> Rows,int? NextOffset,bool ReconciliationPending);
+// Trusted host adapter must verify the view itself (including empty pages),
+// every returned row and sensitive reference, and the same request/account/
+// policy through publication. No global or ID-only permission check.
+internal sealed record ViewAuthorization(Scope Scope,
+    Func<ProjectionViewPage,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent);
+
+internal sealed partial class EngineStore
+{
+    internal const int ViewIdBlockSize=256;
+    internal const string ViewReadDdl="""
+CREATE TABLE IF NOT EXISTS united_view_read_state(
+ server TEXT NOT NULL, profile TEXT NOT NULL, revision TEXT NOT NULL,
+ manifest TEXT NOT NULL, universe TEXT NOT NULL, stamp_hash TEXT NOT NULL,
+ PRIMARY KEY(server,profile), FOREIGN KEY(server,profile) REFERENCES profiles(server,profile) ON DELETE CASCADE
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS united_view_read_hash(
+ server TEXT NOT NULL, profile TEXT NOT NULL, view_key TEXT NOT NULL, receipt TEXT NOT NULL,
+ PRIMARY KEY(server,profile,view_key),
+ FOREIGN KEY(server,profile,view_key) REFERENCES profile_carousel_views(server,profile,view_key) ON DELETE CASCADE
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS united_view_id_block(
+ server TEXT NOT NULL, profile TEXT NOT NULL, block_no INTEGER NOT NULL,
+ ids TEXT NOT NULL, block_hash TEXT NOT NULL,
+ PRIMARY KEY(server,profile,block_no), FOREIGN KEY(server,profile) REFERENCES profiles(server,profile) ON DELETE CASCADE
+) WITHOUT ROWID;
+""";
+    private sealed record ViewReadStamp(string Revision,string Manifest,string Universe);
+    private static string ViewStampHash(Scope scope,ViewReadStamp stamp)=>
+        ProjectionRowCodec.Hash(scope.S+"\n"+scope.P+"\n"+JsonSerializer.Serialize(stamp));
+    private static string ViewReceipt(Scope scope,string manifest,string key,string json)=>
+        ProjectionRowCodec.Hash(scope.S+"\n"+scope.P+"\n"+manifest+"\n"+ViewDigest(key)+"\n"+ViewDigest(json));
+    private static string BlockReceipt(Scope scope,string universe,int block,string ids)=>
+        ProjectionRowCodec.Hash(scope.S+"\n"+scope.P+"\n"+universe+"\n"+block.ToString(System.Globalization.CultureInfo.InvariantCulture)+"\n"+ids);
+
+    // Derived lookup index, sealed in the SAME transaction as rows/views.
+    // No media payload or per-view member copy. One compact ordinal map
+    // per profile, one digest per view. Reuses existing production encoding.
+    // Deliberately validates the stored manifest and IDs at commit time;
+    // this adds a bounded linear writer-side pass, never a request-side scan.
+    private static void PutViewReadIndex(SqliteConnection db,SqliteTransaction tx,Scope scope,HeaderWriteResult header)
+    {
+        using var doc=JsonDocument.Parse(header.FullHeader);
+        var manifest=CText(doc.RootElement,"carouselIndexHash");
+        var ids=StoredIds(db,tx,scope,CancellationToken.None);
+        if(ids.Length!=header.Count||ids.Length>FullProjectionCodec.MaxRows)throw new InvalidDataException("View identity count mismatch");
+        var universe=ProjectionRowCodec.Hash(string.Concat(ids));
+        var views=new Dictionary<string,string>(StringComparer.Ordinal);long bytes=0;
+        using(var c=Command(db,tx,"SELECT view_key,members_json FROM profile_carousel_views WHERE server=$s AND profile=$p ORDER BY view_key",Args(scope)))
+        using(var r=c.ExecuteReader())while(r.Read())
+        {
+            var key=r.GetString(0);var json=r.GetString(1);
+            bytes+=128L+Encoding.UTF8.GetByteCount(key)+Encoding.UTF8.GetByteCount(json);
+            if(key.Length is 0 or >20064||bytes>StoredViewBytes||views.Count>=StoredViewLimit)
+                throw new InvalidDataException("View index capacity");
+            views.Add(key,json);
+        }
+        if(StoredViewManifest(views)!=manifest)throw new InvalidDataException("View index manifest mismatch");
+        Run(db,tx,ViewReadDdl);
+        for(int start=0,block=0;start<ids.Length;start+=ViewIdBlockSize,block++)
+        {
+            var packed=string.Concat(ids.Skip(start).Take(ViewIdBlockSize));
+            Run(db,tx,"INSERT INTO united_view_id_block(server,profile,block_no,ids,block_hash) VALUES($s,$p,$b,$ids,$hash) ON CONFLICT(server,profile,block_no) DO UPDATE SET ids=excluded.ids,block_hash=excluded.block_hash WHERE ids<>excluded.ids OR block_hash<>excluded.block_hash",
+                Args(scope,("$b",block),("$ids",packed),("$hash",BlockReceipt(scope,universe,block,packed))));
+        }
+        Run(db,tx,"DELETE FROM united_view_id_block WHERE server=$s AND profile=$p AND block_no>=$n",Args(scope,("$n",(ids.Length+ViewIdBlockSize-1)/ViewIdBlockSize)));
+        foreach(var (key,json) in views)
+            Run(db,tx,"INSERT INTO united_view_read_hash(server,profile,view_key,receipt) VALUES($s,$p,$key,$hash) ON CONFLICT(server,profile,view_key) DO UPDATE SET receipt=excluded.receipt WHERE receipt<>excluded.receipt",
+                Args(scope,("$key",key),("$hash",ViewReceipt(scope,manifest,key,json))));
+        // FK cascades removed view receipts (full reconciliation too).
+        var stamp=new ViewReadStamp(header.Revision,manifest,universe);
+        Run(db,tx,"INSERT INTO united_view_read_state(server,profile,revision,manifest,universe,stamp_hash) VALUES($s,$p,$r,$m,$u,$hash) ON CONFLICT(server,profile) DO UPDATE SET revision=excluded.revision,manifest=excluded.manifest,universe=excluded.universe,stamp_hash=excluded.stamp_hash",
+            Args(scope,("$r",stamp.Revision),("$m",stamp.Manifest),("$u",stamp.Universe),("$hash",ViewStampHash(scope,stamp))));
+    }
+    private static bool IsViewHash(string value)=>value.Length==64&&value.All(x=>x is >= '0' and <= '9' or >= 'a' and <= 'f');
+    private static ViewReadStamp? ReadViewStamp(SqliteConnection db,SqliteTransaction tx,Scope scope,SliceStamp slice)
+    {
+        using var c=Command(db,tx,"SELECT revision,manifest,universe,stamp_hash FROM united_view_read_state WHERE server=$s AND profile=$p",Args(scope));
+        using var r=c.ExecuteReader();if(!r.Read())return null;
+        var stamp=new ViewReadStamp(r.GetString(0),r.GetString(1),r.GetString(2));
+        return stamp.Revision==slice.Anchor.Revision&&IsViewHash(stamp.Manifest)&&IsViewHash(stamp.Universe)&&
+            ViewStampHash(scope,stamp)==r.GetString(3)?stamp:null;
+    }
+
+    private static Guid[] ReadViewIds(SqliteConnection db,SqliteTransaction tx,Scope scope,SliceStamp slice,
+        ViewReadStamp stamp,string key,int offset,int limit,CancellationToken cancel)
+    {
+        string json,receipt;
+        using(var c=Command(db,tx,"SELECT v.members_json,h.receipt FROM profile_carousel_views v JOIN united_view_read_hash h ON h.server=v.server AND h.profile=v.profile AND h.view_key=v.view_key WHERE v.server=$s AND v.profile=$p AND v.view_key=$key AND length(CAST(v.members_json AS BLOB))<=$max",
+            Args(scope,("$key",key),("$max",FullProjectionCodec.MaxRows*35+2))))
+        using(var r=c.ExecuteReader())
+        {
+            if(!r.Read())throw new InvalidDataException("Missing view");
+            json=r.GetString(0);receipt=r.GetString(1);
+        }
+        if(ViewReceipt(scope,stamp.Manifest,key,json)!=receipt)throw new InvalidDataException("View checksum mismatch");
+        using var doc=JsonDocument.Parse(json);var value=doc.RootElement;
+        var output=new List<Guid>(limit);
+        if(value.ValueKind==JsonValueKind.Array)
+        {
+            if(value.GetArrayLength()>slice.Anchor.Count)throw new InvalidDataException("View count mismatch");
+            string? previous=null;int i=0;
+            foreach(var member in value.EnumerateArray())
+            {
+                cancel.ThrowIfCancellationRequested();
+                if(member.ValueKind!=JsonValueKind.String||member.GetString() is not string id||!GuidN(id)||
+                   previous is not null&&StringComparer.Ordinal.Compare(previous,id)>=0)
+                    throw new InvalidDataException("Invalid explicit members");
+                previous=id;
+                if(i++>=offset&&output.Count<limit)output.Add(Guid.ParseExact(id,"N"));
+            }
+            return output.ToArray();
+        }
+        if(value.ValueKind!=JsonValueKind.String||value.GetString() is not string encoded||!encoded.StartsWith("b1:",StringComparison.Ordinal))
+            throw new InvalidDataException("Unknown view encoding");
+        encoded=encoded[3..];
+        if(encoded.Any(c=>!(c is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_')))
+            throw new InvalidDataException("Invalid bitset");
+        var standard=encoded.Replace('-','+').Replace('_','/');
+        var bits=Convert.FromBase64String(standard.PadRight((standard.Length+3)/4*4,'='));
+        int count=slice.Anchor.Count;
+        if(bits.Length!=(count+7)/8||Base64Url(bits)!=encoded||count%8!=0&&(bits[^1]>>(count%8))!=0)
+            throw new InvalidDataException("Bitset universe mismatch");
+        int seen=0,currentBlock=-1;string packed="";
+        for(int ordinal=0;ordinal<count&&output.Count<limit;ordinal++)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if((bits[ordinal/8]&(1<<(ordinal%8)))==0||seen++<offset)continue;
+            int block=ordinal/ViewIdBlockSize;
+            if(block!=currentBlock)
+            {
+                using var c=Command(db,tx,"SELECT ids,block_hash FROM united_view_id_block WHERE server=$s AND profile=$p AND block_no=$b AND length(ids)<=$max",
+                    Args(scope,("$b",block),("$max",ViewIdBlockSize*32)));
+                using var r=c.ExecuteReader();
+                if(!r.Read())throw new InvalidDataException("Missing ID block");
+                packed=r.GetString(0);
+                if(packed.Length!=Math.Min(ViewIdBlockSize,count-block*ViewIdBlockSize)*32||
+                   BlockReceipt(scope,stamp.Universe,block,packed)!=r.GetString(1))throw new InvalidDataException("Invalid ID block");
+                currentBlock=block;
+            }
+            var id=packed.Substring((ordinal%ViewIdBlockSize)*32,32);
+            if(!GuidN(id))throw new InvalidDataException("Invalid ordinal identity");
+            output.Add(Guid.ParseExact(id,"N"));
+        }
+        if(output.Distinct().Count()!=output.Count)throw new InvalidDataException("Duplicate ordinal identity");
+        return output.ToArray();
+    }
+
+    internal async Task<ProjectionViewPage?> ReadAuthorizedViewPageAsync(ViewAuthorization authorization,string key,
+        int offset,int limit,string? expectedRevision,Func<DateTimeOffset> clock,CancellationToken cancel=default)
+    {
+        ArgumentNullException.ThrowIfNull(authorization);ArgumentNullException.ThrowIfNull(clock);
+        cancel.ThrowIfCancellationRequested();var scope=authorization.Scope;Validate(scope);
+        if(scope.IsShared||string.IsNullOrEmpty(key)||key.Length>20064||offset<0||
+           offset>FullProjectionCodec.MaxRows||limit is <1 or >SliceRowLimit||
+           offset>0&&expectedRevision is null)return null;
+        try
+        {
+            if(!authorization.StillCurrent())return null;
+            var at=clock();SliceStamp slice;ViewReadStamp view;ProjectionViewPage candidate;
+            using(var db=OpenSliceRead())
+            using(var tx=db.BeginTransaction(deferred:true))
+            {
+                var captured=ReadSliceStamp(db,tx,scope);
+                if(captured is null||expectedRevision is not null&&expectedRevision!=captured.Anchor.Revision)return null;
+                slice=captured;
+                var indexed=ReadViewStamp(db,tx,scope,slice);if(indexed is null)return null;view=indexed;
+                var ids=ReadViewIds(db,tx,scope,slice,view,key,offset,limit,cancel);
+                var rows=ReadSliceRows(db,tx,scope,ids,cancel);if(rows is null)return null;
+                candidate=new(scope,slice.Anchor.Revision,slice.Anchor.MalAccount,key,offset,rows,
+                    rows.Count==limit?offset+rows.Count:null,SlicePending(slice,at));
+            }
+            // Even a known empty page is authorized; missing is not empty.
+            if(!await authorization.VerifyAsync(candidate,cancel).ConfigureAwait(false))return null;
+            cancel.ThrowIfCancellationRequested();
+            using(var db=OpenSliceRead())
+            using(var tx=db.BeginTransaction(deferred:true))
+                if(ReadSliceStamp(db,tx,scope)!=slice||ReadViewStamp(db,tx,scope,slice)!=view)return null;
+            var latest=clock();if(latest<at||!authorization.StillCurrent())return null;
+            cancel.ThrowIfCancellationRequested();
+            return candidate with {ReconciliationPending=SlicePending(slice,latest)};
+        }
+        catch(Exception ex) when(ex is SqliteException or IOException or UnauthorizedAccessException or
+            System.Net.Http.HttpRequestException or JsonException or InvalidDataException or ArgumentException or
+            InvalidOperationException or PlanCoverageException or FormatException)
+        {cancel.ThrowIfCancellationRequested();return null;}
+    }
+}

@@ -1,0 +1,143 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+namespace MisioFlix.United.Development;
+internal static class ProjectionViewTests
+{
+    internal static void Run(string directory)
+    {
+        var path=Path.Combine(directory,"projection-view.db");
+        var store=new EngineStore(path,32);
+        var a=new Scope(Guid.NewGuid(),Guid.NewGuid());var b=new Scope(a.Server,Guid.NewGuid());
+        var root=Guid.NewGuid();var season=Guid.NewGuid();var movie=Guid.NewGuid();var box=Guid.NewGuid();var lib=Guid.NewGuid();var collectionLib=Guid.NewGuid();var source=Guid.NewGuid();
+        var key="custom:"+Guid.NewGuid().ToString("N");var emptyKey="custom:"+Guid.NewGuid().ToString("N");
+        var now=new DateTimeOffset(2026,1,1,0,0,0,TimeSpan.Zero);
+        var cps=Enum.GetValues<Domain>().Select(d=>new Checkpoint(d,new string('a',64))).ToArray();
+        void Check(bool yes,string label){if(!yes)throw new Exception("View read: "+label);Console.WriteLine("PASS view read: "+label);}
+        void Sql(string sql)
+        {
+            using var db=new SqliteConnection($"Data Source={path};Pooling=False;Foreign Keys=True");db.Open();
+            using var c=db.CreateCommand();c.CommandText=sql;c.ExecuteNonQuery();
+        }
+        string Scalar(string sql)
+        {
+            using var db=new SqliteConnection($"Data Source={path};Pooling=False;Foreign Keys=True");db.Open();
+            using var c=db.CreateCommand();c.CommandText=sql;return c.ExecuteScalar()?.ToString()??"";
+        }
+        string ScopeWhere(Scope s)=>"server='"+s.S+"' AND profile='"+s.P+"'";
+        string Rev(Scope s)=>Scalar("SELECT revision FROM profiles WHERE "+ScopeWhere(s));
+        string Count(Scope s)=>Scalar("SELECT row_count FROM profiles WHERE "+ScopeWhere(s));
+        JsonElement Row(Guid id,string type,string title,Guid library,Guid[] boxes,Guid[] members)=>JsonSerializer.SerializeToElement(new{
+            id=id.ToString("N"),type,title,parent_series_id=type=="Season"?root.ToString("N"):null,
+            library_ids=new[]{library.ToString("N")},shelf_ids=new[]{library.ToString("N")},
+            collection_ids=boxes.Select(x=>x.ToString("N")).ToArray(),member_ids=type=="BoxSet"?members.Select(x=>x.ToString("N")).ToArray():null,
+            facts=new{watch_status="started",last_played=id==movie?"2026-01-01T00:00:00Z":null},card=new{title,progress=0}});
+        // Non-collections must not have a member_ids field at all.
+        JsonElement Media(Guid id,string type,string title,Guid[] boxes)
+        {
+            var n=JsonNode.Parse(Row(id,type,title,lib,boxes,[]).GetRawText())!.AsObject();n.Remove("member_ids");
+            return JsonSerializer.SerializeToElement(n);
+        }
+        var movieRow=Media(movie,"Movie","Movie",[box]);var rootRow=Media(root,"Series","Series",[]);var seasonRow=Media(season,"Season","Season",[]);
+        var boxRow=Row(box,"BoxSet","Collection",collectionLib,[],[movie]);
+        JsonElement[] rows=[movieRow,rootRow,seasonRow,boxRow];
+        object Entry(int progress)=>new{mal_id=101,status="watching",score=7,episodes_watched=(int?)progress,times_rewatched=(int?)0,is_rewatching=(bool?)false};
+        object Archive(int progress)
+        {
+            var entry=Entry(progress);
+            return new{account=1001,complete=true,full=true,asOf=now,count=1,entries=new Dictionary<string,object>{{"101",entry}},
+                versions=new Dictionary<string,string>{{"101",Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(entry)))}},removed=Array.Empty<int>()};
+        }
+        JsonElement Header(Scope s,int progress=1)=>JsonSerializer.SerializeToElement(new{schemaVersion=1,server=s.S,profile=s.P,
+            languageRevision="fixture",coverage=new[]{"media","cards","collections","search","watch","history","finish","flags","mal","watchlist","resume","localWatchSummary"},
+            libraries=new[]{new{id=lib.ToString("N"),name="Media",category="movies"},new{id=collectionLib.ToString("N"),name="Collections",category="collections"}},
+            legacyLibraries=Array.Empty<string>(),
+            carouselRules=new{customCarousels=new object[]{new{key,status="started",ranges=new{days=new[]{2,3}}},new{key=emptyKey,status="completed"}}},
+            malAccount=1001,malConnection=new{connected=true,malUserId=1001,username="fixture"},mal=Archive(progress),
+            resume=new{items=Array.Empty<object>(),hidden=Array.Empty<object>()},
+            pendingMal=new{items=Array.Empty<object>(),count=0,unknown=1,connected=true}});
+        FullSourceObservation CaptureFull(Scope s,bool complete=true)=>new(store.Capture(s,true)!,complete,cps,
+            [new(Domain.Metadata,source,root,new string('b',64))],[new(DependencyKind.Family,source,root,false)]);
+        FullProfileObservation Observe(Scope s,JsonElement[] data,int progress=1,bool complete=true)=>new(CaptureFull(s,complete),Header(s,progress),data,new Dictionary<Guid,int>{{movie,1}});
+        store.Initialize();Sql(ProductionRowFixture.DatabaseDdl);
+        store.Register(a);store.Register(b);
+        Check(store.ReconcileShared(CaptureFull(a.Shared))==CommitResult.Committed,"shared setup");
+        var extra=Enumerable.Range(0,1000).Select(i=>Media(Guid.NewGuid(),"Movie","Unrelated "+i,[])).ToArray();
+        var all=rows.Concat(extra).ToArray();
+        var built=store.ReconcileProfile(Observe(a,all),()=>now);
+        Check(built.Status==CommitResult.Committed&&Count(a)=="1004","prepared 1004 rows");
+        var foreignId=Guid.NewGuid();var foreign=Media(foreignId,"Movie","Only other profile",[]);
+        Check(store.ReconcileProfile(Observe(b,rows.Append(foreign).ToArray()),()=>now).Status==CommitResult.Committed,"sibling setup");
+        var aState=store.GetState(a);var bState=store.GetState(b);var revision=Rev(a);
+        var library="library:"+lib.ToString("N");var collections="library:collections";
+        string ViewJson(Scope s,string k)=>Scalar("SELECT members_json FROM profile_carousel_views WHERE "+ScopeWhere(s)+" AND view_key='"+k+"'");
+        var expected=all.Where(r=>r.GetProperty("type").GetString() is "Movie" or "Series")
+            .Select(r=>r.GetProperty("id").GetString()!).Order(StringComparer.Ordinal).Select(x=>Guid.ParseExact(x,"N")).ToArray();
+        Check(ViewJson(a,library).StartsWith("\"b1:",StringComparison.Ordinal),"dense view uses production bitset");
+        Check(ViewJson(a,collections).StartsWith("[",StringComparison.Ordinal),"small view uses explicit IDs");
+        int checks=0,guards=0;
+        var auth=new ViewAuthorization(a,(candidate,ct)=>{
+            ct.ThrowIfCancellationRequested();checks++;
+            Check(candidate.Scope==a&&candidate.MalAccount==1001,"exact profile and account");
+            return Task.FromResult(true);
+        },()=>{guards++;return true;});
+        ProjectionViewPage? Read(ViewAuthorization session,string k,int offset=0,int limit=16,string? rev=null,DateTimeOffset? at=null)
+            =>store.ReadAuthorizedViewPageAsync(session,k,offset,limit,rev,()=>at??now).GetAwaiter().GetResult();
+        var page=Read(auth,library);
+        Check(page is not null&&page.Revision==revision&&page.Rows.Select(r=>r.Id).SequenceEqual(expected.Take(16))&&
+            page.NextOffset==16&&!page.ReconciliationPending&&checks==1&&guards==2,"first dense page exact and bounded");
+        var second=Read(auth,library,16,16,revision);
+        Check(second is not null&&second.Rows.Select(r=>r.Id).SequenceEqual(expected.Skip(16).Take(16))&&second.NextOffset==32,"second page pinned to revision");
+        var crossing=Read(auth,library,250,32,revision);
+        Check(crossing is not null&&crossing.Rows.Select(r=>r.Id).SequenceEqual(expected.Skip(250).Take(32)),"page across ordinal blocks");
+        var tail=Read(auth,library,expected.Length-2,16,revision);
+        Check(tail is not null&&tail.Rows.Select(r=>r.Id).SequenceEqual(expected.TakeLast(2))&&tail.NextOffset is null,"partial last page");
+        var exactEnd=Read(auth,library,expected.Length-2,2,revision);
+        Check(exactEnd?.NextOffset==expected.Length&&Read(auth,library,expected.Length,2,revision) is {Rows.Count:0,NextOffset:null},"exact final page followed by authorized empty page");
+        Check(Read(auth,collections) is {Rows.Count:1,NextOffset:null} c&&c.Rows[0].Id==box,"explicit ID collection view");
+        Check(Read(auth,key) is {Rows.Count:0,NextOffset:null},"known empty custom view");
+        var oldChecks=checks;
+        Check(Read(auth,"missing-view") is null&&checks==oldChecks,"unknown view is not an empty view");
+        Check(Read(auth,library,16) is null&&Read(auth,library,-1) is null&&Read(auth,library,0,129) is null&&
+            Read(auth,library,0,16,new string('d',64)) is null&&checks==oldChecks,"pagination bounds and revision");
+        Check(Read(auth with {VerifyAsync=(p,c)=>Task.FromResult(false)},library) is null&&
+            Read(auth with {VerifyAsync=(p,c)=>Task.FromResult(false)},key) is null,"denial includes empty pages");
+        Check(Read(auth with {VerifyAsync=(p,c)=>Task.FromResult(p.MalAccount==9)},library) is null,"changed MAL account refused");
+        var sibling=Read(auth with {Scope=b,VerifyAsync=(p,c)=>Task.FromResult(p.Scope==b)},library,0,128);
+        Check(sibling is not null&&sibling.Rows.Any(r=>r.Id==foreignId)&&sibling.Rows.Count==3&&
+            !page!.Rows.Any(r=>r.Id==foreignId),"same view key isolated by profile");
+        Check(store.GetState(a)==aState&&store.GetState(b)==bState,"reads leave states unchanged");
+        // Break an unused block. First page must not load it. Later page
+        // requiring the block must fail closed.
+        Sql("UPDATE united_view_id_block SET block_hash='bad' WHERE "+ScopeWhere(a)+" AND block_no=3");
+        Check(Read(auth,library) is not null,"first page does not load unrelated ordinal block");
+        Check(Read(auth,library,expected.Length-2,16,revision) is null,"corrupted requested block refused");
+        Check(store.ReconcileProfile(Observe(a,all),()=>now).Status==CommitResult.Committed,"repair block");
+        Sql("UPDATE profile_carousel_views SET members_json='[]' WHERE "+ScopeWhere(a)+" AND view_key='"+library+"'");
+        Check(Read(auth,library) is null&&Read(auth,collections) is not null,"view checksum checked without reading unrelated views");
+        Check(store.ReconcileProfile(Observe(a,all),()=>now).Status==CommitResult.Committed,"repair view");
+        var pending=Read(auth,library,at:now.AddDays(2));
+        Check(pending is {ReconciliationPending:true},"expired temporal view marked pending");
+        int ticket=1;
+        Check(Read(auth with {StillCurrent=()=>ticket==1,VerifyAsync=(p,c)=>{ticket=2;return Task.FromResult(true);}},library) is null,"access change during authorization");
+        Check(Read(auth with {VerifyAsync=(p,c)=>{
+            Check(store.Append(a,new(Guid.NewGuid(),Domain.NativeUser,EventKind.Invalidate,movie))==AppendResult.Added,"write during view auth");
+            return Task.FromResult(true);
+        }},library) is null,"changed state during auth refused");
+        Check(Read(auth,library) is {ReconciliationPending:true},"pending view read with mandatory authorization");
+        var oldState=store.GetState(a);var oldRev=Rev(a);
+        Sql("CREATE TRIGGER reject_view_read_state BEFORE UPDATE ON united_view_read_state BEGIN SELECT RAISE(ABORT,'view index fault'); END;");
+        bool failed=false;try{store.ReconcileProfile(Observe(a,rows,2),()=>now);}catch(SqliteException){failed=true;}
+        Check(failed&&store.GetState(a)==oldState&&Rev(a)==oldRev&&Read(auth,library)?.Rows.Count==16,"read index failure rolls back projection and receipts");
+        Sql("DROP TRIGGER reject_view_read_state;");
+        var changed=store.ReconcileProfile(Observe(a,rows,2),()=>now);
+        Check(changed.Status==CommitResult.Committed&&changed.Header!.Revision!=oldRev&&Read(auth,library,16,16,oldRev) is null,"new universe invalidates old page continuation");
+        Check(Read(auth,library) is {Rows.Count:2,NextOffset:null}&&
+            Scalar("SELECT count(*) FROM united_view_id_block WHERE "+ScopeWhere(a))=="1","new small universe and obsolete blocks removed");
+        Check(store.GetState(b)==bState&&Read(auth with {Scope=b,VerifyAsync=(p,c)=>Task.FromResult(p.Scope==b)},library)?.Rows.Count==3,"sibling unchanged after universe replacement");
+        Sql("UPDATE united_view_read_state SET stamp_hash='bad' WHERE "+ScopeWhere(a));
+        Check(Read(auth,library) is null,"corrupted view stamp refused");
+        Console.WriteLine("All C# projection view tests passed.");
+    }
+}

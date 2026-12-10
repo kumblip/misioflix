@@ -114,6 +114,7 @@ try
     SharedMetadataTests.Run(directory);
     FullReconciliationTests.Run(directory);
     ProjectionSliceTests.Run(directory);
+    ProjectionViewTests.Run(directory);
     Console.WriteLine("All C# engine tests passed.");
 }
 finally{Directory.Delete(directory,true);}

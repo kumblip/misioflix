@@ -88,6 +88,30 @@ CREATE TABLE IF NOT EXISTS united_read_anchor(
           stamp.Private.SharedGeneration!=stamp.Shared.Generation||
           stamp.Anchor.NextCheck is long ms&&ms<=now.ToUnixTimeMilliseconds();
 
+    private static IReadOnlyList<ReadProjectionRow>? ReadSliceRows(SqliteConnection db,SqliteTransaction tx,Scope scope,
+        Guid[] ids,CancellationToken cancel)
+    {
+        var rows=new List<ReadProjectionRow>(ids.Length);long bytes=0;
+        foreach(var id in ids)
+        {
+            cancel.ThrowIfCancellationRequested();
+            // Bound raw partitions before allocating their contents.
+            using(var c=Command(db,tx,"SELECT 1 FROM profile_items p JOIN shared_items s ON s.server=p.server AND s.item=p.item AND s.content_hash=p.shared_hash WHERE p.server=$s AND p.profile=$p AND p.item=$id AND length(CAST(p.personal_json AS BLOB))+length(CAST(s.json AS BLOB))<=$limit",
+                Args(scope,("$id",id.ToString("N")),("$limit",2*1024*1024))))
+                if(c.ExecuteScalar() is null)return null;
+            var row=ReadStoredRow(db,tx,scope,id);
+            if(row is null)return null;
+            using var doc=JsonDocument.Parse(row.Value.Json);
+            if(RowId(doc.RootElement,"id")!=id||
+               CText(doc.RootElement,"type") is not ("Movie" or "Series" or "Season" or "BoxSet")||
+               CanonicalFamilyRow(doc.RootElement)!=row.Value.Json)return null;
+            bytes+=Encoding.UTF8.GetByteCount(row.Value.Json)+256L;
+            if(bytes>SliceBytesLimit)return null;
+            rows.Add(new(id,row.Value.Json));
+        }
+        return rows.AsReadOnly();
+    }
+
     // Explicit ordered IDs only. All-or-nothing. Null is indistinguishable
     // between missing/denied/invalid/corrupt/stale request. Never return an
     // unverified subset or profile metadata on failure.
@@ -112,25 +136,8 @@ CREATE TABLE IF NOT EXISTS united_read_anchor(
                 var captured=ReadSliceStamp(db,tx,scope);
                 if(captured is null||expectedRevision is not null&&expectedRevision!=captured.Anchor.Revision)return null;
                 stamp=captured;
-                var rows=new List<ReadProjectionRow>(ids.Length);long bytes=0;
-                foreach(var id in ids)
-                {
-                    cancel.ThrowIfCancellationRequested();
-                    // Bound raw partitions before allocating their contents.
-                    using(var c=Command(db,tx,"SELECT 1 FROM profile_items p JOIN shared_items s ON s.server=p.server AND s.item=p.item AND s.content_hash=p.shared_hash WHERE p.server=$s AND p.profile=$p AND p.item=$id AND length(CAST(p.personal_json AS BLOB))+length(CAST(s.json AS BLOB))<=$limit",
-                        Args(scope,("$id",id.ToString("N")),("$limit",2*1024*1024))))
-                        if(c.ExecuteScalar() is null)return null;
-                    var row=ReadStoredRow(db,tx,scope,id);
-                    if(row is null)return null;
-                    using var doc=JsonDocument.Parse(row.Value.Json);
-                    if(RowId(doc.RootElement,"id")!=id||
-                       CText(doc.RootElement,"type") is not ("Movie" or "Series" or "Season" or "BoxSet")||
-                       CanonicalFamilyRow(doc.RootElement)!=row.Value.Json)return null;
-                    bytes+=Encoding.UTF8.GetByteCount(row.Value.Json)+256L;
-                    if(bytes>SliceBytesLimit)return null;
-                    rows.Add(new(id,row.Value.Json));
-                }
-                candidate=new(scope,stamp.Anchor.Revision,stamp.Anchor.MalAccount,rows.AsReadOnly(),SlicePending(stamp,at));
+                var rows=ReadSliceRows(db,tx,scope,ids,cancel);if(rows is null)return null;
+                candidate=new(scope,stamp.Anchor.Revision,stamp.Anchor.MalAccount,rows,SlicePending(stamp,at));
             }
             // No SQLite transaction, lock, network/source reconciliation or
             // writer is held across asynchronous authorization.
