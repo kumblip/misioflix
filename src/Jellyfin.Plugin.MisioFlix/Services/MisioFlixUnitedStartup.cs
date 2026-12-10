@@ -101,7 +101,7 @@ public sealed partial class MisioFlixCatalogService
             bool engineUser=false;
 #if UNITED_ENGINE_DEVELOPMENT
             engineUser=allowUnrestrictedEngineUser&&authenticatedUser is { } currentUser&&
-                MisioFlix.United.Development.StartupAccessInput.EligibleUnrestrictedUser(currentUser,scope.Profile);
+                global::MisioFlix.United.Development.StartupAccessInput.EligibleUnrestrictedUser(currentUser,scope.Profile);
 #endif
             if(!policy.Value.Unrestricted||(oldPolicy!=policy.Value.Hash&&!policy.Value.Administrator&&!engineUser))return false;
             if(allowUnrestrictedEngineUser&&!engineUser)return false;
