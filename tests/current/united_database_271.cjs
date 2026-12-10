@@ -30,15 +30,15 @@ test('MAL header roundtrip including removals and changed account',()=>{
 // rollback, indexes, key ranges and transaction completion. This is a simulated
 // IndexedDB environment, not a real browser.
 function simulatedIDB(){
- const reads={count:0,sharedGet:0};const dbs=new Map(),writes=[],clone=x=>x===undefined?undefined:structuredClone(x),keyOf=x=>JSON.stringify(x);
+ const reads={count:0,sharedGet:0,point:[],all:[]};const dbs=new Map(),writes=[],clone=x=>x===undefined?undefined:structuredClone(x),keyOf=x=>JSON.stringify(x);
  const matches=(key,q)=>q?.range?Array.isArray(key)&&key[0]===q.lower[0]&&String(key[1])>=q.lower[1]&&String(key[1])<=q.upper[1]:keyOf(key)===keyOf(q);
  function objectStore(t,name){
   const schema=t.db.schemas.get(name),data=t.data.get(name);
   function key(value){return Array.isArray(schema.keyPath)?schema.keyPath.map(k=>value[k]):value[schema.keyPath];}
   return {name,
    count:()=>t.queue(()=>data.size),
-   get:k=>{if(name==='shared')reads.sharedGet++;return t.queue(()=>clone(data.get(keyOf(k))?.value));},
-   getAll:q=>t.queue(()=>[...data.values()].filter(x=>q===undefined||matches(x.key,q)).sort((a,b)=>keyOf(a.key).localeCompare(keyOf(b.key))).map(x=>clone(x.value))),
+   get:k=>{reads.point.push([name,clone(k)]);if(name==='shared')reads.sharedGet++;return t.queue(()=>clone(data.get(keyOf(k))?.value));},
+   getAll:q=>{reads.all.push(name);return t.queue(()=>[...data.values()].filter(x=>q===undefined||matches(x.key,q)).sort((a,b)=>keyOf(a.key).localeCompare(keyOf(b.key))).map(x=>clone(x.value)));},
    put:v=>{if(t.fail===name)throw Error('fixture write failed: '+name);return t.queue(()=>{const k=key(v);data.set(keyOf(k),{key:k,value:clone(v)});t.operations.push(['put',name,clone(k)]);return k;});},
    delete:q=>t.queue(()=>{for(const [k,v] of [...data])if(matches(v.key,q))data.delete(k);t.operations.push(['delete',name,clone(q)]);}),
    clear:()=>t.queue(()=>data.clear()),
@@ -187,5 +187,42 @@ test('Lightweight revision hint shares the normalized transaction and survives o
   f.api.fail='rows';await assert.rejects(storage.writeDelta(key,b.revision,packet(a,b),2000,()=>packet(a)));f.api.fail=null;
   assert.equal(await storage.readRevision(key),b.revision);
   await storage.remove(key);assert.equal(await storage.readRevision(key),null);assert.equal(await storage.readRevision(other),c.revision);
+ }finally{delete global.indexedDB;delete global.IDBKeyRange;}
+});
+
+
+test('E.2 partial IndexedDB reads only meta and selected row/shared keys, not archive or unrelated rows',async()=>{
+ const f=simulatedIDB();global.indexedDB=f.api;global.IDBKeyRange=f.range;
+ try{
+  const storage=U.indexedDBStorage(),key=S+':'+A,other=S+':'+B;
+  const h={...header(A),resume:{items:[{catalog_id:I,id:I}],hidden:[{catalog_id:J,id:J}]}};
+  const a=snapshot(h,[row(),row(1,J),...Array.from({length:100},(_,i)=>row(1,id(2000+i)))]);
+  const b=snapshot(header(B),[row(9)]);
+  await storage.write(key,packet(a),200000);await storage.write(other,packet(b),2000);
+  f.reads.point.length=0;f.reads.all.length=0;
+  const startup=await storage.readPartial(key,a.revision);
+  assert.deepEqual(startup.rows,[a.entries.get(I)]);
+  const metadata=JSON.parse(startup.metadataJson);
+  assert.deepEqual(metadata.resumeItems,[{catalog_id:I,id:I}]);assert.equal(metadata.resumeHasMore,false);
+  assert.ok(!Object.hasOwn(metadata,'mal')&&!Object.hasOwn(metadata,'resume'));
+  assert.deepEqual(f.reads.all,[]);
+  assert.deepEqual(f.reads.point.map(x=>x[0]),['meta','rows','shared']);
+  f.reads.point.length=0;
+  const slice=await storage.readPartial(key,a.revision,[J,I]);assert.deepEqual(slice.rows,[a.entries.get(J),a.entries.get(I)]);
+  assert.equal(slice.metadataJson,null);assert.deepEqual(f.reads.point.filter(x=>x[0]==='rows').map(x=>x[1]),[[key,J],[key,I]]);
+  assert.deepEqual(f.reads.all,[]);
+  assert.equal(await storage.readPartial(other,a.revision,[I]),null);
+  assert.equal(await storage.readPartial(key,a.revision,[I,I]),null);
+  assert.equal(await storage.readPartial(key,a.revision,Array.from({length:129},(_,i)=>id(4000+i))),null);
+  await assert.rejects(storage.readPartial(key,a.revision,[id(9999)]),/partial row/);
+  const c=snapshot({...h,resume:{items:[],hidden:[]}},[row(8),row(1,J)]);
+  await storage.writeDelta(key,a.revision,packet(c,a),2000,()=>packet(c));
+  assert.equal(await storage.readPartial(key,a.revision,[I]),null);
+  assert.deepEqual((await storage.readPartial(key,c.revision)).rows,[]);
+  assert.equal((await storage.readPartial(key,c.revision,[I])).rows[0].json,c.entries.get(I).json);
+  // Old meta can still supply explicit rows; missing startup fragment is a miss.
+  delete f.dbs.get('mf-united-database-v1').data.get('meta').get(JSON.stringify(key)).value.startup;
+  assert.equal(await storage.readPartial(key,c.revision),null);
+  assert.equal((await storage.readPartial(key,c.revision,[I])).rows.length,1);
  }finally{delete global.indexedDB;delete global.IDBKeyRange;}
 });

@@ -209,6 +209,18 @@
     if(typeof layout==='string')return layout;need(Array.isArray(layout),'Invalid United header layout');
     return '{'+layout.map(part=>{if(typeof part==='string')return part;need(Array.isArray(part),'Invalid United header member');if(part[0]==='p'){need(parts.has(part[1]),'Missing United MAL record');return parts.get(part[1]);}need(part[0]==='n','Invalid United header member');return part[1]+joinDiskHeader(part[2],parts);}).join(',')+'}';
   }
+  const PARTIAL_ROWS=128,PARTIAL_BYTES=4*1024*1024,STARTUP_BYTES=256*1024;
+  const startupFields=['schemaVersion','server','profile','malAccount','languageRevision','malConnection','libraries','legacyLibraries','carouselRules'];
+  function partialIds(ids){return Array.isArray(ids)&&ids.length<=PARTIAL_ROWS&&ids.every(guid)&&new Set(ids).size===ids.length;}
+  function startupFragment(raw){
+    const h=JSON.parse(raw),small={};
+    for(const k of startupFields)if(Object.hasOwn(h,k))small[k]=h[k];
+    if(!Array.isArray(h.resume?.items))return null;
+    small.resumeItems=h.resume.items.slice(0,16);small.resumeHasMore=h.resume.items.length>16;
+    const ids=small.resumeItems.map(x=>x.catalog_id);
+    if(!partialIds(ids))return null;
+    const json=JSON.stringify(small);return encoder.encode(json).length<=STARTUP_BYTES?json:null;
+  }
   // A separate physical DB, NOT an in-place upgrade of the rollback stores.
   // One transaction updates shared references, profile rows, MAL entries and
   // revision. Old data is never displayed before the authenticated exchange.
@@ -239,7 +251,7 @@
       })));}
       const header=splitDiskHeader(packet.headerJson),headerHash=await digest(packet.headerJson);
       for(const view of packet.carouselViews||[])header.parts.set('carousel:'+view.key,view.membersJson);
-      return {changed,header,headerHash};
+      return {changed,header,headerHash,startup:startupFragment(packet.headerJson)};
     }
     function adjustReferences(s,oldRows,newRows,safe){
       const touched=new Map();for(const row of oldRows)if(row){need(typeof row.sharedKey==='string','Invalid United shared reference');touched.set(row.sharedKey,undefined);}
@@ -284,7 +296,7 @@
               }
               const {changed,removed,headerJson,carouselViews,removedCarouselViews,...manifest}=packet;
               s.snapshots.put({key,format:3,headerHash:prepared.headerHash,headerLayout:prepared.header.layout,packet:{...manifest,mode:'full',baseRevision:null},viewIndexes:old?.packet?.revision===packet.revision?old.viewIndexes:undefined});
-              s.meta.put({key,bytes,at:Date.now(),revision:packet.revision});done({full:!delta,changed:packet.changed.length,removed:packet.removed.length});
+              s.meta.put({key,bytes,at:Date.now(),revision:packet.revision,startup:prepared.startup});done({full:!delta,changed:packet.changed.length,removed:packet.removed.length});
             }
             if(!requests.length)commit();else{let left=requests.length;for(const [request,consume] of requests)readReq(request,safe,value=>{consume(value);if(!--left)commit();});}
           });
@@ -300,6 +312,54 @@
         if(hash(meta?.revision)){done(meta.revision);return;}
         readReq(s.snapshots.get(key),safe,value=>done(value?.format===3&&hash(value.packet?.revision)?value.packet.revision:null));
       })),
+      // Private candidate, not an authorized response. Read meta and exact
+      // row/shared primary keys in one transaction. Never read MAL parts,
+      // view memberships or the full snapshot. Old records without E.2
+      // startup metadata are a cache miss, not a reason to migrate here.
+      readPartial:(key,revision,requested=null)=>{
+        const parts=typeof key==='string'?key.split(':'):[];
+        if(parts.length!==2||!parts.every(guid)||!hash(revision)||requested!==null&&!partialIds(requested))return Promise.resolve(null);
+        const explicit=requested===null?null:requested.slice();
+        return tx('readonly',(s,done,safe)=>readReq(s.meta.get(key),safe,meta=>{
+          if(meta?.revision!==revision){done(null);return;}
+          let metadataJson=null,ids=explicit;
+          if(ids===null){
+            if(typeof meta.startup!=='string'||encoder.encode(meta.startup).length>STARTUP_BYTES){done(null);return;}
+            const h=JSON.parse(meta.startup);
+            if(!plain(h)||h.server!==parts[0]||h.profile!==parts[1]||!Array.isArray(h.resumeItems)||
+                h.resumeItems.length>16||typeof h.resumeHasMore!=='boolean'){done(null);return;}
+            ids=h.resumeItems.map(x=>x.catalog_id);
+            if(!partialIds(ids)){done(null);return;}
+            metadataJson=meta.startup;
+          }
+          if(!ids.length){done({revision,metadataJson,rows:[]});return;}
+          const rows=new Map(),common=new Map();let remaining=ids.length,bytes=metadataJson?encoder.encode(metadataJson).length:0;
+          function finish(){
+            const result=[];
+            for(const id of ids){
+              const row=rows.get(id),shared=common.get(row.sharedKey);
+              const json=joinDiskObject(shared,row.layout);
+              bytes+=encoder.encode(json).length+256;
+              need(bytes<=PARTIAL_BYTES,'United partial data budget exceeded');
+              result.push({id,hash:row.hash,json});
+            }
+            done({revision,metadataJson,rows:result});
+          }
+          for(const id of ids)readReq(s.rows.get([key,id]),safe,row=>{
+            need(row?.key===key&&row.id===id&&hash(row.hash)&&typeof row.sharedKey==='string'&&
+                row.sharedKey.startsWith(parts[0]+':')&&hash(row.sharedKey.slice(33)),'Invalid United partial row');
+            rows.set(id,row);
+            if(!--remaining){
+              const keys=[...new Set([...rows.values()].map(r=>r.sharedKey))];let left=keys.length;
+              for(const k of keys)readReq(s.shared.get(k),safe,entry=>{
+                need(entry?.key===k&&entry.refs>0&&typeof entry.json==='string'&&
+                    entry.json.length<=PARTIAL_BYTES,'Missing United partial shared record');
+                common.set(k,JSON.parse(entry.json));if(!--left)finish();
+              });
+            }
+          });
+        }));
+      },
       read:key=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{
         if(!value){done(null);return;}need(value.format===3,'Invalid United disk format');
         readReq(s.rows.getAll(range(key)),safe,rows=>readReq(s.malEntries.getAll(range(key)),safe,mal=>{
@@ -315,6 +375,89 @@
       remove:key=>tx('readwrite',(s,done,safe)=>readReq(s.rows.getAll(range(key)),safe,rows=>{s.snapshots.delete(key);s.meta.delete(key);s.rows.delete(range(key));s.malEntries.delete(range(key));adjustReferences(s,rows,[],safe);})),
       clear:()=>tx('readwrite',s=>{for(const store of Object.values(s))store.clear();})
     };
+  }
+  // Experimental consumer of bounded server-authorized responses. The
+  // injected transport MUST be authenticated and bind every returned field
+  // (including optional row hashes) to this request. A disk revision or
+  // local hash alone is never permission. No HTTP route or home.js switch
+  // yet; this contract is intentionally distinct from full sync packets.
+  function createPartialReader({getSession,transport,storage=null,onError=()=>{}}){
+    need(typeof getSession==='function'&&typeof transport==='function','Missing United partial adapter');
+    let epoch=0;const controllers=new Set();
+    function invalidate(){epoch++;for(const c of controllers)c.abort();controllers.clear();}
+    async function read(kind,requested,expectedRevision){
+      const session=getSession(),identity=sessionKey(session),gen=epoch;
+      need(identity,'No authenticated United session');
+      need(expectedRevision===null||hash(expectedRevision),'Invalid United partial revision');
+      if(kind==='slice')need(partialIds(requested)&&requested.length>0,'Invalid United partial IDs');
+      const ids=requested===null?null:requested.slice(),scope={server:session.server,profile:session.profile};
+      const current=()=>epoch===gen&&sessionKey(getSession())===identity;
+      const controller=new AbortController();controllers.add(controller);
+      try{
+        let hint=expectedRevision;
+        if(!hint&&typeof storage?.readRevision==='function')try{
+          const value=await storage.readRevision(diskKey(scope));if(hash(value))hint=value;
+        }catch(e){if(current())onError(e);}
+        need(current(),'United partial session superseded');
+        const reply=Promise.resolve().then(()=>transport({kind,revision:hint,ids},
+          {signal:controller.signal,scope})).then(value=>({value}),error=>({failed:true,error}));
+        // Local read overlaps the authenticated request; a failure here
+        // does not prevent a complete live partial response.
+        let candidate=null;
+        if(hint&&typeof storage?.readPartial==='function')try{
+          candidate=await storage.readPartial(diskKey(scope),hint,ids);
+        }catch(e){if(current())onError(e);}
+        const result=await reply;need(current(),'United partial session superseded');
+        if(result.failed)throw result.error;
+        const p=result.value;
+        need(plain(p)&&p.kind===kind&&p.server===scope.server&&p.profile===scope.profile&&hash(p.revision)&&
+          (!expectedRevision||p.revision===expectedRevision)&&Number.isSafeInteger(p.malAccount)&&p.malAccount>=0&&
+          typeof p.reconciliationPending==='boolean'&&Array.isArray(p.rows)&&p.rows.length<=PARTIAL_ROWS,
+          'Invalid authorized United partial response');
+        let metadata=null,expectedIds=ids,bytes=0;
+        if(kind==='startup'){
+          need(typeof p.metadataJson==='string'&&typeof p.resumeDeferred==='boolean','Invalid United startup metadata');
+          bytes=encoder.encode(p.metadataJson).length;need(bytes<=STARTUP_BYTES,'United startup metadata budget exceeded');
+          metadata=JSON.parse(p.metadataJson);
+          need(plain(metadata)&&metadata.schemaVersion===SCHEMA&&metadata.server===scope.server&&metadata.profile===scope.profile&&
+            metadata.malAccount===p.malAccount&&Array.isArray(metadata.libraries)&&
+            typeof metadata.languageRevision==='string'&&
+            Object.keys(metadata).every(k=>startupFields.includes(k)||k==='resumeItems'||k==='resumeHasMore'),
+            'Invalid United startup scope or fields');
+          const libIds=metadata.libraries.map(l=>l?.id);
+          need(libIds.every(guid)&&new Set(libIds).size===libIds.length,'Invalid United startup libraries');
+          if(p.resumeDeferred){
+            need(!Object.hasOwn(metadata,'resumeItems')&&!Object.hasOwn(metadata,'resumeHasMore'),'Deferred United resume leaked');
+            expectedIds=[];
+          }else{
+            need(Array.isArray(metadata.resumeItems)&&metadata.resumeItems.length<=16&&typeof metadata.resumeHasMore==='boolean','Invalid United startup resume');
+            expectedIds=metadata.resumeItems.map(x=>x?.catalog_id);
+          }
+        }
+        need(partialIds(expectedIds)&&p.rows.length===expectedIds.length&&p.rows.every((r,i)=>plain(r)&&r.id===expectedIds[i]),
+          'Invalid United partial row identities');
+        const local=new Map(candidate?.revision===p.revision&&Array.isArray(candidate.rows)?candidate.rows.map(r=>[r.id,r]):[]);
+        const rows=[];
+        for(const proof of p.rows){
+          // Hash-only receipts are an optional future transport form. For
+          // D's existing full-row response, verify the live bytes directly.
+          const e=typeof proof.json==='string'?{id:proof.id,json:proof.json,hash:proof.hash??await digest(proof.json)}:local.get(proof.id);
+          need(e&&e.id===proof.id&&(!Object.hasOwn(proof,'json')||typeof proof.json==='string')&&
+            (typeof proof.json==='string'||hash(proof.hash)&&e.hash===proof.hash),'Missing verified United partial row');
+          bytes+=typeof e.json==='string'?encoder.encode(e.json).length+256:PARTIAL_BYTES+1;
+          need(bytes<=PARTIAL_BYTES,'United partial data budget exceeded');
+          const entry=await parseEntry(e);
+          if(metadata)need(entry.row.library_ids.every(id=>metadata.libraries.some(l=>l.id===id)),'United partial inaccessible library');
+          rows.push(entry.row);
+        }
+        need(current()&&!controller.signal.aborted,'United partial session superseded');
+        // Not a full projection: no ready()/coverage or writes to full cache.
+        return frozen({kind,server:scope.server,profile:scope.profile,revision:p.revision,malAccount:p.malAccount,
+          metadata,rows,resumeDeferred:kind==='startup'?p.resumeDeferred:false,reconciliationPending:p.reconciliationPending});
+      }finally{controllers.delete(controller);}
+    }
+    return Object.freeze({startup:(revision=null)=>read('startup',null,revision),
+      slice:(ids,revision=null)=>read('slice',ids,revision),invalidate});
   }
   function create({getSession,transport,storage=null,onError=()=>{},requireCoverage=[]}){
     need(typeof getSession==='function'&&typeof transport==='function','Missing United adapter');
@@ -518,5 +661,5 @@
       reset:async()=>{bind();const disk=scope?diskKey(scope):null;clear('reset');await writes;persistedRevision=null;persistenceError=null;if(storage&&disk)await storage.remove(disk);}
     });
   }
-  return Object.freeze({create,indexedDBStorage,sha256,digest,manifest,decode,SCHEMA,MAX_ROWS,MAX_BYTES,diskCodec:Object.freeze({splitDiskObject,joinDiskObject,splitDiskHeader,joinDiskHeader,patchHeader})});
+  return Object.freeze({create,createPartialReader,indexedDBStorage,sha256,digest,manifest,decode,SCHEMA,MAX_ROWS,MAX_BYTES,diskCodec:Object.freeze({splitDiskObject,joinDiskObject,splitDiskHeader,joinDiskHeader,patchHeader})});
 });

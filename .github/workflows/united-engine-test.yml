@@ -1,4 +1,4 @@
-name: United — równoległy IndexedDB E.1
+name: United — częściowy IndexedDB E.2
 
 on:
   push:
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Testy klienta United i IndexedDB E.1
+      - name: Testy klienta United i IndexedDB E.2
         run: node --test tests/current/united_catalog_269.cjs tests/current/united_database_271.cjs
       - name: Wersja SDK
         run: dotnet --info

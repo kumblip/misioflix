@@ -185,3 +185,54 @@ test('E.1 failed revision hint uses sequential verified baseline; transient para
  const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),storage:{readRevision:async()=>a.revision,read:async()=>{reads++;return packet(a)},write:async()=>{}},transport:async req=>{assert.equal(req.revision,a.revision);if(++calls===1)throw Error('HTTP 503');return packet(a,a);}});
  await assert.rejects(u.open(),/503/);assert.equal(u.ready(),false);await u.open();assert.equal(reads,1);assert.equal(calls,2);
 });
+
+
+test('E.2 bounded partial reader waits for live proof and never loads full catalog',async()=>{
+ const a=snapshot(header(),rows(2)),I=id(1000),entry=a.entries.get(I);let release,fullReads=0;
+ const reader=U.createPartialReader({getSession:()=>({server:S,profile:A,session:'A'}),
+  storage:{readRevision:async()=>a.revision,read:async()=>{fullReads++;throw Error('full read forbidden')},readPartial:async()=>({revision:a.revision,rows:[entry]})},
+  transport:()=>new Promise(r=>release=r)});
+ let completed=false;const task=reader.slice([I]).then(x=>{completed=true;return x});
+ while(!release)await new Promise(r=>setImmediate(r));assert.equal(completed,false);
+ release({kind:'slice',server:S,profile:A,revision:a.revision,malAccount:42,reconciliationPending:false,rows:[{id:I,hash:entry.hash}]});
+ const result=await task;assert.equal(result.rows[0].rating,7);assert.equal(result.kind,'slice');assert.equal(fullReads,0);
+ assert.ok(Object.isFrozen(result.rows[0]));assert.ok(!Object.hasOwn(result,'coverage'));
+});
+test('E.2 local row cannot satisfy mismatched or corrupt live receipt',async()=>{
+ const a=snapshot(header(),rows(2)),I=id(1000),entry=a.entries.get(I);
+ const proof={kind:'slice',server:S,profile:A,revision:a.revision,malAccount:42,reconciliationPending:false,rows:[{id:I,hash:entry.hash}]};
+ for(const candidate of [null,{revision:'f'.repeat(64),rows:[entry]},{revision:a.revision,rows:[{...entry,json:entry.json.replace('Tytuł','FAŁSZ')}]}]){
+  const reader=U.createPartialReader({getSession:()=>({server:S,profile:A,session:'A'}),
+   storage:{readRevision:async()=>a.revision,readPartial:async()=>candidate},transport:async()=>proof});
+  await assert.rejects(reader.slice([I]),/verified United partial row|checksum mismatch/);
+ }
+ const reader=U.createPartialReader({getSession:()=>({server:S,profile:A,session:'A'}),
+  storage:{readRevision:async()=>a.revision,readPartial:async()=>null},transport:async()=>({...proof,rows:[{id:I,json:entry.json}]})});
+ assert.equal((await reader.slice([I])).rows[0].rating,7);
+});
+test('E.2 startup uses live metadata and explicitly deferred resume without touching full storage',async()=>{
+ const a=snapshot(header(),rows(2)),I=id(1000),entry=a.entries.get(I);
+ const {coverage,...base}=header(),meta={...base,resumeItems:[{catalog_id:I,id:I}],resumeHasMore:false};
+ let response={kind:'startup',server:S,profile:A,revision:a.revision,malAccount:42,reconciliationPending:false,
+  metadataJson:JSON.stringify(meta),resumeDeferred:false,rows:[{id:I,json:entry.json}]};
+ const reader=U.createPartialReader({getSession:()=>({server:S,profile:A,session:'A'}),transport:async()=>response});
+ const result=await reader.startup();assert.equal(result.rows.length,1);assert.deepEqual(result.metadata.resumeItems,meta.resumeItems);
+ response={...response,resumeDeferred:true,rows:[],metadataJson:JSON.stringify(base)};
+ const deferred=await reader.startup();assert.equal(deferred.resumeDeferred,true);assert.equal(deferred.rows.length,0);
+ response={...response,metadataJson:JSON.stringify(meta)};await assert.rejects(reader.startup(),/Deferred United resume leaked/);
+ response={...response,metadataJson:JSON.stringify({...base,mal:{private:true}})};await assert.rejects(reader.startup(),/scope or fields/);
+});
+test('E.2 partial reader refuses incorrect scope, revision, IDs, denied access and invalidation',async()=>{
+ const a=snapshot(header(),rows(2)),I=id(1000),entry=a.entries.get(I);
+ const proof={kind:'slice',server:S,profile:A,revision:a.revision,malAccount:42,reconciliationPending:false,rows:[{id:I,json:entry.json}]};
+ let response=proof,session={server:S,profile:A,session:'A'},release;
+ const reader=U.createPartialReader({getSession:()=>session,transport:async()=>response});
+ for(const p of [{...proof,profile:B},{...proof,revision:'a'.repeat(64)},{...proof,rows:[]},{...proof,rows:[{id:id(1001),json:entry.json}]}]){
+  response=p;await assert.rejects(reader.slice([I],a.revision),/Invalid/);
+ }
+ const denied=U.createPartialReader({getSession:()=>session,transport:async()=>{throw Error('HTTP 403')}});
+ await assert.rejects(denied.slice([I]),/403/);
+ const slow=U.createPartialReader({getSession:()=>session,transport:()=>new Promise(r=>release=r)});
+ let task=slow.slice([I]),reject=assert.rejects(task,/superseded/);while(!release)await new Promise(r=>setImmediate(r));slow.invalidate();release(proof);await reject;
+ release=null;task=slow.slice([I]);reject=assert.rejects(task,/superseded/);while(!release)await new Promise(r=>setImmediate(r));session={...session,profile:B};release(proof);await reject;
+});
