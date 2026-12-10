@@ -4,19 +4,55 @@ namespace MisioFlix.United.Development;
 
 internal sealed partial class EngineStore
 {
-    // Only the pure shared backlog path. Private pending events are handled
-    // separately (mixed path). Receipt roots are mandatory, never an ACL.
-    private static bool ValidSharedPlan(SqliteConnection db,SqliteTransaction tx,IncrementalPlan plan)
+    // Shared receipt roots and exact private journal entries are mandatory.
+    // The trusted resolver's current roots are not authorization.
+    private JournalEntry[]? ReadMixedEntries(SqliteConnection db,SqliteTransaction tx,Scope scope,State state)
+    {
+        if(state.Head<state.Cursor||state.Head-state.Cursor>_pendingLimit)return null;
+        var entries=new List<JournalEntry>();
+        using var c=Command(db,tx,EngineSql.Pending,Args(scope,("$cursor",state.Cursor),("$limit",_pendingLimit+1)));
+        using var r=c.ExecuteReader();
+        while(r.Read())
+        {
+            if(!Guid.TryParseExact(r.GetString(1),"N",out var eventId)||
+               !Guid.TryParseExact(r.GetString(4),"N",out var root)||
+               !Guid.TryParseExact(r.GetString(5),"N",out var source))return null;
+            var change=new Change(eventId,(Domain)r.GetInt32(2),(EventKind)r.GetInt32(3),root,source);
+            if(!Supported(scope,change)||change.Domain==Domain.Carousel||
+               r.GetInt64(0)!=state.Cursor+entries.Count+1)return null;
+            entries.Add(new(r.GetInt64(0),change));
+        }
+        return entries.Count==state.Head-state.Cursor?entries.ToArray():null;
+    }
+    private bool ValidSharedPlan(SqliteConnection db,SqliteTransaction tx,IncrementalPlan plan)
     {
         var batch=plan.Batch;
-        if(batch.Scope.IsShared||batch.Reconcile||batch.Base.Head!=batch.Base.Cursor||
-           batch.Entries.Count!=0||batch.Base.SharedGeneration>=batch.Shared.Generation||
-           plan.TemporalDue||plan.Sources.Count!=0||!plan.Domains.SequenceEqual([Domain.Metadata])||
-           plan.Families.Count>PlanFamilyLimit||plan.Families.Contains(Guid.Empty)||
+        if(batch.Scope.IsShared||batch.Reconcile||batch.Base.SharedGeneration>=batch.Shared.Generation||
+           plan.TemporalDue||plan.Families.Count>PlanFamilyLimit||plan.Families.Contains(Guid.Empty)||
            plan.Families.Distinct().Count()!=plan.Families.Count)return false;
         var changes=ReadSharedChanges(db,tx,batch.Scope,CancellationToken.None);
-        return changes.Status==PlanStatus.Ready&&changes.Private==batch.Base&&changes.Shared==batch.Shared&&
-            changes.Roots.Count>0&&changes.Roots.All(plan.Families.Contains);
+        if(changes.Status!=PlanStatus.Ready||changes.Private!=batch.Base||changes.Shared!=batch.Shared||
+            changes.Roots.Count==0||!changes.Roots.All(plan.Families.Contains))return false;
+        var entries=ReadMixedEntries(db,tx,batch.Scope,batch.Base);
+        if(entries is null||!entries.SequenceEqual(batch.Entries))return false;
+        var groups=entries.GroupBy(e=>(e.Change.Domain,e.Change.SourceId)).ToArray();
+        if(plan.Sources.Count!=groups.Length||
+           !plan.Domains.SequenceEqual(entries.Select(e=>e.Change.Domain).Append(Domain.Metadata).Distinct().Order()))
+            return false;
+        var families=plan.Families.ToHashSet();
+        foreach(var group in groups)
+        {
+            var work=plan.Sources.Where(w=>w.Domain==group.Key.Domain&&w.Source==group.Key.SourceId).ToArray();
+            if(work.Length!=1)return false;
+            var w=work[0];var previous=new HashSet<Guid>();
+            try{ReadPrevious(db,tx,batch.Scope,w.Domain,w.Source,previous);}catch(PlanCoverageException){return false;}
+            if(!w.Hints.SequenceEqual(Ordered(group.Select(e=>e.Change.Root)))||
+               !w.PreviousRoots.SequenceEqual(Ordered(previous))||
+               !w.Hints.Concat(w.PreviousRoots).Concat(w.CurrentRoots).All(families.Contains)||
+               w.CurrentRoots.Count>PlanFamilyLimit||w.CurrentRoots.Distinct().Count()!=w.CurrentRoots.Count)
+                return false;
+        }
+        return true;
     }
 
     internal PlanResult PlanSharedRebase(Scope scope,CancellationToken cancel=default)
@@ -52,7 +88,7 @@ internal sealed partial class EngineStore
     {
         var plan=observation.Draft.Plan;var batch=plan.Batch;
         cancel.ThrowIfCancellationRequested();
-        if(batch.Scope.IsShared||batch.Reconcile||!observation.Complete||
+        if(batch.Scope.IsShared||batch.Reconcile||batch.Entries.Count!=0||!observation.Complete||
             !ReferenceEquals(observation.Rows.Plan,plan)||!ValidCheckpointSet(observation.Checkpoints))
             return new(CommitResult.Ineligible);
         using(var db=Open())

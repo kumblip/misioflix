@@ -212,7 +212,7 @@ internal sealed partial class EngineStore
         if(rebase)
         {
             if(!ReferenceEquals(sharedPlan!.Batch,batch)||batch.Scope.IsShared||batch.Reconcile||
-               current.Head!=current.Cursor||batch.Entries.Count!=0||current.SharedGeneration>=shared.Generation||
+               current.SharedGeneration>=shared.Generation||
                !ValidSharedPlan(db,tx,sharedPlan))return CommitResult.Ineligible;
         }
         if(!batch.Reconcile&&(!current.Prepared||current.Gap||(!rebase&&(current.Head==current.Cursor||(!batch.Scope.IsShared&&current.SharedGeneration!=shared.Generation)))))return CommitResult.Ineligible;

@@ -30,6 +30,7 @@
     <Compile Include="../united-engine/TimedProjectionCoordinator.cs" Link="TimedProjectionCoordinator.cs" />
     <Compile Include="../united-engine/SharedMetadata.cs" Link="SharedMetadata.cs" />
     <Compile Include="../united-engine/SharedRebase.cs" Link="SharedRebase.cs" />
+    <Compile Include="../united-engine/MixedShared.cs" Link="MixedShared.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.MisioFlix/Services/UnitedCarouselText.cs" Link="UnitedCarouselText.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.MisioFlix/Configuration/PluginConfiguration.cs" Link="PluginConfiguration.cs" />
   </ItemGroup>

@@ -152,7 +152,7 @@ internal sealed partial class EngineStore
             CheckClock();
             if(rebase)
             {
-                var oldSeal=ReadProjectionSeal(db,tx,scope,allowPending:false,allowSharedLag:true);
+                var oldSeal=ReadProjectionSeal(db,tx,scope,allowPending:batch.Entries.Count!=0,allowSharedLag:true);
                 if(oldSeal is null)throw new InvalidDataException("Missing previous shared-generation seal");
             }
             var baseline=CaptureHeaderWriteBase(db,tx,draft,previous,cancel);

@@ -296,6 +296,64 @@ internal static class ProjectionCoordinatorTests
         var noChange=store.CommitSharedRebase(rb,noopHeader.RootElement,()=>now.AddDays(4));
         Check(noChange.Status==CommitResult.Committed&&noChange.Header!.Revision==rebased.Header.Revision&&
             store.GetState(a).Generation==noChangeBase.Generation&&store.GetState(a).SharedGeneration==store.GetState(a.Shared).Generation,"unchanged content advances shared generation only");
+        // Private playback and shared metadata must be consumed together.
+        SharedSignal();
+        Check(store.Append(a,new(Guid.NewGuid(),Domain.NativeUser,EventKind.Invalidate,untouched))==AppendResult.Added,"mixed private signal");
+        Check(store.Append(a,new(Guid.NewGuid(),Domain.NativeUser,EventKind.Invalidate,root,episode))==AppendResult.Added,"overlapping private/shared family");
+        Check(store.Append(a,new(Guid.NewGuid(),Domain.NativeUser,EventKind.Invalidate,untouched))==AppendResult.Added,"repeated private signal");
+        Check(store.Capture(a) is null&&store.PlanSharedRebase(a).Status==PlanStatus.Reconcile,"single path cannot consume half of mixed work");
+        using var mixedHeader=JsonDocument.Parse(noChange.Header!.FullHeader);
+        var mixedOld=mixedHeader.RootElement;
+        var renamedAgain=JsonNode.Parse(renamedRoot.GetRawText())!.AsObject();
+        renamedAgain["title"]="Mixed shared title";
+        renamedAgain["card"]!["title"]="Mixed shared title";
+        renamedAgain["facts"]!["title"]="Mixed shared title";
+        renamedAgain["cardVariants"]!["anime"]!["title"]="Mixed shared title";
+        var mixedRoot=JsonSerializer.SerializeToElement(renamedAgain);
+        var progressed=JsonNode.Parse(otherRow.GetRawText())!.AsObject();
+        progressed["history"]!["count"]=42;
+        progressed["card"]!["progress"]=42;
+        var mixedOther=JsonSerializer.SerializeToElement(progressed);
+        ProjectionObservation MixedObservation()
+        {
+            int resolved=0;
+            var p=store.PlanMixedShared(a,(s,d,id,h,c)=>{
+                Check(s==a&&d==Domain.NativeUser,"scoped private resolver");
+                resolved++;return id==episode?[root]:[untouched];
+            });
+            Check(p.Status==PlanStatus.Ready&&p.Plan!.Families.ToHashSet().SetEquals([root,untouched])&&
+                p.Plan.Domains.SequenceEqual([Domain.Metadata,Domain.NativeUser])&&resolved==2,"mixed plan deduplicates shared and private roots and source events");
+            var p2=p.Plan!;
+            var r=store.CalculateResume(p2,mixedOld,new(a,true,Resume()),(s,id,c)=>null).Patch!;
+            var q=store.CalculatePending(p2,mixedOld,new Dictionary<Guid,int>(),new(a,101,true,p2.Families,Pending(),new Dictionary<Guid,int>()),(s,id,c)=>null).Patch!;
+            var d=store.ComposeCoreHeader(p2,mixedOld,r,q,new(p2.Batch,true,Archive(3)),(s,account,id,current,c)=>[root]).Draft!;
+            int reads=0;
+            var diff=store.CalculateFamilyRows(p2,(s,id,c)=>{reads++;return new(a,id,id==root?[renamedRoot,newSeason]:[otherRow]);},
+                (s,id,c)=>{reads++;return new(a,id,id==root?[mixedRoot,newSeason]:[mixedOther]);});
+            Check(diff.Status==PlanStatus.Ready&&diff.Patch!.Upserts.Count==2&&reads==4,"each affected family read once per side");
+            return new(d,diff.Patch!,true,sharedCps,[],[]);
+        }
+        var mixed=MixedObservation();
+        var mixedBase=store.GetState(a);
+        Check(store.CommitSharedRebase(mixed,mixedOld,()=>now.AddDays(4)).Status==CommitResult.Ineligible,"pure shared commit cannot consume mixed batch");
+        var badPlan=mixed.Draft.Plan with {Families=[root]};
+        Check(store.CommitMixedShared(mixed with {Draft=mixed.Draft with {Plan=badPlan},Rows=mixed.Rows with {Plan=badPlan}},mixedOld,()=>now.AddDays(4)).Status==CommitResult.Ineligible,"missing private root rejected");
+        var fakeBatch=mixed.Draft.Plan.Batch with {Entries=mixed.Draft.Plan.Batch.Entries.Skip(1).ToArray()};
+        var fakePlan=mixed.Draft.Plan with {Batch=fakeBatch};
+        Check(store.CommitMixedShared(mixed with {Draft=mixed.Draft with {Plan=fakePlan},Rows=mixed.Rows with {Plan=fakePlan}},mixedOld,()=>now.AddDays(4)).Status==CommitResult.Ineligible,"truncated private journal rejected");
+        Check(store.Append(a,new(Guid.NewGuid(),Domain.NativeUser,EventKind.Invalidate,untouched))==AppendResult.Added,"private event during mixed calculation");
+        Check(store.CommitMixedShared(mixed,mixedOld,()=>now.AddDays(4)).Status==CommitResult.Superseded,"new private event supersedes mixed work");
+        mixed=MixedObservation();mixedBase=store.GetState(a);
+        Sql("CREATE TRIGGER reject_mixed_seal BEFORE UPDATE ON profile_validation BEGIN SELECT RAISE(ABORT,'mixed fault'); END;");
+        failed=false;try{store.CommitMixedShared(mixed,mixedOld,()=>now.AddDays(4));}catch(SqliteException){failed=true;}
+        Check(failed&&store.GetState(a)==mixedBase&&Rev(a)==noChange.Header.Revision&&Read(a,root)==Canon(renamedRoot)&&Read(a,untouched)==Canon(otherRow),"mixed rollback preserves both cursors and rows");
+        Sql("DROP TRIGGER reject_mixed_seal;");
+        var mixedDone=store.CommitMixedShared(mixed,mixedOld,()=>now.AddDays(4));
+        Check(mixedDone.Status==CommitResult.Committed&&mixedDone.Header!.Revision==Revision(mixedDone.Header.FullHeader,mixedRoot,newSeason,mixedOther),"mixed exact revision");
+        Check(store.GetState(a).Cursor==mixedBase.Head&&store.GetState(a).SharedGeneration==store.GetState(a.Shared).Generation&&
+            store.ReadProjectionSeal(a)?.Revision==mixedDone.Header!.Revision&&store.GetState(b)==b0&&Rev(b)==bRev,"both streams and seal committed atomically, sibling unchanged");
+        Check(store.CommitMixedShared(mixed,mixedOld,()=>now.AddDays(4)).Status==CommitResult.Superseded,"mixed batch cannot replay");
+        renamedRoot=mixedRoot;otherRow=mixedOther;noChange=mixedDone;
         // Confirmed invisible/absent family: no implicit delete based on
         // shared receipt alone. Explicit authorized producer result required.
         SharedSignal();
