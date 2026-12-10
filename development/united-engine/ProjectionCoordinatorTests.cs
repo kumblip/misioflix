@@ -38,7 +38,7 @@ internal static class ProjectionCoordinatorTests
         JsonElement Row(Guid id,string type,string title,int progress,Guid[] libraries)=>JsonSerializer.SerializeToElement(new{
             id=id.ToString("N"),type,title,parent_series_id=type=="Season"?root.ToString("N"):null,
             library_ids=libraries.Select(x=>x.ToString("N")).ToArray(),shelf_ids=libraries.Take(1).Select(x=>x.ToString("N")).ToArray(),
-            collection_ids=Array.Empty<string>(),card=new{title,progress},facts=new{title,watch_status="started"},
+            collection_ids=Array.Empty<string>(),card=new{title,progress},facts=new{title,watch_status="started",last_played=id==untouched?"2026-01-01T00:00:00Z":null},
             history=new{count=progress},cardVariants=new{anime=new{title,progress}},extraField="private"});
         var oldRoot=Row(root,"Series","Old",10,[lib,secondLib]);
         var oldSeason=Row(season,"Season","Season",5,[lib]);
@@ -76,14 +76,15 @@ internal static class ProjectionCoordinatorTests
             removed=Array.Empty<int>()});
         object Entry(int id,int progress)=>new{mal_id=id,status="watching",score=7,episodes_watched=(int?)progress,times_rewatched=(int?)2,is_rewatching=(bool?)true};
         string Version(object x)=>Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(x)));
+        var excludedKey="custom:"+Guid.NewGuid().ToString("N");var timedKey="custom:"+Guid.NewGuid().ToString("N");
         var views=new Dictionary<string,string>{{"library:"+lib.ToString("N"),JsonSerializer.Serialize(new[]{root.ToString("N"),untouched.ToString("N")}.Order(StringComparer.Ordinal))},
-            {"library:"+secondLib.ToString("N"),"[]"},{"library:collections","[]"}};
+            {"library:"+secondLib.ToString("N"),"[]"},{"library:collections","[]"}, {excludedKey,"[]"},{timedKey,"[]"}};
         string manifest=EngineStore.StoredViewManifest(views);
         JsonElement Resume()=>JsonSerializer.SerializeToElement(new{items=Array.Empty<object>(),hidden=Array.Empty<object>()});
         JsonElement Pending()=>JsonSerializer.SerializeToElement(new{connected=true,items=Array.Empty<object>(),count=0,unknown=0});
         JsonElement Header(Scope s)=>JsonSerializer.SerializeToElement(new{schemaVersion=1,server=s.S,profile=s.P,
             libraries=new[]{new{id=lib.ToString("N"),name="One",category="movies",count=2},new{id=secondLib.ToString("N"),name="Two",category="movies",count=0}},
-            carouselRules=new{customCarousels=Array.Empty<object>()},carouselIndexHash=manifest,carouselNextCheck=Ms(1),
+            carouselRules=new{customCarousels=new object[]{new{key=excludedKey,status="completed",ranges=new{days=new[]{2,3}}},new{key=timedKey,status="started",ranges=new{days=new[]{4,5}}}}},carouselIndexHash=manifest,carouselNextCheck=Ms(1),
             malAccount=101,malConnection=new{connected=true,malUserId=101,username="fixture"},mal=Archive(1),
             resume=Resume(),pendingMal=Pending(),extraField=new{keep=true}});
         string Revision(string full,params JsonElement[] items)
@@ -188,6 +189,50 @@ internal static class ProjectionCoordinatorTests
         var result2=store.CommitProjection(new(draft2,rows2,true,cps2,[],[]),prior,()=>now);
         Check(result2.Status==CommitResult.Committed&&result2.Header!.Revision==written.Revision&&store.GetState(a).Generation==batch2.Base.Generation&&store.GetState(a).Cursor==batch2.Base.Head,"no-op advances cursor but not content generation");
         Check(store.ReadProjectionSeal(a)?.Checkpoints.Single(c=>c.Domain==Domain.NativeUser).Fingerprint==new string('b',64),"fresh evidence on no-op");
+        // Time-only path after a genuine sealed source update.
+        string View(string key)=>Scalar(a,"SELECT members_json FROM profile_carousel_views WHERE server=$s AND profile=$p AND view_key='"+key+"'");
+        var afterNoop=store.ReadProjectionSeal(a)!;
+        var timedBase=store.GetState(a);
+        Check(store.AppendCarouselDue(a,timedBase,Ms(2),now.AddDays(2))==IngressResult.Recorded,"time signal on sealed profile");
+        var timeBatch=store.Capture(a)!;using var timeHeader=JsonDocument.Parse(result2.Header!.FullHeader);
+        int reads=0;
+        FamilyProjection? ReadDue(Scope s,Guid id,CancellationToken cancel)
+        {
+            cancel.ThrowIfCancellationRequested();reads++;
+            if(s!=a||id!=untouched)throw new Exception("Unexpected due family");
+            return new(a,id,[otherRow]);
+        }
+        Sql("CREATE TRIGGER forbid_timed_rows BEFORE UPDATE ON profile_items BEGIN SELECT RAISE(ABORT,'time row update'); END;");
+        Sql("CREATE TRIGGER forbid_timed_rows_delete BEFORE DELETE ON profile_items BEGIN SELECT RAISE(ABORT,'time row delete'); END;");
+        Sql("CREATE TRIGGER forbid_timed_rows_insert BEFORE INSERT ON profile_items BEGIN SELECT RAISE(ABORT,'time row insert'); END;");
+        Sql("CREATE TRIGGER forbid_timed_mal BEFORE UPDATE ON profile_mal_entries BEGIN SELECT RAISE(ABORT,'time archive update'); END;");
+        var timeRevision=Rev(a);
+        Sql("CREATE TRIGGER reject_time_seal BEFORE UPDATE ON profile_validation BEGIN SELECT RAISE(ABORT,'time evidence fault'); END;");
+        failed=false;try{store.CommitTimedProjection(timeBatch,timeHeader.RootElement,ReadDue,()=>now.AddDays(2));}catch(SqliteException){failed=true;}
+        Check(failed&&store.GetState(a)==timeBatch.Base&&Rev(a)==timeRevision&&View(timedKey)=="[]","timed seal failure rolls back");
+        Sql("DROP TRIGGER reject_time_seal;");
+        failed=false;try{store.CommitTimedProjection(timeBatch,timeHeader.RootElement,(s,id,c)=>{
+            var changed=JsonNode.Parse(otherRow.GetRawText())!.AsObject();changed["title"]="not committed";
+            return new(a,id,[JsonSerializer.SerializeToElement(changed)]);
+        },()=>now.AddDays(2));}catch(InvalidDataException){failed=true;}
+        Check(failed&&store.GetState(a)==timeBatch.Base&&Rev(a)==timeRevision,"uncommitted family rejected");
+        reads=0;
+        var timed=store.CommitTimedProjection(timeBatch,timeHeader.RootElement,ReadDue,()=>now.AddDays(2));
+        Check(timed.Status==CommitResult.Committed&&timed.Header!.NextCheck==Ms(4)&&timed.Header.Revision!=timeRevision&&View(timedKey)=="[]"&&reads==1,"deadline-only revision with one due family");
+        var afterTime=store.ReadProjectionSeal(a)!;
+        Check(afterTime.Checkpoints.Where(c=>c.Domain!=Domain.Carousel).SequenceEqual(afterNoop.Checkpoints.Where(c=>c.Domain!=Domain.Carousel))&&
+            afterTime.Checkpoints.Single(c=>c.Domain==Domain.Carousel)!=afterNoop.Checkpoints.Single(c=>c.Domain==Domain.Carousel),"only derivative checkpoint changed");
+        Check(store.CommitTimedProjection(timeBatch,timeHeader.RootElement,ReadDue,()=>now.AddDays(2)).Status==CommitResult.Superseded,"stale time commit refused");
+        Check(store.AppendCarouselDue(a,store.GetState(a),Ms(4),now.AddDays(4))==IngressResult.Recorded,"next time signal");
+        var timeBatch2=store.Capture(a)!;using var timeHeader2=JsonDocument.Parse(timed.Header!.FullHeader);
+        ticks=0;
+        failed=false;try{store.CommitTimedProjection(timeBatch2,timeHeader2.RootElement,ReadDue,()=>++ticks>=3?now.AddDays(6):now.AddDays(4));}catch(InvalidDataException){failed=true;}
+        Check(failed&&store.GetState(a)==timeBatch2.Base&&Rev(a)==timed.Header.Revision&&View(timedKey)=="[]","next boundary during commit rolls back changed view");
+        reads=0;
+        var timed2=store.CommitTimedProjection(timeBatch2,timeHeader2.RootElement,ReadDue,()=>now.AddDays(4));
+        Check(timed2.Status==CommitResult.Committed&&timed2.Header!.NextCheck==Ms(6)&&View(timedKey)!="[]"&&reads==1,"time membership enters and next deadline advances");
+        Check(timed2.Header!.Revision==Revision(timed2.Header.FullHeader,newRoot,newSeason,otherRow)&&Mal(a,2)==otherMal&&Rev(b)==bRev&&store.GetState(b)==b0,"exact timed revision and isolation");
+        Check(store.ReadProjectionSeal(a)?.Revision==timed2.Header.Revision,"timed seal binds new revision");
         Sql("UPDATE profile_validation SET evidence_hash='corrupted' WHERE profile='"+a.P+"'");
         Check(store.ReadProjectionSeal(a) is null,"corrupted evidence refused");
         Console.WriteLine("All C# projection coordinator tests passed.");

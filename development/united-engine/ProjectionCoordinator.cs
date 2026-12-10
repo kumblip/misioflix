@@ -71,8 +71,12 @@ internal sealed partial class EngineStore
     {
         Validate(scope);if(scope.IsShared)return null;
         using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+        return ReadProjectionSeal(db,tx,scope,allowPending:false);
+    }
+    private static ProjectionSeal? ReadProjectionSeal(SqliteConnection db,SqliteTransaction tx,Scope scope,bool allowPending)
+    {
         var state=Read(db,tx,scope);var shared=Read(db,tx,scope.Shared);
-        if(!state.Prepared||state.Gap||state.Head!=state.Cursor||!shared.Prepared||shared.Gap||shared.Head!=shared.Cursor||
+        if(!state.Prepared||state.Gap||(!allowPending&&state.Head!=state.Cursor)||!shared.Prepared||shared.Gap||shared.Head!=shared.Cursor||
            state.SharedGeneration!=shared.Generation||!TemporalCovered(db,tx,scope,state)||
            !HasCheckpointCoverage(db,tx,scope,state)||!HasCheckpointCoverage(db,tx,scope.Shared,shared))return null;
         using(var exists=Command(db,tx,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='profile_validation'"))

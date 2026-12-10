@@ -3,7 +3,7 @@ namespace MisioFlix.United.Development;
 
 internal sealed record TimedViewPatch(Batch Batch,IReadOnlyList<Guid> Roots,
     IReadOnlyList<ViewMembershipEdit> Edits,TemporalUpdate Temporal,long PreviousCheck,
-    long? NextCheck,DateTimeOffset EvaluatedAt);
+    long? NextCheck,DateTimeOffset EvaluatedAt,IReadOnlyList<ProjectedRow> Rows);
 internal sealed record TimedViewResult(PlanStatus Status,TimedViewPatch? Patch=null);
 
 internal sealed partial class EngineStore
@@ -90,7 +90,7 @@ internal sealed partial class EngineStore
             // The future global header writer must advance carouselNextCheck
             // even if Edits is empty, with a matching revision/manifest.
             return new(PlanStatus.Ready,new(batch,due.Roots,Array.AsReadOnly(edits),
-                new(false,Array.AsReadOnly(deadlines)),first,next,now));
+                new(false,Array.AsReadOnly(deadlines)),first,next,now,Array.AsReadOnly(rows)));
         }
         catch(PlanCoverageException)
         {
