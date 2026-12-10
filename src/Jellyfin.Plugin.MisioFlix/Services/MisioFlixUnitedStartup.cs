@@ -79,7 +79,7 @@ public sealed partial class MisioFlixCatalogService
         }
         return allowed;
     }
-    private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null,long? diagnostic=null,bool allowUnrestrictedEngineUser=false)
+    private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null,long? diagnostic=null,bool allowUnrestrictedEngineUser=false,bool verifyEngineRelations=false)
     {
         var phase="unitedStartupPolicy";var phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         void Next(string next){observe?.Invoke(phase,System.Diagnostics.Stopwatch.GetElapsedTime(phaseStarted).TotalMilliseconds);phase=next;phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();}
@@ -104,7 +104,7 @@ public sealed partial class MisioFlixCatalogService
                 global::MisioFlix.United.Development.StartupAccessInput.EligibleUnrestrictedUser(currentUser,scope.Profile);
 #endif
             if(!policy.Value.Unrestricted||(oldPolicy!=policy.Value.Hash&&!policy.Value.Administrator&&!engineUser))return false;
-            if(allowUnrestrictedEngineUser&&!engineUser)return false;
+            if(allowUnrestrictedEngineUser&&!engineUser||verifyEngineRelations&&!engineUser)return false;
             using var h=JsonDocument.Parse(baseline.HeaderJson);var header=h.RootElement;
             var account=Get(header,"malAccount");if(!account.TryGetInt32(out var linked)||linked!=_mal.LinkedMalAccountId(uid))return false;
             var oldViews=Get(header,"libraries").Deserialize<HomeLibrary[]>();if(oldViews is null)return false;
@@ -217,7 +217,12 @@ public sealed partial class MisioFlixCatalogService
                     if(!physical.Contains(lib)){if(!scoped.TryGetValue(lib,out var group))scoped[lib]=group=new();group.Add(id);}
                 }
                 var localWatch=Get(row,"localWatch");var next=Text(Get(localWatch,"nextItem"));
-                if(next.Length!=0&&(!Guid.TryParse(next,out var nextId)||!live.TryGetValue(nextId,out var n)||n.Root!=now.Root))return false;
+                if(next.Length!=0)
+                {
+                    if(!Guid.TryParse(next,out var nextId)||!live.TryGetValue(nextId,out var n)||n.Root!=now.Root)return false;
+                    if(verifyEngineRelations&&(type=="Movie"?nextId!=id:
+                        n.Type!="Episode"||type=="Season"&&(_library.GetItemById(nextId) is not MediaBrowser.Controller.Entities.TV.Episode ep||ep.SeasonId!=id)))return false;
+                }
                 var cards=new List<JsonElement>();var card=Get(row,"card");if(card.ValueKind==JsonValueKind.Object)cards.Add(card);
                 var variants=Get(row,"cardVariants");if(variants.ValueKind==JsonValueKind.Object)cards.AddRange(variants.EnumerateObject().Select(x=>x.Value));
                 foreach(var c in cards)
@@ -260,7 +265,19 @@ public sealed partial class MisioFlixCatalogService
             if(oldBadges.Count>0)
             {
                 var badges=await ReadCollectionMembershipAsync(origin,auth,uid,oldBadges.Keys,cancel,memberships).ConfigureAwait(false);
-                if(oldBadges.Any(x=>!badges.TryGetValue(x.Key,out var value)||value.Name!=x.Value.Name||value.Count<=0))return false;
+                if(oldBadges.Any(x=>!badges.TryGetValue(x.Key,out var value)||value.Name!=x.Value.Name||value.Count<=0||verifyEngineRelations&&value.Count!=x.Value.Count))return false;
+            }
+            if(verifyEngineRelations)
+            {
+                // Stored native collection count is a separate field from the
+                // projected member list. Verify positive counts live; do not
+                // assume that the catalog contains all native child types.
+                foreach(var (id,row) in rows)
+                {
+                    if(Text(Get(row,"type"))!="BoxSet")continue;
+                    var count=PositiveInt(Get(Get(row,"card"),"collectionCount"));
+                    if(count.HasValue&&await ReadCollectionCountAsync(origin,auth,uid,id,cancel).ConfigureAwait(false)!=count.Value)return false;
+                }
             }
             Next("unitedStartupFinalPolicy");
             var finalPolicy=await UnitedStartupPolicyAsync(origin,auth,scope.Profile,cancel).ConfigureAwait(false);

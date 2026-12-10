@@ -107,6 +107,11 @@ internal static class ProjectionViewTests
         Check(Read(scopedAuth,library) is null,"corrupt context refused");
         Sql("UPDATE united_startup_read SET payload_hash='"+originalContextHash+"' WHERE "+ScopeWhere(a));
         Check(Read(scopedAuth,library) is not null,"restore view context without changing revision");
+        var relationAuth=auth with {RequireAccessRelations=true,VerifyAsync=(p,c)=>Task.FromResult(
+            p.AccessRows is not null&&p.AccessRows.Select(r=>r.Id).ToHashSet().SetEquals([box,movie]))};
+        Check(Read(relationAuth,collections) is {Rows.Count:1,AccessRows:null},"collection page authorizes member closure without returning it");
+        Check(Read(relationAuth with {VerifyAsync=(p,c)=>Task.FromResult(p.AccessRows is {Count:0})},key) is {Rows.Count:0},
+            "empty view relation closure empty");
         var oldChecks=checks;
         Check(Read(auth,"missing-view") is null&&checks==oldChecks,"unknown view is not an empty view");
         Check(Read(auth,library,16) is null&&Read(auth,library,-1) is null&&Read(auth,library,0,129) is null&&

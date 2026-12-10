@@ -115,11 +115,10 @@ internal static class StartupAccessInput
         result["pendingMal"]=JsonSerializer.SerializeToNode(new{items=Array.Empty<object>()});
         return result.ToJsonString();
     }
-    // D.3b.2a: bounded roots, native library and configured genre/custom views.
-    // Collection badges/edges and seasons need an additional verified closure;
-    // decline the complete page rather than leaking or silently dropping rows.
+    // D.3b.2b: the optional closure is internal, same-revision and bounded.
+    // Without it preserve the conservative roots-only behavior.
     internal static string? PageVerificationHeader(Scope scope,int account,string? context,
-        IReadOnlyList<ReadProjectionRow> rows,string? key)
+        IReadOnlyList<ReadProjectionRow> rows,string? key,IReadOnlyList<ReadProjectionRow>? closure=null)
     {
         if(context is null||rows.Count>EngineStore.SliceRowLimit||account<0)return null;
         using var doc=JsonDocument.Parse(context);var h=doc.RootElement;
@@ -138,36 +137,79 @@ internal static class StartupAccessInput
         }
         var legacy=Get(h,"legacyLibraries");
         if(!Known(legacy,visible.Keys,false))return null;
-        var rules=Get(h,"carouselRules");string? library=null;
+        var rules=Get(h,"carouselRules");string? library=null;bool collectionView=false;
         if(key is not null)
         {
             if(key.StartsWith("library:",StringComparison.Ordinal))
             {
                 library=key[8..];
-                if(!visible.TryGetValue(library,out var cat)||cat=="collections"||
-                    legacy.EnumerateArray().Any(x=>x.GetString()==library))return null;
+                collectionView=library=="collections";
+                if(collectionView)
+                {
+                    if(closure is null||!visible.Values.Contains("collections"))return null;
+                    library=null;
+                }
+                else
+                {
+                    if(!visible.TryGetValue(library,out var cat)||
+                        legacy.EnumerateArray().Any(x=>x.GetString()==library))return null;
+                    collectionView=cat=="collections";
+                    if(collectionView&&closure is null)return null;
+                }
             }
             else if(!ConfiguredView(key,rules,visible.Keys))return null;
         }
+        var requested=rows.Select(r=>r.Id).ToHashSet();
+        if(requested.Count!=rows.Count)return null;
+        var all=closure??rows;
+        if(all.Count>EngineStore.AccessClosureLimit||all.Select(r=>r.Id).Distinct().Count()!=all.Count||
+            rows.Any(r=>!all.Contains(r)))return null;
+        var types=new Dictionary<Guid,string>();
+        var graph=new Dictionary<Guid,Guid[]>();
+        var boxes=new Dictionary<Guid,Guid[]>();
+        var members=new Dictionary<Guid,Guid[]>();
         var ids=new HashSet<Guid>();
-        foreach(var row in rows)
+        foreach(var row in all)
         {
             if(row.Id==Guid.Empty||!ids.Add(row.Id))return null;
             using var media=JsonDocument.Parse(row.Json);var r=media.RootElement;
             var type=Text(r,"type");var native=Text(r,"nativeType");
-            if(!Id(r,"id",row.Id)||type is not ("Movie" or "Series")||
-                native!=type&&native!="Folder"||key is not null&&library is null&&native=="Folder")return null;
+            if(!Id(r,"id",row.Id)||type is not ("Movie" or "Series" or "Season" or "BoxSet")||
+                closure is null&&type is not ("Movie" or "Series")||
+                native!=type&&(native!="Folder"||type is not ("Movie" or "Series")))return null;
+            bool selected=requested.Contains(row.Id);
+            if(selected&&key is not null&&
+                (collectionView?type!="BoxSet":type is not ("Movie" or "Series")||library is null&&native=="Folder"))return null;
+            types.Add(row.Id,type);
+            var refs=RelationIds(r);if(refs is null)return null;graph.Add(row.Id,refs);
+            var collectionIds=ReadIds(Get(r,"collection_ids"),type is "Season" or "BoxSet");
+            var memberIds=ReadIds(Get(r,"member_ids"),type!="BoxSet");
+            if(collectionIds is null||memberIds is null||type is ("Season" or "BoxSet")&&collectionIds.Length!=0||
+                type!="BoxSet"&&memberIds.Length!=0)return null;
+            boxes.Add(row.Id,collectionIds);members.Add(row.Id,memberIds);
+            Guid parent=Guid.Empty;
+            if(type=="Season")
+            {
+                if(!CanonicalGuid(Text(r,"parent_series_id"))||!Guid.TryParse(Text(r,"parent_series_id"),out parent)||parent==row.Id)return null;
+            }
+            else if(!EmptyText(Get(r,"parent_series_id")))return null;
             var memberships=Get(r,"library_ids");var shelves=Get(r,"shelf_ids");
             if(!Known(memberships,visible.Keys,true)||
                 !Known(shelves,memberships.EnumerateArray().Select(x=>x.GetString()!),false))return null;
-            if(library is not null&&(!shelves.EnumerateArray().Any(x=>x.GetString()==library)||
+            if(selected&&library is not null&&(!shelves.EnumerateArray().Any(x=>x.GetString()==library)||
                 (visible[library]=="movies"&&type!="Movie")||(visible[library]=="series"&&type!="Series")))return null;
-            if(!EmptyArray(Get(r,"collection_ids"),false)||!EmptyArray(Get(r,"member_ids"),true)||
-                !EmptyText(Get(r,"parent_series_id")))return null;
-            var card=Get(r,"card");if(!SafeCard(card,row.Id,scope.Server))return null;
-            var variants=Get(r,"cardVariants");
-            if(variants.ValueKind!=JsonValueKind.Undefined&&(variants.ValueKind!=JsonValueKind.Object||
-                variants.EnumerateObject().Any(x=>x.Name is not ("anime" or "movies")||!SafeCard(x.Value,row.Id,scope.Server))))return null;
+            if(selected&&collectionView&&!memberships.EnumerateArray().Any(x=>visible[x.GetString()!]=="collections"))return null;
+            if(closure is null&&(collectionIds.Length!=0||memberIds.Length!=0))return null;
+            var card=Get(r,"card");var variants=Get(r,"cardVariants");
+            if(type=="Season")
+            {
+                if(card.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)||
+                    variants.ValueKind!=JsonValueKind.Undefined)return null;
+            }
+            else if(!SafeCard(card,row.Id,scope.Server,type,closure is not null&&collectionIds.Length>0)||
+                variants.ValueKind!=JsonValueKind.Undefined&&(type=="BoxSet"||variants.ValueKind!=JsonValueKind.Object||
+                variants.EnumerateObject().Any(x=>x.Name is not ("anime" or "movies")||
+                    !SafeCard(x.Value,row.Id,scope.Server,type,closure is not null&&collectionIds.Length>0))))return null;
             var history=Get(r,"history");
             if(history.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
                 (history.ValueKind!=JsonValueKind.Object||!OptionalId(history,"id",row.Id)||
@@ -175,13 +217,27 @@ internal static class StartupAccessInput
             var localWatch=Get(r,"localWatch");
             if(localWatch.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
                 (localWatch.ValueKind!=JsonValueKind.Object||!OptionalId(localWatch,"id",row.Id)||
-                !OptionalId(localWatch,"rootId",row.Id)))return null;
+                !OptionalId(localWatch,"rootId",type=="Season"?parent:row.Id)))return null;
             var flags=Get(r,"flags");
             if(flags.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
                 (flags.ValueKind!=JsonValueKind.Object||!OptionalId(flags,"id",row.Id)))return null;
             var facts=Get(r,"facts");
             if(facts.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
-                (facts.ValueKind!=JsonValueKind.Object||!OptionalId(facts,"id",row.Id)||!EmptyText(Get(facts,"parent_series_id"))))return null;
+                (facts.ValueKind!=JsonValueKind.Object||!OptionalId(facts,"id",row.Id)||!(type=="Season"?OptionalId(facts,"parent_series_id",parent):EmptyText(Get(facts,"parent_series_id")))))return null;
+        }
+        if(closure is not null)
+        {
+            // Validate types, reciprocal edges and exact reachable closure.
+            foreach(var (id,targets) in graph)
+            {
+                if(targets.Any(t=>!types.ContainsKey(t)))return null;
+                if(types[id]=="Season"&&(targets.Length!=1||types[targets[0]]!="Series"))return null;
+                if(boxes[id].Any(b=>types[b]!="BoxSet"||!members[b].Contains(id)))return null;
+                if(members[id].Any(m=>types[m] is not ("Movie" or "Series")||!boxes[m].Contains(id)))return null;
+            }
+            var reached=new HashSet<Guid>(requested);var queue=new Queue<Guid>(requested);
+            while(queue.TryDequeue(out var id))foreach(var target in graph[id])if(reached.Add(target))queue.Enqueue(target);
+            if(reached.Count!=all.Count)return null;
         }
         // Only a private verification baseline, NOT a response. Resume is
         // unrelated to this request; never forward its data or claim coverage.
@@ -197,10 +253,40 @@ internal static class StartupAccessInput
     private static bool EmptyText(JsonElement v)=>v.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null||
         v.ValueKind==JsonValueKind.String&&string.IsNullOrEmpty(v.GetString());
     private static bool OptionalId(JsonElement e,string key,Guid id)=>Get(e,key).ValueKind is JsonValueKind.Undefined or JsonValueKind.Null||Id(e,key,id);
-    private static bool SafeCard(JsonElement c,Guid id,Guid server)=>!HasBadge(c)&&Id(c,"id",id)&&
-        (EmptyText(Get(c,"serverId"))||Id(c,"serverId",server))&&
-        (Get(c,"collectionCount").ValueKind is JsonValueKind.Undefined or JsonValueKind.Null||
-            Get(c,"collectionCount").ValueKind==JsonValueKind.Number&&Get(c,"collectionCount").TryGetInt32(out int count)&&count==0);
+    internal static Guid[]? RelationIds(JsonElement row)
+    {
+        var type=Text(row,"type");
+        var boxes=ReadIds(Get(row,"collection_ids"),true);var members=ReadIds(Get(row,"member_ids"),true);
+        if(boxes is null||members is null)return null;
+        var refs=boxes.Concat(members).ToList();
+        if(type=="Season")
+        {
+            var parent=Text(row,"parent_series_id");
+            if(!CanonicalGuid(parent))return null;
+            refs.Add(Guid.ParseExact(parent!,"N"));
+        }
+        return refs.Distinct().ToArray();
+    }
+    private static Guid[]? ReadIds(JsonElement v,bool optional)
+    {
+        if(optional&&v.ValueKind is (JsonValueKind.Undefined or JsonValueKind.Null))return [];
+        if(v.ValueKind!=JsonValueKind.Array||v.GetArrayLength()>EngineStore.AccessClosureLimit)return null;
+        var ids=new HashSet<Guid>();
+        foreach(var e in v.EnumerateArray())
+            if(e.ValueKind!=JsonValueKind.String||!CanonicalGuid(e.GetString())||!ids.Add(Guid.ParseExact(e.GetString()!,"N")))return null;
+        return ids.ToArray();
+    }
+    private static bool SafeCard(JsonElement c,Guid id,Guid server,string type,bool allowBadge)
+    {
+        if(c.ValueKind!=JsonValueKind.Object||!Id(c,"id",id)||
+            !EmptyText(Get(c,"serverId"))&&!Id(c,"serverId",server))return false;
+        var count=Get(c,"collectionCount");
+        if(count.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
+            (count.ValueKind!=JsonValueKind.Number||!count.TryGetInt32(out int n)||n<0||type!="BoxSet"&&n!=0))return false;
+        if(!HasBadge(c))return true;
+        var badge=Get(c,"memberCollectionCount");var name=Text(c,"memberCollectionName");
+        return allowBadge&&badge.ValueKind==JsonValueKind.Number&&badge.TryGetInt32(out int size)&&size>0&&!string.IsNullOrWhiteSpace(name);
+    }
     private static bool Known(JsonElement values,IEnumerable<string> allowed,bool requireOne)
     {
         if(values.ValueKind!=JsonValueKind.Array||requireOne&&values.GetArrayLength()==0)return false;

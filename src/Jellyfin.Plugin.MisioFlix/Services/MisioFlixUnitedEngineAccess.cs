@@ -55,7 +55,7 @@ public sealed partial class MisioFlixCatalogService
                 // live-only mode, not fabricated historical policy evidence.
                 // Restricted profiles must still use the fully verified route.
                 if(!await VerifyUnitedStartupAccessAsync(caller,origin,auth,uid,scope,
-                    new UnitedPatchBaseline(rows,header),null,ct,authenticatedUser:me,allowUnrestrictedEngineUser:true).ConfigureAwait(false))return false;
+                    new UnitedPatchBaseline(rows,header),null,ct,authenticatedUser:me,allowUnrestrictedEngineUser:true,verifyEngineRelations:true).ConfigureAwait(false))return false;
                 if(!await HeaderCurrent().ConfigureAwait(false))return false;
                 // Final live policy, including playback rights, after every
                 // async dependency and before returning to the read stamp CAS.
@@ -104,10 +104,11 @@ public sealed partial class MisioFlixCatalogService
             if(!Current())return null;
             var store=new EngineStore(Path.Combine(Path.GetDirectoryName(_homePreferencesPath)!,
                 "united-database-v1",UnitedCatalogStore.DatabaseName));
-            async Task<bool> Verify(Scope actual,int linked,string? context,IReadOnlyList<ReadProjectionRow> rows,string? viewKey,CancellationToken ct)
+            async Task<bool> Verify(Scope actual,int linked,string? context,IReadOnlyList<ReadProjectionRow> rows,IReadOnlyList<ReadProjectionRow>? closure,string? viewKey,CancellationToken ct)
             {
                 if(!Current()||actual!=scope||linked!=account)return false;
-                var header=StartupAccessInput.PageVerificationHeader(actual,linked,context,rows,viewKey);if(header is null)return false;
+                if(closure is null)return false;
+                var header=StartupAccessInput.PageVerificationHeader(actual,linked,context,rows,viewKey,closure);if(header is null)return false;
                 using var meta=JsonDocument.Parse(header);
                 async Task<bool> HeaderCurrent()
                 {
@@ -117,12 +118,12 @@ public sealed partial class MisioFlixCatalogService
                     return Current()&&JsonElement.DeepEquals(Get(meta.RootElement,"malConnection"),live);
                 }
                 if(!await HeaderCurrent().ConfigureAwait(false))return false;
-                var entries=rows.ToDictionary(row=>row.Id.ToString("N"),row=>new UnitedCatalogEntry(row.Id.ToString("N"),UnitedDigest(row.Json),row.Json),StringComparer.Ordinal);
+                var entries=closure.ToDictionary(row=>row.Id.ToString("N"),row=>new UnitedCatalogEntry(row.Id.ToString("N"),UnitedDigest(row.Json),row.Json),StringComparer.Ordinal);
                 if(!await VerifyUnitedStartupAccessAsync(caller,origin,auth,uid,nativeScope,new UnitedPatchBaseline(entries,header),
                     null,ct,authenticatedUser:me,allowUnrestrictedEngineUser:true).ConfigureAwait(false))return false;
                 // The saved shelf is not itself proof of a current native
                 // direct-child edge. Validate the requested library page live.
-                if(viewKey is not null&&viewKey.StartsWith("library:",StringComparison.Ordinal)&&rows.Count!=0)
+                if(viewKey is not null&&viewKey.StartsWith("library:",StringComparison.Ordinal)&&viewKey!="library:collections"&&rows.Count!=0)
                 {
                     var allowed=await ReadUnitedStartupIdsAsync(origin,auth,uid,rows.Select(r=>r.Id),ct,parent:Guid.ParseExact(viewKey[8..],"N")).ConfigureAwait(false);
                     if(allowed is null)return false;
@@ -134,11 +135,11 @@ public sealed partial class MisioFlixCatalogService
             object? result;
             if(ids is not null)
                 result=await store.ReadAuthorizedSliceAsync(new SliceAuthorization(scope,
-                    (p,ct)=>Verify(p.Scope,p.MalAccount,p.AccessContext,p.Rows,null,ct),Current,true),
+                    (p,ct)=>Verify(p.Scope,p.MalAccount,p.AccessContext,p.Rows,p.AccessRows,null,ct),Current,true,true),
                     ids,revision,()=>DateTimeOffset.UtcNow,cancel).ConfigureAwait(false);
             else if(key is not null)
                 result=await store.ReadAuthorizedViewPageAsync(new ViewAuthorization(scope,
-                    (p,ct)=>Verify(p.Scope,p.MalAccount,p.AccessContext,p.Rows,p.Key,ct),Current,true),
+                    (p,ct)=>Verify(p.Scope,p.MalAccount,p.AccessContext,p.Rows,p.AccessRows,p.Key,ct),Current,true,true),
                     key,offset,limit,revision,()=>DateTimeOffset.UtcNow,cancel).ConfigureAwait(false);
             else return null;
             cancel.ThrowIfCancellationRequested();

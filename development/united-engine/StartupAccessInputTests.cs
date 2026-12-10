@@ -149,6 +149,41 @@ internal static class StartupAccessInputTests
         Check(Page() is null,"foreign account context refused");
         pageMeta["malAccount"]=123;pageMeta["profile"]=foreign.ToString("N");
         Check(Page() is null,"foreign scope context refused");
+        pageMeta["profile"]=scope.P;
+        pageMeta["libraries"]=JsonSerializer.SerializeToNode(new[]{new{id=library.ToString("N"),category="series"},
+            new{id=foreign.ToString("N"),category="collections"}});
+        var season=Guid.NewGuid();var box=Guid.NewGuid();
+        var seasonRow=JsonSerializer.SerializeToNode(new{id=season.ToString("N"),type="Season",nativeType="Season",
+            parent_series_id=root.ToString("N"),library_ids=new[]{library.ToString("N")},shelf_ids=Array.Empty<string>(),
+            localWatch=new{id=season.ToString("N"),rootId=root.ToString("N")}})!.AsObject();
+        var boxRow=JsonSerializer.SerializeToNode(new{id=box.ToString("N"),type="BoxSet",nativeType="BoxSet",
+            library_ids=new[]{foreign.ToString("N")},shelf_ids=new[]{foreign.ToString("N")},member_ids=new[]{root.ToString("N")},
+            card=new{id=box.ToString("N"),serverId=scope.S,collectionCount=1}})!.AsObject();
+        pageRow["collection_ids"]=JsonSerializer.SerializeToNode(new[]{box.ToString("N")});
+        pageRow["card"]!["memberCollectionCount"]=1;
+        pageRow["card"]!["memberCollectionName"]="Fixture";
+        ReadProjectionRow Root()=>new(root,pageRow.ToJsonString());
+        ReadProjectionRow Season()=>new(season,seasonRow.ToJsonString());
+        ReadProjectionRow Box()=>new(box,boxRow.ToJsonString());
+        string? Graph(ReadProjectionRow[] requested,ReadProjectionRow[] closure,string? key=null)
+            =>StartupAccessInput.PageVerificationHeader(scope,123,pageMeta.ToJsonString(),requested,key,closure);
+        Check(Graph([Season()],[Season(),Root(),Box()]) is not null,"season parent and collection closure accepted");
+        Check(Graph([Root()],[Root(),Box()]) is not null,"reciprocal collection and badge closure accepted");
+        Check(Graph([Box()],[Box(),Root()],"library:collections") is not null,"global collection page accepted");
+        Check(Graph([Box()],[Box(),Root()],"library:"+foreign.ToString("N")) is not null,"native collection page accepted");
+        Check(Graph([],[],"library:collections") is not null,"known empty collection view accepted");
+        Check(Graph([Season()],[Season()]) is null,"missing season parent refused");
+        Check(Graph([Root()],[Root()]) is null,"missing collection refused");
+        Check(Graph([Root()],[Root(),Box(),Season()]) is null,"unreachable extra row refused");
+        Check(Graph([Root()],[Root(),Box(),Box()]) is null,"duplicate dependency refused");
+        boxRow["member_ids"]=new JsonArray();
+        Check(Graph([Root()],[Root(),Box()]) is null,"nonreciprocal box edge refused");
+        boxRow["member_ids"]=JsonSerializer.SerializeToNode(new[]{root.ToString("N")});
+        seasonRow["localWatch"]!["rootId"]=foreign.ToString("N");
+        Check(Graph([Season()],[Season(),Root(),Box()]) is null,"foreign season watch root refused");
+        seasonRow["localWatch"]!["rootId"]=root.ToString("N");
+        seasonRow["parent_series_id"]=box.ToString("N");
+        Check(Graph([Season()],[Season(),Root(),Box()]) is null,"nonseries season parent refused");
         Console.WriteLine("All C# bounded page access input tests passed.");
     }
 }

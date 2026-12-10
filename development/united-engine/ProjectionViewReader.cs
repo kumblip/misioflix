@@ -12,12 +12,14 @@ internal sealed record ProjectionViewPage(Scope Scope,string Revision,int MalAcc
     // Internal authorization input only; cleared before returning to host.
     [System.Text.Json.Serialization.JsonIgnore]
     internal string? AccessContext {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal IReadOnlyList<ReadProjectionRow>? AccessRows {get;init;}
 }
 // Trusted host adapter must verify the view itself (including empty pages),
 // every returned row and sensitive reference, and the same request/account/
 // policy through publication. No global or ID-only permission check.
 internal sealed record ViewAuthorization(Scope Scope,
-    Func<ProjectionViewPage,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false);
+    Func<ProjectionViewPage,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false,bool RequireAccessRelations=false);
 
 internal sealed partial class EngineStore
 {
@@ -190,6 +192,12 @@ CREATE TABLE IF NOT EXISTS united_view_id_block(
                     contextHash=context.Value.Hash;
                     candidate=candidate with {AccessContext=context.Value.Payload};
                 }
+                if(authorization.RequireAccessRelations)
+                {
+                    var closure=ReadAccessClosure(db,tx,scope,rows,cancel);
+                    if(closure is null)return null;
+                    candidate=candidate with {AccessRows=closure};
+                }
             }
             // Even a known empty page is authorized; missing is not empty.
             if(!await authorization.VerifyAsync(candidate,cancel).ConfigureAwait(false))return null;
@@ -197,10 +205,11 @@ CREATE TABLE IF NOT EXISTS united_view_id_block(
             using(var db=OpenSliceRead())
             using(var tx=db.BeginTransaction(deferred:true))
                 if(ReadSliceStamp(db,tx,scope)!=slice||ReadViewStamp(db,tx,scope,slice)!=view||
-                    authorization.RequireAccessContext&&ReadStartupPayload(db,tx,scope,slice.Anchor.Revision)?.Hash!=contextHash)return null;
+                    authorization.RequireAccessContext&&ReadStartupPayload(db,tx,scope,slice.Anchor.Revision)?.Hash!=contextHash||
+                    authorization.RequireAccessRelations&&!AccessClosureCurrent(db,tx,scope,candidate.AccessRows,cancel))return null;
             var latest=clock();if(latest<at||!authorization.StillCurrent())return null;
             cancel.ThrowIfCancellationRequested();
-            return candidate with {AccessContext=null,ReconciliationPending=SlicePending(slice,latest)};
+            return candidate with {AccessContext=null,AccessRows=null,ReconciliationPending=SlicePending(slice,latest)};
         }
         catch(Exception ex) when(ex is SqliteException or IOException or UnauthorizedAccessException or
             System.Net.Http.HttpRequestException or JsonException or InvalidDataException or ArgumentException or

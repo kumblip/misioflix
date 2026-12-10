@@ -94,6 +94,16 @@ internal static class ProjectionSliceTests
         Check(Read(scopedAuth,[root]) is null,"corrupted context refused");
         Sql("UPDATE united_startup_read SET payload_hash='"+originalContextHash+"' WHERE "+ScopeWhere(a));
         Check(Read(scopedAuth,[root]) is not null,"restore slice context without changing revision");
+        var relationAuth=auth with {RequireAccessRelations=true,VerifyAsync=(p,c)=>Task.FromResult(
+            p.AccessRows is not null&&p.AccessRows.Select(r=>r.Id).ToHashSet().SetEquals([movie,box,season,root]))};
+        var related=Read(relationAuth,[movie,season],revision);
+        Check(related is {AccessRows:null}&&related.Rows.Select(r=>r.Id).SequenceEqual([movie,season]),"closure deduplicated and dependencies stripped");
+        Check(Read(relationAuth with {VerifyAsync=(p,c)=>{
+            Sql("UPDATE profile_items SET row_hash='bad' WHERE "+ScopeWhere(a)+" AND item='"+box.ToString("N")+"'");
+            return Task.FromResult(true);
+        }},[movie,season]) is null,"dependency corruption during authorization refused");
+        Check(Read(relationAuth,[movie,season]) is null,"missing valid dependency fails closed");
+        Check(store.ReconcileProfile(Observe(a,all),()=>now).Status==CommitResult.Committed,"repair dependency after fault");
         var count=checks;
         Check(Read(auth,[foreignId]) is null&&Read(auth,[movie,foreignId]) is null&&checks==count,"foreign and mixed missing IDs never return partial data");
         Check(Read(auth,[movie,movie]) is null&&Read(auth,[]) is null&&Read(auth,extra.Take(129).Select(x=>Guid.Parse(x.GetProperty("id").GetString()!)).ToArray()) is null,"request bounds enforced");

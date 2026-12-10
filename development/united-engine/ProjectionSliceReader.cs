@@ -11,6 +11,8 @@ internal sealed record ProjectionSlice(Scope Scope,string Revision,int MalAccoun
     // Internal authorization input only; cleared before returning to host.
     [System.Text.Json.Serialization.JsonIgnore]
     internal string? AccessContext {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal IReadOnlyList<ReadProjectionRow>? AccessRows {get;init;}
 }
 
 // INTERNAL contract. Scope and callbacks MUST be constructed by a trusted
@@ -23,7 +25,7 @@ internal sealed record ProjectionSlice(Scope Scope,string Revision,int MalAccoun
 // same request, access ticket, account and configuration through publication.
 // A receipt is not a permission grant; the host must also guard wire publish.
 internal sealed record SliceAuthorization(Scope Scope,
-    Func<ProjectionSlice,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false);
+    Func<ProjectionSlice,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false,bool RequireAccessRelations=false);
 
 internal sealed partial class EngineStore
 {
@@ -117,6 +119,42 @@ CREATE TABLE IF NOT EXISTS united_read_anchor(
         return rows.AsReadOnly();
     }
 
+    // Follow only outgoing stored relations of requested records; no reverse
+    // scans, no whole-library enumeration. One bounded read transaction and
+    // one unique row per ID, including cycles between a box and its members.
+    internal const int AccessClosureLimit=128;
+    private static IReadOnlyList<ReadProjectionRow>? ReadAccessClosure(SqliteConnection db,SqliteTransaction tx,Scope scope,
+        IReadOnlyList<ReadProjectionRow> requested,CancellationToken cancel)
+    {
+        var all=requested.ToList();var known=all.Select(r=>r.Id).ToHashSet();
+        long bytes=all.Sum(r=>(long)Encoding.UTF8.GetByteCount(r.Json)+256);
+        for(int i=0;i<all.Count;i++)
+        {
+            cancel.ThrowIfCancellationRequested();
+            using var doc=JsonDocument.Parse(all[i].Json);var r=doc.RootElement;
+            var refs=StartupAccessInput.RelationIds(r);if(refs is null)return null;
+            foreach(var id in refs)
+            {
+                if(!known.Add(id))continue;
+                if(known.Count>AccessClosureLimit)return null;
+                var loaded=ReadSliceRows(db,tx,scope,[id],cancel);
+                if(loaded is null||loaded.Count!=1)return null;
+                var row=loaded[0];bytes+=Encoding.UTF8.GetByteCount(row.Json)+256L;
+                if(bytes>SliceBytesLimit)return null;
+                all.Add(row);
+            }
+        }
+        return all.AsReadOnly();
+    }
+    private static bool AccessClosureCurrent(SqliteConnection db,SqliteTransaction tx,Scope scope,
+        IReadOnlyList<ReadProjectionRow>? expected,CancellationToken cancel)
+    {
+        if(expected is null)return false;
+        // Recheck only captured rows; never follow new edges after live auth.
+        var actual=ReadSliceRows(db,tx,scope,expected.Select(r=>r.Id).ToArray(),cancel);
+        return actual is not null&&actual.SequenceEqual(expected);
+    }
+
     // Explicit ordered IDs only. All-or-nothing. Null is indistinguishable
     // between missing/denied/invalid/corrupt/stale request. Never return an
     // unverified subset or profile metadata on failure.
@@ -150,6 +188,12 @@ CREATE TABLE IF NOT EXISTS united_read_anchor(
                     contextHash=context.Value.Hash;
                     candidate=candidate with {AccessContext=context.Value.Payload};
                 }
+                if(authorization.RequireAccessRelations)
+                {
+                    var closure=ReadAccessClosure(db,tx,scope,rows,cancel);
+                    if(closure is null)return null;
+                    candidate=candidate with {AccessRows=closure};
+                }
             }
             // No SQLite transaction, lock, network/source reconciliation or
             // writer is held across asynchronous authorization.
@@ -158,11 +202,12 @@ CREATE TABLE IF NOT EXISTS united_read_anchor(
             using(var db=OpenSliceRead())
             using(var tx=db.BeginTransaction(deferred:true))
                 if(ReadSliceStamp(db,tx,scope)!=stamp||authorization.RequireAccessContext&&
-                    ReadStartupPayload(db,tx,scope,stamp.Anchor.Revision)?.Hash!=contextHash)return null;
+                    ReadStartupPayload(db,tx,scope,stamp.Anchor.Revision)?.Hash!=contextHash||
+                    authorization.RequireAccessRelations&&!AccessClosureCurrent(db,tx,scope,candidate.AccessRows,cancel))return null;
             var latest=clock();
             if(latest<at||!authorization.StillCurrent())return null;
             cancel.ThrowIfCancellationRequested();
-            return candidate with {AccessContext=null,ReconciliationPending=SlicePending(stamp,latest)};
+            return candidate with {AccessContext=null,AccessRows=null,ReconciliationPending=SlicePending(stamp,latest)};
         }
         catch(Exception ex) when(ex is SqliteException or IOException or UnauthorizedAccessException or
             System.Net.Http.HttpRequestException or JsonException or InvalidDataException or ArgumentException or
