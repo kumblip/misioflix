@@ -95,6 +95,7 @@ try
     Check(Scalar("SELECT count(*) FROM sqlite_master WHERE name='united_dependency'")==0,"damaged schema not silently recreated");
     EventIngressTests.Run(directory);
     OwnedSourceTests.Run(directory);
+    MalSourceTests.Run(directory);
     Console.WriteLine("All C# engine tests passed.");
 }
 finally{Directory.Delete(directory,true);}

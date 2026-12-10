@@ -1,0 +1,128 @@
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+
+namespace MisioFlix.United.Development;
+
+// Journal identity is distinct from Jellyfin item IDs; scope supplies the profile.
+// Reversible key for an account/entry pair, interpreted ONLY in Domain.Mal.
+internal static class MalSourceKey
+{
+    internal static Guid Encode(int account,int entry)
+    {
+        if(account<=0||entry<=0)throw new ArgumentOutOfRangeException();
+        return Guid.ParseExact("4d414c3100000000"+account.ToString("x8",CultureInfo.InvariantCulture)+entry.ToString("x8",CultureInfo.InvariantCulture),"N");
+    }
+    internal static bool TryDecode(Guid id,out int account,out int entry)
+    {
+        account=entry=0;
+        var text=id.ToString("N");
+        return text.StartsWith("4d414c3100000000",StringComparison.Ordinal)
+            &&int.TryParse(text.AsSpan(16,8),NumberStyles.AllowHexSpecifier,CultureInfo.InvariantCulture,out account)&&account>0
+            &&int.TryParse(text.AsSpan(24,8),NumberStyles.AllowHexSpecifier,CultureInfo.InvariantCulture,out entry)&&entry>0;
+    }
+}
+
+internal sealed partial class EngineStore
+{
+    internal enum MalResult { Unchanged, Recorded, Gap, Superseded }
+    private sealed record ArchiveMeta(int Account,bool Complete,DateTimeOffset AsOf,string Username,
+        DateTimeOffset FullReadStarted,DateTimeOffset BaseAsOf,string Revision);
+    private static ArchiveMeta ParseMeta(string json,int account)
+    {
+        using var document=JsonDocument.Parse(json);
+        var r=document.RootElement;
+        var m=new ArchiveMeta(r.GetProperty("Account").GetInt32(),r.GetProperty("Complete").GetBoolean(),
+            r.GetProperty("AsOf").GetDateTimeOffset(),r.GetProperty("Username").GetString()??throw new ArgumentException("Missing username"),
+            r.GetProperty("FullReadStarted").GetDateTimeOffset(),r.GetProperty("BaseAsOf").GetDateTimeOffset(),
+            r.GetProperty("Revision").GetString()??"");
+        if(m.Account!=account||!Guid.TryParseExact(m.Revision,"N",out var revision)||revision==Guid.Empty||
+           m.FullReadStarted>m.AsOf||m.BaseAsOf>m.AsOf)
+            throw new ArgumentException("Invalid archive metadata");
+        return m;
+    }
+    private static void ValidateMalEntry(string json,int entry)
+    {
+        using var d=JsonDocument.Parse(json);
+        if(d.RootElement.GetProperty("node").GetProperty("id").GetInt32()!=entry||
+           string.IsNullOrWhiteSpace(d.RootElement.GetProperty("list_status").GetProperty("status").GetString()))
+            throw new ArgumentException("Invalid MAL entry");
+    }
+    private static string? ReadArchiveRow(SqliteConnection db,SqliteTransaction tx,string domain,string owner,string key)
+    {
+        using var c=Command(db,tx,"SELECT json FROM source_records WHERE domain=$d AND owner=$p AND record_key=$k",("$d",domain),("$p",owner),("$k",key));
+        return c.ExecuteScalar() as string;
+    }
+    private static void PutArchiveRow(SqliteConnection db,SqliteTransaction tx,string domain,string owner,string key,string json)
+        =>Run(db,tx,"INSERT INTO source_records(domain,owner,record_key,json) VALUES($d,$p,$k,$json) ON CONFLICT(domain,owner,record_key) DO UPDATE SET json=excluded.json WHERE json<>excluded.json",
+            ("$d",domain),("$p",owner),("$k",key),("$json",json));
+
+    // Partial archive update only. Caller must hold the existing account/list guards,
+    // pass the observed local revision, and attest complete old+new family dependencies.
+    // No HTTP, no OAuth tokens, no remote MAL write, and no archive replacement here.
+    internal MalResult WriteMalEntry(Scope scope,int account,int entry,string expectedRevision,
+        string entryJson,string metaJson,IReadOnlyCollection<Guid>? completeRoots)
+    {
+        Validate(scope);
+        if(scope.IsShared||account<=0||entry<=0||
+           !Guid.TryParseExact(expectedRevision,"N",out var expected)||expected==Guid.Empty)
+            throw new ArgumentException("Invalid MAL write scope");
+        var source=MalSourceKey.Encode(account,entry);
+        ValidateMalEntry(entryJson,entry);var meta=ParseMeta(metaJson,account);
+        var roots=completeRoots is {Count:>0 and <=4096}?completeRoots.Distinct().ToArray():[];
+        if(roots.Any(x=>x==Guid.Empty))roots=[];
+        var domain="mal-archive:"+scope.P+":"+account.ToString(CultureInfo.InvariantCulture);
+        var key=entry.ToString(CultureInfo.InvariantCulture);
+        using var db=Open();using var tx=db.BeginTransaction(deferred:false);Ensure(db,tx,scope);
+        using(var check=Command(db,tx,"SELECT 1 FROM source_migrations WHERE domain=$d",("$d",domain)))
+            if(check.ExecuteScalar() is null)throw new InvalidOperationException("MAL archive migration not completed");
+        string? oldJson=ReadArchiveRow(db,tx,domain,scope.P,"meta");
+        if(oldJson is null)return MalResult.Superseded; // initial/full archive path is separate
+        var old=ParseMeta(oldJson,account);
+        if(!string.Equals(old.Revision,expectedRevision,StringComparison.Ordinal))return MalResult.Superseded;
+        var oldEntry=ReadArchiveRow(db,tx,domain,scope.P,key);
+        if(oldJson==metaJson&&oldEntry==entryJson){tx.Commit();return MalResult.Unchanged;}
+        // A partial edit must not advance the authoritative full-list observation floor,
+        // rewrite completeness, or reuse the same cache revision for different content.
+        if(old.Complete!=meta.Complete||old.FullReadStarted!=meta.FullReadStarted||old.BaseAsOf!=meta.BaseAsOf||
+           meta.AsOf<old.AsOf||string.Equals(old.Revision,meta.Revision,StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Partial MAL update cannot replace archive metadata");
+        // Header identity changes require profile-wide reconciliation, not merely root edits.
+        if(!string.Equals(old.Username,meta.Username,StringComparison.Ordinal))roots=[];
+        PutArchiveRow(db,tx,domain,scope.P,key,entryJson);
+        PutArchiveRow(db,tx,domain,scope.P,"meta",metaJson);
+        var state=Read(db,tx,scope);
+        if(roots.Length==0||roots.Length>_pendingLimit-(state.Head-state.Cursor))
+        {
+            MarkGap(db,tx,scope,roots.Length==0?GapReason.Unknown:GapReason.Overflow);
+            tx.Commit();return MalResult.Gap;
+        }
+        long seq=state.Head;
+        foreach(var root in roots)
+        {
+            Run(db,tx,EngineSql.Append,Args(scope,("$seq",checked(++seq)),("$id",Guid.NewGuid().ToString("N")),
+                ("$domain",(int)Domain.Mal),("$kind",(int)EventKind.Invalidate),("$root",root.ToString("N")),("$source",source.ToString("N"))));
+            Run(db,tx,EngineSql.AdvanceHead,Args(scope));
+        }
+        tx.Commit();return MalResult.Recorded;
+    }
+}
+internal sealed partial class EventIngress
+{
+    internal IngressResult SaveMalEntry(Guid profile,int account,int entry,string expectedRevision,
+        string entryJson,string metaJson,IReadOnlyCollection<Guid>? completeRoots=null)
+    {
+        if(profile==Guid.Empty)throw new ArgumentException("MAL requires profile");
+        return Run(()=>
+        {
+            switch(store.WriteMalEntry(new Scope(server,profile),account,entry,expectedRevision,entryJson,metaJson,completeRoots))
+            {
+                case EngineStore.MalResult.Unchanged:return IngressResult.Unchanged;
+                case EngineStore.MalResult.Recorded:_recorded++;return IngressResult.Recorded;
+                case EngineStore.MalResult.Gap:_gaps++;return IngressResult.Gap;
+                case EngineStore.MalResult.Superseded:return IngressResult.Superseded;
+                default:throw new InvalidOperationException("Unknown MAL result");
+            }
+        });
+    }
+}

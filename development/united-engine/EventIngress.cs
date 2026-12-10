@@ -12,7 +12,7 @@ internal readonly record struct ItemAddress(ItemAddressKind Kind,Guid Id,Guid Se
     };
 }
 internal enum IngressState { New, Capturing, Faulted, Stopped }
-internal enum IngressResult { Recorded, Duplicate, Gap, Offline, Faulted, Unchanged }
+internal enum IngressResult { Recorded, Duplicate, Gap, Offline, Faulted, Unchanged, Superseded }
 
 /// <summary>Durable notification intake only. Capturing is not a completeness or ACL proof.</summary>
 internal sealed partial class EventIngress(EngineStore store,Guid server)
