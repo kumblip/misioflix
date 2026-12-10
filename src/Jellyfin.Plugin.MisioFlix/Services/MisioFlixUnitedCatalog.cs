@@ -74,10 +74,16 @@ public sealed partial class MisioFlixCatalogService
         var diagnostic=MisioFlixDiagnostics.Begin("unitedSync");
         var started=System.Diagnostics.Stopwatch.GetTimestamp();
         void Observe(string operation,double ms){if(diagnostic is long gen)MisioFlixDiagnostics.Complete(operation,gen,ms,false);}
-        var (origin,auth,uid)=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);
+        var authStarted=System.Diagnostics.Stopwatch.GetTimestamp();
+        JsonElement? startupUser=null;
+        var (origin,auth,uid)=await AuthenticatedUserAsync(caller,cancel,
+            startup&&revision is null&&!fresh&&!fullCheck?me=>startupUser=me.Clone():null).ConfigureAwait(false);
+        Observe("unitedAuth",System.Diagnostics.Stopwatch.GetElapsedTime(authStarted).TotalMilliseconds);
+        var identityStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         using var info=await GetJsonAsync(origin,"System/Info/Public",auth,cancel).ConfigureAwait(false);
         if(!Guid.TryParse(Text(Get(info.RootElement,"Id")),out var server)||server==Guid.Empty)
             throw new InvalidOperationException("Unknown server identity");
+        Observe("unitedIdentity",System.Diagnostics.Stopwatch.GetElapsedTime(identityStarted).TotalMilliseconds);
         var storageStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         await EnsureUnitedDatabaseStorageAsync(cancel).ConfigureAwait(false);
         await EnsureLanguageIndexAsync(cancel).ConfigureAwait(false);
@@ -89,7 +95,7 @@ public sealed partial class MisioFlixCatalogService
         if(startup&&revision is null&&!fresh&&!fullCheck&&accessClock.Active)
         {
             var fast=await UnitedStore().TryReadStartupAsync(scope,schemaVersion,
-                (baseline,evidence,ct)=>VerifyUnitedStartupAccessAsync(caller,origin,auth,uid,scope,baseline,evidence,ct),
+                (baseline,evidence,ct)=>VerifyUnitedStartupAccessAsync(caller,origin,auth,uid,scope,baseline,evidence,ct,Observe,startupUser),
                 ()=>UnitedSourceClock.Current(user)==accessClock&&UnitedSourceClock.Ticket(user)==initialTicket&&Plugin.Instance?.Configuration.Enabled==true,cancel,Observe).ConfigureAwait(false);
             Observe(fast is null?"unitedStartupRejected":"unitedStartupServed",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             if(fast is not null)

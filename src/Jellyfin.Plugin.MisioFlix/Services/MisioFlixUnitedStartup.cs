@@ -20,48 +20,76 @@ public sealed partial class MisioFlixCatalogService
     private async Task<(string Hash,bool Unrestricted,bool Administrator)?> UnitedStartupPolicyAsync(Uri origin,string auth,Guid profile,CancellationToken cancel)
     {
         using var doc=await GetJsonAsync(origin,"Users/Me",auth,cancel).ConfigureAwait(false);
-        var policy=Get(doc.RootElement,"Policy");
-        if(!Guid.TryParse(Text(Get(doc.RootElement,"Id")),out var id)||id!=profile||policy.ValueKind!=JsonValueKind.Object||Get(policy,"IsDisabled").ValueKind!=JsonValueKind.False)return null;
+        return UnitedStartupPolicy(doc.RootElement,profile);
+    }
+    private static (string Hash,bool Unrestricted,bool Administrator)? UnitedStartupPolicy(JsonElement user,Guid profile)
+    {
+        var policy=Get(user,"Policy");
+        if(!Guid.TryParse(Text(Get(user,"Id")),out var id)||id!=profile||policy.ValueKind!=JsonValueKind.Object||Get(policy,"IsDisabled").ValueKind!=JsonValueKind.False)return null;
         return (UnitedDigest(policy.GetRawText()),UnitedUnrestrictedStartupPolicy(policy),Get(policy,"IsAdministrator").ValueKind==JsonValueKind.True);
     }
-    private sealed record UnitedStartupItem(string Type,Guid Root,int? Children,int? Recursive);
-    // Only IDs, parent relationships and access-sensitive counts. No UserData,
+    private sealed record UnitedStartupItem(string Type,Guid Root);
+    // Only IDs and parent relationships on the unrestricted startup path. No UserData,
     // images, overview, NFO, history, MAL HTTP, collection projection or carousel build.
     private async Task<Dictionary<Guid,UnitedStartupItem>?> ReadUnitedStartupIdsAsync(Uri origin,string auth,string uid,IEnumerable<Guid> ids,CancellationToken cancel,Guid? parent=null)
     {
         var requested=ids.Distinct().ToArray();if(requested.Length>UnitedCatalogStore.MaxRows)return null;
         var allowed=new Dictionary<Guid,UnitedStartupItem>();
-        foreach(var wave in requested.Chunk(128).Chunk(3))
+        // 192 GUIDs (about 6.8 KiB escaped) fit the standard 8 KiB loopback request line.
+        // Keep the existing concurrency limit; fewer queries and no unused count projection.
+        async Task<Dictionary<Guid,UnitedStartupItem>?> ReadBatch(Guid[] batch)
         {
-            var results=await Task.WhenAll(wave.Select(async batch=>{
-                var path=$"Items?UserId={Uri.EscapeDataString(uid)}&Ids={Uri.EscapeDataString(string.Join(',',batch.Select(x=>x.ToString("N"))))}"+
-                    (parent.HasValue?$"&ParentId={parent.Value:N}&Recursive=false":"&Recursive=true")+
-                    "&IncludeItemTypes=Movie,Series,Season,Folder,BoxSet,Episode&CollapseBoxSetItems=false&Fields=ParentId,ChildCount,RecursiveItemCount&EnableUserData=false&EnableImages=false&EnableTotalRecordCount=false"+$"&Limit={batch.Length}";
-                using var doc=await GetJsonAsync(origin,path,auth,cancel).ConfigureAwait(false);
-                var items=Get(doc.RootElement,"Items");if(items.ValueKind!=JsonValueKind.Array)return (Dictionary<Guid,UnitedStartupItem>?)null;
-                var remaining=batch.ToHashSet();var rows=new Dictionary<Guid,UnitedStartupItem>();
-                foreach(var item in items.EnumerateArray())
+            var path=$"Items?UserId={Uri.EscapeDataString(uid)}&Ids={Uri.EscapeDataString(string.Join(',',batch.Select(x=>x.ToString("N"))))}"+
+                (parent.HasValue?$"&ParentId={parent.Value:N}&Recursive=false":"&Recursive=true")+
+                "&IncludeItemTypes=Movie,Series,Season,Folder,BoxSet,Episode&CollapseBoxSetItems=false&Fields=ParentId&EnableUserData=false&EnableImages=false&EnableTotalRecordCount=false"+$"&Limit={batch.Length}";
+            using var doc=await GetJsonAsync(origin,path,auth,cancel).ConfigureAwait(false);
+            var items=Get(doc.RootElement,"Items");if(items.ValueKind!=JsonValueKind.Array)return null;
+            var remaining=batch.ToHashSet();var rows=new Dictionary<Guid,UnitedStartupItem>();
+            foreach(var item in items.EnumerateArray())
+            {
+                if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||!remaining.Remove(id))return null;
+                var type=Text(Get(item,"Type"));
+                var root=type is "Season" or "Episode"? (Guid.TryParse(Text(Get(item,"SeriesId")),out var series)?series:Guid.Empty):id;
+                if(root==Guid.Empty&&type=="Season")Guid.TryParse(Text(Get(item,"ParentId")),out root);
+                if(root==Guid.Empty&&type=="Episode"&&_library.GetItemById(id) is MediaBrowser.Controller.Entities.TV.Episode ep)root=ep.SeriesId;
+                rows.Add(id,new(type,root));
+            }
+            return remaining.Count==0?rows:null;
+        }
+        async Task<Dictionary<Guid,UnitedStartupItem>?> ReadCompatibleBatch(Guid[] batch)
+        {
+            try{return await ReadBatch(batch).ConfigureAwait(false);}
+            catch(HttpRequestException ex) when(batch.Length>128&&ex.StatusCode is (System.Net.HttpStatusCode.RequestUriTooLong or System.Net.HttpStatusCode.BadRequest))
+            {
+                // Custom loopback request-size limits: retry using the original 273 size.
+                // A missing ID, denied access or malformed successful reply is never retried as success.
+                var rows=new Dictionary<Guid,UnitedStartupItem>();
+                foreach(var part in batch.Chunk(128))
                 {
-                    if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||!remaining.Remove(id))return null;
-                    var type=Text(Get(item,"Type"));
-                    var root=type is "Season" or "Episode"? (Guid.TryParse(Text(Get(item,"SeriesId")),out var series)?series:Guid.Empty):id;
-                    if(root==Guid.Empty&&type=="Season")Guid.TryParse(Text(Get(item,"ParentId")),out root);
-                    if(root==Guid.Empty&&type=="Episode"&&_library.GetItemById(id) is MediaBrowser.Controller.Entities.TV.Episode ep)root=ep.SeriesId;
-                    rows.Add(id,new(type,root,PositiveInt(Get(item,"ChildCount")),PositiveInt(Get(item,"RecursiveItemCount"))));
+                    var result=await ReadBatch(part).ConfigureAwait(false);if(result is null)return null;
+                    foreach(var (id,row) in result)rows.Add(id,row);
                 }
-                return remaining.Count==0?rows:null;
-            })).ConfigureAwait(false);
+                return rows;
+            }
+        }
+        foreach(var wave in requested.Chunk(192).Chunk(3))
+        {
+            var results=await Task.WhenAll(wave.Select(ReadCompatibleBatch)).ConfigureAwait(false);
             foreach(var result in results){if(result is null)return null;foreach(var (id,row) in result)allowed.Add(id,row);}
         }
         return allowed;
     }
-    private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel)
+    private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null)
     {
+        var phase="unitedStartupPolicy";var phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
+        void Next(string next){observe?.Invoke(phase,System.Diagnostics.Stopwatch.GetElapsedTime(phaseStarted).TotalMilliseconds);phase=next;phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();}
         try
         {
             var clock=UnitedSourceClock.Current(scope.Profile);var ticket=UnitedSourceClock.Ticket(scope.Profile);
             if(!clock.Active||Plugin.Instance?.Configuration.Enabled!=true)return false;
-            var policy=await UnitedStartupPolicyAsync(origin,auth,scope.Profile,cancel).ConfigureAwait(false);
+            // The first Users/Me already authenticated this request. Reuse its policy
+            // only here; the final Users/Me and all item access checks remain live.
+            var policy=authenticatedUser is { } me?UnitedStartupPolicy(me,scope.Profile):await UnitedStartupPolicyAsync(origin,auth,scope.Profile,cancel).ConfigureAwait(false);
             if(policy is null)return false;
             // Restricted policies need the original fully verified source path.
             // Missing migration evidence is accepted only for an unrestricted administrator.
@@ -71,8 +99,24 @@ public sealed partial class MisioFlixCatalogService
             using var h=JsonDocument.Parse(baseline.HeaderJson);var header=h.RootElement;
             var account=Get(header,"malAccount");if(!account.TryGetInt32(out var linked)||linked!=_mal.LinkedMalAccountId(uid))return false;
             var oldViews=Get(header,"libraries").Deserialize<HomeLibrary[]>();if(oldViews is null)return false;
+            Next("unitedStartupViews");
             var views=await GetHomeLibrariesAsync(origin,auth,uid,cancel).ConfigureAwait(false);
-            if(!oldViews.OrderBy(x=>x.id).SequenceEqual(views.OrderBy(x=>x.id)))return false;
+            // The audio index revision is a metadata generation, not a library ACL.
+            // Keep the configuration prefix and every other view field identical.
+            var oldAudio=Text(Get(header,"languageRevision"));var liveAudio=_languageIndex.Revision;
+            static bool SameStartupView(HomeLibrary savedView,HomeLibrary currentView,string savedLanguage,string currentLanguage)
+            {
+                if(savedView==currentView)return true;
+                var oldSuffix=":audio:"+savedLanguage;var liveSuffix=":audio:"+currentLanguage;
+                if(string.IsNullOrEmpty(savedLanguage)||string.IsNullOrEmpty(currentLanguage)||
+                    savedView.catalogRevision is not { } oldRevision||currentView.catalogRevision is not { } liveRevision||
+                    !oldRevision.EndsWith(oldSuffix,StringComparison.Ordinal)||!liveRevision.EndsWith(liveSuffix,StringComparison.Ordinal)||
+                    oldRevision[..^oldSuffix.Length]!=liveRevision[..^liveSuffix.Length])return false;
+                return (savedView with {catalogRevision=currentView.catalogRevision})==currentView;
+            }
+            var sortedOld=oldViews.OrderBy(x=>x.id).ToArray();var sortedLive=views.OrderBy(x=>x.id).ToArray();
+            if(sortedOld.Length!=sortedLive.Length||!sortedOld.Zip(sortedLive).All(pair=>SameStartupView(pair.First,pair.Second,oldAudio,liveAudio)))return false;
+            Next("unitedStartupReferences");
             var rows=new Dictionary<Guid,JsonElement>();var references=new HashSet<Guid>();
             foreach(var (key,entry) in baseline.Entries)
             {
@@ -95,9 +139,11 @@ public sealed partial class MisioFlixCatalogService
             var pending=Get(Get(header,"pendingMal"),"items");if(pending.ValueKind!=JsonValueKind.Array)return false;
             foreach(var entry in pending.EnumerateArray())
                 if(!Guid.TryParse(Text(Get(entry,"id")),out var id)||!rows.ContainsKey(id)||!Guid.TryParse(Text(Get(entry,"scopeId")),out var target)||!rows.ContainsKey(target))return false;
+            Next("unitedStartupIds");
             var live=await ReadUnitedStartupIdsAsync(origin,auth,uid,references,cancel).ConfigureAwait(false);
             if(live is null)return false;
             foreach(var entry in resumeRows)if(!live.TryGetValue(entry.Id,out var now)||now.Type!=entry.Type||now.Root!=entry.Root)return false;
+            Next("unitedStartupRelations");
             var scoped=new Dictionary<Guid,HashSet<Guid>>();
             var memberships=new Dictionary<Guid,(Guid Id,string Name)[]>();
             var oldBadges=new Dictionary<Guid,(int Count,string Name)>();
@@ -120,11 +166,9 @@ public sealed partial class MisioFlixCatalogService
                 var variants=Get(row,"cardVariants");if(variants.ValueKind==JsonValueKind.Object)cards.AddRange(variants.EnumerateObject().Select(x=>x.Value));
                 foreach(var c in cards)
                 {
-                    // Restricted profiles must not receive counts from a formerly
-                    // broader episode scope. New counts for unrestricted admins
-                    // are ordinary stale metadata, repaired by reconciliation.
-                    if(!policy.Value.Unrestricted&&type=="Series"&&(PositiveInt(Get(c,"seasons"))!=now.Children||PositiveInt(Get(c,"episodes"))!=now.Recursive))return false;
-                    if(!policy.Value.Unrestricted&&type=="BoxSet"&&PositiveInt(Get(c,"collectionCount"))!=now.Children)return false;
+                    // This path is restricted to unrestricted policies above. Episode/season
+                    // counts are source freshness, not access evidence for this path.
+                    // Collection badges still require the authenticated count check below.
                     var badge=PositiveInt(Get(c,"memberCollectionCount"));var name=Text(Get(c,"memberCollectionName"));
                     if(badge.HasValue){if(name.Length==0||oldBadges.TryGetValue(id,out var prior)&&prior!=(badge.Value,name))return false;oldBadges[id]=(badge.Value,name);}
                     else if(name.Length!=0)return false;
@@ -143,21 +187,25 @@ public sealed partial class MisioFlixCatalogService
             // user-scoped collection manager (both directions on disk).
             foreach(var (id,row) in rows)foreach(var member in Strings(Get(row,"member_ids")))
                 if(!Guid.TryParse(member,out var root)||!memberships.TryGetValue(root,out var actual)||!actual.Any(x=>x.Id==id))return false;
+            Next("unitedStartupScopedIds");
             foreach(var (lib,ids) in scoped)
             {
                 if(!views.Any(x=>x.id==lib.ToString("N")))return false;
                 var allowed=await ReadUnitedStartupIdsAsync(origin,auth,uid,ids,cancel,parent:lib).ConfigureAwait(false);if(allowed is null)return false;
             }
+            Next("unitedStartupBadges");
             if(oldBadges.Count>0)
             {
                 var badges=await ReadCollectionMembershipAsync(origin,auth,uid,oldBadges.Keys,cancel,memberships).ConfigureAwait(false);
-                if(oldBadges.Any(x=>!badges.TryGetValue(x.Key,out var value)||value.Name!=x.Value.Name||!policy.Value.Unrestricted&&value.Count!=x.Value.Count))return false;
+                if(oldBadges.Any(x=>!badges.TryGetValue(x.Key,out var value)||value.Name!=x.Value.Name||value.Count<=0))return false;
             }
+            Next("unitedStartupFinalPolicy");
             var finalPolicy=await UnitedStartupPolicyAsync(origin,auth,scope.Profile,cancel).ConfigureAwait(false);
             return finalPolicy==policy&&_mal.LinkedMalAccountId(uid)==linked&&UnitedSourceClock.Current(scope.Profile)==clock&&UnitedSourceClock.Ticket(scope.Profile)==ticket&&
                 caller.Headers.Authorization.ToString()==auth&&Plugin.Instance?.Configuration.Enabled==true;
         }
         catch(Exception ex) when(ex is HttpRequestException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException or IOException)
         {return false;}
+        finally{observe?.Invoke(phase,System.Diagnostics.Stopwatch.GetElapsedTime(phaseStarted).TotalMilliseconds);}
     }
 }

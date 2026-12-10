@@ -466,14 +466,20 @@ public sealed partial class UnitedCatalogStore
         if(schemaVersion!=Schema||scope.Server==Guid.Empty||scope.Profile==Guid.Empty)throw new ArgumentException("Invalid United startup scope");
         var started=System.Diagnostics.Stopwatch.GetTimestamp();
         var snapshot=ReadBaseline(scope);
-        if(snapshot is null||!DiskHeadMatches(scope,snapshot.Revision))snapshot=await ReadAsync(scope,cancel).ConfigureAwait(false);
+        if(snapshot is null||!DiskHeadMatches(scope,snapshot.Revision))
+        {
+            observe?.Invoke(snapshot is null?"unitedStartupRamMiss":"unitedStartupRamHeadMiss",0);
+            snapshot=await ReadAsync(scope,cancel,observe).ConfigureAwait(false);
+        }
+        else observe?.Invoke("unitedStartupRamHit",0);
         observe?.Invoke("unitedStartupDisk",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
-        if(snapshot is null)return null;
+        if(snapshot is null){observe?.Invoke("unitedStartupNoSnapshot",0);return null;}
         started=System.Diagnostics.Stopwatch.GetTimestamp();
         var allowed=await verifyAccess(new(snapshot.Entries,snapshot.HeaderJson),snapshot.ColdEvidence,cancel).ConfigureAwait(false);
         observe?.Invoke("unitedStartupAccess",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         cancel.ThrowIfCancellationRequested();
-        if(!allowed||!DiskHeadMatches(scope,snapshot.Revision)||!stillCurrent())return null;
+        if(!allowed||!DiskHeadMatches(scope,snapshot.Revision)||!stillCurrent())
+        {observe?.Invoke(!allowed?"unitedStartupDenied":"unitedStartupHeadChanged",0);return null;}
         // Remember only as a comparison baseline. The next ordinary exchange
         // must independently verify freshness or compute the real delta.
         RememberBaseline(scope,snapshot);
@@ -502,7 +508,7 @@ public sealed partial class UnitedCatalogStore
             if(previous is null)
             {
                 var started=System.Diagnostics.Stopwatch.GetTimestamp();
-                previous=await ReadAsync(scope,cancel).ConfigureAwait(false);
+                previous=await ReadAsync(scope,cancel,observe).ConfigureAwait(false);
                 observe?.Invoke("unitedDiskRead",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             }
             // Disk evidence is only a comparison baseline. The source adapter
@@ -521,26 +527,31 @@ public sealed partial class UnitedCatalogStore
                 var next=CarouselDue(previous.HeaderJson,currentTime)?RefreshCarouselSnapshot(previous,cancel):previous;
                 if(next.Revision!=previous.Revision||!DiskHeadMatches(scope,previous.Revision))
                 {
-                    await SaveAsync(scope,next,cancel,previous).ConfigureAwait(false);
+                    var savedNext=await SaveAsync(scope,next,cancel,previous,observe:observe).ConfigureAwait(false);
+                    if(!savedNext)observe?.Invoke("unitedSaveFailed",0);
                     RememberBaseline(scope,previous);RememberBaseline(scope,next);
                 }
                 if(coldValidated)RememberBaseline(scope,next);
                 cancel.ThrowIfCancellationRequested();return (next,previous);
             }
+            if(previous?.Proof is not null&&verifyUnchanged is not null)observe?.Invoke("unitedProofRejected",0);
+            else if(previous is {Proof:null})observe?.Invoke("unitedProofAbsent",0);
             Snapshot? current=null;
             if(previous is {Proof:null,ColdEvidence:{ } cold}&&patchColdRows is not null)
             {
                 var started=System.Diagnostics.Stopwatch.GetTimestamp();
                 var patch=await patchColdRows(cold,new(previous.Entries,previous.HeaderJson),cancel).ConfigureAwait(false);
                 if(patch is not null)current=PatchWatchlist(scope,previous,patch,cancel);
-                if(current is not null)observe?.Invoke("unitedColdPatch",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                observe?.Invoke(current is not null?"unitedColdPatch":"unitedColdPatchRejected",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             }
             if(current is null&&previous?.Proof is { } patchProof)
             {
+                var patchStarted=System.Diagnostics.Stopwatch.GetTimestamp();
                 var patch=patchPrivateRows is not null
                     ? await patchPrivateRows(patchProof,new(previous.Entries,previous.HeaderJson),cancel).ConfigureAwait(false)
                     : patchWatchlist is not null?await patchWatchlist(patchProof,cancel).ConfigureAwait(false):null;
                 if(patch is not null)current=PatchWatchlist(scope,previous,patch,cancel);
+                if(patchPrivateRows is not null||patchWatchlist is not null)observe?.Invoke(current is not null?"unitedPrivatePatchApplied":"unitedPrivatePatchRejected",System.Diagnostics.Stopwatch.GetElapsedTime(patchStarted).TotalMilliseconds);
             }
             if(current is null)
             {
@@ -556,8 +567,9 @@ public sealed partial class UnitedCatalogStore
             if(previous?.Revision!=current.Revision||!DiskHeadMatches(scope,current.Revision))
             {
                 var started=System.Diagnostics.Stopwatch.GetTimestamp();
-                var saved=await SaveAsync(scope,current,cancel,previous,stillCurrent).ConfigureAwait(false);
+                var saved=await SaveAsync(scope,current,cancel,previous,stillCurrent,observe).ConfigureAwait(false);
                 observe?.Invoke("unitedSave",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                if(!saved)observe?.Invoke("unitedSaveFailed",0);
                 if(stillCurrent is not null&&(!saved||!stillCurrent()))throw new IOException("United background save superseded or failed");
                 if(previous is not null)RememberBaseline(scope,previous);RememberBaseline(scope,current);
             }

@@ -229,21 +229,41 @@ END;
         catch(Exception ex) when(IsDiskError(ex)){return false;}
     }
     private static bool IsDiskError(Exception ex)=>ex is SqliteException or IOException or UnauthorizedAccessException or JsonException or InvalidDataException or ArgumentException or InvalidOperationException or NullReferenceException;
-    private Task<Snapshot?> ReadAsync(UnitedCatalogScope scope,CancellationToken cancel)
+    // Fixed categories only: no exception messages, paths, profile or item IDs.
+    private static void ObserveDiskError(Exception ex,Action<string,double>? observe)
     {
+        if(observe is null)return;
+        if(ex is SqliteException sql)observe(sql.SqliteErrorCode switch
+        {
+            5 or 6=>"unitedSqliteBusy",
+            8=>"unitedSqliteReadOnly",
+            11 or 26=>"unitedSqliteCorrupt",
+            13=>"unitedSqliteFull",
+            14=>"unitedSqliteCannotOpen",
+            19=>"unitedSqliteConstraint",
+            _=>"unitedSqliteOther"
+        },0);
+        else observe(ex is IOException or UnauthorizedAccessException?"unitedDiskIoFailed":"unitedDiskDataFailed",0);
+    }
+    private Task<Snapshot?> ReadAsync(UnitedCatalogScope scope,CancellationToken cancel,Action<string,double>? observe=null)
+    {
+        var phase="unitedDiskOpenFailed";
         try
         {
-            cancel.ThrowIfCancellationRequested();if(!File.Exists(DatabasePath))return Task.FromResult<Snapshot?>(null);
+            cancel.ThrowIfCancellationRequested();if(!File.Exists(DatabasePath)){observe?.Invoke("unitedDiskMissingFile",0);return Task.FromResult<Snapshot?>(null);}
             using var db=OpenDatabase(false);using var tx=db.BeginTransaction(deferred:true);
+            phase="unitedDiskProfileFailed";
             var server=scope.Server.ToString("N");var profile=scope.Profile.ToString("N");string revision,core;int count;
             using(var cmd=Command(db,tx,"SELECT revision,header_json,row_count FROM profiles WHERE server=$p0 AND profile=$p1",server,profile))
             using(var reader=cmd.ExecuteReader())
             {
-                if(!reader.Read())return Task.FromResult<Snapshot?>(null);
+                if(!reader.Read()){observe?.Invoke("unitedDiskMissingProfile",0);return Task.FromResult<Snapshot?>(null);}
                 revision=reader.GetString(0);core=reader.GetString(1);count=reader.GetInt32(2);
             }
             Require(Hash(revision)&&count>=0&&count<=MaxRows,"Invalid United database manifest");
+            phase="unitedDiskHeaderFailed";
             var header=ReadDatabaseHeader(db,tx,server,profile,core,cancel,out var externalViews);
+            phase="unitedDiskRowsFailed";
             var relations=ReadRelations(db,tx,server,profile,cancel);
             var rows=new List<JsonElement>(count);long bytes=header.Length+CarouselBytes(externalViews);
             using(var cmd=Command(db,tx,"SELECT p.item,p.row_hash,p.shared_hash,s.json,p.personal_json FROM profile_items p JOIN shared_items s ON s.server=p.server AND s.item=p.item AND s.content_hash=p.shared_hash WHERE p.server=$p0 AND p.profile=$p1 ORDER BY p.item",server,profile))
@@ -257,14 +277,19 @@ END;
                 using var row=JsonDocument.Parse(reconstructed);Require(Field(row.RootElement,"id")==id,"Invalid United item identity");rows.Add(row.RootElement.Clone());
             }
             Require(rows.Count==count,"Incomplete United database profile");
+            phase="unitedDiskValidationFailed";
             using var h=JsonDocument.Parse(header);var rebuilt=Build(scope,new(scope,h.RootElement,rows),cancel,materialize:false,storedViews:externalViews);
             var evidence=ReadColdEvidence(db,tx,server,profile,revision);
-            tx.Commit();return Task.FromResult<Snapshot?>(rebuilt.Revision==revision?rebuilt with {ColdEvidence=evidence}:null);
+            tx.Commit();
+            if(rebuilt.Revision!=revision){observe?.Invoke("unitedDiskRevisionMismatch",0);return Task.FromResult<Snapshot?>(null);}
+            observe?.Invoke("unitedDiskReadOk",0);
+            return Task.FromResult<Snapshot?>(rebuilt with {ColdEvidence=evidence});
         }
-        catch(Exception ex) when(IsDiskError(ex)){return Task.FromResult<Snapshot?>(null);}
+        catch(Exception ex) when(IsDiskError(ex)){observe?.Invoke(phase,0);ObserveDiskError(ex,observe);return Task.FromResult<Snapshot?>(null);}
     }
-    private async Task<bool> SaveAsync(UnitedCatalogScope scope,Snapshot snapshot,CancellationToken cancel,Snapshot? previous=null,Func<bool>? stillCurrent=null)
+    private async Task<bool> SaveAsync(UnitedCatalogScope scope,Snapshot snapshot,CancellationToken cancel,Snapshot? previous=null,Func<bool>? stillCurrent=null,Action<string,double>? observe=null)
     {
+        var phase="unitedSaveOpenFailed";
         await DiskGate.WaitAsync(cancel).ConfigureAwait(false);
         try
         {
@@ -276,6 +301,7 @@ END;
             var diskRevision=ReadRevision(db,tx,scope);
             var delta=previous is not null&&diskRevision==previous.Revision;
             if(!delta)previous=null;
+            phase="unitedSaveHeaderFailed";
             var header=SplitDatabaseHeader(snapshot.HeaderJson);
             var before=previous is null?null:SplitDatabaseHeader(previous.HeaderJson);
             Execute(db,tx,"INSERT INTO profiles(server,profile,revision,header_json,row_count) VALUES($p0,$p1,$p2,$p3,$p4) ON CONFLICT(server,profile) DO UPDATE SET revision=excluded.revision,header_json=excluded.header_json,row_count=excluded.row_count WHERE revision<>excluded.revision OR header_json<>excluded.header_json OR row_count<>excluded.row_count",server,profile,snapshot.Revision,header.Core,snapshot.Entries.Count);
@@ -287,6 +313,7 @@ END;
             }
             else foreach(var id in previous!.Entries.Keys.Where(id=>!snapshot.Entries.ContainsKey(id)))
                 Execute(db,tx,"DELETE FROM profile_items WHERE server=$p0 AND profile=$p1 AND item=$p2",server,profile,id);
+            phase="unitedSaveRowsFailed";
             foreach(var entry in snapshot.Entries.Values)
             {
                 cancel.ThrowIfCancellationRequested();
@@ -298,13 +325,17 @@ END;
                 var oldLinks=previous is not null&&previous.Entries.TryGetValue(entry.Id,out var priorEntry)?SplitRelations(priorEntry.Json).Links:null;
                 SaveRelations(db,tx,server,profile,entry.Id,links,oldLinks);
             }
+            phase="unitedSaveHeaderFailed";
             SaveDatabaseHeader(db,tx,server,profile,header,before,cancel);
+            phase="unitedSaveCarouselFailed";
             SaveCarouselViews(db,tx,server,profile,snapshot.CarouselViews?.ToDictionary(x=>x.Key,x=>x.Value,StringComparer.Ordinal)??header.Carousels,cancel);
+            phase="unitedSaveEvidenceFailed";
             PutColdEvidence(db,tx,server,profile,snapshot);
             cancel.ThrowIfCancellationRequested();if(stillCurrent is not null&&!stillCurrent())return false;
+            phase="unitedSaveCommitFailed";
             tx.Commit();return true;
         }
-        catch(Exception ex) when(IsDiskError(ex)){return false;}
+        catch(Exception ex) when(IsDiskError(ex)){observe?.Invoke(phase,0);ObserveDiskError(ex,observe);return false;}
         finally{DiskGate.Release();}
     }
     internal UnitedCatalogScope[] PreparedScopes()

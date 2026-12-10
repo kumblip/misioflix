@@ -2746,7 +2746,7 @@ public sealed partial class MisioFlixCatalogService
         return ReadNfo(path,"Season");
     }
 
-    private async Task<(Uri origin, string auth, string userId)> AuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel)
+    private async Task<(Uri origin, string auth, string userId)> AuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, Action<JsonElement>? captureUser = null)
     {
         var auth = caller.Headers.Authorization.ToString();
         if (string.IsNullOrWhiteSpace(auth)) throw new UnauthorizedAccessException("Missing Jellyfin Authorization header");
@@ -2759,6 +2759,7 @@ public sealed partial class MisioFlixCatalogService
         using var me = await GetJsonAsync(origin, "Users/Me", auth, cancel).ConfigureAwait(false);
         var userId = Text(Get(me.RootElement, "Id"));
         if (!Guid.TryParse(userId, out _)) throw new UnauthorizedAccessException("Invalid Jellyfin user");
+        captureUser?.Invoke(me.RootElement); // Request-local only; the document is disposed on return.
         return (origin, auth, userId);
     }
 
