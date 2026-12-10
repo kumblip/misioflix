@@ -100,6 +100,7 @@ try
     NfoSourceTests.Run(directory);
     ExternalSignalTests.Run(directory);
     IncrementalPlanTests.Run(directory);
+    FamilyCalculationTests.Run(directory);
     Console.WriteLine("All C# engine tests passed.");
 }
 finally{Directory.Delete(directory,true);}

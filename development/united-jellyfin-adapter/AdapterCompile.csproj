@@ -15,6 +15,7 @@
     <Compile Include="../united-engine/NfoSources.cs" Link="NfoSources.cs" />
     <Compile Include="../united-engine/ExternalSignals.cs" Link="ExternalSignals.cs" />
     <Compile Include="../united-engine/IncrementalPlan.cs" Link="IncrementalPlan.cs" />
+    <Compile Include="../united-engine/FamilyCalculation.cs" Link="FamilyCalculation.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.MisioFlix/Configuration/PluginConfiguration.cs" Link="PluginConfiguration.cs" />
   </ItemGroup>
 </Project>
