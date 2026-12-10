@@ -8,13 +8,13 @@ namespace MisioFlix.United.Development;
 // This is a partial startup response, NEVER a complete United header.
 // Do not insert it into the full-catalog cache as a complete projection.
 internal sealed record ProjectionStartup(Scope Scope,string Revision,int MalAccount,string MetadataJson,
-    IReadOnlyList<ReadProjectionRow> ResumeRows,bool ReconciliationPending);
+    IReadOnlyList<ReadProjectionRow> ResumeRows,bool ReconciliationPending,bool ResumeDeferred=false);
 // Trusted host must verify current session/policy, every library, rule,
 // private account, every resume entry (including native episode identity,
 // parent and playback rights), and every ACL-sensitive reference in rows.
 // Must also guard publication; this is not a production authorizer.
 internal sealed record StartupAuthorization(Scope Scope,
-    Func<ProjectionStartup,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent);
+    Func<ProjectionStartup,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool MetadataOnly=false);
 
 internal sealed partial class EngineStore
 {
@@ -100,6 +100,17 @@ CREATE TABLE IF NOT EXISTS united_startup_read(
                     CGet(data,"carouselRules").ValueKind!=JsonValueKind.Object||
                     CGet(data,"resumeHasMore").ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                     return null;
+                if(authorization.MetadataOnly)
+                {
+                    // Do not load any cached resume row or expose its count,
+                    // identity, or existence. Explicitly defer that rail.
+                    var safe=JsonNode.Parse(payload)!.AsObject();
+                    safe.Remove("resumeItems");safe.Remove("resumeHasMore");
+                    candidate=new(scope,stamp.Anchor.Revision,stamp.Anchor.MalAccount,HeaderCanonical(safe),
+                        Array.Empty<ReadProjectionRow>(),SlicePending(stamp,at),true);
+                }
+                else
+                {
                 var entries=CGet(data,"resumeItems");
                 if(entries.ValueKind!=JsonValueKind.Array||entries.GetArrayLength()>StartupResumeLimit)return null;
                 var ids=entries.EnumerateArray().Select(e=>ResumeId(e,"catalog_id")).ToArray();
@@ -120,6 +131,7 @@ CREATE TABLE IF NOT EXISTS united_startup_read(
                 if(Encoding.UTF8.GetByteCount(payload)+rows.Sum(r=>(long)Encoding.UTF8.GetByteCount(r.Json)+256)>SliceBytesLimit)
                     return null;
                 candidate=new(scope,stamp.Anchor.Revision,stamp.Anchor.MalAccount,payload,rows,SlicePending(stamp,at));
+                }
             }
             if(!await authorization.VerifyAsync(candidate,cancel).ConfigureAwait(false))return null;
             cancel.ThrowIfCancellationRequested();
@@ -129,6 +141,7 @@ CREATE TABLE IF NOT EXISTS united_startup_read(
                 if(ReadSliceStamp(db,tx,scope)!=stamp)return null;
                 // Recheck the small fragment, not the full header or archive.
                 if(ReadStartupPayload(db,tx,scope,stamp.Anchor.Revision)?.Hash!=payloadHash)return null;
+                if(!authorization.MetadataOnly&&!AccessClosureCurrent(db,tx,scope,candidate.ResumeRows,cancel))return null;
             }
             var latest=clock();if(latest<at||!authorization.StillCurrent())return null;
             cancel.ThrowIfCancellationRequested();

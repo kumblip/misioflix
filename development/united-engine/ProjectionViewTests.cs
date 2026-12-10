@@ -112,6 +112,17 @@ internal static class ProjectionViewTests
         Check(Read(relationAuth,collections) is {Rows.Count:1,AccessRows:null},"collection page authorizes member closure without returning it");
         Check(Read(relationAuth with {VerifyAsync=(p,c)=>Task.FromResult(p.AccessRows is {Count:0})},key) is {Rows.Count:0},
             "empty view relation closure empty");
+        var wholeAuth=relationAuth with {RequireWholeView=true,VerifyAsync=(p,c)=>Task.FromResult(
+            p.AccessViewRows is not null&&p.AccessRows is not null)};
+        Check(Read(wholeAuth,library) is null,"oversized whole-view authorization refused before exposing a page");
+        Check(Read(wholeAuth,key) is {Rows.Count:0,NextOffset:null,AccessViewRows:null},"whole empty view authorized without metadata leak");
+        var wholeSibling=wholeAuth with {Scope=b,VerifyAsync=(p,c)=>Task.FromResult(p.AccessViewRows is {Count:3}&&
+            p.AccessRows is {Count:4})};
+        var smallPage=Read(wholeSibling,library,0,1,Rev(b));
+        Check(smallPage is {Rows.Count:1,NextOffset:1,AccessViewRows:null,AccessRows:null},"whole small view verified before first page");
+        Check(Read(wholeSibling,library,2,1,Rev(b)) is {Rows.Count:1,NextOffset:null},"exact final page hides speculative continuation");
+        Check(Read(wholeSibling with {VerifyAsync=(p,c)=>Task.FromResult(false)},library,2,1,Rev(b)) is null,"off-page denial refuses last page");
+        Check(Read(wholeSibling,library,4,1,Rev(b)) is null,"offset beyond verified view refused");
         var oldChecks=checks;
         Check(Read(auth,"missing-view") is null&&checks==oldChecks,"unknown view is not an empty view");
         Check(Read(auth,library,16) is null&&Read(auth,library,-1) is null&&Read(auth,library,0,129) is null&&

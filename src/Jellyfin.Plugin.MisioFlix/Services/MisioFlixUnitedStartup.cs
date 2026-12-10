@@ -180,7 +180,7 @@ public sealed partial class MisioFlixCatalogService
         return true;
     }
 #endif
-    private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null,long? diagnostic=null,bool allowUnrestrictedEngineUser=false,bool verifyEngineRelations=false,bool allowRestrictedEngineMovies=false,bool allowRestrictedEngineFamily=false,bool allowContentRestrictedEngineMovies=false)
+    private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null,long? diagnostic=null,bool allowUnrestrictedEngineUser=false,bool verifyEngineRelations=false,bool allowRestrictedEngineMovies=false,bool allowRestrictedEngineFamily=false,bool allowContentRestrictedEngineMovies=false,bool allowRestrictedEngineMetadata=false)
     {
         var phase="unitedStartupPolicy";var phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         void Next(string next){observe?.Invoke(phase,System.Diagnostics.Stopwatch.GetElapsedTime(phaseStarted).TotalMilliseconds);phase=next;phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();}
@@ -199,7 +199,7 @@ public sealed partial class MisioFlixCatalogService
             // The engine-only opt-in is a separate live access decision, never
             // a claim that the saved policy or source freshness was proven.
             // Legacy callers retain the original policy-evidence requirement.
-            bool engineUser=false,engineRestricted=false,engineFamily=false,engineContent=false;
+            bool engineUser=false,engineRestricted=false,engineFamily=false,engineContent=false,engineMetadata=false;
 #if UNITED_ENGINE_DEVELOPMENT
             engineUser=allowUnrestrictedEngineUser&&authenticatedUser is { } currentUser&&
                 global::MisioFlix.United.Development.StartupAccessInput.EligibleUnrestrictedUser(currentUser,scope.Profile);
@@ -209,12 +209,15 @@ public sealed partial class MisioFlixCatalogService
             engineContent=allowContentRestrictedEngineMovies&&!allowRestrictedEngineMovies&&!allowRestrictedEngineFamily&&
                 authenticatedUser is { } contentUser&&
                 global::MisioFlix.United.Development.StartupAccessInput.RestrictedContentPolicy(contentUser,scope.Profile) is not null;
-            engineRestricted|=engineContent;
+            engineMetadata=allowRestrictedEngineMetadata&&baseline.Entries.Count==0&&authenticatedUser is { } metadataUser&&
+                (global::MisioFlix.United.Development.StartupAccessInput.RestrictedFolders(metadataUser,scope.Profile) is not null||
+                 global::MisioFlix.United.Development.StartupAccessInput.RestrictedContentPolicy(metadataUser,scope.Profile) is not null);
+            engineRestricted|=engineContent||engineMetadata;
             if((engineUser||engineRestricted)&&!UnitedEngineScheduleCurrent(scope.Profile))return false;
 #endif
             if(!engineRestricted&&(!policy.Value.Unrestricted||(oldPolicy!=policy.Value.Hash&&!policy.Value.Administrator&&!engineUser)))return false;
             if(allowUnrestrictedEngineUser&&!engineUser||allowRestrictedEngineMovies&&!engineRestricted||allowRestrictedEngineFamily&&!engineFamily||
-                allowContentRestrictedEngineMovies&&!engineContent||verifyEngineRelations&&!engineUser&&!engineRestricted)return false;
+                allowContentRestrictedEngineMovies&&!engineContent||allowRestrictedEngineMetadata&&!engineMetadata||verifyEngineRelations&&!engineUser&&!engineRestricted)return false;
             using var h=JsonDocument.Parse(baseline.HeaderJson);var header=h.RootElement;
             var account=Get(header,"malAccount");if(!account.TryGetInt32(out var linked)||linked!=_mal.LinkedMalAccountId(uid))return false;
             var oldViews=Get(header,"libraries").Deserialize<HomeLibrary[]>();if(oldViews is null)return false;
@@ -249,12 +252,17 @@ public sealed partial class MisioFlixCatalogService
             {
                 // Defense in depth: no alternate caller can pass a full header
                 // or complex aggregate through the limited restricted path.
-                var allowed=engineContent?
-                    global::MisioFlix.United.Development.StartupAccessInput.RestrictedContentPolicy(authenticatedUser!.Value,scope.Profile)?.GrantedFolders(views.Select(v=>v.id)):
+                var contentPolicy=global::MisioFlix.United.Development.StartupAccessInput.RestrictedContentPolicy(authenticatedUser!.Value,scope.Profile);
+                var allowed=engineContent||engineMetadata&&contentPolicy is not null?
+                    contentPolicy?.GrantedFolders(views.Select(v=>v.id)):
                     global::MisioFlix.United.Development.StartupAccessInput.RestrictedFolders(authenticatedUser!.Value,scope.Profile);
                 var bounded=baseline.Entries.Select(x=>new global::MisioFlix.United.Development.ReadProjectionRow(Guid.Parse(x.Key),x.Value.Json)).ToArray();
                 if(allowed is null)return false;
-                if(engineFamily)
+                if(engineMetadata)
+                {
+                    if(bounded.Length!=0||views.Any(v=>!allowed.Contains(v.id)))return false;
+                }
+                else if(engineFamily)
                 {
                     if(!global::MisioFlix.United.Development.StartupAccessInput.RestrictedFamilyRows(bounded,bounded,allowed,null)||
                         global::MisioFlix.United.Development.StartupAccessInput.PageVerificationHeader(

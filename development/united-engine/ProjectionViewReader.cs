@@ -14,12 +14,14 @@ internal sealed record ProjectionViewPage(Scope Scope,string Revision,int MalAcc
     internal string? AccessContext {get;init;}
     [System.Text.Json.Serialization.JsonIgnore]
     internal IReadOnlyList<ReadProjectionRow>? AccessRows {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal IReadOnlyList<ReadProjectionRow>? AccessViewRows {get;init;}
 }
 // Trusted host adapter must verify the view itself (including empty pages),
 // every returned row and sensitive reference, and the same request/account/
 // policy through publication. No global or ID-only permission check.
 internal sealed record ViewAuthorization(Scope Scope,
-    Func<ProjectionViewPage,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false,bool RequireAccessRelations=false);
+    Func<ProjectionViewPage,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false,bool RequireAccessRelations=false,bool RequireWholeView=false);
 
 internal sealed partial class EngineStore
 {
@@ -173,7 +175,7 @@ CREATE TABLE IF NOT EXISTS united_view_id_block(
         try
         {
             if(!authorization.StillCurrent())return null;
-            var at=clock();SliceStamp slice;ViewReadStamp view;ProjectionViewPage candidate;string? contextHash=null;
+            var at=clock();SliceStamp slice;ViewReadStamp view;ProjectionViewPage candidate;string? contextHash=null;Guid[]? wholeIds=null;
             using(var db=OpenSliceRead())
             using(var tx=db.BeginTransaction(deferred:true))
             {
@@ -181,10 +183,26 @@ CREATE TABLE IF NOT EXISTS united_view_id_block(
                 if(captured is null||expectedRevision is not null&&expectedRevision!=captured.Anchor.Revision)return null;
                 slice=captured;
                 var indexed=ReadViewStamp(db,tx,scope,slice);if(indexed is null)return null;view=indexed;
-                var ids=ReadViewIds(db,tx,scope,slice,view,key,offset,limit,cancel);
-                var rows=ReadSliceRows(db,tx,scope,ids,cancel);if(rows is null)return null;
-                candidate=new(scope,slice.Anchor.Revision,slice.Anchor.MalAccount,key,offset,rows,
-                    rows.Count==limit?offset+rows.Count:null,SlicePending(slice,at));
+                IReadOnlyList<ReadProjectionRow>? wholeRows=null;
+                IReadOnlyList<ReadProjectionRow>? rows;
+                int? next;
+                if(authorization.RequireWholeView)
+                {
+                    // One extra ID detects overflow without loading all media.
+                    wholeIds=ReadViewIds(db,tx,scope,slice,view,key,0,SliceRowLimit+1,cancel);
+                    if(wholeIds.Length>SliceRowLimit||offset>wholeIds.Length)return null;
+                    wholeRows=ReadSliceRows(db,tx,scope,wholeIds,cancel);if(wholeRows is null)return null;
+                    rows=wholeRows.Skip(offset).Take(limit).ToArray();
+                    next=offset+rows.Count<wholeRows.Count?offset+rows.Count:null;
+                }
+                else
+                {
+                    var ids=ReadViewIds(db,tx,scope,slice,view,key,offset,limit,cancel);
+                    rows=ReadSliceRows(db,tx,scope,ids,cancel);if(rows is null)return null;
+                    next=rows.Count==limit?offset+rows.Count:null;
+                }
+                candidate=new(scope,slice.Anchor.Revision,slice.Anchor.MalAccount,key,offset,rows,next,SlicePending(slice,at))
+                    {AccessViewRows=wholeRows};
                 if(authorization.RequireAccessContext)
                 {
                     var context=ReadStartupPayload(db,tx,scope,slice.Anchor.Revision);
@@ -194,7 +212,7 @@ CREATE TABLE IF NOT EXISTS united_view_id_block(
                 }
                 if(authorization.RequireAccessRelations)
                 {
-                    var closure=ReadAccessClosure(db,tx,scope,rows,cancel);
+                    var closure=ReadAccessClosure(db,tx,scope,wholeRows??rows,cancel);
                     if(closure is null)return null;
                     candidate=candidate with {AccessRows=closure};
                 }
@@ -206,10 +224,12 @@ CREATE TABLE IF NOT EXISTS united_view_id_block(
             using(var tx=db.BeginTransaction(deferred:true))
                 if(ReadSliceStamp(db,tx,scope)!=slice||ReadViewStamp(db,tx,scope,slice)!=view||
                     authorization.RequireAccessContext&&ReadStartupPayload(db,tx,scope,slice.Anchor.Revision)?.Hash!=contextHash||
-                    authorization.RequireAccessRelations&&!AccessClosureCurrent(db,tx,scope,candidate.AccessRows,cancel))return null;
+                    authorization.RequireAccessRelations&&!AccessClosureCurrent(db,tx,scope,candidate.AccessRows,cancel)||
+                    authorization.RequireWholeView&&(!ReadViewIds(db,tx,scope,slice,view,key,0,SliceRowLimit+1,cancel).SequenceEqual(wholeIds!)||
+                    !AccessClosureCurrent(db,tx,scope,candidate.AccessViewRows,cancel)))return null;
             var latest=clock();if(latest<at||!authorization.StillCurrent())return null;
             cancel.ThrowIfCancellationRequested();
-            return candidate with {AccessContext=null,AccessRows=null,ReconciliationPending=SlicePending(slice,latest)};
+            return candidate with {AccessContext=null,AccessRows=null,AccessViewRows=null,ReconciliationPending=SlicePending(slice,latest)};
         }
         catch(Exception ex) when(ex is SqliteException or IOException or UnauthorizedAccessException or
             System.Net.Http.HttpRequestException or JsonException or InvalidDataException or ArgumentException or

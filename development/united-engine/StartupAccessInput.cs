@@ -293,6 +293,76 @@ internal static class StartupAccessInput
             b.Distinct().Count()==b.Length&&a.ToHashSet().SetEquals(b);
     }
 
+    // Restricted metadata can expose only the authenticated view registry
+    // and saved preferences, never resume existence or a count of hidden rows.
+    internal static string? RestrictedStartupHeader(ProjectionStartup candidate,IReadOnlySet<string> grants)
+    {
+        if(!candidate.ResumeDeferred||candidate.ResumeRows.Count!=0)return null;
+        using var doc=JsonDocument.Parse(candidate.MetadataJson);var h=doc.RootElement;
+        if(Get(h,"resumeItems").ValueKind!=JsonValueKind.Undefined||
+            Get(h,"resumeHasMore").ValueKind!=JsonValueKind.Undefined||
+            Get(h,"resume").ValueKind!=JsonValueKind.Undefined||
+            Get(h,"pendingMal").ValueKind!=JsonValueKind.Undefined||
+            Get(h,"mal").ValueKind!=JsonValueKind.Undefined)return null;
+        if(!RestrictedHeaderGrants(h,grants))return null;
+        return PageVerificationHeader(candidate.Scope,candidate.MalAccount,candidate.MetadataJson,[],null,[]);
+    }
+
+    private static bool RestrictedHeaderGrants(JsonElement h,IReadOnlySet<string> grants)
+    {
+        var libs=Get(h,"libraries");
+        if(libs.ValueKind!=JsonValueKind.Array||libs.GetArrayLength()>1024)return false;
+        var ids=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var lib in libs.EnumerateArray())
+        {
+            var id=Text(lib,"id");
+            if(id is null||!grants.Contains(id)||!ids.Add(id))return false;
+        }
+        // Preferences are user-owned but may still contain IDs from a
+        // revoked library; refuse rather than expose those references.
+        var rules=Get(h,"carouselRules");
+        if(rules.ValueKind!=JsonValueKind.Object)return false;
+        var custom=Get(rules,"customCarousels");
+        if(custom.ValueKind!=JsonValueKind.Undefined)
+        {
+            if(custom.ValueKind!=JsonValueKind.Array)return false;
+            foreach(var d in custom.EnumerateArray())
+            {
+                var filter=Get(d,"libraries");
+                if(filter.ValueKind!=JsonValueKind.Undefined&&!Known(filter,ids,false))return false;
+            }
+        }
+        var order=Get(rules,"genreOrder");
+        if(order.ValueKind!=JsonValueKind.Undefined)
+        {
+            if(order.ValueKind!=JsonValueKind.Array)return false;
+            foreach(var g in order.EnumerateArray())
+                if(g.ValueKind!=JsonValueKind.String||!ConfiguredView(g.GetString()!,rules,ids))return false;
+        }
+        return true;
+    }
+
+    internal static string? RestrictedViewHeader(Scope scope,int account,string? context,string key,
+        IReadOnlyList<ReadProjectionRow>? all,IReadOnlyList<ReadProjectionRow>? closure,
+        IReadOnlySet<string> grants,bool content,bool pending)
+    {
+        if(pending||context is null||all is null||closure is null||all.Count>EngineStore.SliceRowLimit)return null;
+        using var doc=JsonDocument.Parse(context);
+        if(!RestrictedHeaderGrants(doc.RootElement,grants))return null;
+        if(all.Count==0)
+        {
+            if(closure.Count!=0)return null;
+        }
+        else if(content)
+        {
+            if(!ContentRestrictedMovieRows(all,closure,grants,null,false))return null;
+        }
+        else if(!RestrictedFamilyRows(all,closure,grants,null))return null;
+        // Check the view key and ALL saved members, not just the page.
+        // View existence and continuation are not returned on denial.
+        return PageVerificationHeader(scope,account,context,all,key,closure);
+    }
+
     // Only IDs present in the saved library list may appear in the bounded
     // payload. The live verifier separately compares this list with the
     // authenticated user's current views. No physical membership bypass.

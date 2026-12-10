@@ -334,5 +334,26 @@ internal static class StartupAccessInputTests
         movieRow["anime"]=false;
         Check(!StartupAccessInput.ContentRestrictedMovieRows([Root()],[Root(),Box()],familyGrants,null,false),"content restricted family remains deferred");
         Console.WriteLine("All C# content restricted access input tests passed.");
+        var metadataOnly=JsonNode.Parse(pageMeta.ToJsonString())!.AsObject();
+        metadataOnly.Remove("resumeItems");metadataOnly.Remove("resumeHasMore");
+        var metadataGrants=new HashSet<string>{library.ToString("N"),foreign.ToString("N")};
+        var startup=new ProjectionStartup(scope,"fixture",123,metadataOnly.ToJsonString(),[],false,true);
+        Check(StartupAccessInput.RestrictedStartupHeader(startup,metadataGrants) is not null,"restricted metadata-only startup accepted");
+        Check(StartupAccessInput.RestrictedStartupHeader(startup with {ResumeDeferred=false},metadataGrants) is null,"missing resume deferred marker refused");
+        Check(StartupAccessInput.RestrictedStartupHeader(startup,grants!) is null,"revoked library metadata refused");
+        metadataOnly["resumeHasMore"]=true;
+        Check(StartupAccessInput.RestrictedStartupHeader(startup with {MetadataJson=metadataOnly.ToJsonString()},metadataGrants) is null,"cached resume continuation refused");
+        metadataOnly.Remove("resumeHasMore");
+        Check(StartupAccessInput.RestrictedViewHeader(scope,123,metadataOnly.ToJsonString(),"library:collections",[Box()],[Box(),Root()],metadataGrants,false,false) is not null,
+            "restricted whole collection view accepted");
+        Check(StartupAccessInput.RestrictedViewHeader(scope,123,metadataOnly.ToJsonString(),"library:collections",[Box()],[Box(),Root()],metadataGrants,false,true) is null,
+            "pending restricted whole view refused");
+        Check(StartupAccessInput.RestrictedViewHeader(scope,123,metadataOnly.ToJsonString(),"library:collections",[Box()],[Box(),Root()],metadataGrants,true,false) is null,
+            "parental collection aggregate refused");
+        Check(StartupAccessInput.RestrictedViewHeader(scope,123,metadataOnly.ToJsonString(),"library:collections",[],[],metadataGrants,true,false) is not null,
+            "known empty restricted view accepted");
+        Check(StartupAccessInput.RestrictedViewHeader(scope,123,metadataOnly.ToJsonString(),"library:"+Guid.NewGuid().ToString("N"),[],[],metadataGrants,false,false) is null,
+            "unknown empty restricted view refused");
+        Console.WriteLine("All C# restricted startup/view access input tests passed.");
     }
 }

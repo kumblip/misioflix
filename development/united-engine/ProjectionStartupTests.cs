@@ -110,6 +110,10 @@ internal static class ProjectionStartupTests
             Check(!h.TryGetProperty("mal",out _)&&!h.TryGetProperty("pendingMal",out _)&&!h.TryGetProperty("resume",out _)&&
                 !h.TryGetProperty("coverage",out _)&&!result.MetadataJson.Contains(hiddenId.ToString("N")),"no full archive, hidden resume, pending or full-coverage claim");
         }
+        var metaAuth=auth with {MetadataOnly=true,VerifyAsync=(p,c)=>Task.FromResult(p.ResumeDeferred&&p.ResumeRows.Count==0&&
+            !p.MetadataJson.Contains("resumeItems")&&!p.MetadataJson.Contains("resumeHasMore"))};
+        Check(Read(metaAuth,revision) is {ResumeDeferred:true,ResumeRows.Count:0},"metadata-only startup explicitly defers resume");
+        Check(Read(metaAuth with {VerifyAsync=(p,c)=>Task.FromResult(false)}) is null,"metadata-only startup still requires authorization");
         Check(EngineStore.OrderStartupRails(["genre:a","genre:z","library:x","library:y"],["genre:z","unknown","genre:a"])
             .SequenceEqual(["genre:z","genre:a","library:x","library:y"]),"live preference order and stable unmatched rails");
         Check(EngineStore.OrderStartupRails(["a","b","c"],["a","b","a"]).SequenceEqual(["b","a","c"]),"duplicate preference semantics match JS Map");
@@ -129,6 +133,7 @@ internal static class ProjectionStartupTests
         Check(Read(auth) is not null,"startup does not load MAL archive or hidden media row");
         Sql("UPDATE profile_items SET row_hash='bad' WHERE "+ScopeWhere(a)+" AND item='"+root.ToString("N")+"'");
         Check(Read(auth) is null,"requested resume row corruption rejected");
+        Check(Read(metaAuth) is {ResumeDeferred:true},"metadata-only does not read corrupt resume row");
         Check(store.ReconcileProfile(WithResume(a),()=>now).Status==CommitResult.Committed,"repair row and archive");
         Sql("UPDATE united_startup_read SET payload_hash='bad' WHERE "+ScopeWhere(a));
         Check(Read(auth) is null,"startup checksum mismatch refused");
