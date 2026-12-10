@@ -233,6 +233,77 @@ internal static class ProjectionCoordinatorTests
         Check(timed2.Status==CommitResult.Committed&&timed2.Header!.NextCheck==Ms(6)&&View(timedKey)!="[]"&&reads==1,"time membership enters and next deadline advances");
         Check(timed2.Header!.Revision==Revision(timed2.Header.FullHeader,newRoot,newSeason,otherRow)&&Mal(a,2)==otherMal&&Rev(b)==bRev&&store.GetState(b)==b0,"exact timed revision and isolation");
         Check(store.ReadProjectionSeal(a)?.Revision==timed2.Header.Revision,"timed seal binds new revision");
+        // Shared metadata backlog consumes only receipt roots, preserving the
+        // old profile until the exact per-profile transaction succeeds.
+        var rebaseBefore=store.GetState(a);var rebaseSeal=store.ReadProjectionSeal(a)!;
+        using var sharedHeader=JsonDocument.Parse(timed2.Header.FullHeader);
+        var sharedBefore=sharedHeader.RootElement;
+        var sharedCps=rebaseSeal.Checkpoints.Select(c=>c.Domain==Domain.Metadata?c with {Fingerprint=new string('c',64)}:c).ToArray();
+        void SharedSignal()
+        {
+            Check(store.Append(a.Shared,new(Guid.NewGuid(),Domain.Metadata,EventKind.Invalidate,root,episode))==AppendResult.Added,"shared source notification");
+            Check(store.CommitSharedMetadata(store.Capture(a.Shared)!,(s,id,h,c)=>new([root],new string('c',64)),new string('c',64))==CommitResult.Committed,"shared source receipt");
+        }
+        SharedSignal();
+        Check(store.GetState(a)==rebaseBefore&&store.ReadProjectionSeal(a) is null&&store.Capture(a) is null,"shared backlog blocks regular clean read");
+        Check(store.PlanSharedRebase(b).Status==PlanStatus.Reconcile,"unsealed sibling cannot rebase");
+        var renamed=JsonNode.Parse(newRoot.GetRawText())!.AsObject();
+        renamed["title"]="Shared title update";
+        renamed["card"]!["title"]="Shared title update";
+        renamed["facts"]!["title"]="Shared title update";
+        renamed["cardVariants"]!["anime"]!["title"]="Shared title update";
+        var renamedRoot=JsonSerializer.SerializeToElement(renamed);
+        ProjectionObservation RebaseObservation(JsonElement header,JsonElement oldRow,JsonElement[] currentRows)
+        {
+            var p=store.PlanSharedRebase(a);
+            Check(p.Status==PlanStatus.Ready&&p.Plan!.Families.SequenceEqual([root]),"receipt plans only changed family");
+            var p2=p.Plan!;
+            var r=store.CalculateResume(p2,header,new(a,true,Resume()),(s,id,c)=>null).Patch!;
+            var q=store.CalculatePending(p2,header,new Dictionary<Guid,int>(),new(a,101,true,[root],Pending(),new Dictionary<Guid,int>()),(s,id,c)=>null).Patch!;
+            var d=store.ComposeCoreHeader(p2,header,r,q,new(p2.Batch,true,Archive(3)),(s,account,id,current,c)=>[root]).Draft!;
+            var diff=store.CalculateFamilyRows(p2,(s,id,c)=>{
+                Check(s==a&&id==root,"old profile family only");return new(a,root,[oldRow,newSeason]);
+            },(s,id,c)=>{
+                Check(s==a&&id==root,"current profile family only");return new(a,root,currentRows);
+            });
+            Check(diff.Status==PlanStatus.Ready,"shared rebase row delta");
+            return new(d,diff.Patch!,true,sharedCps,[],[]);
+        }
+        // Time-only triggers are intentionally removed before a metadata write.
+        Sql("DROP TRIGGER forbid_timed_rows; DROP TRIGGER forbid_timed_rows_delete; DROP TRIGGER forbid_timed_rows_insert; DROP TRIGGER forbid_timed_mal;");
+        var rb=RebaseObservation(sharedBefore,newRoot,[renamedRoot,newSeason]);
+        Check(store.CommitProjection(rb,sharedBefore,()=>now.AddDays(4)).Status==CommitResult.Ineligible,"generic private commit cannot bypass shared generation");
+        var incompletePlan=rb.Draft.Plan with {Families=[]};
+        Check(store.CommitSharedRebase(rb with {Draft=rb.Draft with {Plan=incompletePlan},Rows=rb.Rows with {Plan=incompletePlan}},sharedBefore,()=>now.AddDays(4)).Status==CommitResult.Ineligible,"missing receipt root refused");
+        SharedSignal();
+        Check(store.CommitSharedRebase(rb,sharedBefore,()=>now.AddDays(4)).Status==CommitResult.Superseded,"new shared generation invalidates calculation");
+        rb=RebaseObservation(sharedBefore,newRoot,[renamedRoot,newSeason]);
+        Sql("CREATE TRIGGER reject_rebase_seal BEFORE UPDATE ON profile_validation BEGIN SELECT RAISE(ABORT,'rebase fault'); END;");
+        failed=false;try{store.CommitSharedRebase(rb,sharedBefore,()=>now.AddDays(4));}catch(SqliteException){failed=true;}
+        Check(failed&&store.GetState(a)==rebaseBefore&&Rev(a)==timed2.Header.Revision&&Read(a,root)==Canon(newRoot),"shared rebase failure leaves old generation and rows");
+        Sql("DROP TRIGGER reject_rebase_seal;");
+        var rebased=store.CommitSharedRebase(rb,sharedBefore,()=>now.AddDays(4));
+        Check(rebased.Status==CommitResult.Committed&&rebased.Header!.Revision==Revision(rebased.Header.FullHeader,renamedRoot,newSeason,otherRow),"shared metadata update commits exact profile revision");
+        Check(store.GetState(a).SharedGeneration==store.GetState(a.Shared).Generation&&store.ReadProjectionSeal(a)?.Revision==rebased.Header!.Revision,"seal and shared generation advanced atomically");
+        Check(store.GetState(b)==b0&&Rev(b)==bRev&&Mal(a,2)==otherMal&&Read(a,untouched)==Canon(otherRow),"sibling and unaffected production preserved");
+        Check(store.CommitSharedRebase(rb,sharedBefore,()=>now.AddDays(4)).Status==CommitResult.Superseded,"stale rebase cannot replay");
+        // A shared invalidation without changed wire content advances only
+        // shared generation and the new seal, not private content generation.
+        SharedSignal();
+        using var noopHeader=JsonDocument.Parse(rebased.Header!.FullHeader);
+        var noChangeBase=store.GetState(a);
+        rb=RebaseObservation(noopHeader.RootElement,renamedRoot,[renamedRoot,newSeason]);
+        var noChange=store.CommitSharedRebase(rb,noopHeader.RootElement,()=>now.AddDays(4));
+        Check(noChange.Status==CommitResult.Committed&&noChange.Header!.Revision==rebased.Header.Revision&&
+            store.GetState(a).Generation==noChangeBase.Generation&&store.GetState(a).SharedGeneration==store.GetState(a.Shared).Generation,"unchanged content advances shared generation only");
+        // Confirmed invisible/absent family: no implicit delete based on
+        // shared receipt alone. Explicit authorized producer result required.
+        SharedSignal();
+        using var removalHeader=JsonDocument.Parse(noChange.Header!.FullHeader);
+        rb=RebaseObservation(removalHeader.RootElement,renamedRoot,[]);
+        Check(store.CommitSharedRebase(rb with {Complete=false},removalHeader.RootElement,()=>now.AddDays(4)).Status==CommitResult.Ineligible&&Read(a,root)!="","incomplete authorization observation cannot remove family");
+        var removedShared=store.CommitSharedRebase(rb,removalHeader.RootElement,()=>now.AddDays(4));
+        Check(removedShared.Status==CommitResult.Committed&&Read(a,root)==""&&Read(a,added)==""&&Read(b,root)!=""&&Read(a,untouched)==Canon(otherRow),"explicit complete absence removes only scoped family");
         Sql("UPDATE profile_validation SET evidence_hash='corrupted' WHERE profile='"+a.P+"'");
         Check(store.ReadProjectionSeal(a) is null,"corrupted evidence refused");
         Console.WriteLine("All C# projection coordinator tests passed.");

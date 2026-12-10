@@ -76,6 +76,10 @@ internal sealed partial class EngineStore
         Validate(scope);if(scope.IsShared)throw new ArgumentException("Profile required");
         cancel.ThrowIfCancellationRequested();
         using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+        return ReadSharedChanges(db,tx,scope,cancel);
+    }
+    private static SharedChangeSet ReadSharedChanges(SqliteConnection db,SqliteTransaction tx,Scope scope,CancellationToken cancel)
+    {
         var state=Read(db,tx,scope);var shared=Read(db,tx,scope.Shared);
         SharedChangeSet Reconcile()=>new(PlanStatus.Reconcile,state,shared,[]);
         if(!state.Prepared||state.Gap||!shared.Prepared||shared.Gap||shared.Head!=shared.Cursor||

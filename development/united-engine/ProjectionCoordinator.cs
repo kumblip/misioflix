@@ -73,11 +73,11 @@ internal sealed partial class EngineStore
         using var db=Open();using var tx=db.BeginTransaction(deferred:true);
         return ReadProjectionSeal(db,tx,scope,allowPending:false);
     }
-    private static ProjectionSeal? ReadProjectionSeal(SqliteConnection db,SqliteTransaction tx,Scope scope,bool allowPending)
+    private static ProjectionSeal? ReadProjectionSeal(SqliteConnection db,SqliteTransaction tx,Scope scope,bool allowPending,bool allowSharedLag=false)
     {
         var state=Read(db,tx,scope);var shared=Read(db,tx,scope.Shared);
         if(!state.Prepared||state.Gap||(!allowPending&&state.Head!=state.Cursor)||!shared.Prepared||shared.Gap||shared.Head!=shared.Cursor||
-           state.SharedGeneration!=shared.Generation||!TemporalCovered(db,tx,scope,state)||
+           (!allowSharedLag&&state.SharedGeneration!=shared.Generation)||!TemporalCovered(db,tx,scope,state)||
            !HasCheckpointCoverage(db,tx,scope,state)||!HasCheckpointCoverage(db,tx,scope.Shared,shared))return null;
         using(var exists=Command(db,tx,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='profile_validation'"))
             if(exists.ExecuteScalar() is null)return null;
@@ -93,7 +93,7 @@ internal sealed partial class EngineStore
         {
             var seal=JsonSerializer.Deserialize<ProjectionSeal>(json);
             if(seal is null||seal.Version!=2||seal.Server!=scope.S||seal.Profile!=scope.P||seal.Revision!=revision||
-               seal.Generation!=state.Generation||seal.Cursor!=state.Cursor||seal.SharedGeneration!=shared.Generation||
+               seal.Generation!=state.Generation||seal.Cursor!=state.Cursor||seal.SharedGeneration!=state.SharedGeneration||
                seal.Checkpoints is null||seal.PendingUnknowns is null||!ValidCheckpointSet(seal.Checkpoints)||
                !StoredCheckpoints(db,tx,scope).SequenceEqual(seal.Checkpoints))return null;
             using var doc=JsonDocument.Parse(header);ValidateUnknowns(db,tx,scope,doc.RootElement,seal.PendingUnknowns);
@@ -107,6 +107,9 @@ internal sealed partial class EngineStore
     // separate. No network calls, arbitrary write callbacks or published data.
     internal ProjectionCommit CommitProjection(ProjectionObservation observation,JsonElement previous,
         Func<DateTimeOffset> clock,CancellationToken cancel=default)
+        => CommitProjectionCore(observation,previous,clock,false,cancel);
+    private ProjectionCommit CommitProjectionCore(ProjectionObservation observation,JsonElement previous,
+        Func<DateTimeOffset> clock,bool rebase,CancellationToken cancel)
     {
         ArgumentNullException.ThrowIfNull(clock);var draft=observation.Draft;var rows=observation.Rows;
         var batch=draft.Plan.Batch;var scope=batch.Scope;Validate(scope);cancel.ThrowIfCancellationRequested();
@@ -145,8 +148,13 @@ internal sealed partial class EngineStore
                 (expectedNext is long next&&next<=latest.ToUnixTimeMilliseconds()))
                 throw new InvalidDataException("Temporal boundary crossed during commit");
         }
-        var result=Commit(batch,prepared,(db,tx)=>{
+        var result=CommitCore(batch,prepared,(db,tx)=>{
             CheckClock();
+            if(rebase)
+            {
+                var oldSeal=ReadProjectionSeal(db,tx,scope,allowPending:false,allowSharedLag:true);
+                if(oldSeal is null)throw new InvalidDataException("Missing previous shared-generation seal");
+            }
             var baseline=CaptureHeaderWriteBase(db,tx,draft,previous,cancel);
             priorRevision=baseline.Revision;
             var stored=ApplyStoredViews(db,tx,membership,CText(previous,"carouselIndexHash"),cancel);
@@ -159,7 +167,7 @@ internal sealed partial class EngineStore
             CheckClock();
             SealProjection(db,tx,batch,written,checkpoints,unknown);
             CheckClock();
-        });
+        },rebase?draft.Plan:null);
         return new(result,result==CommitResult.Committed?written:null);
     }
 }

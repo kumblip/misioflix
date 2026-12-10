@@ -186,6 +186,9 @@ internal sealed partial class EngineStore
     // network, MAL writes or side effects. Integration must bind a typed projection writer in gate C.
     // Completeness and delta equality are producer obligations, not an authorization grant.
     internal CommitResult Commit(Batch batch,Prepared prepared,Action<SqliteConnection,SqliteTransaction> apply,Action<SqliteConnection,SqliteTransaction>? finalize=null)
+        => CommitCore(batch,prepared,apply,finalize,null);
+    private CommitResult CommitCore(Batch batch,Prepared prepared,Action<SqliteConnection,SqliteTransaction> apply,
+        Action<SqliteConnection,SqliteTransaction>? finalize,IncrementalPlan? sharedPlan)
     {
         Validate(batch.Scope);ArgumentNullException.ThrowIfNull(apply);
         var deltas=prepared.Delta.ToArray();var checkpoints=prepared.Checkpoints.ToArray();
@@ -205,7 +208,14 @@ internal sealed partial class EngineStore
         if(!batch.Scope.IsShared&&(!shared.Prepared||shared.Gap||shared.Head!=shared.Cursor))return CommitResult.Ineligible;
         if(!batch.Scope.IsShared&&!HasCheckpointCoverage(db,tx,batch.Scope.Shared,shared))
         {MarkGap(db,tx,batch.Scope.Shared,GapReason.Unknown);tx.Commit();return CommitResult.Ineligible;}
-        if(!batch.Reconcile&&(!current.Prepared||current.Gap||current.Head==current.Cursor||(!batch.Scope.IsShared&&current.SharedGeneration!=shared.Generation)))return CommitResult.Ineligible;
+        bool rebase=sharedPlan is not null;
+        if(rebase)
+        {
+            if(!ReferenceEquals(sharedPlan!.Batch,batch)||batch.Scope.IsShared||batch.Reconcile||
+               current.Head!=current.Cursor||batch.Entries.Count!=0||current.SharedGeneration>=shared.Generation||
+               !ValidSharedPlan(db,tx,sharedPlan))return CommitResult.Ineligible;
+        }
+        if(!batch.Reconcile&&(!current.Prepared||current.Gap||(!rebase&&(current.Head==current.Cursor||(!batch.Scope.IsShared&&current.SharedGeneration!=shared.Generation)))))return CommitResult.Ineligible;
         if(!batch.Reconcile&&!HasCheckpointCoverage(db,tx,batch.Scope,current))
         {MarkGap(db,tx,batch.Scope,GapReason.Unknown);tx.Commit();return CommitResult.Ineligible;}
         // Reconciliation requires a new checkpoint for every domain, not a relabelled old proof.
