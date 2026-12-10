@@ -1,4 +1,4 @@
-name: United — testy widoków czasowych C.2.2b.2
+name: United — testy nagłówka resume C.2.3a
 
 on:
   push:
@@ -23,7 +23,7 @@ jobs:
         run: python3 development/united-engine/test_engine_sql.py
       - name: Zgodność predykatów z produkcją
         run: python3 development/united-engine/test_carousel_parity.py
-      - name: Kompilacja i testy C# United A.2–C.2.2b.2
+      - name: Kompilacja i testy C# United A.2–C.2.3a
         run: dotnet run --project development/united-engine/EngineTests.csproj --configuration Release
       - name: Kompilacja adaptera zdarzeń Jellyfin 12.4
         run: dotnet build development/united-jellyfin-adapter/AdapterCompile.csproj --configuration Release
