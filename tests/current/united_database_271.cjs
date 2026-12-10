@@ -169,3 +169,23 @@ test('Large external index does not consume the 4 MiB catalogue header allowance
  const s=externalSnapshot(A,[row()],views);assert.ok(s.headerJson.length<2048);assert.ok(JSON.stringify(externalPacket(s).carouselViews).length>4*1024*1024);
  const decoded=await U.decode(externalPacket(s),null,{server:S,profile:A});assert.equal(decoded.carouselViews.size,270);
 });
+
+
+test('Lightweight revision hint shares the normalized transaction and survives old format',async()=>{
+ const f=simulatedIDB();global.indexedDB=f.api;global.IDBKeyRange=f.range;
+ try{
+  const name='mf-united-database-v1',storage=U.indexedDBStorage(),key=S+':'+A,other=S+':'+B;
+  const a=snapshot(header(A),[row()]),b=snapshot(header(A),[row(8)]),c=snapshot(header(B),[row(3)]);
+  assert.equal(await storage.readRevision(key),null);
+  await storage.write(key,packet(a),2000);await storage.write(other,packet(c),2000);
+  const before=f.reads.sharedGet;assert.equal(await storage.readRevision(key),a.revision);assert.equal(f.reads.sharedGet,before);
+  assert.equal(await storage.readRevision(other),c.revision);
+  await storage.writeDelta(key,a.revision,packet(b,a),2000,()=>packet(b));assert.equal(await storage.readRevision(key),b.revision);
+  // Simulate older meta record written before E.1, no migration or row read.
+  const meta=f.dbs.get(name).data.get('meta').get(JSON.stringify(key)).value;delete meta.revision;
+  assert.equal(await storage.readRevision(key),b.revision);
+  f.api.fail='rows';await assert.rejects(storage.writeDelta(key,b.revision,packet(a,b),2000,()=>packet(a)));f.api.fail=null;
+  assert.equal(await storage.readRevision(key),b.revision);
+  await storage.remove(key);assert.equal(await storage.readRevision(key),null);assert.equal(await storage.readRevision(other),c.revision);
+ }finally{delete global.indexedDB;delete global.IDBKeyRange;}
+});

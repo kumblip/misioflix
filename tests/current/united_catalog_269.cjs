@@ -127,3 +127,61 @@ test('Existing IndexedDB device does not opt into first-device startup',async()=
  const s=snapshot(header(),rows(2));let request;const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),storage:{read:async()=>packet(s),write:async()=>{}},transport:async req=>{request=req;return packet(s,s);}});
  await u.open();assert.equal(request.startup,undefined);assert.equal(request.revision,s.revision);
 });
+
+
+test('E.1 disk revision starts server authorization before full IndexedDB read; neither alone publishes',async()=>{
+ const s=snapshot(header(),rows(2)),requests=[];let releaseDisk,releaseServer;
+ const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),
+  storage:{readRevision:async()=>s.revision,read:()=>new Promise(r=>releaseDisk=r),write:async()=>{}},
+  transport:req=>{requests.push(req);return new Promise(r=>releaseServer=r);}});
+ const opened=u.open();
+ while(!releaseDisk||!releaseServer)await new Promise(r=>setImmediate(r));
+ assert.equal(requests[0].revision,s.revision);assert.equal(u.ready(),false);
+ releaseServer(packet(s,s));await new Promise(r=>setImmediate(r));assert.equal(u.ready(),false);
+ assert.throws(()=>u.get(id(1000)),/not authorized/);
+ releaseDisk(packet(s));await opened;assert.equal(u.get(id(1000)).rating,7);assert.equal(requests.length,1);
+});
+test('E.1 valid disk alone cannot publish while server is pending or denies',async()=>{
+ const s=snapshot(header(),rows(2));let deny;
+ const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),
+  storage:{readRevision:async()=>s.revision,read:async()=>packet(s),write:async()=>{}},
+  transport:()=>new Promise((r,j)=>deny=j)});
+ const opened=u.open(),rejection=assert.rejects(opened,/403/);
+ while(!deny)await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));
+ assert.equal(u.ready(),false);deny(Error('HTTP 403'));await rejection;assert.equal(u.ready(),false);
+});
+test('E.1 corrupted/missing or concurrently replaced disk base requests one full recovery',async()=>{
+ const a=snapshot(header(),rows(2)),b=snapshot(header(),rows(2).map(r=>({...r,rating:9})));
+ const corrupt=packet(a);corrupt.changed[0]={...corrupt.changed[0],json:'{}'};
+ for(const disk of [null,corrupt,packet(b)]){
+  const requests=[];const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),
+   storage:{readRevision:async()=>a.revision,read:async()=>disk,write:async()=>{}},
+   transport:async req=>{requests.push(req);return req.revision?packet(a,a):packet(b);}});
+  await u.open();assert.equal(u.get(id(1000)).rating,9);assert.deepEqual(requests.map(r=>r.revision),[a.revision,null]);assert.notEqual(requests[1].startup,true);
+ }
+});
+test('E.1 full response does not need a matching disk hint; invalid recovery never publishes',async()=>{
+ const a=snapshot(header(),rows(2)),b=snapshot(header(),rows(2).map(r=>({...r,rating:9})));let calls=0;
+ const options={getSession:()=>({server:S,profile:A,session:'A'}),storage:{readRevision:async()=>a.revision,read:async()=>null,write:async()=>{}}};
+ const u=U.create({...options,transport:async()=>{calls++;return packet(b);}});
+ await u.open();assert.equal(calls,1);assert.equal(u.get(id(1000)).rating,9);
+ calls=0;const bad=U.create({...options,transport:async()=>{calls++;return packet(a,a);}});
+ await assert.rejects(bad.open(),/recovery response/);assert.equal(calls,2);assert.equal(bad.ready(),false);
+});
+test('E.1 profile change during parallel restore discards old response and old disk',async()=>{
+ const a=snapshot(header(),rows(2)),b=snapshot(header(B),rows(2,B));let session={server:S,profile:A,session:'A'},releaseDisk,releaseServer;
+ const u=U.create({getSession:()=>session,
+  storage:{readRevision:async key=>key.endsWith(A)?a.revision:null,read:key=>key.endsWith(A)?new Promise(r=>releaseDisk=r):Promise.resolve(null),write:async()=>{}},
+  transport:async(req,{scope})=>scope.profile===A?new Promise(r=>releaseServer=r):packet(b)});
+ const old=u.open(),rejected=assert.rejects(old,/superseded/);
+ while(!releaseDisk||!releaseServer)await new Promise(r=>setImmediate(r));
+ session={server:S,profile:B,session:'B'};assert.equal(u.ready(),false);await u.open();
+ releaseDisk(packet(a));releaseServer(packet(a,a));await rejected;assert.equal(u.get(id(1000)).rating,9);
+});
+test('E.1 failed revision hint uses sequential verified baseline; transient parallel failure retains candidate',async()=>{
+ const a=snapshot(header(),rows(2));let reads=0,calls=0;
+ const legacy=U.create({getSession:()=>({server:S,profile:A,session:'A'}),storage:{readRevision:async()=>{throw Error('hint failed')},read:async()=>packet(a),write:async()=>{}},transport:async req=>{assert.equal(req.revision,a.revision);return packet(a,a);}});
+ await legacy.open();assert.equal(legacy.ready(),true);
+ const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),storage:{readRevision:async()=>a.revision,read:async()=>{reads++;return packet(a)},write:async()=>{}},transport:async req=>{assert.equal(req.revision,a.revision);if(++calls===1)throw Error('HTTP 503');return packet(a,a);}});
+ await assert.rejects(u.open(),/503/);assert.equal(u.ready(),false);await u.open();assert.equal(reads,1);assert.equal(calls,2);
+});

@@ -1,4 +1,4 @@
-name: United — ograniczony start i karuzele D.3b.3d
+name: United — równoległy IndexedDB E.1
 
 on:
   push:
@@ -17,6 +17,11 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Testy klienta United i IndexedDB E.1
+        run: node --test tests/current/united_catalog_269.cjs tests/current/united_database_271.cjs
       - name: Wersja SDK
         run: dotnet --info
       - name: Testy SQLite

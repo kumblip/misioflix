@@ -284,7 +284,7 @@
               }
               const {changed,removed,headerJson,carouselViews,removedCarouselViews,...manifest}=packet;
               s.snapshots.put({key,format:3,headerHash:prepared.headerHash,headerLayout:prepared.header.layout,packet:{...manifest,mode:'full',baseRevision:null},viewIndexes:old?.packet?.revision===packet.revision?old.viewIndexes:undefined});
-              s.meta.put({key,bytes,at:Date.now()});done({full:!delta,changed:packet.changed.length,removed:packet.removed.length});
+              s.meta.put({key,bytes,at:Date.now(),revision:packet.revision});done({full:!delta,changed:packet.changed.length,removed:packet.removed.length});
             }
             if(!requests.length)commit();else{let left=requests.length;for(const [request,consume] of requests)readReq(request,safe,value=>{consume(value);if(!--left)commit();});}
           });
@@ -294,6 +294,12 @@
       if(result?.conflict){need(typeof full==='function','United disk base changed');return save(key,null,full(),bytes,null);}return result;
     }
     return {
+      // Only a transport hint, never a proof of disk integrity or access.
+      // Old format-3 snapshots remain readable without a schema migration.
+      readRevision:key=>tx('readonly',(s,done,safe)=>readReq(s.meta.get(key),safe,meta=>{
+        if(hash(meta?.revision)){done(meta.revision);return;}
+        readReq(s.snapshots.get(key),safe,value=>done(value?.format===3&&hash(value.packet?.revision)?value.packet.revision:null));
+      })),
       read:key=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{
         if(!value){done(null);return;}need(value.format===3,'Invalid United disk format');
         readReq(s.rows.getAll(range(key)),safe,rows=>readReq(s.malEntries.getAll(range(key)),safe,mal=>{
@@ -387,10 +393,51 @@
       if(flight)return flight;if(active&&!force)return Promise.resolve(active.revision);
       const gen=generation,expected={...scope};controller=new AbortController();const signal=controller.signal;
       let job;job=(async()=>{
-        const baselineSource=active?'ram':candidate?'candidate':'disk';const baseline=active||candidate||await loadDisk(expected,key,gen);need(current(key,gen),'United session superseded');
-        if(!active&&baseline)candidate=baseline; // private, unexposed delta baseline for a retry
-        trace('request-'+(baseline?baselineSource:'empty'),{rows:baseline?.entries.size||0,force:+!!force,fresh:+!!fresh,fullCheck:+!!fullCheck,startup:+(!baseline&&!force&&!fresh&&!fullCheck)});
-        stats.requests++;const transportEnd=phase("transport");let packet;try{packet=await transport({revision:baseline?.revision||null,schemaVersion:SCHEMA,compactHeader:true,headerDelta:true,...(!baseline&&!force&&!fresh&&!fullCheck?{startup:true}:{}),...(fresh?{fresh:true}:{}),...(fullCheck?{fullCheck:true}:{})},{signal,scope:expected});}finally{transportEnd();}
+        const baselineSource=active?'ram':candidate?'candidate':'disk';
+        let baseline=active||candidate,packet;
+        async function request(revision,source,rowCount=0,retry=false){
+          need(current(key,gen)&&!signal.aborted,'United session superseded');
+          const startup=!revision&&!force&&!fresh&&!fullCheck&&!retry;
+          trace('request-'+source,{rows:rowCount,force:+!!force,fresh:+!!fresh,fullCheck:+!!fullCheck,startup:+startup});
+          stats.requests++;const transportEnd=phase("transport");
+          try{return await transport({revision,schemaVersion:SCHEMA,compactHeader:true,headerDelta:true,...(startup?{startup:true}:{}),...(fresh?{fresh:true}:{}),...(fullCheck?{fullCheck:true}:{})},{signal,scope:expected});}finally{transportEnd();}
+        }
+        let hint=null;
+        if(!baseline&&typeof storage?.readRevision==='function'){
+          const end=phase("diskRevision");
+          try{const value=await storage.readRevision(diskKey(expected));if(hash(value))hint=value;}
+          catch(e){if(current(key,gen))onError(e);}finally{end();}
+          need(current(key,gen),'United session superseded');
+        }
+        if(!baseline&&hint){
+          // Start authenticated exchange before the expensive full row
+          // reconstruction/hashing. Both must finish before publication.
+          // Convert rejection to data immediately to avoid an unhandled
+          // rejection while IndexedDB is still busy. Keep validated candidate
+          // on transient failure, just like the sequential path.
+          const reply=request(hint,'disk',0).then(value=>({value}),error=>({failed:true,error}));
+          baseline=await loadDisk(expected,key,gen);
+          need(current(key,gen),'United session superseded');
+          if(baseline)candidate=baseline;
+          const outcome=await reply;need(current(key,gen),'United session superseded');
+          if(outcome.failed)throw outcome.error;
+          packet=outcome.value;
+          // Revision hints may race another tab, or refer to corrupted
+          // rows. Never decode a delta against that unverified base.
+          // Exactly one authenticated no-base recovery; no retry on denial
+          // or on malformed/unrelated responses.
+          if((packet?.mode==='delta'||packet?.mode==='unchanged')&&packet.baseRevision===hint&&baseline?.revision!==hint){
+            trace('disk-baseline-mismatch');
+            packet=await request(null,'empty',0,true);
+            need(current(key,gen),'United session superseded');
+            need(packet?.mode==='full','Invalid United recovery response');
+          }
+        }else{
+          if(!baseline)baseline=await loadDisk(expected,key,gen);
+          need(current(key,gen),'United session superseded');
+          if(!active&&baseline)candidate=baseline;
+          packet=await request(baseline?.revision||null,baseline?baselineSource:'empty',baseline?.entries.size||0);
+        }
         if(!current(key,gen)){stats.discarded++;throw Error('United session superseded');}
         if(['full','delta','unchanged'].includes(packet?.mode))trace('response-'+packet.mode,{rows:packet.count,changed:packet.changed?.length,removed:packet.removed?.length,headerEdits:packet.headerEdits?.length,carouselViews:packet.carouselViews?.length});
         let next;const decodeEnd=phase("wireDecode");try{next=await decode(packet,baseline,expected);need(requireCoverage.every(c=>next.header.coverage.includes(c)),'United projection is incomplete');}catch(e){if(current(key,gen))clear('invalid authorized response');throw e;}finally{decodeEnd();}const publishEnd=phase("publish");try{publish(next,key,gen,!active&&persistedRevision===next.revision&&packet.mode==='unchanged',packet);}finally{publishEnd();}stats[packet.mode]++;trace('published',{rows:next.entries.size,changed:next.changed.length,removed:next.removed.length});return next.revision;
