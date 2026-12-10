@@ -736,7 +736,11 @@ public sealed class MisioFlixController : ControllerBase
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
         Response.Headers.CacheControl = "private, no-store";
-        try { return Ok(await _catalog.ReadUnitedCatalogAsync(Request,input.SchemaVersion,input.Revision,cancel,input.Fresh,input.FullCheck,input.CompactHeader,input.HeaderDelta).ConfigureAwait(false)); }
+        try
+        {
+            var packet = await _catalog.ReadUnitedCatalogAsync(Request,input.SchemaVersion,input.Revision,cancel,input.Fresh,input.FullCheck,input.CompactHeader,input.HeaderDelta).ConfigureAwait(false);
+            return new JsonResult(packet, UnitedCatalogPacket.WireJson);
+        }
         catch (UnauthorizedAccessException) { return Forbid(); }
         catch (ArgumentException) { return BadRequest(); }
         catch (HttpRequestException) { return StatusCode(502); }

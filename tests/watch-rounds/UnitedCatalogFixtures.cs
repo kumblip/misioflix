@@ -28,6 +28,26 @@ internal static class UnitedCatalogFixtures
         var older=await Sync(a,3,first.Revision);Check(older.Mode=="delta"&&older.Changed.Length==1,"older device gets delta");
         var unchanged=await Sync(a,3,third.Revision);Check(unchanged.Mode=="unchanged"&&unchanged.Changed.Length==0,"unchanged generation");
         var other=await Sync(b,9,third.Revision);Check(other.Mode=="full"&&other.HeaderJson.Contains(b.Profile.ToString("N")),"private scope isolation");
+        // Exercise the same serialization settings as the live MVC endpoint,
+        // including fields Jellyfin's defaults used to omit or capitalize.
+        foreach(var packet in new[]{first,second,unchanged})
+        {
+            using var wire=JsonDocument.Parse(JsonSerializer.Serialize(packet,UnitedCatalogPacket.WireJson));
+            var root=wire.RootElement;
+            Check(root.GetProperty("schemaVersion").GetInt32()==1&&root.GetProperty("mode").GetString()==packet.Mode&&!root.TryGetProperty("SchemaVersion",out _),"wire envelope uses camelCase");
+            Check(root.GetProperty("revision").GetString()==packet.Revision&&root.GetProperty("headerJson").GetString()==packet.HeaderJson&&root.GetProperty("count").GetInt32()==packet.Count,"wire preserves canonical payload");
+            Check(root.GetProperty("baseRevision").GetString()==packet.BaseRevision,"wire preserves explicit null full base and exact delta base");
+            Check(root.GetProperty("changed").GetArrayLength()==packet.Changed.Length&&root.GetProperty("removed").GetArrayLength()==packet.Removed.Length,"wire arrays");
+            if(packet.Changed.Length>0){var entry=root.GetProperty("changed")[0];Check(entry.GetProperty("id").GetString()==packet.Changed[0].Id&&entry.GetProperty("hash").GetString()==packet.Changed[0].Hash&&entry.GetProperty("json").GetString()==packet.Changed[0].Json,"nested record casing and canonical bytes");}
+        }
+        var example=second with { HeaderEdits=new[]{new UnitedHeaderEdit(new[]{"mal","entries","123"},null)}, CarouselViews=new[]{new UnitedCarouselView("sample","[\"sample\"]")}, RemovedCarouselViews=new[]{"old"}, SourceRevision="source",AccessRevision="access",DiskPersisted=true};
+        using(var wire=JsonDocument.Parse(JsonSerializer.Serialize(example,UnitedCatalogPacket.WireJson)))
+        {
+            var root=wire.RootElement;var edit=root.GetProperty("headerEdits")[0];var view=root.GetProperty("carouselViews")[0];
+            Check(edit.GetProperty("path")[2].GetString()=="123"&&edit.GetProperty("json").ValueKind==JsonValueKind.Null,"wire MAL removal preserves explicit null");
+            Check(view.GetProperty("key").GetString()=="sample"&&view.GetProperty("membersJson").GetString()==example.CarouselViews![0].MembersJson&&root.GetProperty("removedCarouselViews")[0].GetString()=="old","wire carousel changes");
+            Check(root.GetProperty("sourceRevision").GetString()=="source"&&root.GetProperty("accessRevision").GetString()=="access"&&root.GetProperty("diskPersisted").GetBoolean(),"wire revision and persistence fields");
+        }
         Check(builds==6,"each independent sync without a proof verifier rebuilds");
         var verifications=0;
         var cheap=await store.ExchangeAsync(a,1,third.Revision,_=>Task.FromResult(Project(a,99)),default,verifyUnchanged:(proof,_)=>{verifications++;return Task.FromResult(proof is Probe);});

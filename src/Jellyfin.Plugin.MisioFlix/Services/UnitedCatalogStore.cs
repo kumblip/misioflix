@@ -30,6 +30,12 @@ public sealed record UnitedCarouselView(string Key,string MembersJson);
 public sealed record UnitedCatalogPacket(int SchemaVersion, string Mode, string? BaseRevision,
     string Revision, string HeaderJson, int Count, UnitedCatalogEntry[] Changed, string[] Removed)
 {
+    // The United wire protocol is independent of Jellyfin's MVC JSON defaults.
+    // Explicit nulls are significant (full baseRevision and header removals).
+    internal static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.Never
+    };
     public string? SourceRevision {get;init;}
     public string? AccessRevision {get;init;}
     public bool DiskPersisted {get;init;}
