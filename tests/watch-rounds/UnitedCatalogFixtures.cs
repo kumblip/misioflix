@@ -148,13 +148,23 @@ internal static class UnitedCatalogFixtures
         Task<UnitedCatalogPacket> Build(int rating,bool evidence=true)=>store.ExchangeAsync(scope,1,null,_=>Task.FromResult(Project(rating,evidence)),default);
         Task<IUnitedCatalogProof?> Recover(string json,CancellationToken cancel)
         {recoveries++;Check(json.Contains("server-only-validation"),"only matching private evidence reaches verifier");return Task.FromResult<IUnitedCatalogProof?>(new Probe());}
+        var startupMetrics=new List<string>();
+        void ObserveStartup(string operation,double ms)=>startupMetrics.Add(operation);
+        var missing=await store.TryReadStartupAsync(scope,1,(_,_,_)=>throw new Exception("missing snapshot reached access verifier"),()=>true,default,ObserveStartup);
+        Check(missing is null&&startupMetrics.Contains("unitedDiskMissingFile")&&startupMetrics.Contains("unitedStartupNoSnapshot"),"missing disk is identified without granting access");
         var old=await Build(1,false);store.ClearBaselines();
+        startupMetrics.Clear();
+        var other=new UnitedCatalogScope(scope.Server,Guid.NewGuid());
+        var otherMissing=await store.TryReadStartupAsync(other,1,(_,_,_)=>throw new Exception("other profile reached access verifier"),()=>true,default,ObserveStartup);
+        Check(otherMissing is null&&startupMetrics.Contains("unitedDiskMissingProfile")&&startupMetrics.Contains("unitedStartupNoSnapshot"),"missing profile is distinguished from missing database");
         var seeded=await Build(1);Check(old.Revision==seeded.Revision&&Count(db,"SELECT COUNT(*) FROM profile_validation")==1,"existing 272 revision gets evidence without rebuilding SQL rows");
         store.ClearBaselines();
-        var denied=await store.TryReadStartupAsync(scope,1,(_,_,_)=>Task.FromResult(false),()=>true,default);
-        Check(denied is null,"unverified disk snapshot is not published");
-        var superseded=await store.TryReadStartupAsync(scope,1,(_,_,_)=>Task.FromResult(true),()=>false,default);
-        Check(superseded is null,"changed access generation rejects startup");
+        startupMetrics.Clear();
+        var denied=await store.TryReadStartupAsync(scope,1,(_,_,_)=>Task.FromResult(false),()=>true,default,ObserveStartup);
+        Check(denied is null&&startupMetrics.Contains("unitedDiskReadOk")&&startupMetrics.Contains("unitedStartupDenied"),"unverified disk snapshot is not published");
+        startupMetrics.Clear();
+        var superseded=await store.TryReadStartupAsync(scope,1,(_,_,_)=>Task.FromResult(true),()=>false,default,ObserveStartup);
+        Check(superseded is null&&startupMetrics.Contains("unitedStartupHeadChanged"),"changed access generation rejects startup");
         var fast=await store.TryReadStartupAsync(scope,1,(baseline,evidence,_)=>Task.FromResult(baseline.Entries.Count==1&&evidence is not null),()=>true,default);
         Check(fast is {ReconciliationPending:true,Mode:"full"}&&fast.Revision==seeded.Revision&&builds==2&&recoveries==0,"startup serves only authorized baseline without projecting or claiming freshness");
         store.ClearBaselines();
