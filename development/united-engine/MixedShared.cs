@@ -44,7 +44,7 @@ internal sealed partial class EngineStore
                 }
                 plan=plan with {Families=Array.AsReadOnly(Ordered(roots)),PreviousViews=Array.AsReadOnly(Ordered(views)),
                     Domains=Array.AsReadOnly(plan.Domains.Append(Domain.Metadata).Distinct().Order().ToArray())};
-                if(!ValidSharedPlan(db,tx,plan))throw new PlanCoverageException();
+                if(!ValidSharedPlan(db,tx,plan,allowTemporal:true))throw new PlanCoverageException();
             }
             cancel.ThrowIfCancellationRequested();
             return new(PlanStatus.Ready,plan);

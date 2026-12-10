@@ -249,7 +249,7 @@ internal sealed partial class EngineStore
     }
     private static bool HeaderScope(JsonElement h,Scope s)=>CText(h,"server")==s.S&&CText(h,"profile")==s.P;
     internal ViewCalculationResult CalculateFamilyViews(FamilyRowPatch patch,JsonElement oldHeader,
-        JsonElement currentHeader,DateTimeOffset now,CancellationToken cancel=default)
+        JsonElement currentHeader,DateTimeOffset now,CancellationToken cancel=default,bool mixedTemporal=false)
     {
         var batch=patch.Plan.Batch;
         Validate(batch.Scope);cancel.ThrowIfCancellationRequested();
@@ -265,17 +265,30 @@ internal sealed partial class EngineStore
             // Global rule changes and expired deadlines cannot be inferred
             // from a local family set. Dedicated producer is still required.
             var due=CGet(oldHeader,"carouselNextCheck");
-            if(patch.Plan.TemporalDue||!HeaderScope(oldHeader,batch.Scope)||!HeaderScope(currentHeader,batch.Scope)||
+            if(patch.Plan.TemporalDue!=mixedTemporal||!HeaderScope(oldHeader,batch.Scope)||!HeaderScope(currentHeader,batch.Scope)||
                 !SameHeaderField(oldHeader,currentHeader,"libraries")||!SameHeaderField(oldHeader,currentHeader,"legacyLibraries")||
                 !SameHeaderField(oldHeader,currentHeader,"carouselRules")||
-                (due.ValueKind!=JsonValueKind.Undefined&&(!due.TryGetInt64(out long ms)||ms<=now.ToUnixTimeMilliseconds())))
+                (!mixedTemporal&&due.ValueKind!=JsonValueKind.Undefined&&(due.ValueKind!=JsonValueKind.Number||!due.TryGetInt64(out long ms)||ms<=now.ToUnixTimeMilliseconds())))
                 throw new PlanCoverageException();
             var covered=patch.PreviousRows.Select(r=>r.Id).Concat(patch.CurrentRows.Select(r=>r.Id)).ToHashSet();
             // The old/new full pending report may change membership without
             // changing the row. Reject changes beyond the affected families.
             var pending=PendingIds(oldHeader);pending.SymmetricExceptWith(PendingIds(currentHeader));
             if(!pending.IsSubsetOf(covered))throw new PlanCoverageException();
-            var before=EvaluateFamilyMembership(oldHeader,patch.PreviousRows,now,cancel,out _);
+            var oldTime=now;var oldDeadlines=new Dictionary<Guid,long>();
+            if(mixedTemporal)
+            {
+                using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+                if(!SameBatch(db,tx,batch))return new(PlanStatus.Superseded);
+                oldTime=DateTimeOffset.FromUnixTimeMilliseconds(MixedFirst(db,tx,patch.Plan,oldHeader,now,cancel)-1);
+            }
+            var before=EvaluateFamilyMembership(oldHeader,patch.PreviousRows,oldTime,cancel,out _,oldDeadlines);
+            if(mixedTemporal)
+            {
+                using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+                if(!SameBatch(db,tx,batch))return new(PlanStatus.Superseded);
+                VerifyMixedOldDeadlines(db,tx,patch.Plan,oldDeadlines,cancel);
+            }
             var deadlines=new Dictionary<Guid,long>();
             var after=EvaluateFamilyMembership(currentHeader,patch.CurrentRows,now,cancel,out var next,deadlines);
             var edits=before.Except(after).Select(x=>new ViewMembershipEdit(x.Key,x.Root,true))

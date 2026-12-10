@@ -109,11 +109,11 @@ internal sealed partial class EngineStore
         Func<DateTimeOffset> clock,CancellationToken cancel=default)
         => CommitProjectionCore(observation,previous,clock,false,cancel);
     private ProjectionCommit CommitProjectionCore(ProjectionObservation observation,JsonElement previous,
-        Func<DateTimeOffset> clock,bool rebase,CancellationToken cancel)
+        Func<DateTimeOffset> clock,bool rebase,CancellationToken cancel,bool mixedTemporal=false)
     {
         ArgumentNullException.ThrowIfNull(clock);var draft=observation.Draft;var rows=observation.Rows;
         var batch=draft.Plan.Batch;var scope=batch.Scope;Validate(scope);cancel.ThrowIfCancellationRequested();
-        if(scope.IsShared||batch.Reconcile||draft.Plan.TemporalDue||!observation.Complete||
+        if(scope.IsShared||batch.Reconcile||draft.Plan.TemporalDue!=mixedTemporal||!observation.Complete||
            !ReferenceEquals(rows.Plan,draft.Plan)||!ValidCheckpointSet(observation.Checkpoints))
             return new(CommitResult.Ineligible);
         var checkpoints=observation.Checkpoints.Select(c=>c with {Fingerprint=c.Fingerprint.ToLowerInvariant()}).OrderBy(c=>c.Domain).ToArray();
@@ -121,7 +121,7 @@ internal sealed partial class EngineStore
         var fingerprints=observation.Fingerprints.ToArray();var dependencies=observation.Dependencies.ToArray();
         var now=clock();
         using var current=JsonDocument.Parse(draft.Json);
-        var calculated=CalculateFamilyViews(rows,previous,current.RootElement,now,cancel);
+        var calculated=CalculateFamilyViews(rows,previous,current.RootElement,now,cancel,mixedTemporal);
         if(calculated.Status!=PlanStatus.Ready)return new(calculated.Status==PlanStatus.Superseded?CommitResult.Superseded:CommitResult.Ineligible);
         var membership=calculated.Patch!;
         long? expectedNext;
@@ -144,22 +144,27 @@ internal sealed partial class EngineStore
         void CheckClock()
         {
             cancel.ThrowIfCancellationRequested();var latest=clock();
-            if(latest<now||(oldNext is long old&&old<=latest.ToUnixTimeMilliseconds())||
+            if(latest<now||(!mixedTemporal&&oldNext is long old&&old<=latest.ToUnixTimeMilliseconds())||
                 (expectedNext is long next&&next<=latest.ToUnixTimeMilliseconds()))
                 throw new InvalidDataException("Temporal boundary crossed during commit");
         }
         var result=CommitCore(batch,prepared,(db,tx)=>{
             CheckClock();
-            if(rebase)
+            if(mixedTemporal)
             {
-                var oldSeal=ReadProjectionSeal(db,tx,scope,allowPending:batch.Entries.Count!=0,allowSharedLag:true);
+                if(!ValidSharedPlan(db,tx,draft.Plan,requireShared:rebase,allowTemporal:true))throw new InvalidDataException("Mixed journal changed");
+                MixedFirst(db,tx,draft.Plan,previous,now,cancel);
+            }
+            if(rebase||mixedTemporal)
+            {
+                var oldSeal=ReadProjectionSeal(db,tx,scope,allowPending:batch.Entries.Count!=0,allowSharedLag:rebase);
                 if(oldSeal is null)throw new InvalidDataException("Missing previous shared-generation seal");
             }
             var baseline=CaptureHeaderWriteBase(db,tx,draft,previous,cancel);
             priorRevision=baseline.Revision;
             var stored=ApplyStoredViews(db,tx,membership,CText(previous,"carouselIndexHash"),cancel);
             var count=ApplyFamilyRows(db,tx,rows,cancel);
-            written=ApplyCoreHeader(db,tx,baseline,draft,stored,count,membership,now,cancel);
+            written=ApplyCoreHeader(db,tx,baseline,draft,stored,count,membership,now,cancel,mixedTemporal);
             if(written.NextCheck!=expectedNext||(written.Revision!=priorRevision)!=(deltas.Length!=0))
                 throw new InvalidDataException("Revision delta mismatch");
         },(db,tx)=>{

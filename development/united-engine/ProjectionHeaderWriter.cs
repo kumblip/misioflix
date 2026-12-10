@@ -129,7 +129,7 @@ internal sealed partial class EngineStore
 
     internal HeaderWriteResult ApplyCoreHeader(SqliteConnection db,SqliteTransaction tx,HeaderWriteBase baseline,
         CoreHeaderDraft draft,StoredViewPatch views,RowWriteResult rows,ViewMembershipPatch membership,
-        DateTimeOffset now,CancellationToken cancel=default)
+        DateTimeOffset now,CancellationToken cancel=default,bool mixedTemporal=false)
     {
         var batch=draft.Plan.Batch;var scope=batch.Scope;cancel.ThrowIfCancellationRequested();
         if(!ReferenceEquals(baseline.Batch,batch)||!ReferenceEquals(views.Batch,batch)||
@@ -152,7 +152,7 @@ internal sealed partial class EngineStore
         using(var c=Command(db,tx,TemporalFirst,Args(scope)))
             oldNext=c.ExecuteScalar() is long ms?ms:null;
         var oldDue=CGet(before.RootElement,"carouselNextCheck");
-        if(oldNext.HasValue?(oldDue.ValueKind!=JsonValueKind.Number||!oldDue.TryGetInt64(out long oldMs)||oldMs!=oldNext.Value||oldMs<=now.ToUnixTimeMilliseconds()):
+        if(oldNext.HasValue?(oldDue.ValueKind!=JsonValueKind.Number||!oldDue.TryGetInt64(out long oldMs)||oldMs!=oldNext.Value||(!mixedTemporal&&oldMs<=now.ToUnixTimeMilliseconds())):
             oldDue.ValueKind!=JsonValueKind.Undefined)
             throw new InvalidDataException("Old deadline baseline mismatch");
         var next=NextHeaderDeadline(db,tx,scope,membership.Deadlines,now,cancel);

@@ -354,13 +354,70 @@ internal static class ProjectionCoordinatorTests
             store.ReadProjectionSeal(a)?.Revision==mixedDone.Header!.Revision&&store.GetState(b)==b0&&Rev(b)==bRev,"both streams and seal committed atomically, sibling unchanged");
         Check(store.CommitMixedShared(mixed,mixedOld,()=>now.AddDays(4)).Status==CommitResult.Superseded,"mixed batch cannot replay");
         renamedRoot=mixedRoot;otherRow=mixedOther;noChange=mixedDone;
+        // Three streams, including a due root not present in the source plan.
+        using var tripleHeader=JsonDocument.Parse(noChange.Header!.FullHeader);
+        var tripleOld=tripleHeader.RootElement;
+        Check(store.AppendCarouselDue(a,store.GetState(a),Ms(6),now.AddDays(6))==IngressResult.Recorded,"mixed explicit time signal");
+        SharedSignal();
+        Check(store.Append(a,new(Guid.NewGuid(),Domain.NativeUser,EventKind.Invalidate,root,episode))==AppendResult.Added,"mixed private playback signal");
+        var triplePlan=store.PlanMixedShared(a,(s,d,id,h,c)=>[root]);
+        Check(triplePlan.Status==PlanStatus.Ready&&triplePlan.Plan!.TemporalDue&&triplePlan.Plan.Families.SequenceEqual([root]),"source plan excludes special time address");
+        var expanded=store.ExpandTemporalPlan(triplePlan.Plan!,now.AddDays(6));
+        Check(expanded.Status==PlanStatus.Ready&&expanded.Plan!.Families.ToHashSet().SetEquals([root,untouched])&&
+            expanded.Plan.Domains.SequenceEqual([Domain.Metadata,Domain.NativeUser,Domain.Carousel]),"due root joins source families once");
+        var nextRootNode=JsonNode.Parse(renamedRoot.GetRawText())!.AsObject();
+        nextRootNode["history"]!["count"]=99;
+        var nextRoot=JsonSerializer.SerializeToElement(nextRootNode);
+        var nextOtherNode=JsonNode.Parse(otherRow.GetRawText())!.AsObject();
+        nextOtherNode["facts"]!["last_played"]=now.AddDays(6).ToString("O");
+        var nextOther=JsonSerializer.SerializeToElement(nextOtherNode);
+        ProjectionObservation TimedMixedObservation(IncrementalPlan p,JsonElement header,JsonElement beforeRoot,
+            JsonElement beforeOther,JsonElement currentRoot,JsonElement currentOther)
+        {
+            var r=store.CalculateResume(p,header,new(a,true,Resume()),(s,id,c)=>null).Patch!;
+            var q=store.CalculatePending(p,header,new Dictionary<Guid,int>(),new(a,101,true,p.Families,Pending(),new Dictionary<Guid,int>()),(s,id,c)=>null).Patch!;
+            var d=store.ComposeCoreHeader(p,header,r,q,new(p.Batch,true,Archive(3)),(s,account,id,current,c)=>[root]).Draft!;
+            int reads=0;
+            var diff=store.CalculateFamilyRows(p,(s,id,c)=>{reads++;return new(a,id,id==root?[beforeRoot,newSeason]:[beforeOther]);},
+                (s,id,c)=>{reads++;return new(a,id,id==root?[currentRoot,newSeason]:[currentOther]);});
+            Check(diff.Status==PlanStatus.Ready&&reads==4,"mixed temporal reads each family once per side");
+            return new(d,diff.Patch!,true,sharedCps,[],[]);
+        }
+        var triple=TimedMixedObservation(expanded.Plan!,tripleOld,renamedRoot,otherRow,nextRoot,nextOther);
+        var tripleBase=store.GetState(a);var tripleRev=Rev(a);
+        Check(store.CommitMixedShared(triple,tripleOld,()=>now.AddDays(6)).Status==CommitResult.Ineligible,"source-only path cannot consume time event");
+        Sql("CREATE TRIGGER reject_triple_seal BEFORE UPDATE ON profile_validation BEGIN SELECT RAISE(ABORT,'triple fault'); END;");
+        failed=false;try{store.CommitMixedTemporal(triple,tripleOld,()=>now.AddDays(6));}catch(SqliteException){failed=true;}
+        Check(failed&&store.GetState(a)==tripleBase&&Rev(a)==tripleRev&&View(timedKey)!="[]"&&Read(a,root)==Canon(renamedRoot),"all three streams rollback together");
+        Sql("DROP TRIGGER reject_triple_seal;");
+        ticks=0;
+        failed=false;try{store.CommitMixedTemporal(triple,tripleOld,()=>++ticks>=3?now.AddDays(8):now.AddDays(6));}catch(InvalidDataException){failed=true;}
+        Check(failed&&store.GetState(a)==tripleBase&&Rev(a)==tripleRev,"new deadline during mixed transaction rolls back");
+        var tripleDone=store.CommitMixedTemporal(triple,tripleOld,()=>now.AddDays(6));
+        Check(tripleDone.Status==CommitResult.Committed&&tripleDone.Header!.NextCheck==Ms(8)&&View(timedKey)=="[]"&&
+            tripleDone.Header.Revision==Revision(tripleDone.Header.FullHeader,nextRoot,newSeason,nextOther),"time exit and source edits in one revision");
+        Check(store.GetState(a).Cursor==tripleBase.Head&&store.GetState(a).SharedGeneration==store.GetState(a.Shared).Generation&&
+            store.ReadProjectionSeal(a)?.Revision==tripleDone.Header!.Revision&&store.GetState(b)==b0&&Rev(b)==bRev,"three streams and seal committed atomically");
+        // Source pending before scheduler: no synthetic event needed.
+        Check(store.Append(a,new(Guid.NewGuid(),Domain.NativeUser,EventKind.Invalidate,root,episode))==AppendResult.Added,"source before deadline");
+        Check(store.AppendCarouselDue(a,store.GetState(a),Ms(8),now.AddDays(8))==IngressResult.Superseded,"scheduler cannot append to dirty profile");
+        var privateBatch=store.Capture(a)!;var privatePlan=store.PlanIncremental(privateBatch,(s,d,id,h,c)=>[root]);
+        var implicitPlan=store.ExpandTemporalPlan(privatePlan.Plan!,now.AddDays(8));
+        Check(implicitPlan.Status==PlanStatus.Ready&&implicitPlan.Plan!.TemporalDue&&implicitPlan.Plan.Families.ToHashSet().SetEquals([root,untouched])&&
+            implicitPlan.Plan.Batch.Entries.Count==1,"implicit due roots without synthetic journal event");
+        using var implicitHeader=JsonDocument.Parse(tripleDone.Header!.FullHeader);
+        var implicitObs=TimedMixedObservation(implicitPlan.Plan!,implicitHeader.RootElement,nextRoot,nextOther,nextRoot,nextOther);
+        var implicitDone=store.CommitMixedTemporal(implicitObs,implicitHeader.RootElement,()=>now.AddDays(8));
+        Check(implicitDone.Status==CommitResult.Committed&&implicitDone.Header!.NextCheck==Ms(10)&&implicitDone.Header.Revision!=tripleDone.Header.Revision&&
+            View(timedKey)=="[]"&&store.GetState(a).Cursor==privateBatch.Base.Head,"deadline-only mixed revision advances without row delta");
+        renamedRoot=nextRoot;otherRow=nextOther;noChange=implicitDone;
         // Confirmed invisible/absent family: no implicit delete based on
         // shared receipt alone. Explicit authorized producer result required.
         SharedSignal();
         using var removalHeader=JsonDocument.Parse(noChange.Header!.FullHeader);
         rb=RebaseObservation(removalHeader.RootElement,renamedRoot,[]);
-        Check(store.CommitSharedRebase(rb with {Complete=false},removalHeader.RootElement,()=>now.AddDays(4)).Status==CommitResult.Ineligible&&Read(a,root)!="","incomplete authorization observation cannot remove family");
-        var removedShared=store.CommitSharedRebase(rb,removalHeader.RootElement,()=>now.AddDays(4));
+        Check(store.CommitSharedRebase(rb with {Complete=false},removalHeader.RootElement,()=>now.AddDays(8)).Status==CommitResult.Ineligible&&Read(a,root)!="","incomplete authorization observation cannot remove family");
+        var removedShared=store.CommitSharedRebase(rb,removalHeader.RootElement,()=>now.AddDays(8));
         Check(removedShared.Status==CommitResult.Committed&&Read(a,root)==""&&Read(a,added)==""&&Read(b,root)!=""&&Read(a,untouched)==Canon(otherRow),"explicit complete absence removes only scoped family");
         Sql("UPDATE profile_validation SET evidence_hash='corrupted' WHERE profile='"+a.P+"'");
         Check(store.ReadProjectionSeal(a) is null,"corrupted evidence refused");

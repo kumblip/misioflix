@@ -18,26 +18,30 @@ internal sealed partial class EngineStore
                !Guid.TryParseExact(r.GetString(4),"N",out var root)||
                !Guid.TryParseExact(r.GetString(5),"N",out var source))return null;
             var change=new Change(eventId,(Domain)r.GetInt32(2),(EventKind)r.GetInt32(3),root,source);
-            if(!Supported(scope,change)||change.Domain==Domain.Carousel||
+            if(!Supported(scope,change)||
                r.GetInt64(0)!=state.Cursor+entries.Count+1)return null;
             entries.Add(new(r.GetInt64(0),change));
         }
         return entries.Count==state.Head-state.Cursor?entries.ToArray():null;
     }
-    private bool ValidSharedPlan(SqliteConnection db,SqliteTransaction tx,IncrementalPlan plan)
+    private bool ValidSharedPlan(SqliteConnection db,SqliteTransaction tx,IncrementalPlan plan,bool requireShared=true,bool allowTemporal=false)
     {
         var batch=plan.Batch;
-        if(batch.Scope.IsShared||batch.Reconcile||batch.Base.SharedGeneration>=batch.Shared.Generation||
-           plan.TemporalDue||plan.Families.Count>PlanFamilyLimit||plan.Families.Contains(Guid.Empty)||
+        if(batch.Scope.IsShared||batch.Reconcile||(requireShared?batch.Base.SharedGeneration>=batch.Shared.Generation:batch.Base.SharedGeneration!=batch.Shared.Generation)||
+           (plan.TemporalDue&&!allowTemporal)||plan.Families.Count>PlanFamilyLimit||plan.Families.Contains(Guid.Empty)||
            plan.Families.Distinct().Count()!=plan.Families.Count)return false;
         var changes=ReadSharedChanges(db,tx,batch.Scope,CancellationToken.None);
         if(changes.Status!=PlanStatus.Ready||changes.Private!=batch.Base||changes.Shared!=batch.Shared||
-            changes.Roots.Count==0||!changes.Roots.All(plan.Families.Contains))return false;
+            (requireShared&&changes.Roots.Count==0)||!changes.Roots.All(plan.Families.Contains))return false;
         var entries=ReadMixedEntries(db,tx,batch.Scope,batch.Base);
         if(entries is null||!entries.SequenceEqual(batch.Entries))return false;
-        var groups=entries.GroupBy(e=>(e.Change.Domain,e.Change.SourceId)).ToArray();
+        var groups=entries.Where(e=>e.Change.Domain!=Domain.Carousel).GroupBy(e=>(e.Change.Domain,e.Change.SourceId)).ToArray();
+        if(entries.Any(e=>e.Change.Domain==Domain.Carousel)&&!plan.TemporalDue)return false;
+        var domains=entries.Select(e=>e.Change.Domain);
+        if(requireShared)domains=domains.Append(Domain.Metadata);
+        if(plan.TemporalDue)domains=domains.Append(Domain.Carousel);
         if(plan.Sources.Count!=groups.Length||
-           !plan.Domains.SequenceEqual(entries.Select(e=>e.Change.Domain).Append(Domain.Metadata).Distinct().Order()))
+           !plan.Domains.SequenceEqual(domains.Distinct().Order()))
             return false;
         var families=plan.Families.ToHashSet();
         foreach(var group in groups)
