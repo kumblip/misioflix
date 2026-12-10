@@ -89,7 +89,7 @@ class Storage(unittest.TestCase):
         self.db.execute('BEGIN IMMEDIATE');self.assertEqual(self.runsql('ServerGap',reason=4).rowcount,3);self.db.commit()
         for p in (P,Q,shared):self.assertEqual(self.state(p=p)[4:6],(1,4))
         self.assertEqual(self.state(s='f'*32),before_other)
-        self.assertEqual(self.db.execute('SELECT version FROM united_engine_schema').fetchone()[0],2)
+        self.assertEqual(self.db.execute('SELECT version FROM united_engine_schema').fetchone()[0],3)
     def test_checkpoint_coverage(self):
         self.prepared();self.commitstate(1,p=Q)
         for domain in range(1,10):

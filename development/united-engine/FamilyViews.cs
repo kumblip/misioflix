@@ -6,7 +6,7 @@ namespace MisioFlix.United.Development;
 
 internal sealed record ViewMembershipEdit(string Key,Guid Root,bool Remove);
 internal sealed record ViewMembershipPatch(FamilyRowPatch Rows,IReadOnlyList<ViewMembershipEdit> Edits,
-    IReadOnlyList<string> ChangedKeys,long? AffectedNextCheck,int EvaluatedFamilies);
+    IReadOnlyList<string> ChangedKeys,long? AffectedNextCheck,int EvaluatedFamilies,IReadOnlyList<DeadlineEdit> Deadlines);
 internal sealed record ViewCalculationResult(PlanStatus Status,ViewMembershipPatch? Patch=null);
 
 // Prototype predicate reuse. CI checks the copied predicate blocks against
@@ -116,7 +116,7 @@ internal sealed partial class EngineStore
     private const int ViewEvaluationLimit=1_048_576;
     private const int MembershipLimit=100_000;
     private static HashSet<(string Key,Guid Root)> EvaluateFamilyMembership(JsonElement h,
-        IReadOnlyList<ProjectedRow> records,DateTimeOffset now,CancellationToken cancel,out long? nextCheck)
+        IReadOnlyList<ProjectedRow> records,DateTimeOffset now,CancellationToken cancel,out long? nextCheck,Dictionary<Guid,long>? deadlines=null)
     {
         if(CGet(h,"libraries").ValueKind!=JsonValueKind.Array||CGet(h,"carouselRules").ValueKind!=JsonValueKind.Object)
             throw new PlanCoverageException();
@@ -213,7 +213,12 @@ internal sealed partial class EngineStore
             if(CTemporal(def))foreach(var row in roots.Where(Candidate))
             {
                 var boundary=CNextBoundary(def,row,now);
-                if(boundary.HasValue&&(next is null||boundary.Value<next.Value))next=boundary;
+                if(boundary.HasValue)
+                {
+                    if(next is null||boundary.Value<next.Value)next=boundary;
+                    var root=RowId(row,"id");
+                    if(deadlines is not null&&(!deadlines.TryGetValue(root,out var oldDue)||boundary.Value<oldDue))deadlines[root]=boundary.Value;
+                }
             }
         }
         nextCheck=next;
@@ -264,7 +269,8 @@ internal sealed partial class EngineStore
             var pending=PendingIds(oldHeader);pending.SymmetricExceptWith(PendingIds(currentHeader));
             if(!pending.IsSubsetOf(covered))throw new PlanCoverageException();
             var before=EvaluateFamilyMembership(oldHeader,patch.PreviousRows,now,cancel,out _);
-            var after=EvaluateFamilyMembership(currentHeader,patch.CurrentRows,now,cancel,out var next);
+            var deadlines=new Dictionary<Guid,long>();
+            var after=EvaluateFamilyMembership(currentHeader,patch.CurrentRows,now,cancel,out var next,deadlines);
             var edits=before.Except(after).Select(x=>new ViewMembershipEdit(x.Key,x.Root,true))
                 .Concat(after.Except(before).Select(x=>new ViewMembershipEdit(x.Key,x.Root,false)))
                 .OrderBy(x=>x.Key,StringComparer.Ordinal).ThenBy(x=>x.Root).ToArray();
@@ -279,7 +285,7 @@ internal sealed partial class EngineStore
             cancel.ThrowIfCancellationRequested();
             // AffectedNextCheck is NOT the global deadline. C.2 must maintain
             // a complete temporal index before commit is enabled.
-            return new(PlanStatus.Ready,new(patch,Array.AsReadOnly(edits),Array.AsReadOnly(keys),next,patch.Plan.Families.Count));
+            return new(PlanStatus.Ready,new(patch,Array.AsReadOnly(edits),Array.AsReadOnly(keys),next,patch.Plan.Families.Count,Array.AsReadOnly(patch.Plan.Families.Select(id=>new DeadlineEdit(id,deadlines.TryGetValue(id,out var ms)?ms:null)).ToArray())));
         }
         catch(PlanCoverageException)
         {

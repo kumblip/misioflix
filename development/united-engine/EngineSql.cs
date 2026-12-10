@@ -5,8 +5,8 @@ internal static class EngineSql
 {
     internal const string Schema = """
 CREATE TABLE IF NOT EXISTS united_engine_schema (
- id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL CHECK(version=2));
-INSERT INTO united_engine_schema(id,version) VALUES(1,2) ON CONFLICT(id) DO NOTHING;
+ id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL CHECK(version=3));
+INSERT INTO united_engine_schema(id,version) VALUES(1,3) ON CONFLICT(id) DO NOTHING;
 CREATE TABLE IF NOT EXISTS united_engine_state (
  server TEXT NOT NULL, scope TEXT NOT NULL,
  generation INTEGER NOT NULL DEFAULT 0 CHECK(generation>=0),
@@ -50,6 +50,16 @@ CREATE TABLE IF NOT EXISTS united_revision_log (
  item_id TEXT NOT NULL,
  PRIMARY KEY(server,scope,generation,ordinal),
  FOREIGN KEY(server,scope) REFERENCES united_engine_state(server,scope)) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS united_temporal_coverage (
+ server TEXT NOT NULL, scope TEXT NOT NULL, generation INTEGER NOT NULL, cursor INTEGER NOT NULL,
+ PRIMARY KEY(server,scope),
+ FOREIGN KEY(server,scope) REFERENCES united_engine_state(server,scope)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS united_temporal_due (
+ server TEXT NOT NULL, scope TEXT NOT NULL, root TEXT NOT NULL, due_ms INTEGER NOT NULL,
+ PRIMARY KEY(server,scope,root),
+ FOREIGN KEY(server,scope) REFERENCES united_engine_state(server,scope)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS united_temporal_order ON united_temporal_due(server,scope,due_ms,root);
 """;
     internal const string Ensure = "INSERT INTO united_engine_state(server,scope) VALUES($s,$p) ON CONFLICT(server,scope) DO NOTHING";
     internal const string State = "SELECT generation,serial,head,cursor,gap,gap_reason,prepared,shared_generation FROM united_engine_state WHERE server=$s AND scope=$p";

@@ -29,7 +29,7 @@ internal sealed record FingerprintEdit(Domain Domain,Guid Source,Guid Root,strin
 internal enum DependencyKind { Family=1, Source=2, Mal=3, View=4 }
 internal sealed record DependencyEdit(DependencyKind Kind,Guid Source,Guid Dependent,bool Remove);
 internal sealed record Prepared(IReadOnlyList<Delta> Delta,IReadOnlyList<Checkpoint> Checkpoints,
-    IReadOnlyList<FingerprintEdit>? Fingerprints=null,IReadOnlyList<DependencyEdit>? Dependencies=null);
+    IReadOnlyList<FingerprintEdit>? Fingerprints=null,IReadOnlyList<DependencyEdit>? Dependencies=null,TemporalUpdate? Temporal=null);
 
 /// <summary>Experimental durable coordination only; no Jellyfin callbacks, authorization or reader.</summary>
 internal sealed partial class EngineStore
@@ -63,14 +63,14 @@ internal sealed partial class EngineStore
         using var db=Open();using var tx=db.BeginTransaction(deferred:false);
         // An existing version marker with missing tables is damage, not an empty database.
         // Never silently recreate a lost journal/checkpoint table and call it current.
-        const string names="'united_engine_schema','united_engine_state','united_change_log','united_source_checkpoint','united_source_fingerprint','united_dependency','united_revision_log'";
+        const string names="'united_engine_schema','united_engine_state','united_change_log','united_source_checkpoint','united_source_fingerprint','united_dependency','united_revision_log','united_temporal_coverage','united_temporal_due'";
         using var count=Command(db,tx,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ("+names+")");
         long tables=Convert.ToInt64(count.ExecuteScalar());
         if(tables!=0)
         {
-            if(tables!=7)throw new InvalidOperationException("Incomplete engine schema; restore or repair explicitly");
+            if(tables!=9)throw new InvalidOperationException("Incomplete engine schema; restore or repair explicitly");
             using var check=Command(db,tx,"SELECT version FROM united_engine_schema WHERE id=1");
-            if(Convert.ToInt64(check.ExecuteScalar())!=2)throw new InvalidOperationException("Unknown engine schema");
+            if(Convert.ToInt64(check.ExecuteScalar())!=3)throw new InvalidOperationException("Unknown engine schema");
         }
         Run(db,tx,EngineSql.Schema);tx.Commit(); // PRAGMA user_version deliberately untouched
     }
@@ -156,6 +156,8 @@ internal sealed partial class EngineStore
         Validate(scope);using var db=Open();using var tx=db.BeginTransaction(deferred:false);Ensure(db,tx,scope);
         Run(db,tx,EngineSql.Invalidate,Args(scope));
         foreach(var sql in new[]{EngineSql.ClearCheckpoints,EngineSql.ClearFingerprints,EngineSql.ClearDependencies})Run(db,tx,sql,Args(scope));
+        ClearTemporalCoverage(db,tx,scope);
+        Run(db,tx,"DELETE FROM united_temporal_due WHERE server=$s AND scope=$p",Args(scope));
         tx.Commit();
     }
     // Capture all pending events, bounded by the queue limit. Heavy calculation happens outside transaction.
@@ -188,6 +190,8 @@ internal sealed partial class EngineStore
         Validate(batch.Scope);ArgumentNullException.ThrowIfNull(apply);
         var deltas=prepared.Delta.ToArray();var checkpoints=prepared.Checkpoints.ToArray();
         var fingerprints=prepared.Fingerprints?.ToArray()??[];var dependencies=prepared.Dependencies?.ToArray()??[];
+        var temporal=prepared.Temporal is { } t?new TemporalUpdate(t.Complete,t.Edits.ToArray()):null;
+        if(temporal is not null&&(batch.Scope.IsShared||temporal.Complete!=batch.Reconcile||temporal.Edits.Count>(temporal.Complete?100_000:PlanFamilyLimit)||temporal.Edits.Any(e=>e.Root==Guid.Empty||e.DueMs is long ms&&(ms< -62135596800000L||ms>253402300799999L))||temporal.Edits.Select(e=>e.Root).Distinct().Count()!=temporal.Edits.Count))throw new ArgumentException("Invalid temporal update");
         static bool Hash(string h)=>h.Length==64&&h.All(Uri.IsHexDigit);
         if(deltas.Length>4096||deltas.Any(d=>!Enum.IsDefined(d.Kind)||d.Id==Guid.Empty)||deltas.Distinct().Count()!=deltas.Length||
            checkpoints.Any(c=>!Enum.IsDefined(c.Domain)||!Hash(c.Fingerprint))||checkpoints.Select(c=>c.Domain).Distinct().Count()!=checkpoints.Length||
@@ -213,8 +217,10 @@ internal sealed partial class EngineStore
         }
         if(!current.Prepared&&(deltas.Length!=1||deltas[0].Kind!=DeltaKind.Reset))return CommitResult.Ineligible;
         if(fingerprints.Any(f=>!checkpoints.Any(c=>c.Domain==f.Domain)))return CommitResult.Ineligible;
+        if(temporal is not null&&!temporal.Complete&&!TemporalCovered(db,tx,batch.Scope,current))return CommitResult.Ineligible;
         long generation=deltas.Length==0?current.Generation:checked(current.Generation+1);
         apply(db,tx);
+        ApplyTemporal(db,tx,batch,temporal,generation);
         foreach(var f in fingerprints)
         {
             var args=Args(batch.Scope,("$domain",(int)f.Domain),("$id",f.Source.ToString("N")));

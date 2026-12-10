@@ -89,7 +89,7 @@ internal static class EventIngressTests
         // Schema 1 belongs to the discarded A.2 test fixture, never migrate it silently.
         var oldPath=Path.Combine(directory,"old-test-schema.db");
         using(var db=new SqliteConnection($"Data Source={oldPath};Pooling=False"))
-        {db.Open();using var c=db.CreateCommand();c.CommandText=EngineSql.Schema.Replace("CHECK(version=2)","CHECK(version=1)").Replace("VALUES(1,2)","VALUES(1,1)").Replace("root TEXT NOT NULL, source_id TEXT NOT NULL,","root TEXT NOT NULL,");c.ExecuteNonQuery();}
+        {db.Open();using var c=db.CreateCommand();c.CommandText=EngineSql.Schema.Replace("CHECK(version=3)","CHECK(version=1)").Replace("VALUES(1,3)","VALUES(1,1)").Replace("root TEXT NOT NULL, source_id TEXT NOT NULL,","root TEXT NOT NULL,");c.ExecuteNonQuery();}
         try{new EngineStore(oldPath).Initialize();throw new Exception("old schema accepted");}catch(InvalidOperationException){}
         Console.WriteLine("All C# ingress tests passed.");
     }
