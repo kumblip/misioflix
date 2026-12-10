@@ -185,7 +185,7 @@ internal sealed partial class EngineStore
     // Trusted internal producer callback: SQLite writes ONLY, on this transaction; no commit/rollback,
     // network, MAL writes or side effects. Integration must bind a typed projection writer in gate C.
     // Completeness and delta equality are producer obligations, not an authorization grant.
-    internal CommitResult Commit(Batch batch,Prepared prepared,Action<SqliteConnection,SqliteTransaction> apply)
+    internal CommitResult Commit(Batch batch,Prepared prepared,Action<SqliteConnection,SqliteTransaction> apply,Action<SqliteConnection,SqliteTransaction>? finalize=null)
     {
         Validate(batch.Scope);ArgumentNullException.ThrowIfNull(apply);
         var deltas=prepared.Delta.ToArray();var checkpoints=prepared.Checkpoints.ToArray();
@@ -234,6 +234,7 @@ internal sealed partial class EngineStore
         // Retain a bounded replay window. Never remove unacknowledged entries.
         Run(db,tx,EngineSql.PruneEvents,Args(batch.Scope,("$cut",Math.Max(0,current.Head-1024))));
         Run(db,tx,EngineSql.PruneRevisions,Args(batch.Scope,("$cut",Math.Max(0,generation-256))));
+        finalize?.Invoke(db,tx);
         tx.Commit();return CommitResult.Committed;
     }
 }

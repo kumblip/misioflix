@@ -110,6 +110,7 @@ try
     ProjectionRowWriterTests.Run(directory);
     StoredViewWriterTests.Run(directory);
     ProjectionHeaderWriterTests.Run(directory);
+    ProjectionCoordinatorTests.Run(directory);
     Console.WriteLine("All C# engine tests passed.");
 }
 finally{Directory.Delete(directory,true);}

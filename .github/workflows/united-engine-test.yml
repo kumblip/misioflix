@@ -1,4 +1,4 @@
-name: United — testy zapisu nagłówka C.3.2b.1
+name: United — testy koordynatora C.3.2b.2
 
 on:
   push:
@@ -29,7 +29,7 @@ jobs:
         run: python3 development/united-engine/test_row_writer_parity.py
       - name: Zgodność kodowania widoków z produkcją
         run: python3 development/united-engine/test_view_writer_parity.py
-      - name: Kompilacja i testy C# United A.2–C.3.2b.1
+      - name: Kompilacja i testy C# United A.2–C.3.2b.2
         run: dotnet run --project development/united-engine/EngineTests.csproj --configuration Release
       - name: Kompilacja adaptera zdarzeń Jellyfin 12.4
         run: dotnet build development/united-jellyfin-adapter/AdapterCompile.csproj --configuration Release

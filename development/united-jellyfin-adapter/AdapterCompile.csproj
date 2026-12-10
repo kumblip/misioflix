@@ -26,6 +26,7 @@
     <Compile Include="../united-engine/ProjectionRowWriter.cs" Link="ProjectionRowWriter.cs" />
     <Compile Include="../united-engine/StoredViewWriter.cs" Link="StoredViewWriter.cs" />
     <Compile Include="../united-engine/ProjectionHeaderWriter.cs" Link="ProjectionHeaderWriter.cs" />
+    <Compile Include="../united-engine/ProjectionCoordinator.cs" Link="ProjectionCoordinator.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.MisioFlix/Services/UnitedCarouselText.cs" Link="UnitedCarouselText.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.MisioFlix/Configuration/PluginConfiguration.cs" Link="PluginConfiguration.cs" />
   </ItemGroup>
