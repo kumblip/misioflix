@@ -30,18 +30,19 @@ test('MAL header roundtrip including removals and changed account',()=>{
 // rollback, indexes, key ranges and transaction completion. This is a simulated
 // IndexedDB environment, not a real browser.
 function simulatedIDB(){
- const dbs=new Map(),writes=[],clone=x=>x===undefined?undefined:structuredClone(x),keyOf=x=>JSON.stringify(x);
+ const reads={count:0,sharedGet:0};const dbs=new Map(),writes=[],clone=x=>x===undefined?undefined:structuredClone(x),keyOf=x=>JSON.stringify(x);
  const matches=(key,q)=>q?.range?Array.isArray(key)&&key[0]===q.lower[0]&&String(key[1])>=q.lower[1]&&String(key[1])<=q.upper[1]:keyOf(key)===keyOf(q);
  function objectStore(t,name){
   const schema=t.db.schemas.get(name),data=t.data.get(name);
   function key(value){return Array.isArray(schema.keyPath)?schema.keyPath.map(k=>value[k]):value[schema.keyPath];}
   return {name,
-   get:k=>t.queue(()=>clone(data.get(keyOf(k))?.value)),
+   count:()=>t.queue(()=>data.size),
+   get:k=>{if(name==='shared')reads.sharedGet++;return t.queue(()=>clone(data.get(keyOf(k))?.value));},
    getAll:q=>t.queue(()=>[...data.values()].filter(x=>q===undefined||matches(x.key,q)).sort((a,b)=>keyOf(a.key).localeCompare(keyOf(b.key))).map(x=>clone(x.value))),
    put:v=>{if(t.fail===name)throw Error('fixture write failed: '+name);return t.queue(()=>{const k=key(v);data.set(keyOf(k),{key:k,value:clone(v)});t.operations.push(['put',name,clone(k)]);return k;});},
    delete:q=>t.queue(()=>{for(const [k,v] of [...data])if(matches(v.key,q))data.delete(k);t.operations.push(['delete',name,clone(q)]);}),
    clear:()=>t.queue(()=>data.clear()),
-   index:n=>{const path=schema.indexes.get(n);assert.ok(path);return {count:k=>t.queue(()=>[...data.values()].filter(x=>keyOf(x.value[path])===keyOf(k)).length)};}
+   index:n=>{const path=schema.indexes.get(n);assert.ok(path);return {count:k=>{reads.count++;return t.queue(()=>[...data.values()].filter(x=>keyOf(x.value[path])===keyOf(k)).length);}};}
   };
  }
  const api={open(name,version){const req={};queueMicrotask(()=>{
@@ -53,7 +54,7 @@ function simulatedIDB(){
    };dbs.set(name,db);req.result=db;req.onupgradeneeded?.();}
    else if(version<db.version){req.error=Error('VersionError');req.onerror?.();return;}req.result=db;req.onsuccess?.();
   });return req;}};
- return {api,dbs,writes,range:{bound:(lower,upper)=>({range:true,lower,upper})},records:(name,store)=>[...(dbs.get(name)?.data.get(store)?.values()||[])].map(v=>v.value)};
+ return {api,dbs,writes,reads,range:{bound:(lower,upper)=>({range:true,lower,upper})},records:(name,store)=>[...(dbs.get(name)?.data.get(store)?.values()||[])].map(v=>v.value)};
 }
 
 test('Normalized IndexedDB adapter: shared references, delta, MAL, rollback, profile isolation, old store preservation',async()=>{
@@ -61,7 +62,7 @@ test('Normalized IndexedDB adapter: shared references, delta, MAL, rollback, pro
  const oldName='mf-united-v1';await new Promise(resolve=>{const r=indexedDB.open(oldName,2);r.onupgradeneeded=()=>r.result.createObjectStore('legacy',{keyPath:'key'});r.onsuccess=()=>{const t=r.result.transaction(['legacy'],'readwrite');t.objectStore('legacy').put({key:'old',data:'rollback'});t.oncomplete=resolve;};});
  const name='mf-united-database-v1',storage=U.indexedDBStorage({maxProfiles:2});const key=S+':'+A,other=S+':'+B;
  const a=snapshot(header(A),[row(),row(1,J)]),b=snapshot(header(B),[row(9),row(9,J)]),c=snapshot(header(A,9),[row(8),row(1,J)]);
- await storage.write(key,packet(a),2000);await storage.write(other,packet(b),2000);
+ await storage.write(key,packet(a),2000);assert.equal(f.reads.count,0);assert.equal(f.reads.sharedGet,0);await storage.write(other,packet(b),2000);assert.equal(f.reads.count,2);assert.equal(f.reads.sharedGet,2);
  assert.equal(f.records(name,'shared').length,2);assert.ok(f.records(name,'shared').every(x=>x.refs===2));
  assert.equal(f.records(name,'rows').length,4);assert.equal(f.records(name,'malEntries').length,8);
  await U.decode(await storage.read(key),null,{server:S,profile:A});await U.decode(await storage.read(other),null,{server:S,profile:B});

@@ -23,7 +23,7 @@ class United276(unittest.TestCase):
         self.assertIn('UnitedExternalStamp(uid,exceptFamily:true)!=previous.FamilyIndependent',code)
     def test_bounded_family_io_and_sequential_checks(self):
         code=(S/'MisioFlixUnitedProof.cs').read_text()
-        self.assertIn('previous.Pages.Chunk(family is null?1:3)',code)
+        self.assertIn('(scopedPages??previous.Pages).Chunk(family is null?1:3)',code)
         self.assertIn('foreach(var (path,check,items,raw) in replies)',code)
         self.assertIn('!family.Seen.Add(id)',code)
         self.assertIn('family.Seen.Count!=previous.NativeRows.Count',code)

@@ -290,10 +290,14 @@ END;
     private async Task<bool> SaveAsync(UnitedCatalogScope scope,Snapshot snapshot,CancellationToken cancel,Snapshot? previous=null,Func<bool>? stillCurrent=null,Action<string,double>? observe=null)
     {
         var phase="unitedSaveOpenFailed";
+        var at=System.Diagnostics.Stopwatch.GetTimestamp();
+        void Time(string name){observe?.Invoke(name,System.Diagnostics.Stopwatch.GetElapsedTime(at).TotalMilliseconds);at=System.Diagnostics.Stopwatch.GetTimestamp();}
         await DiskGate.WaitAsync(cancel).ConfigureAwait(false);
+        Time("unitedSaveGate");
         try
         {
             using var db=OpenDatabase(true);using var tx=db.BeginTransaction();
+            Time("unitedSaveOpen");
             var server=scope.Server.ToString("N");var profile=scope.Profile.ToString("N");
             // Delta is legal ONLY against the exact durable base. Never use a
             // RAM revision to overwrite an unrelated on-disk generation.
@@ -301,9 +305,11 @@ END;
             var diskRevision=ReadRevision(db,tx,scope);
             var delta=previous is not null&&diskRevision==previous.Revision;
             if(!delta)previous=null;
+            observe?.Invoke(delta?"unitedSaveDelta":"unitedSaveFull",0);
             phase="unitedSaveHeaderFailed";
-            var header=SplitDatabaseHeader(snapshot.HeaderJson);
             var before=previous is null?null:SplitDatabaseHeader(previous.HeaderJson);
+            var header=before is not null&&previous!.HeaderJson==snapshot.HeaderJson?before:SplitDatabaseHeader(snapshot.HeaderJson,before,previous?.HeaderJson);
+            Time("unitedSaveSplitHeader");
             Execute(db,tx,"INSERT INTO profiles(server,profile,revision,header_json,row_count) VALUES($p0,$p1,$p2,$p3,$p4) ON CONFLICT(server,profile) DO UPDATE SET revision=excluded.revision,header_json=excluded.header_json,row_count=excluded.row_count WHERE revision<>excluded.revision OR header_json<>excluded.header_json OR row_count<>excluded.row_count",server,profile,snapshot.Revision,header.Core,snapshot.Entries.Count);
             if(!delta)
             {
@@ -313,6 +319,7 @@ END;
             }
             else foreach(var id in previous!.Entries.Keys.Where(id=>!snapshot.Entries.ContainsKey(id)))
                 Execute(db,tx,"DELETE FROM profile_items WHERE server=$p0 AND profile=$p1 AND item=$p2",server,profile,id);
+            Time("unitedSaveProfile");
             phase="unitedSaveRowsFailed";
             foreach(var entry in snapshot.Entries.Values)
             {
@@ -325,15 +332,19 @@ END;
                 var oldLinks=previous is not null&&previous.Entries.TryGetValue(entry.Id,out var priorEntry)?SplitRelations(priorEntry.Json).Links:null;
                 SaveRelations(db,tx,server,profile,entry.Id,links,oldLinks);
             }
+            Time("unitedSaveRows");
             phase="unitedSaveHeaderFailed";
             SaveDatabaseHeader(db,tx,server,profile,header,before,cancel);
+            Time("unitedSaveHeader");
             phase="unitedSaveCarouselFailed";
             SaveCarouselViews(db,tx,server,profile,snapshot.CarouselViews?.ToDictionary(x=>x.Key,x=>x.Value,StringComparer.Ordinal)??header.Carousels,cancel);
+            Time("unitedSaveCarousels");
             phase="unitedSaveEvidenceFailed";
             PutColdEvidence(db,tx,server,profile,snapshot);
+            Time("unitedSaveEvidence");
             cancel.ThrowIfCancellationRequested();if(stillCurrent is not null&&!stillCurrent())return false;
             phase="unitedSaveCommitFailed";
-            tx.Commit();return true;
+            tx.Commit();Time("unitedSaveCommit");return true;
         }
         catch(Exception ex) when(IsDiskError(ex)){observe?.Invoke(phase,0);ObserveDiskError(ex,observe);return false;}
         finally{DiskGate.Release();}

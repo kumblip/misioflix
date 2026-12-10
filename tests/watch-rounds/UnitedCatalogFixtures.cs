@@ -127,6 +127,7 @@ internal static class UnitedCatalogFixtures
         await VerifyMigrationHeader(directory);
         await VerifySourcesAndRestore(directory);
         await VerifySelective(directory);
+        VerifyFamilyPagePlan();
         await VerifyMalMetadata(directory);
         await VerifyCarousels(directory);
         await VerifyBackgroundPublication(directory);
@@ -267,6 +268,21 @@ internal static class UnitedCatalogFixtures
         Check(Text(saved,"SELECT revision FROM profiles")==next.Revision&&File.Exists(path),"release backup once, no reset");
         var prepared=await store.PrepareDurableAsync(scope,_=>Task.FromResult(Project(8)),default);
         Check(prepared.Revision==next.Revision&&prepared.Count==1&&store.IsDurable(scope,prepared.Revision),"durable preparation verifies storage");
+    }
+    private static void VerifyFamilyPagePlan()
+    {
+        var a=Guid.NewGuid();var b=Guid.NewGuid();var c=Guid.NewGuid();var d=Guid.NewGuid();
+        var known=new HashSet<Guid>{a,b,c,d};
+        var pages=new Dictionary<string,Guid[]?>{{"one",new[]{a,b}},{"two",new[]{c}},{"three",new[]{d}},{"empty",Array.Empty<Guid>()}};
+        void Check(bool success,string error){if(!success)throw new Exception("United page plan: "+error);}
+        Check(UnitedFamilyPagePlan.Select(pages,known,new HashSet<Guid>{a})?.SetEquals(new[]{"one"})==true,"single changed root page");
+        Check(UnitedFamilyPagePlan.Select(pages,known,new HashSet<Guid>{a,c})?.SetEquals(new[]{"one","two"})==true,"family crosses pages");
+        Check(UnitedFamilyPagePlan.Select(pages,known,new HashSet<Guid>{Guid.NewGuid()}) is null,"unknown changed id");
+        Check(UnitedFamilyPagePlan.Select(pages,known,new HashSet<Guid>()) is null,"empty change");
+        pages["three"]=new[]{a,d};Check(UnitedFamilyPagePlan.Select(pages,known,new HashSet<Guid>{a}) is null,"duplicate id across pages");
+        pages["three"]=null;Check(UnitedFamilyPagePlan.Select(pages,known,new HashSet<Guid>{a}) is null,"legacy or missing page index");
+        pages["three"]=Array.Empty<Guid>();Check(UnitedFamilyPagePlan.Select(pages,known,new HashSet<Guid>{a}) is null,"incomplete coverage");
+        pages["three"]=new[]{d,Guid.NewGuid()};Check(UnitedFamilyPagePlan.Select(pages,known,new HashSet<Guid>{a}) is null,"foreign id");
     }
     private static async Task VerifySelective(string directory)
     {

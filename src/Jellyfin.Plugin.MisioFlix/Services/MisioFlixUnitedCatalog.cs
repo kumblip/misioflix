@@ -137,7 +137,7 @@ public sealed partial class MisioFlixCatalogService
         // A deliberate full check never joins a proof-only flight, but
         // concurrent full checks of the same authenticated generation coalesce.
         var credential=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{auth}\n{accessClock.Active}:{accessClock.Shared}:{accessClock.Profile}:{external}:{fresh}:{fullCheck}"))).ToLowerInvariant();
-        var input=new UnitedInputPages{Observe=Observe};
+        var input=new UnitedInputPages{Observe=Observe,Count=(name,count)=>{if(diagnostic is long gen)MisioFlixDiagnostics.CountWork(gen,(name,count));}};
         var packet = await UnitedStore().ExchangeAsync(scope,schemaVersion,revision,ct=>{
             if(accessClock.Active&&(UnitedSourceClock.Current(user)!=accessClock||external is not null&&UnitedExternalStamp(uid)!=external))
             {

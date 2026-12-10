@@ -171,14 +171,15 @@
     }
     return apply(raw,tree);
   }
-  function splitDiskObject(raw,kind){
-    const members=rawMembers(raw);if(!members)return {shared:{},layout:raw};
+  function splitDiskObject(raw,kind,parsed=undefined){
+    const members=parsed===undefined?rawMembers(raw):parsed;if(!members)return {shared:{},layout:raw};
     const shared=Object.create(null),layout=[];
     for(const {name,member,prefix,value} of members){
       const fields=kind==='row'?diskTechnical:kind==='card'?diskCard:kind==='facts'?diskFacts:null;
       if(fields?.has(name)){shared[name]=member;layout.push(['s',name]);continue;}
       const nested=kind==='row'&&name==='facts'?'facts':kind==='row'&&name==='card'?'card':kind==='row'&&name==='cardVariants'?'variants':kind==='variants'&&(name==='anime'||name==='movies')?'card':null;
-      if(nested&&rawMembers(value)!==null){const part=splitDiskObject(value,nested);shared[name]=part.shared;layout.push(['n',name,prefix,part.layout]);}
+      const nestedMembers=nested?rawMembers(value):null;
+      if(nestedMembers!==null){const part=splitDiskObject(value,nested,nestedMembers);shared[name]=part.shared;layout.push(['n',name,prefix,part.layout]);}
       else layout.push(member);
     }
     return {shared,layout};
@@ -261,7 +262,8 @@
           readReq(s.meta.getAll(),safe,all=>{
             const evicted=[];let used=bytes,count=1;
             for(const x of all.filter(x=>x.key!==key).sort((a,b)=>b.at-a.at)){if(count>=maxProfiles||used+x.bytes>limit)evicted.push(x.key);else{used+=x.bytes;count++;}}
-            const oldRows=[];let previousParts=[];const requests=[];
+            const oldRows=[];let previousParts=[],emptyRows=false;const requests=[];
+            if(!delta)requests.push([s.rows.count(),n=>emptyRows=n===0]);
             if(!delta)requests.push([s.rows.getAll(range(key)),x=>oldRows.push(...x)]);
             else for(const id of new Set([...packet.removed,...prepared.changed.map(x=>x.row.id)]))requests.push([s.rows.get([key,id]),x=>{if(x)oldRows.push(x);}]);
             for(const evict of evicted)requests.push([s.rows.getAll(range(evict)),x=>oldRows.push(...x)]);
@@ -271,7 +273,11 @@
               for(const id of packet.removed)s.rows.delete([key,id]);
               for(const {row} of prepared.changed)s.rows.put(row);
               for(const evict of evicted){s.snapshots.delete(evict);s.meta.delete(evict);s.rows.delete(range(evict));s.malEntries.delete(range(evict));}
-              adjustReferences(s,oldRows,prepared.changed,safe);
+              if(emptyRows&&new Set(prepared.changed.map(x=>x.row.id)).size===prepared.changed.length){
+                // Entire rows store was empty inside this transaction.
+                const refs=new Map();for(const {row,json} of prepared.changed){const old=refs.get(row.sharedKey);need(!old||old.json===json,'Conflicting United shared metadata');refs.set(row.sharedKey,{key:row.sharedKey,json,refs:(old?.refs||0)+1});}
+                for(const value of refs.values())s.shared.put(value);
+              }else adjustReferences(s,oldRows,prepared.changed,safe);
               if(headerChanged){const before=new Map(previousParts.map(p=>[p.part,p.value]));
                 for(const part of before.keys())if(!prepared.header.parts.has(part))s.malEntries.delete([key,part]);
                 for(const [part,value] of prepared.header.parts)if(before.get(part)!==value)s.malEntries.put({key,part,value});

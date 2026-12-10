@@ -182,3 +182,24 @@ internal static class UnitedMalDependencies
     internal static HashSet<int> Changed(IReadOnlyDictionary<int,string> before,IReadOnlyDictionary<int,string> after)
         =>before.Keys.Concat(after.Keys).Distinct().Where(id=>before.GetValueOrDefault(id)!=after.GetValueOrDefault(id)).ToHashSet();
 }
+
+// Page selection is a freshness optimization only, never an access proof.
+// A complete, disjoint index is required; any ambiguity takes the original path.
+internal static class UnitedFamilyPagePlan
+{
+    internal static HashSet<string>? Select(IReadOnlyDictionary<string,Guid[]?> pages,IReadOnlySet<Guid> known,IReadOnlySet<Guid> affected)
+    {
+        if(affected.Count==0||!affected.IsSubsetOf(known)||pages.Count==0)return null;
+        var seen=new HashSet<Guid>();var selected=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var (path,ids) in pages)
+        {
+            if(ids is null)return null;
+            foreach(var id in ids)
+            {
+                if(id==Guid.Empty||!known.Contains(id)||!seen.Add(id))return null;
+                if(affected.Contains(id))selected.Add(path);
+            }
+        }
+        return seen.SetEquals(known)&&selected.Count>0?selected:null;
+    }
+}

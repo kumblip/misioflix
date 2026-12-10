@@ -24,8 +24,8 @@ class ColdStart273(unittest.TestCase):
   proof=(S/'MisioFlixUnitedProof.cs').read_text();service=(S/'MisioFlixUnitedCatalog.cs').read_text()
   self.assertIn('firstLoad:revision is null',service)
   self.assertIn('parallelPages:true',proof)
-  self.assertIn('previous.Pages.Chunk(3)',proof)
-  self.assertIn('return await VerifyUnitedSourcesAsync(caller,origin,auth,uid,scope,input,previous,previous.External,cancel)',proof)
+  self.assertIn('previous.Pages.ToArray().Chunk(3)',proof)
+  self.assertIn('var verified=await VerifyUnitedSourcesAsync(caller,origin,auth,uid,scope,input,previous,previous.External,cancel,parallelPages:true)',proof)
  def test_disk_avoids_repeat_canonicalization(self):
   disk=(S/'UnitedCatalogDisk.cs').read_text();delta=(S/'UnitedCatalogDiskDelta.cs').read_text();store=(S/'UnitedCatalogStore.cs').read_text()
   self.assertIn('JoinRow(string shared,JsonObject row)',disk)

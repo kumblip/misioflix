@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using MediaBrowser.Controller.Entities;
 
 namespace Jellyfin.Plugin.MisioFlix.Services;
 
@@ -15,6 +16,8 @@ public sealed partial class MisioFlixCatalogService
         private readonly Dictionary<string,string> pages=new(StringComparer.Ordinal);
         internal UnitedSharedInput? Shared;
         internal Action<string,double>? Observe;
+        internal Action<string,long>? Count;
+        internal void Work(string name,long count)=>Count?.Invoke(name,count);
         internal void Mark(string name)=>Observe?.Invoke(name,0);
         internal bool Reject(string name){Mark(name);return false;}
         internal void Time(string name,long started)=>Observe?.Invoke(name,System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
@@ -62,6 +65,8 @@ public sealed partial class MisioFlixCatalogService
         internal string? NfoIndependent {get;init;}
         internal string? NfoMalIndependent {get;init;}
         internal long SharedRevision {get;init;}
+        // Process-local audit horizon. Scoped patches never advance it.
+        internal DateTimeOffset? FullAuditAt {get;set;}
         internal UnitedMalProof? MalProof {get;init;}
         internal Dictionary<Guid,int>? MalIds {get;init;}
     }
@@ -104,7 +109,9 @@ public sealed partial class MisioFlixCatalogService
             }
             if(Reserve(2L*(path.Length+check.Length)+640))
             {
-                pages[path]=new(check,PageDigest(path,items),main?PageDigest(path,items,true):null,main?PageDigest(path,items,ignorePrivate:true):null,MetadataStructureDigest(path,items));
+                var nativeIds=main?ReadNativePageIds(items):null;
+                if(nativeIds is not null&&!Reserve(48L*nativeIds.Length))return;
+                pages[path]=new(check,PageDigest(path,items),main?PageDigest(path,items,true):null,main?PageDigest(path,items,ignorePrivate:true):null,MetadataStructureDigest(path,items)){NativeIds=nativeIds};
                 FullPages[path]=UnitedDigest(items.GetRawText());
             }
         }
@@ -124,7 +131,23 @@ public sealed partial class MisioFlixCatalogService
             return new(DateTimeOffset.UtcNow,before,ViewsDigest(views),ResumeDigest(resume),pages,memberships,files,independent,manualRevision,plans,beforeNative==afterNative?beforeNative:null,nativeRevision,nativeRatings,beforeFamily==afterFamily?beforeFamily:null,profileRevision,nativeRows,new(pendingUnknowns),beforeLanguage==afterLanguage?beforeLanguage:null,language.Revision,languageFlags,bytes+512);
         }
     }
-    private sealed record UnitedPageProof(string CheckPath,string Hash,string? RatingIndependentHash,string? StructureHash,string MetadataStructureHash);
+    // RAM-only index, recovered from actual verified responses after restart.
+    // Never persist an additional source index or trust an incomplete one.
+    private sealed record UnitedPageProof(string CheckPath,string Hash,string? RatingIndependentHash,string? StructureHash,string MetadataStructureHash)
+    {
+        internal Guid[]? NativeIds {get;init;}
+    }
+    private static Guid[]? ReadNativePageIds(JsonElement items)
+    {
+        if(items.ValueKind!=JsonValueKind.Array)return null;
+        var ids=new List<Guid>();var seen=new HashSet<Guid>();
+        foreach(var item in items.EnumerateArray())
+        {
+            if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||id==Guid.Empty||!seen.Add(id))return null;
+            ids.Add(id);
+        }
+        return ids.ToArray();
+    }
     private sealed record UnitedNativeProof(Guid Root,string Type,string UserHash,string MetadataHash);
     private static UnitedNativeProof NativeProof(JsonElement item,Guid id)
     {
@@ -406,7 +429,7 @@ public sealed partial class MisioFlixCatalogService
             NfoIndependent=evidence.NfoIndependent?observed.Stamp(exceptSharedMetadata:true):null,
             NfoMalIndependent=evidence.NfoMalIndependent?observed.Stamp(exceptMal:true,exceptSharedMetadata:true):null,
             MalIndependent=evidence.MalIndependent?observed.Stamp(exceptMal:true):null,MalProof=evidence.MalProof,MalIds=evidence.MalIds,
-            EstimatedBytes=Math.Max(saved.EstimatedBytes,2L*jsonLength),DiagnosticInputs=observed};
+            EstimatedBytes=Math.Max(saved.EstimatedBytes,2L*jsonLength)+48L*saved.NativeRows.Count,DiagnosticInputs=observed};
     }
     private sealed record UnitedColdNativeDigest(string Full,string Other);
     // Only fields already handled by the existing targeted native metadata
@@ -478,11 +501,14 @@ public sealed partial class MisioFlixCatalogService
         var matches=proof is UnitedProof saved&&observation?.Stamp()==saved.External;
         input.Time("unitedProofExternal",stampStarted);
         if(!matches||proof is not UnitedProof previous){MarkUnitedExternalDifference(input,(proof as UnitedProof)?.DiagnosticInputs,observation);return input.Reject("unitedProofExternalMismatch");}
-        if(firstLoad)return await VerifyUnitedSourcesAsync(caller,origin,auth,uid,scope,input,previous,previous.External,cancel,parallelPages:true).ConfigureAwait(false);
-        return await VerifyUnitedSourcesAsync(caller,origin,auth,uid,scope,input,previous,previous.External,cancel).ConfigureAwait(false);
+        // Ordinary synchronization still audits all source pages and memberships.
+        var verified=await VerifyUnitedSourcesAsync(caller,origin,auth,uid,scope,input,previous,previous.External,cancel,parallelPages:true).ConfigureAwait(false);
+        if(verified)previous.FullAuditAt=DateTimeOffset.UtcNow;
+        return verified;
     }
-    private async Task<bool> VerifyUnitedSourcesAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedInputPages input,UnitedProof previous,string expectedExternal,CancellationToken cancel,Dictionary<Guid,double?>? ratings=null,Dictionary<string,UnitedPageProof>? updatedPages=null,UnitedFamilyInputs? family=null,IReadOnlyDictionary<string,string>? coldPages=null,bool parallelPages=false)
+    private async Task<bool> VerifyUnitedSourcesAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedInputPages input,UnitedProof previous,string expectedExternal,CancellationToken cancel,Dictionary<Guid,double?>? ratings=null,Dictionary<string,UnitedPageProof>? updatedPages=null,UnitedFamilyInputs? family=null,IReadOnlyDictionary<string,string>? coldPages=null,bool parallelPages=false,IReadOnlyDictionary<string,UnitedPageProof>? scopedPages=null,HashSet<Guid>? scopedPageIds=null)
     {
+        if(scopedPages is not null&&(family is null||scopedPageIds is null||coldPages is not null||parallelPages))return false;
         if(!UnitedTrackedFilesMatch(previous,input)){input.Mark("unitedSourceFilesChanged");return false;}
         var phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         var views=await GetHomeLibrariesAsync(origin,auth,uid,cancel).ConfigureAwait(false);
@@ -499,22 +525,30 @@ public sealed partial class MisioFlixCatalogService
             // Cold recovery verifies the complete native response (including
             // metadata), since a restart could have missed an event. Limit
             // loopback fan-out to three and keep the original fallback pages.
-            foreach(var batch in previous.Pages.Chunk(3))
+            foreach(var batch in previous.Pages.ToArray().Chunk(3))
             {
+                input.Work("unitedSourcePagesRead",batch.Length);
                 var checkedPages=await Task.WhenAll(batch.Select(async pair=>
                 {
                     var query=coldPages is null?pair.Value.CheckPath:pair.Key;
                     using var page=await GetJsonAsync(origin,query,auth,cancel).ConfigureAwait(false);
                     var items=Get(page.RootElement,"Items");
                     var match=items.ValueKind==JsonValueKind.Array&&(coldPages is null||UnitedDigest(items.GetRawText())==coldPages[pair.Key])&&PageDigest(pair.Key,items)==pair.Value.Hash;
-                    return (Path:pair.Key,Raw:query==pair.Key&&items.ValueKind==JsonValueKind.Array?page.RootElement.GetRawText():null,Match:match);
+                    return (Path:pair.Key,Raw:query==pair.Key&&items.ValueKind==JsonValueKind.Array?page.RootElement.GetRawText():null,Match:match,NativeCount:pair.Value.StructureHash is not null&&items.ValueKind==JsonValueKind.Array?items.GetArrayLength():0,NativeIds:coldPages is not null&&pair.Value.StructureHash is not null?ReadNativePageIds(items):null);
                 })).ConfigureAwait(false);
                 foreach(var page in checkedPages)if(page.Raw is not null)input.Remember(page.Path,page.Raw);
+                input.Work("unitedSourceNativeRowsRead",checkedPages.Sum(x=>x.NativeCount));
                 if(checkedPages.Any(x=>!x.Match)){input.Mark("unitedSourcePageMismatch");input.Time("unitedSourcePages",phaseStarted);if(UnitedExternalStamp(uid)!=expectedExternal)input.Clear();return false;}
+                // Cold recovery owns its deserialized comparison proof. Recreate
+                // the optional index only from the actually verified response.
+                if(coldPages is not null)foreach(var page in checkedPages)
+                    if(previous.Pages[page.Path].StructureHash is not null)
+                        previous.Pages[page.Path]=previous.Pages[page.Path] with {NativeIds=page.NativeIds};
             }
         }
-        else foreach(var batch in previous.Pages.Chunk(family is null?1:3))
+        else foreach(var batch in (scopedPages??previous.Pages).Chunk(family is null?1:3))
         {
+            input.Work("unitedSourcePagesRead",batch.Length);
             var replies=await Task.WhenAll(batch.Select(async pair=>
             {
                 using var doc=await GetJsonAsync(origin,pair.Value.CheckPath,auth,cancel).ConfigureAwait(false);
@@ -522,6 +556,7 @@ public sealed partial class MisioFlixCatalogService
                 return (Path:pair.Key,Check:pair.Value,Items:items.ValueKind==JsonValueKind.Array?items.Clone():default,
                     Raw:pair.Key==pair.Value.CheckPath&&items.ValueKind==JsonValueKind.Array?doc.RootElement.GetRawText():null);
             })).ConfigureAwait(false);
+            input.Work("unitedSourceNativeRowsRead",replies.Sum(x=>x.Check.StructureHash is not null&&x.Items.ValueKind==JsonValueKind.Array?x.Items.GetArrayLength():0));
             foreach(var (path,check,items,raw) in replies)
             {
             cancel.ThrowIfCancellationRequested();
@@ -569,19 +604,51 @@ public sealed partial class MisioFlixCatalogService
         }
         }
         input.Time("unitedSourcePages",phaseStarted);phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
-        foreach(var (id,hash) in previous.Memberships)
+        // A batch is not an authorization grant. A normal audit compares every
+        // physical path and membership digest. Scoped freshness checks compare
+        // only selected rows, after the separate live access verifier.
+        var membershipRows=scopedPages is null?previous.Memberships.AsEnumerable():previous.Memberships.Where(x=>family!.Selected.ContainsKey(x.Key));
+        foreach(var batch in membershipRows.Chunk(192))
         {
-            cancel.ThrowIfCancellationRequested();var item=_library.GetItemById(id);
-            if(item is null){input.Clear();return false;}
-            var memberships=_library.GetCollectionFolders(item).Select(f=>f.Id.ToString("N")).ToArray();
-            if(MembershipDigest(item.Path,memberships)!=hash){input.Mark("unitedSourceMembershipChanged");input.Clear();return false;}
-            if(family?.Selected.ContainsKey(id)==true)family.PhysicalMemberships[id]=memberships;
+            cancel.ThrowIfCancellationRequested();
+            var ids=batch.Select(x=>x.Key).ToArray();var requested=ids.ToHashSet();
+            input.Work("unitedSourceMembershipRows",ids.Length);
+            var localStarted=System.Diagnostics.Stopwatch.GetTimestamp();
+            var local=new Dictionary<Guid,BaseItem>();
+            try
+            {
+                var items=_library.GetItemList(new InternalItemsQuery{ItemIds=ids,Recursive=true,EnableTotalRecordCount=false});
+                foreach(var item in items)if(requested.Contains(item.Id))local.TryAdd(item.Id,item);
+            }
+            catch(Exception ex) when(ex is InvalidOperationException or ArgumentException or NotSupportedException)
+            {local.Clear();input.Mark("unitedSourceMembershipBatchRejected");}
+            input.Time("unitedSourceMembershipBatch",localStarted);
+            var physicalStarted=System.Diagnostics.Stopwatch.GetTimestamp();
+            foreach(var (id,hash) in batch)
+            {
+                cancel.ThrowIfCancellationRequested();
+                // Virtual items may be absent from the repository query.
+                if(!local.TryGetValue(id,out var item))
+                {
+                    var at=System.Diagnostics.Stopwatch.GetTimestamp();
+                    item=_library.GetItemById(id);input.Time("unitedSourceMembershipFallback",at);
+                }
+                if(item is null){input.Clear();return false;}
+                var memberships=_library.GetCollectionFolders(item).Select(f=>f.Id.ToString("N")).ToArray();
+                if(MembershipDigest(item.Path,memberships)!=hash){input.Mark("unitedSourceMembershipChanged");input.Clear();return false;}
+                if(family?.Selected.ContainsKey(id)==true)family.PhysicalMemberships[id]=memberships;
+            }
+            input.Time("unitedSourceMembershipPhysical",physicalStarted);
         }
         input.Time("unitedSourceMembership",phaseStarted);phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         // Resume/NextUp may contain episodes outside the root/season pages;
         // these must still be freshly checked by the existing authorized reader.
         var resume=family?.Resume??await ReadResumeAsync(origin,auth,uid,cancel).ConfigureAwait(false);input.Resume=resume;
-        if(family is not null){family.Resume=resume;if(family.Seen.Count!=previous.NativeRows.Count){input.Clear();return false;}}
+        if(family is not null)
+        {
+            family.Resume=resume;
+            if(scopedPages is null?family.Seen.Count!=previous.NativeRows.Count:!family.Seen.SetEquals(scopedPageIds!)){input.Clear();return false;}
+        }
         else if(ResumeDigest(resume)!=previous.Resume){input.Mark("unitedSourceResumeChanged");if(UnitedExternalStamp(uid)!=expectedExternal)input.Clear();return false;}
         input.Time("unitedSourceResume",phaseStarted);phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         var finalViews=await GetHomeLibrariesAsync(origin,auth,uid,cancel).ConfigureAwait(false);

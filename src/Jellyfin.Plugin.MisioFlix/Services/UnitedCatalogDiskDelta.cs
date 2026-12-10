@@ -56,7 +56,7 @@ public sealed partial class UnitedCatalogStore
     private sealed record DatabaseMal(string? Entry,string? Version);
     private sealed record DatabaseHeader(string Core,Dictionary<string,DatabaseLibrary> Libraries,Dictionary<string,DatabaseMal> Mal,Dictionary<string,string> Carousels);
     private static string CanonicalNode(JsonNode? node)=>Canonical(JsonSerializer.SerializeToElement(node));
-    private static DatabaseHeader SplitDatabaseHeader(string json)
+    private static DatabaseHeader SplitDatabaseHeader(string json,DatabaseHeader? before=null,string? previousJson=null)
     {
         var header=JsonNode.Parse(json)!.AsObject();var libraries=new Dictionary<string,DatabaseLibrary>(StringComparer.Ordinal);var i=0;
         foreach(var value in header["libraries"]!.AsArray())
@@ -68,8 +68,16 @@ public sealed partial class UnitedCatalogStore
         header["libraries"]=new JsonArray();var mal=new Dictionary<string,DatabaseMal>(StringComparer.Ordinal);
         if(header["mal"] is JsonObject archive)
         {
+            // Reuse only the byte-identical archive from this exact durable base.
+            var reuseMal=false;
+            if(before is not null&&previousJson is not null)
+            {
+                using var oldDoc=JsonDocument.Parse(previousJson);using var newDoc=JsonDocument.Parse(json);
+                reuseMal=oldDoc.RootElement.TryGetProperty("mal",out var oldMal)&&newDoc.RootElement.TryGetProperty("mal",out var newMal)&&oldMal.GetRawText()==newMal.GetRawText();
+            }
             var entries=archive["entries"] as JsonObject;var versions=archive["versions"] as JsonObject;
-            foreach(var key in (entries?.Select(x=>x.Key)??Enumerable.Empty<string>()).Concat(versions?.Select(x=>x.Key)??Enumerable.Empty<string>()).Distinct(StringComparer.Ordinal))
+            if(reuseMal)mal=before!.Mal;
+            else foreach(var key in (entries?.Select(x=>x.Key)??Enumerable.Empty<string>()).Concat(versions?.Select(x=>x.Key)??Enumerable.Empty<string>()).Distinct(StringComparer.Ordinal))
             {
                 var entry=entries is not null&&entries.TryGetPropertyValue(key,out var e)?CanonicalNode(e):null;
                 var version=versions is not null&&versions.TryGetPropertyValue(key,out var v)?CanonicalNode(v):null;
@@ -144,6 +152,8 @@ public sealed partial class UnitedCatalogStore
     }
     private static void SaveDatabaseHeader(SqliteConnection db,SqliteTransaction tx,string server,string profile,DatabaseHeader next,DatabaseHeader? before,CancellationToken cancel)
     {
+        if(!ReferenceEquals(next.Libraries,before?.Libraries))
+        {
         if(before is not null)foreach(var id in before.Libraries.Keys.Where(id=>!next.Libraries.ContainsKey(id)))
             Execute(db,tx,"DELETE FROM profile_libraries WHERE server=$p0 AND profile=$p1 AND library=$p2",server,profile,id);
         foreach(var (id,library) in next.Libraries)
@@ -152,6 +162,8 @@ public sealed partial class UnitedCatalogStore
             Execute(db,tx,"INSERT INTO shared_libraries VALUES($p0,$p1,$p2,$p3) ON CONFLICT(server,library,content_hash) DO UPDATE SET json=excluded.json WHERE json<>excluded.json",server,id,library.Hash,library.Common);
             Execute(db,tx,"INSERT INTO profile_libraries VALUES($p0,$p1,$p2,$p3,$p4,$p5) ON CONFLICT(server,profile,library) DO UPDATE SET ordinal=excluded.ordinal,shared_hash=excluded.shared_hash,personal_json=excluded.personal_json",server,profile,id,library.Ordinal,library.Hash,library.Personal);
         }
+        }
+        if(ReferenceEquals(next.Mal,before?.Mal))return;
         if(before is not null)foreach(var id in before.Mal.Keys.Where(id=>!next.Mal.ContainsKey(id)))
             Execute(db,tx,"DELETE FROM profile_mal_entries WHERE server=$p0 AND profile=$p1 AND mal_id=$p2",server,profile,id);
         foreach(var (id,entry) in next.Mal)

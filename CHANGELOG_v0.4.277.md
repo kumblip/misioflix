@@ -1,0 +1,14 @@
+# MisioFlix 0.4.277.0 — optymalizacja weryfikacji i zapisu
+
+Baza: pełne źródła 0.4.276.0. Raport 31: pełna odpowiedź katalogu około 1,67 s, 1963 pominięte odczyty lokalne; następna synchronizacja bez zmian około 3,79 s. Raport 32: jedna udana delta jednego rekordu, bez pełnej projekcji, ale sprawdzanie stron 1780 ms, fizycznych przynależności 1446 ms, zapis SQLite 1540 ms.
+
+## Zmiany
+- Bieżące porównanie źródeł: pobieranie obiektów Jellyfin po dokładnych identyfikatorach w grupach do 192, z filtrowaniem odpowiedzi do żądanych ID. Brak wyniku albo obsługiwany błąd zapytania powoduje powrót do pojedynczego odczytu. Nadal porównujemy dokładny skrót ścieżki i wszystkich fizycznych bibliotek dla każdej pozycji, a także żywe autoryzowane strony, politykę, pliki i stempel źródeł. Nie używamy zbiorczego zapytania jako dowodu dostępu.
+- Zwykła weryfikacja niezmienionego katalogu korzysta z istniejącej ścieżki sprawdzania stron w falach maksymalnie trzech równoległych zapytań. Weryfikacja rodziny i ocen nadal wykonuje osobne kontrole treści. Nie pomijamy końcowej autoryzacji.
+- Zapis SQLite: przy zgodnej trwałej rewizji, ponowne użycie już rozdzielonego nagłówka przy identycznym JSON, a przy zmienionym nagłówku ponowne użycie rozdzielonego MAL wyłącznie przy identycznym surowym fragmencie MAL. Nie wykonujemy ponownego porównywania identycznego słownika. Bez osłabienia transakcji, synchronizacji FULL, kontroli rewizji, dowodów zimnego startu i integralności karuzel.
+- IndexedDB: uniknięcie powtórnego skanowania zagnieżdżonych obiektów przy podziale rekordu. Przy pełnym zapisie i potwierdzonym zerowym stanie całego magazynu rows w tej samej transakcji, dokładne liczby referencji wynikają z wstawianego zestawu unikalnych wierszy. Istniejące profile, duplikaty lub delta korzystają z wcześniejszego sprawdzania indeksu. Bez zmiany schematu, trwałości transakcji, zakresu profilu i kontroli integralności przed publikacją.
+- Diagnostyka: osobno grupy obiektów, awaryjne odczyty, czas kontroli fizycznych relacji (obejmuje awaryjne odczyty); zapis pełny/delta, oczekiwanie na blokadę, otwarcie SQLite, podział nagłówka, profil, rekordy, nagłówek, karuzele, dowody, commit. Naprawiono brak etykiet persistPrepare i persistTransaction na liście dozwolonych pomiarów przeglądarki.
+
+## Zakres i ograniczenia
+- Brak zmiany .github, manifest.json, schematów baz, historii, MAL, uprawnień, mechanizmu publikacji i harmonogramu odświeżania. Nie usuwamy ponownej weryfikacji po szybkim starcie ani nie opóźniamy trwałego zapisu. Nie zmieniono szybkiej ścieżki autoryzacji 276; pierwsze wczytanie powinno korzystać z optymalizacji IndexedDB, ale nie obiecujemy spadku TTFB.
+- Testy statycznych kontraktów aktualizują dwa asercje dla celowo rozszerzonego równoległego sprawdzania stron; dodatkowy test symulowanej IndexedDB sprawdza liczbę odczytów, współdzielenie i izolację profili. Wynik rzeczywisty wymaga pomiaru na NAS; SDK .NET 10 niedostępne lokalnie.
