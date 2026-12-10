@@ -141,10 +141,10 @@ internal sealed partial class EngineStore
         using var before=JsonDocument.Parse(baseline.FullHeader);using var core=JsonDocument.Parse(draft.Json);
         if(HeaderBaseHash(before.RootElement)!=draft.BaseHeaderHash||!HeaderScope(core.RootElement,scope)||
            CText(before.RootElement,"carouselIndexHash")!=views.PreviousManifest||
-           !SameField(before.RootElement,core.RootElement,"libraries")||
-           !SameField(before.RootElement,core.RootElement,"carouselRules")||
-           !SameField(before.RootElement,core.RootElement,"malConnection")||
-           !SameField(before.RootElement,core.RootElement,"malAccount"))
+           !SameHeaderField(before.RootElement,core.RootElement,"libraries")||
+           !SameHeaderField(before.RootElement,core.RootElement,"carouselRules")||
+           !SameHeaderField(before.RootElement,core.RootElement,"malConnection")||
+           !SameHeaderField(before.RootElement,core.RootElement,"malAccount"))
             throw new InvalidDataException("Header context changed");
         var account=PendingInt(before.RootElement,"malAccount");
         CheckMalHeader(CGet(core.RootElement,"mal"),account,cancel);

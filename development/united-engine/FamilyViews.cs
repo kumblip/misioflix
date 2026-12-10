@@ -227,6 +227,13 @@ internal sealed partial class EngineStore
         finally{foreach(var doc in documents)doc.Dispose();}
     }
 
+    // A composed header is canonical even when the previous observation was
+    // serialized in another object-key order. Arrays remain order-sensitive.
+    private static bool SameHeaderField(JsonElement a,JsonElement b,string key)
+    {
+        var x=CGet(a,key);var y=CGet(b,key);
+        return x.ValueKind==y.ValueKind&&(x.ValueKind==JsonValueKind.Undefined||JsonElement.DeepEquals(x,y));
+    }
     private static HashSet<Guid> PendingIds(JsonElement header)
     {
         var report=CGet(header,"pendingMal");var ids=new HashSet<Guid>();
@@ -259,8 +266,8 @@ internal sealed partial class EngineStore
             // from a local family set. Dedicated producer is still required.
             var due=CGet(oldHeader,"carouselNextCheck");
             if(patch.Plan.TemporalDue||!HeaderScope(oldHeader,batch.Scope)||!HeaderScope(currentHeader,batch.Scope)||
-                !SameField(oldHeader,currentHeader,"libraries")||!SameField(oldHeader,currentHeader,"legacyLibraries")||
-                !SameField(oldHeader,currentHeader,"carouselRules")||
+                !SameHeaderField(oldHeader,currentHeader,"libraries")||!SameHeaderField(oldHeader,currentHeader,"legacyLibraries")||
+                !SameHeaderField(oldHeader,currentHeader,"carouselRules")||
                 (due.ValueKind!=JsonValueKind.Undefined&&(!due.TryGetInt64(out long ms)||ms<=now.ToUnixTimeMilliseconds())))
                 throw new PlanCoverageException();
             var covered=patch.PreviousRows.Select(r=>r.Id).Concat(patch.CurrentRows.Select(r=>r.Id)).ToHashSet();
