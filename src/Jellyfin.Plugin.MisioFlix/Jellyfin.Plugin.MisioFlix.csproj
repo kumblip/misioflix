@@ -20,4 +20,41 @@
     <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.0" ExcludeAssets="runtime" />
     <EmbeddedResource Include="Web/**/*" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(UnitedEngineDevelopment)' == 'true'">
+    <DefineConstants>$(DefineConstants);UNITED_ENGINE_DEVELOPMENT</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(UnitedEngineDevelopment)' == 'true'">
+    <Compile Include="../../development/united-engine/EngineSql.cs" Link="EngineSql.cs" />
+    <Compile Include="../../development/united-engine/EngineStore.cs" Link="EngineStore.cs" />
+    <Compile Include="../../development/united-engine/EventIngress.cs" Link="EventIngress.cs" />
+    <Compile Include="../../development/united-engine/OwnedSources.cs" Link="OwnedSources.cs" />
+    <Compile Include="../../development/united-engine/MalSources.cs" Link="MalSources.cs" />
+    <Compile Include="../../development/united-engine/MalFull.cs" Link="MalFull.cs" />
+    <Compile Include="../../development/united-engine/NfoSources.cs" Link="NfoSources.cs" />
+    <Compile Include="../../development/united-engine/ExternalSignals.cs" Link="ExternalSignals.cs" />
+    <Compile Include="../../development/united-engine/IncrementalPlan.cs" Link="IncrementalPlan.cs" />
+    <Compile Include="../../development/united-engine/FamilyCalculation.cs" Link="FamilyCalculation.cs" />
+    <Compile Include="../../development/united-engine/FamilyViews.cs" Link="FamilyViews.cs" />
+    <Compile Include="../../development/united-engine/TemporalIndex.cs" Link="TemporalIndex.cs" />
+    <Compile Include="../../development/united-engine/TimedViews.cs" Link="TimedViews.cs" />
+    <Compile Include="../../development/united-engine/ResumeCalculation.cs" Link="ResumeCalculation.cs" />
+    <Compile Include="../../development/united-engine/PendingCalculation.cs" Link="PendingCalculation.cs" />
+    <Compile Include="../../development/united-engine/HeaderComposition.cs" Link="HeaderComposition.cs" />
+    <Compile Include="../../development/united-engine/ProjectionRowCodec.cs" Link="ProjectionRowCodec.cs" />
+    <Compile Include="../../development/united-engine/ProjectionRowWriter.cs" Link="ProjectionRowWriter.cs" />
+    <Compile Include="../../development/united-engine/StoredViewWriter.cs" Link="StoredViewWriter.cs" />
+    <Compile Include="../../development/united-engine/ProjectionHeaderWriter.cs" Link="ProjectionHeaderWriter.cs" />
+    <Compile Include="../../development/united-engine/ProjectionCoordinator.cs" Link="ProjectionCoordinator.cs" />
+    <Compile Include="../../development/united-engine/TimedProjectionCoordinator.cs" Link="TimedProjectionCoordinator.cs" />
+    <Compile Include="../../development/united-engine/SharedMetadata.cs" Link="SharedMetadata.cs" />
+    <Compile Include="../../development/united-engine/SharedRebase.cs" Link="SharedRebase.cs" />
+    <Compile Include="../../development/united-engine/MixedShared.cs" Link="MixedShared.cs" />
+    <Compile Include="../../development/united-engine/MixedTemporal.cs" Link="MixedTemporal.cs" />
+    <Compile Include="../../development/united-engine/FullProjectionCodec.cs" Link="FullProjectionCodec.cs" />
+    <Compile Include="../../development/united-engine/FullReconciliation.cs" Link="FullReconciliation.cs" />
+    <Compile Include="../../development/united-engine/ProjectionSliceReader.cs" Link="ProjectionSliceReader.cs" />
+    <Compile Include="../../development/united-engine/ProjectionViewReader.cs" Link="ProjectionViewReader.cs" />
+    <Compile Include="../../development/united-engine/ProjectionStartupReader.cs" Link="ProjectionStartupReader.cs" />
+    <Compile Include="../../development/united-engine/StartupAccessInput.cs" Link="StartupAccessInput.cs" />
+  </ItemGroup>
 </Project>

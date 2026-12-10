@@ -1,0 +1,48 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+namespace MisioFlix.United.Development;
+internal static class StartupAccessInputTests
+{
+    internal static void Run()
+    {
+        var scope=new Scope(Guid.NewGuid(),Guid.NewGuid());var root=Guid.NewGuid();var episode=Guid.NewGuid();
+        void Check(bool yes,string label){if(!yes)throw new Exception("Startup access input: "+label);Console.WriteLine("PASS startup access input: "+label);}
+        JsonElement User(bool admin=true,bool disabled=false,bool playback=true,Guid? id=null)
+            =>JsonSerializer.SerializeToElement(new{Id=id??scope.Profile,Policy=new{IsAdministrator=admin,IsDisabled=disabled,EnableMediaPlayback=playback}});
+        Check(StartupAccessInput.EligibleAdministrator(User(),scope.Profile),"same enabled administrator with playback");
+        Check(!StartupAccessInput.EligibleAdministrator(User(admin:false),scope.Profile),"ordinary user cannot enter experimental admin path");
+        Check(!StartupAccessInput.EligibleAdministrator(User(disabled:true),scope.Profile),"disabled admin refused");
+        Check(!StartupAccessInput.EligibleAdministrator(User(playback:false),scope.Profile),"no playback permission refused");
+        Check(!StartupAccessInput.EligibleAdministrator(User(id:Guid.NewGuid()),scope.Profile),"cross-profile identity refused");
+        Check(!StartupAccessInput.EligibleAdministrator(JsonSerializer.SerializeToElement(new{Id=scope.Profile}),scope.Profile),"missing policy refused");
+        var metadata=JsonSerializer.Serialize(new{server=scope.S,profile=scope.P,malAccount=123,
+            languageRevision="fixture",libraries=Array.Empty<object>(),carouselRules=new{},malConnection=new{connected=true,username="fixture",malUserId=123},
+            resumeItems=new[]{new{id=episode.ToString("N"),catalog_id=root.ToString("N"),resume_type="Episode"}},resumeHasMore=true});
+        var media=JsonSerializer.Serialize(new{id=root.ToString("N"),type="Series",nativeType="Series",collection_ids=Array.Empty<string>(),
+            card=new{title="fixture",memberCollectionCount=0},localWatch=new{nextItem=episode.ToString("N")}});
+        var candidate=new ProjectionStartup(scope,new string('a',64),123,metadata,[new(root,media)],false);
+        var header=StartupAccessInput.VerificationHeader(candidate);
+        Check(header is not null,"bounded verification baseline created");
+        using(var doc=JsonDocument.Parse(header!))
+        {
+            var h=doc.RootElement;
+            Check(h.GetProperty("resume").GetProperty("items")[0].GetProperty("id").GetString()==episode.ToString("N")&&
+                h.GetProperty("resume").GetProperty("hidden").GetArrayLength()==0&&
+                h.GetProperty("pendingMal").GetProperty("items").GetArrayLength()==0&&!h.TryGetProperty("resumeItems",out _),
+                "only delivered resume entries forwarded to existing verifier");
+        }
+        Check(StartupAccessInput.VerificationHeader(candidate with {Scope=new(scope.Server,Guid.NewGuid())}) is null,"foreign metadata refused");
+        Check(StartupAccessInput.VerificationHeader(candidate with {MalAccount=456}) is null,"account mismatch refused");
+        Check(StartupAccessInput.VerificationHeader(candidate with {ResumeRows=[]}) is null,"missing root refused");
+        Check(StartupAccessInput.VerificationHeader(candidate with {ResumeRows=[new(Guid.NewGuid(),media)]}) is null,"wrong resume root refused");
+        var n=JsonNode.Parse(media)!.AsObject();n["collection_ids"]=JsonSerializer.SerializeToNode(new[]{Guid.NewGuid().ToString("N")});
+        Check(StartupAccessInput.VerificationHeader(candidate with {ResumeRows=[new(root,n.ToJsonString())]}) is null,"out-of-slice collection refused");
+        n["collection_ids"]=new JsonArray();n["card"]!["memberCollectionCount"]=2;
+        Check(StartupAccessInput.VerificationHeader(candidate with {ResumeRows=[new(root,n.ToJsonString())]}) is null,"collection badge refused until dependencies verified");
+        n["card"]!["memberCollectionCount"]=0;n["cardVariants"]=JsonSerializer.SerializeToNode(new{anime=new{memberCollectionName="hidden box"}});
+        Check(StartupAccessInput.VerificationHeader(candidate with {ResumeRows=[new(root,n.ToJsonString())]}) is null,"variant badge refused");
+        n.Remove("cardVariants");n.Remove("nativeType");
+        Check(StartupAccessInput.VerificationHeader(candidate with {ResumeRows=[new(root,n.ToJsonString())]}) is null,"missing native type refused");
+        Console.WriteLine("All C# startup access input tests passed.");
+    }
+}
