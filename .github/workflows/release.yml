@@ -1,0 +1,152 @@
+name: MisioFlix - opublikuj wydanie dla Jellyfin
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      zatwierdzenie:
+        description: 'Opcjonalne ponowienie publikacji aktualnej wersji. Wpisz PUBLIKUJ'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: misioflix-publish
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.zatwierdzenie == 'PUBLIKUJ')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pobierz aktualne main z tagami
+        uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Sprawdź dokładny numer wydania (bez automatycznego zwiększania)
+        id: plan
+        run: python3 tools/next_release_version.py --plan
+
+      - name: Potwierdź istniejące wydanie
+        if: steps.plan.outputs.plan == 'published'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          test "$(gh release view "$TAG" --json isDraft --jq '.isDraft')" = false
+          echo "Wydanie $TAG już opublikowane. Bez nowego wydania."
+
+      - name: Przygotuj .NET 10
+        if: steps.plan.outputs.plan == 'publish'
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Instalacja parsera CSS do testow
+        if: steps.plan.outputs.plan == 'publish'
+        run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund postcss@8
+
+      - name: Synchronizuj wersję projektu z meta.json
+        if: steps.plan.outputs.plan == 'publish'
+        run: |
+          python3 tools/sync_version.py
+          # Wydanie musi odpowiadać źródłom w tagu. Nie publikuj częściowej aktualizacji.
+          git diff --exit-code -- meta.json src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj
+
+      - name: Testy aktywnego zestawu (bez historycznych asercji wersji)
+        if: steps.plan.outputs.plan == 'publish'
+        run: |
+          node --check src/Jellyfin.Plugin.MisioFlix/Web/client.js
+          node --check src/Jellyfin.Plugin.MisioFlix/Web/home.js
+          python3 tools/run_tests.py
+          dotnet run --project tests/watch-rounds/WatchRounds.csproj --configuration Release
+
+      - name: Kompilacja wtyczki
+        if: steps.plan.outputs.plan == 'publish'
+        run: dotnet publish src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj --configuration Release --output build/publish
+
+      - name: Paczka ZIP i sumy kontrolne lub odzyskanie istniejącego wydania
+        if: steps.plan.outputs.plan == 'publish' || steps.plan.outputs.plan == 'repair'
+        id: pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN: ${{ steps.plan.outputs.plan }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$PLAN" = publish ]; then
+            python3 tools/package.py
+          else
+            # Poprzednio release powstał, ale zapis manifestu nie doszedł do skutku.
+            # Odzyskaj dokładnie te same pliki; nie przebudowuj ani nie nadpisuj wydania.
+            test "$(gh release view "$TAG" --json isDraft --jq '.isDraft')" = false
+            NAME="MisioFlix_${VERSION}_JF12.4.zip"
+            mkdir -p dist
+            gh release download "$TAG" --dir dist --pattern "$NAME" --pattern "$NAME.md5" --pattern "$NAME.sha256"
+            ZIP_FILE="dist/$NAME"
+            test "$(cat "$ZIP_FILE.md5")" = "$(md5sum "$ZIP_FILE" | cut -d ' ' -f1)"
+            test "$(cat "$ZIP_FILE.sha256")" = "$(sha256sum "$ZIP_FILE" | cut -d ' ' -f1)"
+            printf 'version=%s\ntag=%s\narchive=%s\narchive_name=%s\n' "$VERSION" "$TAG" "$ZIP_FILE" "$NAME" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Przygotuj i zweryfikuj manifest repozytorium Jellyfin
+        if: steps.plan.outputs.plan == 'publish' || steps.plan.outputs.plan == 'repair'
+        env:
+          ZIP_FILE: ${{ steps.pack.outputs.archive }}
+          VERSION: ${{ steps.pack.outputs.version }}
+        run: |
+          python3 tools/update_manifest.py \
+            --archive "$ZIP_FILE" \
+            --meta meta.json \
+            --manifest manifest.json \
+            --repo "${GITHUB_REPOSITORY}" \
+            --changelog "MisioFlix $VERSION dla Jellyfin 12.4."
+          python3 -m json.tool manifest.json >/dev/null
+
+      - name: Utwórz GitHub Release z przetestowanych źródeł
+        if: steps.plan.outputs.plan == 'publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.pack.outputs.tag }}
+          VERSION: ${{ steps.pack.outputs.version }}
+          ZIP_FILE: ${{ steps.pack.outputs.archive }}
+        run: |
+          set -euo pipefail
+          # Nie publikuj zastąpionego kodu; kolejny push uruchamia kolejny przebieg.
+          git fetch origin refs/heads/main:refs/remotes/origin/main
+          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Wydanie $TAG już istnieje (lub jest szkicem). Nie nadpisuję." >&2
+            exit 1
+          fi
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$TAG")" ]; then
+            echo "Tag $TAG już istnieje. Nie nadpisuję." >&2
+            exit 1
+          fi
+          gh release create "$TAG" \
+            "$ZIP_FILE" "$ZIP_FILE.md5" "$ZIP_FILE.sha256" \
+            --target "$(git rev-parse HEAD)" \
+            --title "MisioFlix $VERSION — Jellyfin 12.4" \
+            --notes "MisioFlix: natywna strona Jellyfin z wlasnymi karuzelami bibliotek, pelnymi seriami anime i prywatnym Ogladaj dalej. Restart Jellyfin wymagany."
+
+      - name: Zapisz manifest w main po udanej publikacji
+        if: steps.plan.outputs.plan == 'publish' || steps.plan.outputs.plan == 'repair'
+        env:
+          VERSION: ${{ steps.pack.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add meta.json src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj manifest.json
+          if git diff --cached --quiet; then
+            echo "Numer i manifest bez zmian."
+          else
+            git commit -m "chore: manifest Jellyfin dla ${VERSION} [skip ci]"
+            # Bez force-push. W razie konfliktu ponów workflow; odczyta istniejącą paczkę.
+            git push origin HEAD:main
+          fi
