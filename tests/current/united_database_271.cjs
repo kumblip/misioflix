@@ -1,0 +1,170 @@
+"use strict";
+const {test}=require('node:test');const assert=require('node:assert/strict');
+const U=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-catalog.js');
+const {splitDiskObject,joinDiskObject,splitDiskHeader,joinDiskHeader}=U.diskCodec;
+const id=n=>n.toString(16).padStart(32,'0');
+const S=id(901),A=id(902),B=id(903),L=id(904),I=id(1000),J=id(1001);
+const row=(rating=1,item=I)=>({id:item,type:'Movie',title:'Zażółć, "gęślą" 🐈',library_ids:[L],rating,watch_status:rating>5?'watched':'unwatched',flags:{id:item,pl:'both'},card:{id:item,type:'Movie',title:'Zażółć',description:'Wspólne {dane}',userRating:rating},facts:{id:item,type:'Movie',title:'Zażółć',community_rating:8.1,rating},cardVariants:{anime:{id:item,type:'Movie',title:'Anime',userRating:rating}}});
+function header(profile,score=7){return {schemaVersion:1,server:S,profile,malAccount:42,languageRevision:'1',coverage:['media'],libraries:[{id:L,name:'Anime',category:'anime'}],mal:{account:42,complete:true,full:true,entries:{20:{score,status:'completed',episodes:12},21:{score:8,status:'watching'}},versions:{20:String(score),21:'8'}}};}
+function snapshot(h,rows){const headerJson=JSON.stringify(h),entries=new Map(rows.map(r=>{const json=JSON.stringify(r);return [r.id,{id:r.id,hash:U.sha256(json),json}];}));return {headerJson,entries,revision:U.sha256(U.manifest(U.sha256(headerJson),entries))};}
+function packet(s,base=null){return {schemaVersion:1,mode:base?'delta':'full',baseRevision:base?.revision||null,revision:s.revision,headerJson:s.headerJson,count:s.entries.size,changed:[...s.entries.values()].filter(e=>base?.entries.get(e.id)?.hash!==e.hash),removed:base?[...base.entries.keys()].filter(k=>!s.entries.has(k)):[]};}
+
+test('Lossless row and nested metadata split; no private fields in the common data',()=>{
+ const raw=JSON.stringify(row()).replace('Zażółć','Za\\u017cółć').replace('8.1','8.10');
+ const a=splitDiskObject(raw,'row');assert.equal(joinDiskObject(JSON.parse(JSON.stringify(a.shared)),a.layout),raw);
+ const common=JSON.stringify(splitDiskObject(JSON.stringify(row(1)),'row').shared),other=JSON.stringify(splitDiskObject(JSON.stringify(row(9)),'row').shared);
+ assert.equal(common,other);for(const field of ['userRating','watch_status','library_ids','"rating"'])assert.ok(!common.includes(field),field);
+ for(const source of ['{}','{ }','{ "id" : "1", "title": "a,\\\"[{}]", "card": {"title":"x", "userRating":2} }',JSON.stringify(row(9))]){
+  const split=splitDiskObject(source,'row');assert.equal(joinDiskObject(split.shared,split.layout),source);
+ }
+});
+test('MAL header roundtrip including removals and changed account',()=>{
+ const before=JSON.stringify(header(A,7)),after=JSON.stringify(header(A,9));const a=splitDiskHeader(before),b=splitDiskHeader(after);
+ assert.equal(joinDiskHeader(a.layout,a.parts),before);assert.equal(joinDiskHeader(b.layout,b.parts),after);
+ assert.deepEqual([...b.parts.keys()].filter(k=>a.parts.get(k)!==b.parts.get(k)),['entries:20','versions:20']);
+ const h=header(B);delete h.mal.entries[21];delete h.mal.versions[21];h.mal.account=77;h.malAccount=77;const text=JSON.stringify(h),c=splitDiskHeader(text);assert.equal(joinDiskHeader(c.layout,c.parts),text);assert.equal(c.parts.size,2);
+});
+
+// A deterministic request-queue/transaction simulation, not a browser engine.
+// Exercises the actual production IndexedDB adapter: asynchronous requests,
+// rollback, indexes, key ranges and transaction completion. This is a simulated
+// IndexedDB environment, not a real browser.
+function simulatedIDB(){
+ const dbs=new Map(),writes=[],clone=x=>x===undefined?undefined:structuredClone(x),keyOf=x=>JSON.stringify(x);
+ const matches=(key,q)=>q?.range?Array.isArray(key)&&key[0]===q.lower[0]&&String(key[1])>=q.lower[1]&&String(key[1])<=q.upper[1]:keyOf(key)===keyOf(q);
+ function objectStore(t,name){
+  const schema=t.db.schemas.get(name),data=t.data.get(name);
+  function key(value){return Array.isArray(schema.keyPath)?schema.keyPath.map(k=>value[k]):value[schema.keyPath];}
+  return {name,
+   get:k=>t.queue(()=>clone(data.get(keyOf(k))?.value)),
+   getAll:q=>t.queue(()=>[...data.values()].filter(x=>q===undefined||matches(x.key,q)).sort((a,b)=>keyOf(a.key).localeCompare(keyOf(b.key))).map(x=>clone(x.value))),
+   put:v=>{if(t.fail===name)throw Error('fixture write failed: '+name);return t.queue(()=>{const k=key(v);data.set(keyOf(k),{key:k,value:clone(v)});t.operations.push(['put',name,clone(k)]);return k;});},
+   delete:q=>t.queue(()=>{for(const [k,v] of [...data])if(matches(v.key,q))data.delete(k);t.operations.push(['delete',name,clone(q)]);}),
+   clear:()=>t.queue(()=>data.clear()),
+   index:n=>{const path=schema.indexes.get(n);assert.ok(path);return {count:k=>t.queue(()=>[...data.values()].filter(x=>keyOf(x.value[path])===keyOf(k)).length)};}
+  };
+ }
+ const api={open(name,version){const req={};queueMicrotask(()=>{
+  let db=dbs.get(name);if(!db){db={name,version,schemas:new Map(),data:new Map(),close(){},get objectStoreNames(){return {contains:k=>this.schemas.has(k)};},createObjectStore(k,opts){const schema={keyPath:opts.keyPath,indexes:new Map()};this.schemas.set(k,schema);this.data.set(k,new Map());return {createIndex:(n,path)=>schema.indexes.set(n,path)};}};
+   db.transaction=(names,mode)=>{
+    const t={db,mode,data:new Map([...db.data].map(([n,m])=>[n,new Map([...m].map(([k,v])=>[k,clone(v)]))])),operations:[],pending:[],aborted:false,finished:false,fail:api.fail,
+     queue(fn){assert.ok(!this.aborted&&!this.finished,'transaction inactive');const r={};this.pending.push({fn,r});return r;},objectStore(n){assert.ok(names.includes(n));return objectStore(this,n);},abort(){if(this.finished||this.aborted)return;this.aborted=true;queueMicrotask(()=>this.onabort?.());}};
+    function pump(){if(t.aborted)return;const next=t.pending.shift();if(next){try{next.r.result=next.fn();next.r.onsuccess?.();}catch(e){t.error=e;t.abort();}queueMicrotask(pump);return;}t.finished=true;if(mode==='readwrite'){db.data=t.data;writes.push(...t.operations);}t.oncomplete?.();}queueMicrotask(pump);return t;
+   };dbs.set(name,db);req.result=db;req.onupgradeneeded?.();}
+   else if(version<db.version){req.error=Error('VersionError');req.onerror?.();return;}req.result=db;req.onsuccess?.();
+  });return req;}};
+ return {api,dbs,writes,range:{bound:(lower,upper)=>({range:true,lower,upper})},records:(name,store)=>[...(dbs.get(name)?.data.get(store)?.values()||[])].map(v=>v.value)};
+}
+
+test('Normalized IndexedDB adapter: shared references, delta, MAL, rollback, profile isolation, old store preservation',async()=>{
+ const f=simulatedIDB();global.indexedDB=f.api;global.IDBKeyRange=f.range;
+ const oldName='mf-united-v1';await new Promise(resolve=>{const r=indexedDB.open(oldName,2);r.onupgradeneeded=()=>r.result.createObjectStore('legacy',{keyPath:'key'});r.onsuccess=()=>{const t=r.result.transaction(['legacy'],'readwrite');t.objectStore('legacy').put({key:'old',data:'rollback'});t.oncomplete=resolve;};});
+ const name='mf-united-database-v1',storage=U.indexedDBStorage({maxProfiles:2});const key=S+':'+A,other=S+':'+B;
+ const a=snapshot(header(A),[row(),row(1,J)]),b=snapshot(header(B),[row(9),row(9,J)]),c=snapshot(header(A,9),[row(8),row(1,J)]);
+ await storage.write(key,packet(a),2000);await storage.write(other,packet(b),2000);
+ assert.equal(f.records(name,'shared').length,2);assert.ok(f.records(name,'shared').every(x=>x.refs===2));
+ assert.equal(f.records(name,'rows').length,4);assert.equal(f.records(name,'malEntries').length,8);
+ await U.decode(await storage.read(key),null,{server:S,profile:A});await U.decode(await storage.read(other),null,{server:S,profile:B});
+ f.writes.length=0;await storage.writeDelta(key,a.revision,packet(c,a),2000,()=>packet(c));
+ assert.equal(f.writes.filter(x=>x[0]==='put'&&x[1]==='rows').length,1);assert.equal(f.writes.filter(x=>x[0]==='put'&&x[1]==='shared').length,0);
+ assert.equal(f.writes.filter(x=>x[0]==='put'&&x[1]==='malEntries').length,2);assert.equal((await storage.read(key)).revision,c.revision);
+ const d=snapshot(header(A,4),[row(4)]);f.api.fail='rows';await assert.rejects(storage.writeDelta(key,c.revision,packet(d,c),1000,()=>packet(d)));f.api.fail=null;
+ assert.equal((await storage.read(key)).revision,c.revision);assert.equal(f.records(name,'shared').length,2);
+ await storage.writeDelta(key,a.revision,packet(d,a),1000,()=>packet(d));assert.equal((await storage.read(key)).revision,d.revision);
+ assert.deepEqual(f.records(name,'shared').map(x=>x.refs).sort(),[1,2]);
+ await storage.remove(key);assert.equal(await storage.read(key),null);assert.equal((await storage.read(other)).revision,b.revision);assert.ok(f.records(name,'shared').every(x=>x.refs===1));
+ await storage.clear();assert.equal(f.records(name,'shared').length,0);assert.equal(f.records(oldName,'legacy')[0].data,'rollback');
+ delete global.indexedDB;delete global.IDBKeyRange;
+});
+
+test('Header edit changes just one MAL entry and preserves the verified header',async()=>{
+ const raw='{"coverage":["media"],"languageRevision":"1","libraries":[],"mal":{"entries":{"20":{"score":7},"21":{"score":8}},"versions":{"20":"old","21":"same"}},"malAccount":42,"profile":"'+A+'","schemaVersion":1,"server":"'+S+'"}';
+ const edits=[{path:['mal','entries','20'],json:'{"score":9}'},{path:['mal','versions','20'],json:'"new"'}];
+ const after=U.diskCodec.patchHeader(raw,edits);assert.equal(JSON.parse(after).mal.entries[20].score,9);assert.equal(JSON.parse(after).mal.entries[21].score,8);assert.equal(JSON.parse(after).mal.versions[21],'same');
+});
+test('Saved carousel membership survives reopening its exact authorized revision',async()=>{
+ const f=simulatedIDB();global.indexedDB=f.api;global.IDBKeyRange=f.range;
+ try{const storage=U.indexedDBStorage({maxProfiles:2}),key=S+':'+A,a=snapshot(header(A),[row(),row(1,J)]),b=snapshot(header(A),[row(8),row(1,J)]);await storage.write(key,packet(a),2000);
+ const idx=[{key:'carousel:x',version:'config1',ids:[I],random:false}];assert.equal(await storage.writeViews(key,a.revision,idx),true);assert.deepEqual(await storage.readViews(key,a.revision),idx);assert.deepEqual(await storage.readViews(key,b.revision),[]);await storage.writeDelta(key,a.revision,packet(b,a),2000,()=>packet(b));assert.deepEqual(await storage.readViews(key,b.revision),[]);
+ }finally{delete global.indexedDB;delete global.IDBKeyRange;}
+});
+
+test('Blocked IndexedDB open cannot leak a late connection or invalidate a new connection',async()=>{
+ const requests=[];let closed=0,liveTransactions=0;
+ function db(){return {objectStoreNames:{contains:()=>true},close(){closed++;},transaction(){liveTransactions++;const t={objectStore(){return {clear(){}};}};queueMicrotask(()=>t.oncomplete?.());return t;}};}
+ global.indexedDB={open(){const req={};requests.push(req);return req;}};
+ try{
+  const storage=U.indexedDBStorage({dbName:'blocked-test'});
+  const first=storage.clear();requests[0].onblocked();await assert.rejects(first,/IndexedDB blocked/);
+  const second=storage.clear();requests[1].result=db();requests[1].onsuccess();await second;
+  requests[0].result=db();requests[0].onsuccess();assert.equal(closed,1);
+  await storage.clear();assert.equal(requests.length,2);assert.equal(liveTransactions,2);
+  requests[1].result.onversionchange();assert.equal(closed,2);
+  const third=storage.clear();requests[2].result=db();requests[2].onsuccess();await third;assert.equal(liveTransactions,3);
+ }finally{delete global.indexedDB;}
+});
+
+// Wire indices are bound to the exact authorized rows and their stable ID order.
+test('Server carousel bitmap, definition mismatch, expiry and scope guard',async()=>{
+ const custom='custom:'+I,def={key:custom,ranges:{days:[1,3]}};
+ const h={...header(A),carouselRules:{customCarousels:[def]},carouselIndex:{[custom]:'b1:AQ',['library:'+L]:[I,J]},carouselNextCheck:Date.now()+60000};
+ const originalNow=Date.now;
+ let current=snapshot(h,[row(1,J),row(1,I)]),session={server:S,profile:A,session:'fixture'};
+ const store=U.create({getSession:()=>session,transport:async()=>packet(current)});
+ await store.open();assert.deepEqual(store.materialized(custom,def),[I]);
+ assert.deepEqual(store.materialized('library:'+L),[I,J]);
+ assert.deepEqual(store.materialized(custom,{...def,name:'Nowa nazwa',sort:'latest',hidden:true}),[I]);
+ assert.equal(store.materialized(custom,{...def,ranges:{days:[2,3]}}),null);
+ try{Date.now=()=>h.carouselNextCheck;assert.equal(store.materialized(custom,def),null);assert.deepEqual(store.materialized('library:'+L),[I,J]);}finally{Date.now=originalNow;}
+ const baseline=await U.decode(packet(current),null,session);
+ const next=snapshot({...h,carouselIndex:{[custom]:'b1:AQ',['library:'+L]:[J]}},[row(1,J)]);
+ const decoded=await U.decode(packet(next,current),baseline,session);assert.equal(decoded.entries.size,1);
+ current=next;await store.sync();assert.deepEqual(store.materialized(custom,def),[J]);
+ for(const invalid of ['b1:gA','b1:AAE','b1:AQ==',[id(9999)],[J,J]]){
+  const bad=snapshot({...h,carouselIndex:{[custom]:invalid}},[row(1,J)]);
+  await assert.rejects(U.decode(packet(bad),null,session),/Invalid United carousel member/);
+ }
+ session={...session,profile:B};assert.equal(store.ready(),false);assert.throws(()=>store.materialized(custom,def),/not authorized/);
+});
+
+// External view records have their own bounded, authenticated transport;
+// a profile's full metadata header no longer carries membership lists.
+function externalSnapshot(profile,rows,views,extra={}){
+ const pairs=[...views].sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
+ const carouselIndexHash=U.sha256(pairs.map(([k,v])=>U.sha256(k)+':'+U.sha256(v)+'\n').join(''));
+ return {...snapshot({...header(profile),...extra,carouselIndexHash},rows),views:new Map(pairs)};
+}
+function externalPacket(s,base=null){
+ if(base?.revision===s.revision)return {...packet(s,base),mode:'unchanged',headerJson:'',changed:[],removed:[]};
+ return {...packet(s,base),carouselViews:[...s.views].filter(([k,v])=>base?.views.get(k)!==v).map(([key,membersJson])=>({key,membersJson})),removedCarouselViews:base?[...base.views.keys()].filter(k=>!s.views.has(k)):[]};
+}
+test('External carousel transport authenticates membership, updates only changed views and persists per profile',async()=>{
+ const f=simulatedIDB();global.indexedDB=f.api;global.IDBKeyRange=f.range;
+ try{
+  const name='mf-united-database-v1',storage=U.indexedDBStorage({maxProfiles:2});
+  const ca='custom:'+I,cb='custom:'+J,g='genre:[["żółć"],false,true,[],[]]',def={key:ca,ranges:{rating:[8,10]}},extra={carouselRules:{customCarousels:[def]}};
+  const a=externalSnapshot(A,[row(8),row(1,J)],[[ca,JSON.stringify([I])],[cb,'[]'],[g,'"b1:Aw"']],extra);
+  const b=externalSnapshot(A,[row(1),row(1,J)],[[ca,'[]'],[g,'"b1:Aw"']],extra);
+  const foreign=externalSnapshot(B,[row(1),row(9,J)],[[ca,JSON.stringify([J])]],extra);
+  const session={server:S,profile:A,session:'a'},other={server:S,profile:B,session:'b'};
+  let current=a,previous=null,active=session;
+  const store=U.create({getSession:()=>active,storage,transport:async req=>externalPacket(current,req.revision===previous?.revision?previous:req.revision===current.revision?current:null)});
+  await store.open();await store.flushDurable();assert.deepEqual(store.materialized(ca,def),[I]);assert.deepEqual(store.materialized(g),[I,J]);
+  const old=await U.decode(externalPacket(a),null,session),delta=externalPacket(b,a);
+  assert.deepEqual(delta.carouselViews,[{key:ca,membersJson:'[]'}]);assert.deepEqual(delta.removedCarouselViews,[cb]);
+  const bad={...delta,carouselViews:[{key:ca,membersJson:JSON.stringify([J])}]};await assert.rejects(U.decode(bad,old,session),/carousel manifest checksum/);
+  await assert.rejects(U.decode({...delta,baseRevision:'0'.repeat(64)},old,session),/base mismatch/);
+  const injected=externalSnapshot(A,[row()],[[ca,JSON.stringify([J])]],extra);await assert.rejects(U.decode(externalPacket(injected),null,session),/carousel member/);
+  previous=a;current=b;f.writes.length=0;await store.sync();await store.flushDurable();assert.deepEqual(store.materialized(ca,def),[]);assert.equal(store.materialized(cb),null);assert.deepEqual(store.materialized(g),[I,J]);
+  assert.equal(f.writes.filter(x=>x[0]==='put'&&x[1]==='malEntries').length,1);
+  const disk=await storage.read(S+':'+A);assert.equal(disk.carouselViews.length,2);await U.decode(disk,null,session);
+  active=other;current=foreign;previous=null;assert.equal(store.ready(),false);await store.open();await store.flushDurable();assert.deepEqual(store.materialized(ca,def),[J]);
+  assert.equal((await storage.read(S+':'+A)).revision,b.revision);
+  active=session;current=b;previous=b;await store.open();assert.deepEqual(store.materialized(ca,def),[]);
+ }finally{delete global.indexedDB;delete global.IDBKeyRange;}
+});
+test('Large external index does not consume the 4 MiB catalogue header allowance',async()=>{
+ const views=Array.from({length:270},(_,i)=>['genre:'+i+':'+('x'.repeat(16000)),'[]']);
+ const s=externalSnapshot(A,[row()],views);assert.ok(s.headerJson.length<2048);assert.ok(JSON.stringify(externalPacket(s).carouselViews).length>4*1024*1024);
+ const decoded=await U.decode(externalPacket(s),null,{server:S,profile:A});assert.equal(decoded.carouselViews.size,270);
+});

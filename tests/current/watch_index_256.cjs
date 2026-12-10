@@ -1,0 +1,27 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/home.js','utf8');
+const code=source.slice(source.indexOf('  const WATCH_INDEX_TTL='),source.indexOf('  async function requestUnshared('));
+let now=0,identity='server/user/session',token='token',calls=[];
+const id='a'.repeat(32),other='b'.repeat(32),third='c'.repeat(32),path='/home/recommendation-watch-status';
+const ctx={Date:{now:()=>now},owner:token,currentToken:()=>token,registryIdentity:()=>identity,requestUnshared:(p)=>new Promise((resolve,reject)=>calls.push({p,resolve,reject})),request:()=>{throw Error('unexpected fallback')},validId:x=>/^[a-f0-9]{32}$/.test(x),compactId:x=>String(x).toLowerCase(),navigator:{connection:{}},document:{hidden:false},homeRoot:{isConnected:true},isCurrent:()=>true,catalogInteractionUntil:0,nativePlayUntil:0,recommendationCardInFlight:new Map(),rows:new Map(),recommendationRows:new Map(),setTimeout:()=>0};
+vm.createContext(ctx);vm.runInContext(code+'\nthis.api={readWatchIndex,invalidateWatchIndex,watchIndexFresh,markWatchIndexDirty,watchIndexMetrics};',ctx);const a=ctx.api;
+const initial={ [id]:{watchStatus:'unwatched'},[other]:{watchStatus:'started'},[third]:{watchStatus:'watched'}};
+const dirty=(...ids)=>a.markWatchIndexDirty({complete:true,rows:ids.map(id=>({id,type:'Series'}))});
+const full=async()=>{const p=a.readWatchIndex(path);assert.equal(calls.at(-1).p,path);calls.at(-1).resolve(initial);await p;};
+(async()=>{
+ await full();now=5000;dirty(id);dirty(third);assert.equal(a.watchIndexFresh(),false);
+ const patch=a.readWatchIndex(path),joined=a.readWatchIndex(path);assert.equal(patch,joined);
+ assert.equal(calls.at(-1).p,path+'?ids='+encodeURIComponent(id+','+third));calls.at(-1).resolve({[id]:{watchStatus:'watched'}});
+ const result=await patch;assert.equal(result[id].watchStatus,'watched');assert.equal(result[other],initial[other]);assert.equal(result[third],undefined);assert.equal(a.watchIndexMetrics.partialRows,1);assert.equal(a.watchIndexFresh(),true);
+ now=299999;assert.equal(a.watchIndexFresh(),true);now=300000;assert.equal(a.watchIndexFresh(),false);await full();
+ dirty(id);const bad=a.readWatchIndex(path);calls.at(-1).resolve({[other]:initial[other]});await new Promise(setImmediate);assert.equal(calls.at(-1).p,path);calls.at(-1).resolve(initial);await bad;assert.equal(a.watchIndexMetrics.partialFallbacks,1);
+ dirty(id);const old=a.readWatchIndex(path);dirty(other);const newer=a.readWatchIndex(path);calls.at(-2).resolve({[id]:initial[id]});await assert.rejects(old,/Zmieniono status/);assert.equal(calls.at(-1).p,path+'?ids='+encodeURIComponent(id+','+other));calls.at(-1).resolve({[id]:initial[id],[other]:initial[other]});await newer;
+ a.markWatchIndexDirty({complete:true,rows:[{id:third,type:'Episode',rootId:id},{id:other,type:'Season',rootId:id}]});const children=a.readWatchIndex(path);assert.equal(calls.at(-1).p,path+'?ids='+id);calls.at(-1).resolve({[id]:initial[id]});await children;
+ a.markWatchIndexDirty({complete:true,rows:[{id,type:'Episode'}]});await full();
+ a.markWatchIndexDirty({complete:false,rows:[{id,type:'Series'}]});await full();
+ dirty(...Array.from({length:81},(_,i)=>(i+1).toString(16).padStart(32,'0')));await full();
+ dirty(id);const pending=a.readWatchIndex(path);identity='another-user';calls.at(-1).resolve({[id]:initial[id]});await assert.rejects(pending,/Zmieniono status/);await full();
+ dirty(id);const denied=a.readWatchIndex(path);const before=calls.length;calls.at(-1).reject(Error('HTTP 403'));await assert.rejects(denied,/403/);assert.equal(calls.length,before);
+ console.log('PASS 256: targeted dirty roots, union, removal, unchanged TTL, invalid delta fallback, generation guard, ambiguous event/full, limits, account isolation and denial');
+})().catch(e=>{console.error(e);process.exitCode=1;});
