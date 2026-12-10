@@ -60,8 +60,10 @@ internal sealed partial class EngineStore
         var json=JsonSerializer.Serialize(seal);
         if(Encoding.UTF8.GetByteCount(json)>ProjectionEvidenceLimit)throw new InvalidDataException("Evidence limit");
         Run(db,tx,ProjectionEvidenceDdl);
+        var hash=EvidenceHash(scope,header.Revision,json);
         Run(db,tx,"INSERT INTO profile_validation(server,profile,revision,evidence_json,evidence_hash) VALUES($s,$p,$r,$json,$hash) ON CONFLICT(server,profile) DO UPDATE SET revision=excluded.revision,evidence_json=excluded.evidence_json,evidence_hash=excluded.evidence_hash",
-            Args(scope,("$r",header.Revision),("$json",json),("$hash",EvidenceHash(scope,header.Revision,json))));
+            Args(scope,("$r",header.Revision),("$json",json),("$hash",hash)));
+        PutReadAnchor(db,tx,scope,state,header,hash);
     }
 
     // Only structural consistency of the committed evidence. A caller still

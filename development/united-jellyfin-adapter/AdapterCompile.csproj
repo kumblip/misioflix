@@ -34,6 +34,7 @@
     <Compile Include="../united-engine/MixedTemporal.cs" Link="MixedTemporal.cs" />
     <Compile Include="../united-engine/FullProjectionCodec.cs" Link="FullProjectionCodec.cs" />
     <Compile Include="../united-engine/FullReconciliation.cs" Link="FullReconciliation.cs" />
+    <Compile Include="../united-engine/ProjectionSliceReader.cs" Link="ProjectionSliceReader.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.MisioFlix/Services/UnitedCarouselText.cs" Link="UnitedCarouselText.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.MisioFlix/Configuration/PluginConfiguration.cs" Link="PluginConfiguration.cs" />
   </ItemGroup>
