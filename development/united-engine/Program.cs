@@ -98,6 +98,7 @@ try
     MalSourceTests.Run(directory);
     MalFullTests.Run(directory);
     NfoSourceTests.Run(directory);
+    ExternalSignalTests.Run(directory);
     Console.WriteLine("All C# engine tests passed.");
 }
 finally{Directory.Delete(directory,true);}

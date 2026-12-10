@@ -1,4 +1,4 @@
-name: United — testy powiadomień NFO B.4.1
+name: United — testy konfiguracji i czasu B.4.2
 
 on:
   push:
@@ -21,7 +21,7 @@ jobs:
         run: dotnet --info
       - name: Testy SQLite
         run: python3 development/united-engine/test_engine_sql.py
-      - name: Kompilacja i testy C# United A.2–B.4.1
+      - name: Kompilacja i testy C# United A.2–B.4.2
         run: dotnet run --project development/united-engine/EngineTests.csproj --configuration Release
       - name: Kompilacja adaptera zdarzeń Jellyfin 12.4
         run: dotnet build development/united-jellyfin-adapter/AdapterCompile.csproj --configuration Release
