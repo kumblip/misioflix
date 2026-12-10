@@ -1,4 +1,4 @@
-name: United — stronicowany odczyt karuzel D.2a
+name: United — nagłówek startowy D.2b
 
 on:
   push:
@@ -31,7 +31,7 @@ jobs:
         run: python3 development/united-engine/test_view_writer_parity.py
       - name: Zgodność pełnej projekcji z produkcją
         run: python3 development/united-engine/test_full_projection_parity.py
-      - name: Kompilacja i testy C# United A.2–D.2a
+      - name: Kompilacja i testy C# United A.2–D.2b
         run: dotnet run --project development/united-engine/EngineTests.csproj --configuration Release
       - name: Kompilacja adaptera zdarzeń Jellyfin 12.4
         run: dotnet build development/united-jellyfin-adapter/AdapterCompile.csproj --configuration Release

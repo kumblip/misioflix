@@ -65,6 +65,7 @@ internal sealed partial class EngineStore
             Args(scope,("$r",header.Revision),("$json",json),("$hash",hash)));
         PutReadAnchor(db,tx,scope,state,header,hash);
         PutViewReadIndex(db,tx,scope,header);
+        PutStartupRead(db,tx,scope,header);
     }
 
     // Only structural consistency of the committed evidence. A caller still
