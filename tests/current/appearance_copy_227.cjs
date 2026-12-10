@@ -1,0 +1,16 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {normalize,settings,copyCategory,history}=require('../../src/Jellyfin.Plugin.MisioFlix/Web/appearance.js');
+const a='a'.repeat(32),b='b'.repeat(32);
+const state=normalize({templates:[{id:a,name:'A',views:{phonePortrait:{libraryRail:{tile:121,orientation:'horizontal',sizecounts:134,showcollection:false},libraryPopup:{tile:91}}}},{id:b,name:'B',views:{desktop:{libraryRail:{tile:81,showdescription:true,genreCount:5},library:{tile:99}}}}],active:{phonePortrait:a,desktop:b}});
+const before=JSON.stringify(state.templates[0]);
+assert(copyCategory(state,'phonePortrait','libraryRail',a,'desktop','libraryRail',b));
+const dest=settings(state,'desktop','libraryRail');
+assert.equal(dest.tile,121);assert.equal(dest.orientation,'vertical');assert.equal(dest.showdescription,false);assert.equal(dest.genreCount,3);assert.equal(dest.sizecounts,134);assert.equal(dest.showcollection,false);
+assert.equal(state.active.desktop,b);assert.equal(state.active.phonePortrait,a);assert.equal(JSON.stringify(state.templates[0]),before);assert.equal(settings(state,'desktop','library').tile,99);
+assert(copyCategory(state,'desktop','libraryRail',b,'phonePortrait','libraryPopup',a));assert.equal(settings(state,'phonePortrait','libraryPopup').tile,121);
+assert(copyCategory(state,'desktop','libraryRail','default','phonePortrait','libraryPopup',a));assert.equal(settings(state,'phonePortrait','libraryPopup').tile,100);assert.equal(settings(state,'phonePortrait','libraryPopup').showdescription,true);
+assert.equal(copyCategory(state,'desktop','libraryRail',b,'tablet','library','default'),false);
+const h=history();h.record(state);state.templates[0].views.phonePortrait.libraryRail.tile=155;assert.equal(settings(h.undo(state),'phonePortrait','libraryRail').tile,121);
+assert.equal(settings(h.redo(state),'phonePortrait','libraryRail').tile,155);
+console.log('PASS 227: effective settings copied across categories and active templates, source isolation, immutable default, undo/redo');
