@@ -85,10 +85,10 @@ public sealed partial class MisioFlixCatalogService
                 ratingRows[id]=changed;
             }
             var ratingBytes=previous.EstimatedBytes+128L*(family.Ratings.Count-previous.NativeRatings.Count);
-            var manual=UnitedExternalStamp(uid,true);var languageIndependent=UnitedExternalStamp(uid,exceptLanguage:true);
+            var manual=UnitedExternalStamp(uid,true);var ratingLanguageIndependent=UnitedExternalStamp(uid,exceptLanguage:true);
             if(ratingBytes>8L*1024*1024||UnitedSourceClock.Current(scope.Profile)!=clock||UnitedExternalStamp(uid)!=expected||UnitedExternalStamp(uid,exceptNativeRatings:true)!=ratingIndependent||previous.Files.Any(x=>UnitedFile(x.Key)!=x.Value)){input.Clear();return null;}
             var ratingProof=previous with {External=expected,Pages=family.Pages,NativeRows=family.NativeRows,NativeRatings=family.Ratings,NativeRevision=clock.Native,
-                ProfileRevision=clock.Profile,ManualIndependent=manual,NativeIndependent=ratingIndependent,LanguageIndependent=languageIndependent,MalIndependent=previous.MalProof is null?null:UnitedMalIndependent(uid,expected),EstimatedBytes=ratingBytes};
+                ProfileRevision=clock.Profile,ManualIndependent=manual,NativeIndependent=ratingIndependent,LanguageIndependent=ratingLanguageIndependent,MalIndependent=previous.MalProof is null?null:UnitedMalIndependent(uid,expected),EstimatedBytes=ratingBytes};
             return new(scope,new Dictionary<Guid,DateTimeOffset?>(),ratingProof,PersonalRows:ratingRows);
         }
         var plans=_history.ReadWatchlist(scope.Profile);
