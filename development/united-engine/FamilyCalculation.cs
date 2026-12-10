@@ -49,11 +49,11 @@ internal sealed partial class EngineStore
     }
     // Same object ordering / forbidden field rule as UnitedCatalogStore.Canonical.
     // Unknown legitimate fields are deliberately preserved, array order is meaningful.
-    private static string CanonicalFamilyRow(JsonElement row)
+    private static string CanonicalFamilyRow(JsonElement row,int byteLimit=1024*1024)
     {
         using var buffer=new MemoryStream();
         using(var writer=new Utf8JsonWriter(buffer,new JsonWriterOptions{MaxDepth=48}))Write(row,writer);
-        if(buffer.Length>1024*1024)throw new PlanCoverageException();
+        if(buffer.Length>byteLimit)throw new PlanCoverageException();
         return Encoding.UTF8.GetString(buffer.ToArray());
         static void Write(JsonElement e,Utf8JsonWriter w)
         {

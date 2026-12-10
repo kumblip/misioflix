@@ -10,7 +10,7 @@ internal sealed record ResumeObservation(Scope Scope,bool Complete,JsonElement R
 // This callback is a trusted internal contract, not live authorization.
 internal delegate string? ResumeRootType(Scope scope,Guid root,bool current);
 internal sealed record ResumeHeaderPatch(IncrementalPlan Plan,string ResumeJson,bool Changed,
-    IReadOnlyList<Guid> ChangedRoots);
+    IReadOnlyList<Guid> ChangedRoots,string BaseHeaderHash);
 internal sealed record ResumeCalculation(ResumeStatus Status,ResumeHeaderPatch? Patch=null,
     IReadOnlyList<Guid>? RequiredFamilies=null);
 
@@ -119,7 +119,7 @@ internal sealed partial class EngineStore
             // facts/rows. Order-only changes need a header edit, not row work.
             if(required.Length!=plan.Families.Count)
                 return new(ResumeStatus.Expand,RequiredFamilies:Array.AsReadOnly(required));
-            return new(ResumeStatus.Ready,new(plan,after.Json,before.Json!=after.Json,Array.AsReadOnly(changed)));
+            return new(ResumeStatus.Ready,new(plan,after.Json,before.Json!=after.Json,Array.AsReadOnly(changed),HeaderBaseHash(oldHeader)));
         }
         catch(PlanCoverageException)
         {

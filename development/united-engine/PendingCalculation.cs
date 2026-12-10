@@ -9,7 +9,7 @@ internal delegate PendingIdentity? PendingIdentityLookup(Scope scope,Guid id,boo
 internal sealed record PendingObservation(Scope Scope,int Account,bool Complete,
     IReadOnlyList<Guid> CoveredRoots,JsonElement Report,IReadOnlyDictionary<Guid,int> UnknownByRoot);
 internal sealed record PendingHeaderPatch(IncrementalPlan Plan,string ReportJson,bool Changed,
-    IReadOnlyDictionary<Guid,int> UnknownByRoot);
+    IReadOnlyDictionary<Guid,int> UnknownByRoot,string BaseHeaderHash);
 internal sealed record PendingCalculation(PlanStatus Status,PendingHeaderPatch? Patch=null);
 
 internal sealed partial class EngineStore
@@ -159,7 +159,7 @@ internal sealed partial class EngineStore
                 RequirePlanCoverage(db,tx,batch);
             }
             cancel.ThrowIfCancellationRequested();
-            return new(PlanStatus.Ready,new(plan,json,changed,new System.Collections.ObjectModel.ReadOnlyDictionary<Guid,int>(counts)));
+            return new(PlanStatus.Ready,new(plan,json,changed,new System.Collections.ObjectModel.ReadOnlyDictionary<Guid,int>(counts),HeaderBaseHash(oldHeader)));
         }
         catch(PlanCoverageException)
         {
