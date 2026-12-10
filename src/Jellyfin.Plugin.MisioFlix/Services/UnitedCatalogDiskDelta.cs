@@ -18,7 +18,7 @@ public sealed partial class UnitedCatalogStore
         }
         return(CanonicalNode(row),links);
     }
-    private static string RestoreRelations(string json,List<DatabaseRelation>? links)
+    private static JsonObject RestoreRelations(string json,List<DatabaseRelation>? links)
     {
         var row=JsonNode.Parse(json)!.AsObject();
         if(links is not null)foreach(var link in links)
@@ -26,7 +26,7 @@ public sealed partial class UnitedCatalogStore
             Require(RelationFields.Contains(link.Kind)&&row[link.Kind] is JsonArray&&GuidN(link.Target),"Invalid United relation");
             var array=row[link.Kind]!.AsArray();Require(array.Count==link.Ordinal,"Invalid United relation order");array.Add(link.Target);
         }
-        return CanonicalNode(row);
+        return row;
     }
     private static Dictionary<string,List<DatabaseRelation>> ReadRelations(SqliteConnection db,SqliteTransaction tx,string server,string profile,CancellationToken cancel)
     {

@@ -69,15 +69,38 @@ public sealed partial class MisioFlixCatalogService
     private void DropUnitedMemory() => UnitedStore().ClearBaselines();
     private Task ClearUnitedSnapshotsAsync(CancellationToken cancel) => UnitedStore().ClearAsync(cancel);
 
-    public async Task<UnitedCatalogPacket> ReadUnitedCatalogAsync(HttpRequest caller,int schemaVersion,string? revision,CancellationToken cancel,bool fresh=false,bool fullCheck=false,bool compactHeader=false,bool headerDelta=false)
+    public async Task<UnitedCatalogPacket> ReadUnitedCatalogAsync(HttpRequest caller,int schemaVersion,string? revision,CancellationToken cancel,bool fresh=false,bool fullCheck=false,bool compactHeader=false,bool headerDelta=false,bool startup=false)
     {
+        var diagnostic=MisioFlixDiagnostics.Begin("unitedSync");
+        var started=System.Diagnostics.Stopwatch.GetTimestamp();
+        void Observe(string operation,double ms){if(diagnostic is long gen)MisioFlixDiagnostics.Complete(operation,gen,ms,false);}
         var (origin,auth,uid)=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);
         using var info=await GetJsonAsync(origin,"System/Info/Public",auth,cancel).ConfigureAwait(false);
         if(!Guid.TryParse(Text(Get(info.RootElement,"Id")),out var server)||server==Guid.Empty)
             throw new InvalidOperationException("Unknown server identity");
+        var storageStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         await EnsureUnitedDatabaseStorageAsync(cancel).ConfigureAwait(false);
+        await EnsureLanguageIndexAsync(cancel).ConfigureAwait(false);
+        Observe("unitedStorage",System.Diagnostics.Stopwatch.GetElapsedTime(storageStarted).TotalMilliseconds);
         var user=Guid.Parse(uid);var scope=new UnitedCatalogScope(server,user);
         var backgroundTicket=UnitedSourceClock.BackgroundTicket(user);var accessClock=UnitedSourceClock.Current(user);var initialTicket=UnitedSourceClock.Ticket(user);var publishedTicket=initialTicket;
+        // This is negotiated by a new device only, never by existing API
+        // consumers, manual refreshes, mutation reads or a saved IndexedDB tab.
+        if(startup&&revision is null&&!fresh&&!fullCheck&&accessClock.Active)
+        {
+            var fast=await UnitedStore().TryReadStartupAsync(scope,schemaVersion,
+                (baseline,evidence,ct)=>VerifyUnitedStartupAccessAsync(caller,origin,auth,uid,scope,baseline,evidence,ct),
+                ()=>UnitedSourceClock.Current(user)==accessClock&&UnitedSourceClock.Ticket(user)==initialTicket&&Plugin.Instance?.Configuration.Enabled==true,cancel,Observe).ConfigureAwait(false);
+            Observe(fast is null?"unitedStartupRejected":"unitedStartupServed",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            if(fast is not null)
+            {
+                if(UnitedSourceClock.Current(user)!=accessClock||UnitedSourceClock.Ticket(user)!=initialTicket)throw new InvalidOperationException("United startup access changed");
+                Observe("unitedSync",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                // Do NOT mark background freshness: this packet has live
+                // access but its source metadata has not yet been reconciled.
+                return fast with {SourceRevision=initialTicket.Revision,AccessRevision=initialTicket.AccessRevision,DiskPersisted=true};
+            }
+        }
         var external=UnitedExternalStamp(uid);
         // A foreground request may share another foreground proof only when
         // the authenticated generation and external stamps are identical.
@@ -88,14 +111,16 @@ public sealed partial class MisioFlixCatalogService
         var packet = await UnitedStore().ExchangeAsync(scope,schemaVersion,revision,ct=>BuildUnitedProjectionAsync(caller,origin,auth,uid,scope,input,ct),cancel,credential,external is null,async ct=>{
             var (liveOrigin,liveAuth,liveUser)=await AuthenticatedUserAsync(caller,ct).ConfigureAwait(false);
             if(liveOrigin!=origin||liveAuth!=auth||Guid.Parse(liveUser)!=user)throw new UnauthorizedAccessException("United joined profile changed");
-        },fullCheck?null:(proof,ct)=>VerifyUnitedProofAsync(caller,origin,auth,uid,scope,input,proof,ct),compactHeader,
+        },fullCheck?null:(proof,ct)=>VerifyUnitedProofAsync(caller,origin,auth,uid,scope,input,proof,ct,firstLoad:revision is null),compactHeader,
             patchPrivateRows:fullCheck?null:(proof,baseline,ct)=>TryUnitedPrivatePatchAsync(caller,origin,auth,uid,scope,input,proof,baseline,ct),
             verifyPublication:proof=>{
                 if(proof is not UnitedProof saved)return true;
                 var ticket=UnitedSourceClock.Ticket(user);
                 if(UnitedSourceClock.Current(user).Profile!=saved.ProfileRevision||UnitedExternalStamp(uid)!=saved.External||UnitedSourceClock.Ticket(user)!=ticket)return false;
                 publishedTicket=ticket;return true;
-            },headerDelta:headerDelta).ConfigureAwait(false);
+            },headerDelta:headerDelta,
+            recoverColdProof:fullCheck?null:(evidence,ct)=>RecoverUnitedColdProofAsync(caller,origin,auth,uid,scope,input,evidence,ct),observe:Observe,
+            patchColdRows:fullCheck?null:(evidence,baseline,ct)=>TryUnitedColdMetadataPatchAsync(caller,origin,auth,uid,scope,input,evidence,baseline,ct)).ConfigureAwait(false);
         // A joined or queued response is not a permission lease: a policy or
         // library change during this request invalidates publication even if
         // another worker prepared the packet before that change.
@@ -105,6 +130,7 @@ public sealed partial class MisioFlixCatalogService
         // seven-day scheduler and explicit refresh are the only pull triggers.
         var durable=UnitedStore().IsDurable(scope,packet.Revision);
         if(durable)UnitedBackgroundState.Mark(scope,backgroundTicket);
+        Observe("unitedSync",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         return packet with {SourceRevision=publishedTicket.Revision,AccessRevision=publishedTicket.AccessRevision,DiskPersisted=durable};
     }
 
@@ -146,11 +172,14 @@ public sealed partial class MisioFlixCatalogService
 
     private async Task<UnitedCatalogProjection> BuildUnitedProjectionAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedInputPages input,CancellationToken ct,Guid? preparingAdministrator=null,bool background=false)
     {
+        await EnsureLanguageIndexAsync(ct).ConfigureAwait(false);
         using var trace=new UnitedSourceTrace();
         var sourceEpoch=UnitedSourceClock.Current(scope.Profile);
         var carouselRules=ReadUnitedCarouselRules(scope.Profile);
         var beforeSources=CaptureUnitedExternal(uid);
         var before=beforeSources?.Stamp();input.Prepare(before);
+        var coldBefore=UnitedColdStamp(uid,beforeSources);
+        var coldPolicyBefore=await UnitedColdPolicyAsync(origin,auth,scope.Profile,ct).ConfigureAwait(false);
         var capture=new UnitedCapture { Caller=caller,Authenticated=(origin,auth,uid),Profile=scope.Profile,Input=input };
         var connection=await _mal.ReadLocalConnectionAsync(uid,ct).ConfigureAwait(false);var linked=connection.MalUserId??0;
         // Exactly one full media projection. Other queries below obtain only
@@ -229,7 +258,7 @@ public sealed partial class MisioFlixCatalogService
         var afterImport=CaptureUnitedExternal(uid);
         if(beforeSources?.Stamp(exceptImportedPlans:true) is { } importGuard&&afterImport?.Stamp(exceptImportedPlans:true)==importGuard)
         {
-            beforeSources=afterImport;before=afterImport.Stamp();
+            beforeSources=afterImport;before=afterImport.Stamp();coldBefore=UnitedColdStamp(uid,afterImport);
         }
         var historyEpoch=UnitedSourceClock.Current(scope.Profile);
         var watchlist=_history.ReadWatchlist(scope.Profile);
@@ -332,6 +361,8 @@ public sealed partial class MisioFlixCatalogService
         var malProof=BuildUnitedMalProof(uid,capture.Archive(_malArchive,uid));
         var malIds=source.Values.Where(x=>x.anime&&x.mal_id is >0).ToDictionary(x=>Guid.Parse(x.id),x=>x.mal_id!.Value);
         var afterSources=CaptureUnitedExternal(uid);
+        var coldAfter=UnitedColdStamp(uid,afterSources);
+        var coldPolicyAfter=await UnitedColdPolicyAsync(origin,auth,scope.Profile,ct).ConfigureAwait(false);
         var proof=trace.Seal(before,afterSources?.Stamp(),views,resume,beforeSources?.Stamp(true),afterSources?.Stamp(true),historyEpoch.ManualWatchlist,watchlist,beforeSources?.Stamp(exceptNativeRatings:true),afterSources?.Stamp(exceptNativeRatings:true),historyEpoch.Native,beforeSources?.Stamp(exceptFamily:true),afterSources?.Stamp(exceptFamily:true),historyEpoch.Profile,capture.PendingUnknowns,beforeSources?.Stamp(exceptLanguage:true),afterSources?.Stamp(exceptLanguage:true),flags,source.Values.Where(x=>x.type!="BoxSet").Select(x=>x.id));
         if(proof is not null&&beforeSources?.Stamp(exceptMal:true) is { } malIndependent&&malIndependent==afterSources?.Stamp(exceptMal:true))
         {
@@ -345,6 +376,11 @@ public sealed partial class MisioFlixCatalogService
         var finalEpoch=UnitedSourceClock.Current(scope.Profile);
         if(sourceEpoch.Active&&(!finalEpoch.Active||sourceEpoch.Shared!=finalEpoch.Shared||sourceEpoch.Native!=finalEpoch.Native||historyEpoch.Profile!=finalEpoch.Profile))throw new InvalidOperationException("United access or private generation changed during projection");
         // An administrator's preparation must NEVER become an authorization proof for the target user's token.
-        return new(scope,header,rows,preparingAdministrator.HasValue||background?null:proof);
+        return new(scope,header,rows,preparingAdministrator.HasValue||background?null:proof)
+        {
+            // A preparation can supply comparison evidence, but only a real
+            // user-scoped live verification can promote it to a RAM proof.
+            ColdEvidence=SealUnitedColdEvidence(proof,trace,coldBefore,coldAfter,coldPolicyBefore,coldPolicyAfter,memberships,badges,source,capture)
+        };
     }
 }

@@ -115,3 +115,15 @@ test('Failed IndexedDB write is retried on unchanged response and verified by re
 test('Persistent IndexedDB write failure cannot report durable preparation',async()=>{
  const s=snapshot(header(),rows(2));const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),storage:{read:async()=>null,write:async()=>false},transport:async()=>packet(s)});await u.open();await u.flush();await assert.rejects(u.flushDurable(),/IndexedDB/);assert.equal(u.ready(),true);
 });
+
+test('New device displays authorized startup packet before deferred reconciliation and patches only changed rows',async()=>{
+ const s=snapshot(header(),rows(2)),n=snapshot(header(),rows(2).map((r,i)=>i===0?{...r,rating:3}:r));let release,event;const requests=[];
+ const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),transport:async req=>{requests.push(req);return requests.length===1?{...packet(s),reconciliationPending:true}:new Promise(r=>release=r);}});
+ u.subscribe(e=>event=e);await u.open();assert.equal(requests[0].startup,true);assert.equal(u.ready(),true);assert.equal(event.reconciliationPending,true);const stable=u.get(id(1001));
+ const refresh=u.sync();while(!release)await new Promise(r=>setImmediate(r));assert.equal(requests[1].startup,undefined);assert.equal(requests[1].revision,s.revision);assert.equal(u.ready(),true);assert.equal(u.get(id(1000)).rating,7);
+ release(packet(n,s));await refresh;assert.equal(event.reconciliationPending,false);assert.deepEqual(event.changed,[id(1000)]);assert.strictEqual(u.get(id(1001)),stable);assert.equal(u.get(id(1000)).rating,3);
+});
+test('Existing IndexedDB device does not opt into first-device startup',async()=>{
+ const s=snapshot(header(),rows(2));let request;const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),storage:{read:async()=>packet(s),write:async()=>{}},transport:async req=>{request=req;return packet(s,s);}});
+ await u.open();assert.equal(request.startup,undefined);assert.equal(request.revision,s.revision);
+});

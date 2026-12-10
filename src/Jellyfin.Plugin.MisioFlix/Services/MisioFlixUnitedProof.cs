@@ -7,8 +7,8 @@ namespace Jellyfin.Plugin.MisioFlix.Services;
 
 public sealed partial class MisioFlixCatalogService
 {
-    // Comparison inputs, never an authorization lease. Retained only in the
-    // bounded RAM manifest cache, not on disk or the wire.
+    // Comparison inputs, never an authorization lease. Live proofs remain
+    // process-local. Only revision-bound source evidence may survive restart.
     private static string UnitedDigest(string text)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     internal sealed class UnitedInputPages
     {
@@ -68,6 +68,8 @@ public sealed partial class MisioFlixCatalogService
         private bool valid=true;
         private long bytes;
         private readonly Dictionary<string,UnitedPageProof> pages=new(StringComparer.Ordinal);
+        internal readonly Dictionary<string,string> FullPages=new(StringComparer.Ordinal);
+        internal readonly Dictionary<Guid,UnitedColdNativeDigest> ColdNative=new();
         private readonly Dictionary<Guid,double?> nativeRatings=new();
         private readonly Dictionary<Guid,UnitedNativeProof> nativeRows=new();
         private readonly Dictionary<Guid,string> memberships=new();
@@ -93,8 +95,13 @@ public sealed partial class MisioFlixCatalogService
             {
                 if(Get(item,"UserData").ValueKind==JsonValueKind.Object&&Reserve(128))nativeRatings[id]=PersonalRating(item);
                 if(Reserve(368))nativeRows[id]=NativeProof(item,id);
+                if(Reserve(192))ColdNative[id]=ColdNativeDigest(item);
             }
-            if(Reserve(2L*(path.Length+check.Length)+512))pages[path]=new(check,PageDigest(path,items),main?PageDigest(path,items,true):null,main?PageDigest(path,items,ignorePrivate:true):null,MetadataStructureDigest(path,items));
+            if(Reserve(2L*(path.Length+check.Length)+640))
+            {
+                pages[path]=new(check,PageDigest(path,items),main?PageDigest(path,items,true):null,main?PageDigest(path,items,ignorePrivate:true):null,MetadataStructureDigest(path,items));
+                FullPages[path]=UnitedDigest(items.GetRawText());
+            }
         }
         internal void Membership(Guid id,string? path,IEnumerable<string> libraries)
         {var ids=libraries.ToArray();PhysicalMemberships[id]=ids;if(Reserve(240))memberships[id]=MembershipDigest(path,ids);}
@@ -170,6 +177,12 @@ public sealed partial class MisioFlixCatalogService
     // token/archive files and stat'ing the same paths five times.
     private sealed record UnitedExternalInputs(UnitedSourceClock.Stamp Clock,string?[] Files,string Mal,string Archive,string Language,JsonElement Config,string CarouselRules)
     {
+        internal string? ColdStamp(string privateSources)
+        {
+            if(Files.Any(x=>x is null))return null;
+            // Deliberately excludes process counters, not actual source contents.
+            return UnitedDigest(JsonSerializer.Serialize(new{files=Files,mal=Mal,archive=Archive,language=Language,config=Config,carouselRules=CarouselRules,privateSources}));
+        }
         internal string? Stamp(bool exceptManualWatchlist=false,bool exceptNativeRatings=false,bool exceptFamily=false,bool exceptLanguage=false,bool exceptMal=false,bool exceptImportedPlans=false,bool exceptSharedMetadata=false)
         {
             var clock=exceptSharedMetadata?Clock with {Shared=0}:Clock;
@@ -231,12 +244,211 @@ public sealed partial class MisioFlixCatalogService
             :(input.Take(path)??await GetJsonAsync(origin,path,auth,cancel).ConfigureAwait(false));
         var items=Get(page.RootElement,"Items");if(items.ValueKind==JsonValueKind.Array)UnitedSourceTrace.Current?.Page(path,items);else UnitedSourceTrace.Current?.Invalidate();return page;
     }
-    private async Task<bool> VerifyUnitedProofAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedInputPages input,IUnitedCatalogProof proof,CancellationToken cancel)
+    // A cold validation record contains only server-private comparison inputs,
+    // never a token or a permission grant. It is bound to the exact disk
+    // revision by the store and rechecked with the current user's own session.
+    private sealed record UnitedColdCollection(Guid[] Members,int? BadgeCount);
+    private sealed record UnitedColdEvidence(int Version,string Stamp,string Policy,UnitedProof Comparison,
+        Dictionary<string,string> FullPages,Guid[] Roots,Dictionary<Guid,UnitedColdCollection> Collections,
+        UnitedMalProof? MalProof,Dictionary<Guid,int>? MalIds,bool NfoIndependent,bool NfoMalIndependent,bool MalIndependent,Dictionary<Guid,UnitedColdNativeDigest>? NativeDigests=null);
+    private string? UnitedColdStamp(string uid,UnitedExternalInputs? observation)
+    {
+        if(observation is null||!observation.Clock.Active)return null;
+        var privateSources=UnitedStore().ColdPrivateSourceStamp(Guid.Parse(uid));
+        return privateSources is null||UnitedSourceClock.Current(Guid.Parse(uid))!=observation.Clock?null:observation.ColdStamp(privateSources);
+    }
+    private async Task<string?> UnitedColdPolicyAsync(Uri origin,string auth,Guid profile,CancellationToken cancel)
+    {
+        try
+        {
+            using var doc=await GetJsonAsync(origin,$"Users/{profile:N}",auth,cancel).ConfigureAwait(false);
+            var policy=Get(doc.RootElement,"Policy");
+            if(!Guid.TryParse(Text(Get(doc.RootElement,"Id")),out var id)||id!=profile||policy.ValueKind!=JsonValueKind.Object||Get(policy,"IsDisabled").ValueKind!=JsonValueKind.False)return null;
+            return UnitedDigest(policy.GetRawText());
+        }
+        catch(Exception ex) when(ex is HttpRequestException or UnauthorizedAccessException or JsonException){return null;}
+    }
+    private static string? SealUnitedColdEvidence(UnitedProof? proof,UnitedSourceTrace trace,string? before,string? after,string? policyBefore,string? policyAfter,
+        IReadOnlyDictionary<Guid,(Guid Id,string Name)[]> memberships,IReadOnlyDictionary<Guid,(int Count,string Name)> badges,
+        IReadOnlyDictionary<string,CatalogItem> source,UnitedCapture capture)
+    {
+        if(proof is null||before is null||before!=after||policyBefore is null||policyBefore!=policyAfter||trace.FullPages.Count!=proof.Pages.Count)return null;
+        // Badges and memberships can change while Jellyfin is stopped even
+        // when the number of items in a BoxSet is unchanged. Record the
+        // authorized collection edges, not just its child count.
+        var collections=source.Values.Where(x=>x.type=="BoxSet").ToDictionary(x=>Guid.Parse(x.id),x=>new List<Guid>());
+        var counts=new Dictionary<Guid,int>();
+        foreach(var (root,found) in memberships)
+        {
+            foreach(var (id,name) in found)
+            {
+                // No collection not present in the authorized source may be
+                // accepted as a durable badge dependency.
+                if(!collections.TryGetValue(id,out var members)||!capture.Native.TryGetValue(id,out var native)||Text(Get(native,"Name"))!=name)return null;
+                members.Add(root);
+            }
+            if(found.Length==0)continue;
+            var chosen=found[0];var count=badges.TryGetValue(root,out var badge)?badge.Count:0;
+            if(counts.TryGetValue(chosen.Id,out var prior)&&prior!=count)return null;
+            counts[chosen.Id]=count;
+        }
+        var savedCollections=collections.ToDictionary(x=>x.Key,x=>new UnitedColdCollection(x.Value.Distinct().Order().ToArray(),counts.TryGetValue(x.Key,out var count)?count:null));
+        var json=JsonSerializer.Serialize(new UnitedColdEvidence(1,before,policyBefore,proof,trace.FullPages,memberships.Keys.Order().ToArray(),savedCollections,
+            proof.MalProof,proof.MalIds,proof.NfoIndependent is not null,proof.NfoMalIndependent is not null,proof.MalIndependent is not null,trace.ColdNative));
+        return Encoding.UTF8.GetByteCount(json)<=8*1024*1024?json:null;
+    }
+    private async Task<bool> VerifyUnitedColdCollectionsAsync(Uri origin,string auth,string uid,UnitedColdEvidence evidence,CancellationToken cancel)
+    {
+        var roots=evidence.Roots.ToHashSet();
+        if(roots.Count!=evidence.Roots.Length||roots.Count>UnitedCatalogStore.MaxRows||evidence.Collections.Count>UnitedCatalogStore.MaxRows)return false;
+        // One authorized paged listing per collection, not one collection
+        // manager scan per movie/series. Do not fetch any card metadata.
+        foreach(var batch in evidence.Collections.Chunk(3))
+        {
+            var checkedCollections=await Task.WhenAll(batch.Select(async pair=>
+            {
+                var expected=pair.Value;
+                if(expected is null||expected.Members is null||expected.Members.Any(id=>!roots.Contains(id)))return false;
+                var seen=new HashSet<Guid>();var members=new HashSet<Guid>();var offset=0;int? total=null;
+                while(true)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    using var page=await GetJsonAsync(origin,$"Items?UserId={Uri.EscapeDataString(uid)}&ParentId={pair.Key:N}&Recursive=false&CollapseBoxSetItems=false&EnableImages=false&EnableUserData=false&EnableTotalRecordCount=true&SortBy=SortName&SortOrder=Ascending&StartIndex={offset}&Limit=400",auth,cancel).ConfigureAwait(false);
+                    var items=Get(page.RootElement,"Items");var rawTotal=Get(page.RootElement,"TotalRecordCount");
+                    if(items.ValueKind!=JsonValueKind.Array||rawTotal.ValueKind!=JsonValueKind.Number||!rawTotal.TryGetInt32(out var count)||count<0||count>UnitedCatalogStore.MaxRows||total.HasValue&&total.Value!=count)return false;
+                    total=count;
+                    foreach(var item in items.EnumerateArray())
+                    {
+                        if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||!seen.Add(id))return false;
+                        if(roots.Contains(id))members.Add(id);
+                    }
+                    offset+=items.GetArrayLength();
+                    if(offset==count)break;
+                    if(items.GetArrayLength()==0||offset>count)return false;
+                }
+                return members.SetEquals(expected.Members)&&(!expected.BadgeCount.HasValue||expected.BadgeCount==total);
+            })).ConfigureAwait(false);
+            if(checkedCollections.Any(x=>!x))return false;
+        }
+        return true;
+    }
+    private static bool ValidColdPage(string path,UnitedPageProof proof,Guid profile)
+    {
+        const string prefix="Items?UserId=";
+        if(!path.StartsWith(prefix,StringComparison.Ordinal)||path.Contains('#')||path.Contains('\\')||path.Any(char.IsControl))return false;
+        var end=path.IndexOf('&',prefix.Length);
+        if(end<0||!Guid.TryParse(path[prefix.Length..end],out var owner)||owner!=profile)return false;
+        // No arbitrary endpoint or alternate identity can be recovered from a
+        // database record; the lightweight check must be the known derivation.
+        if(path[(end+1)..].Split('&').Any(x=>x.StartsWith("UserId=",StringComparison.OrdinalIgnoreCase)))return false;
+        return proof.CheckPath==path.Replace("&Fields=Genres,Overview,DateCreated,ChildCount,RecursiveItemCount,ParentId&EnableUserData=true", "&Fields=ChildCount,RecursiveItemCount,ParentId&EnableUserData=true&EnableImages=false",StringComparison.Ordinal);
+    }
+    private async Task<IUnitedCatalogProof?> RecoverUnitedColdProofAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedInputPages input,string json,CancellationToken cancel)
+    {
+        UnitedColdEvidence? evidence;
+        try{evidence=JsonSerializer.Deserialize<UnitedColdEvidence>(json);}
+        catch(JsonException){return null;}
+        var saved=evidence?.Comparison;
+        if(evidence is null||evidence.Version!=1||string.IsNullOrEmpty(evidence.Stamp)||string.IsNullOrEmpty(evidence.Policy)||saved is null||saved.Pages is null||evidence.FullPages is null||saved.Memberships is null||saved.Files is null||
+            evidence.Roots is null||evidence.Collections is null||saved.Watchlist is null||saved.NativeRatings is null||saved.NativeRows is null||saved.PendingUnknowns is null||saved.LanguageFlags is null||
+            saved.Pages.Count is 0 or >1024||saved.Pages.Count!=evidence.FullPages.Count||saved.Pages.Any(x=>x.Value is null||!ValidColdPage(x.Key,x.Value,scope.Profile)||!evidence.FullPages.ContainsKey(x.Key)))return null;
+        var observed=CaptureUnitedExternal(uid);var external=observed?.Stamp();
+        if(observed is null||external is null||UnitedColdStamp(uid,observed)!=evidence.Stamp||await UnitedColdPolicyAsync(origin,auth,scope.Profile,cancel).ConfigureAwait(false)!=evidence.Policy)return null;
+        // Rebase only after proving the actual contents and current access.
+        // Preserve the detailed comparison inputs used by selective mutations.
+        var previous=RebaseUnitedColdProof(saved,evidence,observed,external,json.Length);
+        if(!await VerifyUnitedSourcesAsync(caller,origin,auth,uid,scope,input,previous,external,cancel,coldPages:evidence.FullPages).ConfigureAwait(false))return null;
+        try{if(!await VerifyUnitedColdCollectionsAsync(origin,auth,uid,evidence,cancel).ConfigureAwait(false))return null;}
+        catch(Exception ex) when(ex is HttpRequestException or UnauthorizedAccessException){input.Clear();return null;}
+        var after=CaptureUnitedExternal(uid);
+        if(after?.Stamp()!=external||UnitedColdStamp(uid,after)!=evidence.Stamp||await UnitedColdPolicyAsync(origin,auth,scope.Profile,cancel).ConfigureAwait(false)!=evidence.Policy){input.Clear();return null;}
+        var live=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);
+        if(live.origin!=origin||live.auth!=auth||Guid.Parse(live.userId)!=scope.Profile)throw new UnauthorizedAccessException("United cold scope changed");
+        return previous;
+    }
+    private static UnitedProof RebaseUnitedColdProof(UnitedProof saved,UnitedColdEvidence evidence,UnitedExternalInputs observed,string external,int jsonLength)
+    {
+        return saved with {Created=DateTimeOffset.UtcNow,External=external,SharedRevision=observed.Clock.Shared,
+            ProfileRevision=observed.Clock.Profile,NativeRevision=observed.Clock.Native,ManualWatchlist=observed.Clock.ManualWatchlist,
+            ManualIndependent=saved.ManualIndependent is null?null:observed.Stamp(true),
+            NativeIndependent=saved.NativeIndependent is null?null:observed.Stamp(exceptNativeRatings:true),
+            FamilyIndependent=saved.FamilyIndependent is null?null:observed.Stamp(exceptFamily:true),
+            LanguageIndependent=saved.LanguageIndependent is null?null:observed.Stamp(exceptLanguage:true),
+            NfoIndependent=evidence.NfoIndependent?observed.Stamp(exceptSharedMetadata:true):null,
+            NfoMalIndependent=evidence.NfoMalIndependent?observed.Stamp(exceptMal:true,exceptSharedMetadata:true):null,
+            MalIndependent=evidence.MalIndependent?observed.Stamp(exceptMal:true):null,MalProof=evidence.MalProof,MalIds=evidence.MalIds,
+            EstimatedBytes=Math.Max(saved.EstimatedBytes,2L*jsonLength)};
+    }
+    private sealed record UnitedColdNativeDigest(string Full,string Other);
+    // Only fields already handled by the existing targeted native metadata
+    // projector. All other fields, including UserData and identity, must match.
+    private static UnitedColdNativeDigest ColdNativeDigest(JsonElement item)
+    {
+        var props=item.EnumerateObject().OrderBy(x=>x.Name,StringComparer.Ordinal).ToArray();
+        bool Mutable(string name)=>name is "Overview" or "Genres" or "CommunityRating" or "DateCreated" or "RunTimeTicks" or "ImageTags";
+        string Hash(IEnumerable<JsonProperty> values)=>UnitedDigest(JsonSerializer.Serialize(values.ToDictionary(x=>x.Name,x=>x.Value,StringComparer.Ordinal)));
+        return new(Hash(props),Hash(props.Where(x=>!Mutable(x.Name))));
+    }
+    private async Task<UnitedWatchlistPatch?> TryUnitedColdMetadataPatchAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,
+        UnitedInputPages input,string json,UnitedPatchBaseline baseline,CancellationToken cancel)
+    {
+        try
+        {
+            var e=JsonSerializer.Deserialize<UnitedColdEvidence>(json);var saved=e?.Comparison;
+            if(e is null||e.Version!=1||saved is null||saved.Pages is null||e.FullPages is null||saved.Files is null||saved.NativeRows is null||
+                e.Roots is null||e.Collections is null||saved.Pages.Count is 0 or >1024||saved.Pages.Count!=e.FullPages.Count||
+                saved.Pages.Any(x=>x.Value is null||!ValidColdPage(x.Key,x.Value,scope.Profile)||!e.FullPages.ContainsKey(x.Key)))return null;
+            var observed=CaptureUnitedExternal(uid);var external=observed?.Stamp();
+            if(observed is null||external is null||UnitedColdStamp(uid,observed)!=e.Stamp||await UnitedColdPolicyAsync(origin,auth,scope.Profile,cancel).ConfigureAwait(false)!=e.Policy)return null;
+            var previous=RebaseUnitedColdProof(saved,e,observed,external,json.Length);
+            var changed=new HashSet<Guid>();var seen=new HashSet<Guid>();
+            var pages=new Dictionary<string,string>(StringComparer.Ordinal);var native=new Dictionary<Guid,UnitedColdNativeDigest>();
+            foreach(var batch in saved.Pages.Chunk(3))
+            {
+                var results=await Task.WhenAll(batch.Select(async pair=>{
+                    using var doc=await GetJsonAsync(origin,pair.Key,auth,cancel).ConfigureAwait(false);
+                    return (pair.Key,pair.Value,Items:Get(doc.RootElement,"Items").Clone());
+                })).ConfigureAwait(false);
+                foreach(var result in results)
+                {
+                    var items=result.Items;if(items.ValueKind!=JsonValueKind.Array)return null;
+                    var digest=UnitedDigest(items.GetRawText());pages[result.Key]=digest;
+                    if(result.Value.StructureHash is null){if(digest!=e.FullPages[result.Key])return null;continue;}
+                    if(MetadataStructureDigest(result.Key,items)!=result.Value.MetadataStructureHash)return null;
+                    foreach(var item in items.EnumerateArray())
+                    {
+                        if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||!seen.Add(id)||!saved.NativeRows.ContainsKey(id))return null;
+                        var current=ColdNativeDigest(item);native[id]=current;
+                        if(e.NativeDigests is null){if(digest!=e.FullPages[result.Key])return null;continue;}
+                        if(!e.NativeDigests.TryGetValue(id,out var old)||old.Other!=current.Other)return null;
+                        if(old.Full!=current.Full)changed.Add(id);
+                    }
+                }
+            }
+            if(seen.Count!=saved.NativeRows.Count||changed.Count>UnitedSourceClock.MaxMetadataItems||!await VerifyUnitedColdCollectionsAsync(origin,auth,uid,e,cancel).ConfigureAwait(false))return null;
+            if(UnitedExternalStamp(uid)!=external||UnitedColdStamp(uid,CaptureUnitedExternal(uid))!=e.Stamp)return null;
+            input.Clear();
+            var patch=await TryUnitedMetadataPatchAsync(caller,origin,auth,uid,scope,input,previous,baseline,observed.Clock,observed,cancel,changed.Count==0?null:changed).ConfigureAwait(false);
+            if(patch?.Proof is not UnitedProof next)return null;
+            // A second observation prevents sealing evidence across a concurrent change.
+            if(UnitedExternalStamp(uid)!=external||UnitedColdStamp(uid,CaptureUnitedExternal(uid))!=e.Stamp||await UnitedColdPolicyAsync(origin,auth,scope.Profile,cancel).ConfigureAwait(false)!=e.Policy)return null;
+            // Seal only after the updated proof agrees with the full native
+            // inputs collected before the patch; otherwise let the normal
+            // projection handle the concurrently changed source.
+            if(!await VerifyUnitedSourcesAsync(caller,origin,auth,uid,scope,input,next,external,cancel,coldPages:pages).ConfigureAwait(false))return null;
+            if(UnitedColdStamp(uid,CaptureUnitedExternal(uid))!=e.Stamp||await UnitedColdPolicyAsync(origin,auth,scope.Profile,cancel).ConfigureAwait(false)!=e.Policy)return null;
+            var sealedEvidence=JsonSerializer.Serialize(e with {Comparison=next,FullPages=pages,NativeDigests=native,MalIds=next.MalIds,MalProof=next.MalProof});
+            return patch with {ColdEvidence=Encoding.UTF8.GetByteCount(sealedEvidence)<=8*1024*1024?sealedEvidence:null};
+        }
+        catch(Exception ex) when(ex is HttpRequestException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException or IOException){input.Clear();return null;}
+    }
+    private async Task<bool> VerifyUnitedProofAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedInputPages input,IUnitedCatalogProof proof,CancellationToken cancel,bool firstLoad=false)
     {
         if(proof is not UnitedProof previous||UnitedExternalStamp(uid)!=previous.External)return false;
+        if(firstLoad)return await VerifyUnitedSourcesAsync(caller,origin,auth,uid,scope,input,previous,previous.External,cancel,parallelPages:true).ConfigureAwait(false);
         return await VerifyUnitedSourcesAsync(caller,origin,auth,uid,scope,input,previous,previous.External,cancel).ConfigureAwait(false);
     }
-    private async Task<bool> VerifyUnitedSourcesAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedInputPages input,UnitedProof previous,string expectedExternal,CancellationToken cancel,Dictionary<Guid,double?>? ratings=null,Dictionary<string,UnitedPageProof>? updatedPages=null,UnitedFamilyInputs? family=null)
+    private async Task<bool> VerifyUnitedSourcesAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedInputPages input,UnitedProof previous,string expectedExternal,CancellationToken cancel,Dictionary<Guid,double?>? ratings=null,Dictionary<string,UnitedPageProof>? updatedPages=null,UnitedFamilyInputs? family=null,IReadOnlyDictionary<string,string>? coldPages=null,bool parallelPages=false)
     {
         if(previous.Files.Any(x=>UnitedFile(x.Key)!=x.Value))return false;
         var views=await GetHomeLibrariesAsync(origin,auth,uid,cancel).ConfigureAwait(false);
@@ -247,7 +459,26 @@ public sealed partial class MisioFlixCatalogService
         // library membership. No NFO projection, MAL import or history build.
         // On a changed direct-view page, the full reader consumes the verified
         // identical request rather than issuing it again within this exchange.
-        foreach(var (path,check) in previous.Pages)
+        if(coldPages is not null||parallelPages)
+        {
+            // Cold recovery verifies the complete native response (including
+            // metadata), since a restart could have missed an event. Limit
+            // loopback fan-out to three and keep the original fallback pages.
+            foreach(var batch in previous.Pages.Chunk(3))
+            {
+                var checkedPages=await Task.WhenAll(batch.Select(async pair=>
+                {
+                    var query=coldPages is null?pair.Value.CheckPath:pair.Key;
+                    using var page=await GetJsonAsync(origin,query,auth,cancel).ConfigureAwait(false);
+                    var items=Get(page.RootElement,"Items");
+                    var match=items.ValueKind==JsonValueKind.Array&&(coldPages is null||UnitedDigest(items.GetRawText())==coldPages[pair.Key])&&PageDigest(pair.Key,items)==pair.Value.Hash;
+                    return (Path:pair.Key,Raw:query==pair.Key&&items.ValueKind==JsonValueKind.Array?page.RootElement.GetRawText():null,Match:match);
+                })).ConfigureAwait(false);
+                foreach(var page in checkedPages)if(page.Raw is not null)input.Remember(page.Path,page.Raw);
+                if(checkedPages.Any(x=>!x.Match)){if(UnitedExternalStamp(uid)!=expectedExternal)input.Clear();return false;}
+            }
+        }
+        else foreach(var (path,check) in previous.Pages)
         {
             cancel.ThrowIfCancellationRequested();
             using var page=await GetJsonAsync(origin,check.CheckPath,auth,cancel).ConfigureAwait(false);

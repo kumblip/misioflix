@@ -18,10 +18,17 @@ public sealed record UnitedCatalogScope(Guid Server, Guid Profile)
 /// Never construct a projection from unverified old cache or client-supplied IDs.
 /// </summary>
 public interface IUnitedCatalogProof { long EstimatedBytes { get; } }
-public sealed record UnitedCatalogProjection(UnitedCatalogScope Scope, JsonElement Header, IReadOnlyList<JsonElement> Rows, IUnitedCatalogProof? Proof = null);
+public sealed record UnitedCatalogProjection(UnitedCatalogScope Scope, JsonElement Header, IReadOnlyList<JsonElement> Rows, IUnitedCatalogProof? Proof = null)
+{
+    // Server-only comparison inputs; never a persisted access grant or wire field.
+    internal string? ColdEvidence {get;init;}
+}
 public sealed record UnitedLanguageFields(bool? PolishAudio,bool? PolishSubtitles,bool? EnglishSubtitles,bool? OtherAudio,bool? OtherSubtitles,JsonElement? Flags);
 public sealed record UnitedWatchlistPatch(UnitedCatalogScope Scope,IReadOnlyDictionary<Guid,DateTimeOffset?> Changes,IUnitedCatalogProof Proof,IReadOnlyDictionary<Guid,double?>? NativeRatings=null,
-    IReadOnlyDictionary<Guid,JsonElement>? PersonalRows=null,JsonElement? Resume=null,JsonElement? PendingMal=null,IReadOnlyDictionary<Guid,UnitedLanguageFields>? LanguageRows=null,string? LanguageRevision=null,JsonElement? MalHeader=null,bool RefreshMetadata=false);
+    IReadOnlyDictionary<Guid,JsonElement>? PersonalRows=null,JsonElement? Resume=null,JsonElement? PendingMal=null,IReadOnlyDictionary<Guid,UnitedLanguageFields>? LanguageRows=null,string? LanguageRevision=null,JsonElement? MalHeader=null,bool RefreshMetadata=false)
+{
+    internal string? ColdEvidence {get;init;}
+}
 public sealed record UnitedPatchBaseline(IReadOnlyDictionary<string,UnitedCatalogEntry> Entries,string HeaderJson);
 
 public sealed record UnitedCatalogEntry(string Id, string Hash, string Json);
@@ -39,6 +46,7 @@ public sealed record UnitedCatalogPacket(int SchemaVersion, string Mode, string?
     public string? SourceRevision {get;init;}
     public string? AccessRevision {get;init;}
     public bool DiskPersisted {get;init;}
+    public bool ReconciliationPending {get;init;}
     public UnitedHeaderEdit[]? HeaderEdits {get;init;}
     public UnitedCarouselView[]? CarouselViews {get;init;}
     public string[]? RemovedCarouselViews {get;init;}
@@ -59,7 +67,7 @@ public sealed partial class UnitedCatalogStore
     private static readonly SemaphoreSlim DiskGate = new(1,1);
     private readonly string _directory;
 
-    private sealed record Snapshot(string Revision, string HeaderJson, SortedDictionary<string,UnitedCatalogEntry> Entries, IUnitedCatalogProof? Proof = null,long WireBytes=0,IReadOnlyDictionary<string,string>? CarouselViews=null);
+    private sealed record Snapshot(string Revision, string HeaderJson, SortedDictionary<string,UnitedCatalogEntry> Entries, IUnitedCatalogProof? Proof = null,long WireBytes=0,IReadOnlyDictionary<string,string>? CarouselViews=null,string? ColdEvidence=null);
 
     public UnitedCatalogStore(string directory) => _directory = Path.GetFullPath(directory);
 
@@ -123,7 +131,7 @@ public sealed partial class UnitedCatalogStore
         }
         var entries=new SortedDictionary<string,UnitedCatalogEntry>(StringComparer.Ordinal);
         var rows=new Dictionary<string,JsonElement>(StringComparer.Ordinal);
-        var headerJson=Canonical(header);long bytes=Encoding.UTF8.GetByteCount(headerJson);
+        var headerJson=materialize?Canonical(header):header.GetRawText();long bytes=Encoding.UTF8.GetByteCount(headerJson);
         Require(bytes<=MaxHeaderBytes,"United header too large");
         foreach(var row in projection.Rows)
         {
@@ -135,7 +143,8 @@ public sealed partial class UnitedCatalogStore
             Require(memberships.All(x=>libraries.Contains(x))&&memberships.Distinct(StringComparer.Ordinal).Count()==memberships.Length,"Unauthorized library reference");
             if(row.TryGetProperty("shelf_ids",out _))Require(StringArray(row,"shelf_ids").All(memberships.Contains),"Unauthorized United shelf reference");
             Require(rows.TryAdd(id!,row),"Duplicate United item");
-            var json=Canonical(row);var length=Encoding.UTF8.GetByteCount(json);bytes+=length+256;
+            // The disk reader already canonicalized and verified each row hash.
+            var json=materialize?Canonical(row):row.GetRawText();var length=Encoding.UTF8.GetByteCount(json);bytes+=length+256;
             Require(length<=1024*1024&&bytes<=MaxSnapshotBytes,"United snapshot size exceeded");
             entries.Add(id!,previous is not null&&previous.Entries.TryGetValue(id!,out var old)&&old.Json==json?old:new(id!,Digest(json),json));
         }
@@ -176,7 +185,7 @@ public sealed partial class UnitedCatalogStore
         Require(Encoding.UTF8.GetByteCount(headerJson)<=MaxHeaderBytes&&bytes<=MaxSnapshotBytes,"United snapshot size exceeded (including carousel views)");
         var manifest=new StringBuilder(Digest(headerJson)).Append('\n');
         foreach(var (id,e) in entries)manifest.Append(id).Append(':').Append(e.Hash).Append('\n');
-        return new Snapshot(Digest(manifest.ToString()),headerJson,entries,projection.Proof,bytes,carouselViews);
+        return new Snapshot(Digest(manifest.ToString()),headerJson,entries,projection.Proof,bytes,carouselViews,projection.ColdEvidence);
     }
     internal static bool AdvanceLanguageHeader(JsonObject header,string revision)
     {
@@ -316,7 +325,7 @@ public sealed partial class UnitedCatalogStore
         }
         var manifest=new StringBuilder(Digest(headerJson)).Append('\n');
         foreach(var (id,e) in entries)manifest.Append(id).Append(':').Append(e.Hash).Append('\n');
-        return new(Digest(manifest.ToString()),headerJson,entries,patch.Proof,bytes,carouselViews);
+        return new(Digest(manifest.ToString()),headerJson,entries,patch.Proof,bytes,carouselViews,patch.ColdEvidence);
     }
     // A verified native Rating-only change has no history, resume, membership
     // or MAL dependency. Preserve the MAL rating used by anime carousel facts.
@@ -411,7 +420,7 @@ public sealed partial class UnitedCatalogStore
         // Multiple devices may hold different generations. Keep at most three
         // per profile, within the SAME total RAM budget; they are delta bases,
         // not authorization leases. Count even shared strings conservatively.
-        long bytes=2L*snapshot.HeaderJson.Length+2L*CarouselBytes(snapshot.CarouselViews)+snapshot.Entries.Values.Sum(e=>2L*e.Json.Length+512)+(snapshot.Proof?.EstimatedBytes??0);
+        long bytes=2L*snapshot.HeaderJson.Length+2L*CarouselBytes(snapshot.CarouselViews)+snapshot.Entries.Values.Sum(e=>2L*e.Json.Length+512)+(snapshot.Proof?.EstimatedBytes??0)+2L*(snapshot.ColdEvidence?.Length??0);
         lock(BaselineGate)
         {
             var prefix=BaselineKey(scope)+":";var key=prefix+snapshot.Revision;
@@ -447,6 +456,30 @@ public sealed partial class UnitedCatalogStore
         finally { for (var i=acquired-1;i>=0;i--) ScopeGates[i].Release(); }
     }
 
+    // Explicit first-device path. The validator checks the *current* caller's
+    // access to all retained rows. Source freshness is deliberately deferred.
+    // No disk write, no new proof, no projection and no retained credential.
+    internal async Task<UnitedCatalogPacket?> TryReadStartupAsync(UnitedCatalogScope scope,int schemaVersion,
+        Func<UnitedPatchBaseline,string?,CancellationToken,Task<bool>> verifyAccess,Func<bool> stillCurrent,
+        CancellationToken cancel,Action<string,double>? observe=null)
+    {
+        if(schemaVersion!=Schema||scope.Server==Guid.Empty||scope.Profile==Guid.Empty)throw new ArgumentException("Invalid United startup scope");
+        var started=System.Diagnostics.Stopwatch.GetTimestamp();
+        var snapshot=ReadBaseline(scope);
+        if(snapshot is null||!DiskHeadMatches(scope,snapshot.Revision))snapshot=await ReadAsync(scope,cancel).ConfigureAwait(false);
+        observe?.Invoke("unitedStartupDisk",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        if(snapshot is null)return null;
+        started=System.Diagnostics.Stopwatch.GetTimestamp();
+        var allowed=await verifyAccess(new(snapshot.Entries,snapshot.HeaderJson),snapshot.ColdEvidence,cancel).ConfigureAwait(false);
+        observe?.Invoke("unitedStartupAccess",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        cancel.ThrowIfCancellationRequested();
+        if(!allowed||!DiskHeadMatches(scope,snapshot.Revision)||!stillCurrent())return null;
+        // Remember only as a comparison baseline. The next ordinary exchange
+        // must independently verify freshness or compute the real delta.
+        RememberBaseline(scope,snapshot);
+        return Difference(snapshot,null,null,false,false) with {ReconciliationPending=true};
+    }
+
     // Only overlapping requests with the exact authenticated scope and
     // credential may share work. No completed response is an access lease.
     private static readonly object FlightsGate = new();
@@ -456,16 +489,33 @@ public sealed partial class UnitedCatalogStore
         Func<CancellationToken,Task<UnitedCatalogProjection>> readCurrentAuthorizedProjection,CancellationToken cancel,
         Func<IUnitedCatalogProof,CancellationToken,Task<bool>>? verifyUnchanged,
         Func<IUnitedCatalogProof,CancellationToken,Task<UnitedWatchlistPatch?>>? patchWatchlist,
-        Func<IUnitedCatalogProof,UnitedPatchBaseline,CancellationToken,Task<UnitedWatchlistPatch?>>? patchPrivateRows,Func<bool>? stillCurrent=null)
+        Func<IUnitedCatalogProof,UnitedPatchBaseline,CancellationToken,Task<UnitedWatchlistPatch?>>? patchPrivateRows,Func<bool>? stillCurrent=null,
+        Func<string,CancellationToken,Task<IUnitedCatalogProof?>>? recoverColdProof=null,Action<string,double>? observe=null,
+        Func<string,UnitedPatchBaseline,CancellationToken,Task<UnitedWatchlistPatch?>>? patchColdRows=null)
     {
         var gate=ScopeGates[(int)((uint)scope.GetHashCode()% (uint)ScopeGates.Length)];
         await gate.WaitAsync(cancel).ConfigureAwait(false);
         try
         {
             if(stillCurrent is not null&&!stillCurrent())throw new InvalidOperationException("United background generation changed");
-            var previous=ReadBaseline(scope)??await ReadAsync(scope,cancel).ConfigureAwait(false);
-            // A proof is process-local and never recovered from the disk manifest.
-            if(previous?.Proof is { } proof && verifyUnchanged is not null && await verifyUnchanged(proof,cancel).ConfigureAwait(false))
+            var previous=ReadBaseline(scope);
+            if(previous is null)
+            {
+                var started=System.Diagnostics.Stopwatch.GetTimestamp();
+                previous=await ReadAsync(scope,cancel).ConfigureAwait(false);
+                observe?.Invoke("unitedDiskRead",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            }
+            // Disk evidence is only a comparison baseline. The source adapter
+            // must revalidate it against the current caller before any publication.
+            var coldValidated=false;
+            if(previous is {Proof:null,ColdEvidence:{ } evidence}&&verifyUnchanged is not null&&recoverColdProof is not null)
+            {
+                var started=System.Diagnostics.Stopwatch.GetTimestamp();
+                var liveProof=await recoverColdProof(evidence,cancel).ConfigureAwait(false);
+                observe?.Invoke(liveProof is null?"unitedColdRejected":"unitedColdReuse",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                if(liveProof is not null){previous=previous with {Proof=liveProof};coldValidated=true;}
+            }
+            if(previous?.Proof is { } proof && verifyUnchanged is not null && (coldValidated||await verifyUnchanged(proof,cancel).ConfigureAwait(false)))
             {
                 var currentTime=DateTimeOffset.UtcNow;
                 var next=CarouselDue(previous.HeaderJson,currentTime)?RefreshCarouselSnapshot(previous,cancel):previous;
@@ -474,10 +524,18 @@ public sealed partial class UnitedCatalogStore
                     await SaveAsync(scope,next,cancel,previous).ConfigureAwait(false);
                     RememberBaseline(scope,previous);RememberBaseline(scope,next);
                 }
+                if(coldValidated)RememberBaseline(scope,next);
                 cancel.ThrowIfCancellationRequested();return (next,previous);
             }
             Snapshot? current=null;
-            if(previous?.Proof is { } patchProof)
+            if(previous is {Proof:null,ColdEvidence:{ } cold}&&patchColdRows is not null)
+            {
+                var started=System.Diagnostics.Stopwatch.GetTimestamp();
+                var patch=await patchColdRows(cold,new(previous.Entries,previous.HeaderJson),cancel).ConfigureAwait(false);
+                if(patch is not null)current=PatchWatchlist(scope,previous,patch,cancel);
+                if(current is not null)observe?.Invoke("unitedColdPatch",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            }
+            if(current is null&&previous?.Proof is { } patchProof)
             {
                 var patch=patchPrivateRows is not null
                     ? await patchPrivateRows(patchProof,new(previous.Entries,previous.HeaderJson),cancel).ConfigureAwait(false)
@@ -486,17 +544,31 @@ public sealed partial class UnitedCatalogStore
             }
             if(current is null)
             {
+                var started=System.Diagnostics.Stopwatch.GetTimestamp();
                 var projected=await readCurrentAuthorizedProjection(cancel).ConfigureAwait(false);
+                observe?.Invoke("unitedProjection",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                started=System.Diagnostics.Stopwatch.GetTimestamp();
                 current=Build(scope,projected,cancel,previous);
+                observe?.Invoke("unitedBuild",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                observe?.Invoke(current.ColdEvidence is null?"unitedEvidenceMissing":"unitedEvidenceCreated",0);
             }
             if(stillCurrent is not null&&!stillCurrent())throw new InvalidOperationException("United background generation changed");
             if(previous?.Revision!=current.Revision||!DiskHeadMatches(scope,current.Revision))
             {
+                var started=System.Diagnostics.Stopwatch.GetTimestamp();
                 var saved=await SaveAsync(scope,current,cancel,previous,stillCurrent).ConfigureAwait(false);
+                observe?.Invoke("unitedSave",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                 if(stillCurrent is not null&&(!saved||!stillCurrent()))throw new IOException("United background save superseded or failed");
                 if(previous is not null)RememberBaseline(scope,previous);RememberBaseline(scope,current);
             }
-            else RememberBaseline(scope,current);
+            else
+            {
+                // A new validation baseline may be produced even when the
+                // catalogue revision itself did not change. Do not rewrite rows.
+                if(current.ColdEvidence!=previous?.ColdEvidence)
+                    await SaveColdEvidenceAsync(scope,current,cancel,stillCurrent).ConfigureAwait(false);
+                RememberBaseline(scope,current);
+            }
             cancel.ThrowIfCancellationRequested();return (current,previous);
         }
         finally{gate.Release();}
@@ -528,7 +600,9 @@ public sealed partial class UnitedCatalogStore
         string? credentialFingerprint = null, bool fresh = false, Func<CancellationToken,Task>? verifyJoinedAccess = null, Func<IUnitedCatalogProof,CancellationToken,Task<bool>>? verifyUnchanged = null, bool compactHeader = false,
         Func<IUnitedCatalogProof,CancellationToken,Task<UnitedWatchlistPatch?>>? patchWatchlist = null,
         Func<IUnitedCatalogProof,UnitedPatchBaseline,CancellationToken,Task<UnitedWatchlistPatch?>>? patchPrivateRows = null,
-        Func<IUnitedCatalogProof?,bool>? verifyPublication = null,bool headerDelta=false)
+        Func<IUnitedCatalogProof?,bool>? verifyPublication = null,bool headerDelta=false,
+        Func<string,CancellationToken,Task<IUnitedCatalogProof?>>? recoverColdProof=null,Action<string,double>? observe=null,
+        Func<string,UnitedPatchBaseline,CancellationToken,Task<UnitedWatchlistPatch?>>? patchColdRows=null)
     {
         if(schemaVersion!=Schema||revision is not null&&!Hash(revision))throw new ArgumentException("Invalid United request");
         if(authenticatedScope.Server==Guid.Empty||authenticatedScope.Profile==Guid.Empty)throw new UnauthorizedAccessException("Missing authenticated scope");
@@ -536,7 +610,7 @@ public sealed partial class UnitedCatalogStore
         if(fresh||credentialFingerprint is null||!Hash(credentialFingerprint)||verifyJoinedAccess is null)
         {
             if(fresh && credentialFingerprint is not null)lock(FlightsGate){Flights.Remove(_directory+":"+authenticatedScope.Key+":"+credentialFingerprint);}
-            var own=await ProjectAsync(authenticatedScope,readCurrentAuthorizedProjection,cancel,verifyUnchanged,patchWatchlist,patchPrivateRows).ConfigureAwait(false);
+            var own=await ProjectAsync(authenticatedScope,readCurrentAuthorizedProjection,cancel,verifyUnchanged,patchWatchlist,patchPrivateRows,recoverColdProof:recoverColdProof,observe:observe,patchColdRows:patchColdRows).ConfigureAwait(false);
             if(verifyPublication is not null&&!verifyPublication(own.Current.Proof))throw new InvalidOperationException("United generation changed before publication");
             return Reply(authenticatedScope,own.Current,own.Previous,revision,compactHeader,headerDelta);
         }
@@ -554,13 +628,13 @@ public sealed partial class UnitedCatalogStore
         }
         if(flight is null)
         {
-            var own=await ProjectAsync(authenticatedScope,readCurrentAuthorizedProjection,cancel,verifyUnchanged,patchWatchlist,patchPrivateRows).ConfigureAwait(false);
+            var own=await ProjectAsync(authenticatedScope,readCurrentAuthorizedProjection,cancel,verifyUnchanged,patchWatchlist,patchPrivateRows,recoverColdProof:recoverColdProof,observe:observe,patchColdRows:patchColdRows).ConfigureAwait(false);
             if(verifyPublication is not null&&!verifyPublication(own.Current.Proof))throw new InvalidOperationException("United generation changed before publication");
             return Reply(authenticatedScope,own.Current,own.Previous,revision,compactHeader,headerDelta);
         }
         if(producer is not null)
         {
-            try{producer.TrySetResult(await ProjectAsync(authenticatedScope,readCurrentAuthorizedProjection,cancel,verifyUnchanged,patchWatchlist,patchPrivateRows).ConfigureAwait(false));}
+            try{producer.TrySetResult(await ProjectAsync(authenticatedScope,readCurrentAuthorizedProjection,cancel,verifyUnchanged,patchWatchlist,patchPrivateRows,recoverColdProof:recoverColdProof,observe:observe,patchColdRows:patchColdRows).ConfigureAwait(false));}
             catch(OperationCanceledException ex){producer.TrySetCanceled(ex.CancellationToken);}
             catch(Exception ex){producer.TrySetException(ex);}
             finally{lock(FlightsGate){if(Flights.TryGetValue(key,out var current)&&ReferenceEquals(current,flight))Flights.Remove(key);}}

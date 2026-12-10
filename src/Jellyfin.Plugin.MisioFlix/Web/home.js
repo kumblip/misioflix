@@ -340,7 +340,7 @@
       if(activeSearch)closeSearch();closeOwnLibraryPage();unmountHome();clearRetainedHome();
       clearSharedMetadata();clearSharedPosters();clearRecommendationCardCache();invalidateWatchIndex(true);
       historyIndexCache=null;carouselFactsCache=null;watchlistCache=null;clearFinishFacts();state.store.invalidateAccess();state.views=window.MisioFlixUnitedViews.create(state.store);
-      state.last=0;state.wasReady=false;state.sourceRevision=null;state.accessRevision=null;state.latestSignal=null;state.malApplied=null;state.dirty=false;state.pendingIds=null;state.pendingHeader=false;state.pendingLibraries=null;state.pendingWatch=false;
+      state.last=0;state.reconciliationPending=false;state.wasReady=false;state.sourceRevision=null;state.accessRevision=null;state.latestSignal=null;state.malApplied=null;state.dirty=false;state.pendingIds=null;state.pendingHeader=false;state.pendingLibraries=null;state.pendingWatch=false;
       blockUnitedPresentation(false);
     },Math.max(1000,UNITED_IDLE_MS-(Date.now()-state.lastActivity)));
   }
@@ -349,7 +349,7 @@
     state.lastActivity=Date.now();
     if(state.expired){state.expired=false;scheduleUnitedIdle(state);if(homeRoute())schedule();return;}
     if(!state.idleTimer)scheduleUnitedIdle(state);
-    if(!document.hidden&&!unitedPlayerBusy()&&(state.dirty||state.latestSignal&&signalAhead(state.latestSignal.revision,state.sourceRevision)||state.last&&Date.now()-state.last>=UNITED_REFRESH_MS))queueUnitedSignal(state);
+    if(!document.hidden&&!unitedPlayerBusy()&&(state.reconciliationPending||state.dirty||state.latestSignal&&signalAhead(state.latestSignal.revision,state.sourceRevision)||state.last&&Date.now()-state.last>=UNITED_REFRESH_MS))queueUnitedSignal(state);
   }
   // The server sends only opaque counters. Older packets on the same stream
   // cannot cause a second sync after a newer response has been committed.
@@ -365,8 +365,9 @@
     state.signalTimer=setTimeout(()=>{
       state.signalTimer=0;if(!unitedSessionAlive(state)||state.expired||document.hidden||unitedPlayerBusy()||state.pending||state.mutationPromise)return;
       const changed=state.latestSignal&&signalAhead(state.latestSignal.revision,state.sourceRevision);
-      if(!changed&&!state.dirty&&!(state.last&&Date.now()-state.last>=UNITED_REFRESH_MS)&&!state.verifyNext)return;
+      if(!changed&&!state.dirty&&!state.reconciliationPending&&!(state.last&&Date.now()-state.last>=UNITED_REFRESH_MS)&&!state.verifyNext)return;
       if(changed)state.dirty=true;
+      if(state.reconciliationPending&&!state.dirty&&state.retryAt>Date.now())return;
       void ensureUnited(state,true,!!state.verifyNext,false).catch(()=>scheduleUnitedRefresh(state,Math.max(1000,state.retryAt-Date.now())));
     },750);
   }
@@ -402,7 +403,7 @@
     const identity=registryIdentity();if(!identity||owner!==currentToken())return null;
     if(unitedState?.identity===identity)return unitedState;
     if(unitedState){stopUnitedStream(unitedState);clearTimeout(unitedState.idleTimer);clearTimeout(unitedState.timer);clearTimeout(unitedState.mutationTimer);unitedState.mutationReject?.(Error('Zmieniono sesję Jellyfin'));unitedState.serial++;unitedState.store.invalidateAccess();}
-    const state={identity,store:null,views:null,last:0,dirty:false,pending:null,timer:0,mutationTimer:0,serial:0,malGeneration:null,unsupported:false,retryAt:0,failures:0,mutationReads:new Map(),confirmedActions:new WeakMap(),verifyNext:false,malApplied:null,lastActivity:Date.now(),idleTimer:0,expired:false,sourceRevision:null,accessRevision:null,latestSignal:null,stream:null,streamConnected:false,streamRetry:0,signalTimer:0};
+    const state={identity,store:null,views:null,last:0,dirty:false,reconciliationPending:false,pending:null,timer:0,mutationTimer:0,serial:0,malGeneration:null,unsupported:false,retryAt:0,failures:0,mutationReads:new Map(),confirmedActions:new WeakMap(),verifyNext:false,malApplied:null,lastActivity:Date.now(),idleTimer:0,expired:false,sourceRevision:null,accessRevision:null,latestSignal:null,stream:null,streamConnected:false,streamRetry:0,signalTimer:0};
     const store=window.MisioFlixUnited.create({
       getSession:()=>{const current=registryIdentity();if(current!==identity||owner!==currentToken())return null;const [server,profile,session]=JSON.parse(current);return {server,profile,session};},
       transport:(body,{signal})=>requestUnshared('/catalog/united/sync','POST',body,120000,signal),
@@ -412,6 +413,7 @@
     store.subscribe(event=>{if(unitedState!==state||identity!==registryIdentity())return;
       if(event.kind==='clear'||event.kind==='suspended'){blockUnitedPresentation(true);return;}
       if(event.kind!=='local'){
+        state.reconciliationPending=event.reconciliationPending===true;
         state.last=Date.now();if(typeof event.sourceRevision==='string'&&typeof event.accessRevision==='string'){state.sourceRevision=event.sourceRevision;state.accessRevision=event.accessRevision;
           if(state.latestSignal&&!signalAhead(state.latestSignal.revision,state.sourceRevision))state.latestSignal=null;}
         state.dirty=!!(state.latestSignal&&signalAhead(state.latestSignal.revision,state.sourceRevision));
@@ -442,6 +444,7 @@
     if(state.unsupported)return false;
     if(state.expired)throw Error('United oczekuje na aktywność urządzenia');
     if(state.pending){
+      if(state.reconciliationPending&&state.store.ready()&&!state.dirty&&!force&&!verifyAccess&&!fullCheck)return true;
       if(verifyAccess)void state.store.revalidate().catch(()=>{});
       if(fullCheck&&!state.pendingFullCheck){
         if(!state.strongPending){const pending=state.pending,serial=state.serial;
@@ -479,7 +482,7 @@
   function scheduleUnitedRefresh(state,delay=null){
     clearTimeout(state.timer);if(!unitedSessionAlive(state)||state.unsupported||state.expired)return;
     if(state.sourceRevision&&!state.stream&&!state.streamRetry)void startUnitedStream(state);
-    const due=delay??Math.max(1000,state.retryAt-Date.now(),state.dirty?1000:UNITED_REFRESH_MS-(Date.now()-state.last));
+    const due=delay??Math.max(1000,state.retryAt-Date.now(),state.dirty||state.reconciliationPending?1000:UNITED_REFRESH_MS-(Date.now()-state.last));
     state.timer=setTimeout(()=>{
       state.timer=0;if(!unitedSessionAlive(state)||state.expired)return;
       // No catalogue timer runs behind the player or an inactive detail page.
@@ -544,7 +547,7 @@
     return {domains:['resume','watch'],rows,header:{...h,resume:{items,hidden}}};
   });}
   function invalidateUnitedAccess(revoke=false){
-    const state=unitedState;if(!state)return;stopUnitedStream(state);clearTimeout(state.idleTimer);clearTimeout(state.timer);clearTimeout(state.mutationTimer);state.mutationReject?.(Error('Zmieniono sesję Jellyfin'));state.mutationReject=null;state.mutationPromise=null;state.mutationTimer=0;state.mutationFullCheck=false;state.mutationReads?.clear();state.confirmedActions=new WeakMap();state.verifyNext=false;state.malApplied=null;state.serial++;state.store.invalidateAccess();state.pending=null;state.dirty=false;state.sourceRevision=null;state.accessRevision=null;state.latestSignal=null;state.idleTimer=0;state.expired=false;
+    const state=unitedState;if(!state)return;stopUnitedStream(state);clearTimeout(state.idleTimer);clearTimeout(state.timer);clearTimeout(state.mutationTimer);state.mutationReject?.(Error('Zmieniono sesję Jellyfin'));state.mutationReject=null;state.mutationPromise=null;state.mutationTimer=0;state.mutationFullCheck=false;state.mutationReads?.clear();state.confirmedActions=new WeakMap();state.verifyNext=false;state.malApplied=null;state.serial++;state.store.invalidateAccess();state.pending=null;state.dirty=false;state.reconciliationPending=false;state.sourceRevision=null;state.accessRevision=null;state.latestSignal=null;state.idleTimer=0;state.expired=false;
     blockUnitedPresentation(false);
     if(revoke){if(activeSearch)closeSearch();if(ownPage)ownPage.deny('Zmieniono uprawnienia. Otwórz bibliotekę ponownie.');if(homeRoot?.isConnected)unmountHome();}
   }

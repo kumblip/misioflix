@@ -359,7 +359,7 @@
       }
       overlays.clear();headerOverlay=null;if(previous?.revision!==next.revision||patched.length||patchedHeader)localRevision++;
       active=next;candidate=null;if(!alreadyStored&&(previous?.revision!==next.revision||persistedRevision!==next.revision))persist(next,key,gen,previous);
-      tell({kind:previous?'delta':'ready',revision:next.revision,changed,removed:next.removed,headerChanged,...affected,sourceRevision:signal?.sourceRevision,accessRevision:signal?.accessRevision});
+      tell({kind:previous?'delta':'ready',revision:next.revision,changed,removed:next.removed,headerChanged,...affected,sourceRevision:signal?.sourceRevision,accessRevision:signal?.accessRevision,reconciliationPending:signal?.reconciliationPending===true});
     }
     function fetch(force=false,fresh=false,fullCheck=false){
       const key=bind();if(!key)return Promise.reject(Error('No authenticated United session'));
@@ -368,7 +368,7 @@
       let job;job=(async()=>{
         const baseline=active||candidate||await loadDisk(expected,key,gen);need(current(key,gen),'United session superseded');
         if(!active&&baseline)candidate=baseline; // private, unexposed delta baseline for a retry
-        stats.requests++;const packet=await transport({revision:baseline?.revision||null,schemaVersion:SCHEMA,compactHeader:true,headerDelta:true,...(fresh?{fresh:true}:{}),...(fullCheck?{fullCheck:true}:{})},{signal,scope:expected});
+        stats.requests++;const packet=await transport({revision:baseline?.revision||null,schemaVersion:SCHEMA,compactHeader:true,headerDelta:true,...(!baseline&&!force&&!fresh&&!fullCheck?{startup:true}:{}),...(fresh?{fresh:true}:{}),...(fullCheck?{fullCheck:true}:{})},{signal,scope:expected});
         if(!current(key,gen)){stats.discarded++;throw Error('United session superseded');}
         let next;try{next=await decode(packet,baseline,expected);need(requireCoverage.every(c=>next.header.coverage.includes(c)),'United projection is incomplete');}catch(e){if(current(key,gen))clear('invalid authorized response');throw e;}publish(next,key,gen,!active&&persistedRevision===next.revision&&packet.mode==='unchanged',packet);stats[packet.mode]++;return next.revision;
       })().catch(e=>{if(current(key,gen)&&(e.status===401||e.status===403||/^HTTP (401|403)$/.test(String(e.message))||/scope or schema mismatch|manifest checksum|Orphaned season|inaccessible library|Invalid collection/.test(String(e.message))))clear('authorization or integrity');throw e;}).finally(()=>{if(flight===job){flight=null;controller=null;}});

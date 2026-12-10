@@ -130,6 +130,58 @@ internal static class UnitedCatalogFixtures
         await VerifyMalMetadata(directory);
         await VerifyCarousels(directory);
         await VerifyBackgroundPublication(directory);
+        await VerifyColdStart(directory);
+    }
+    private static async Task VerifyColdStart(string directory)
+    {
+        void Check(bool success,string error){if(!success)throw new Exception("United cold startup: "+error);}
+        var folder=Path.Combine(directory,"united-cold-start-fixtures");var store=new UnitedCatalogStore(folder);
+        var db=Path.Combine(folder,UnitedCatalogStore.DatabaseName);var scope=new UnitedCatalogScope(Guid.NewGuid(),Guid.NewGuid());
+        var item=Guid.NewGuid().ToString("N");var library=Guid.NewGuid().ToString("N");var builds=0;var recoveries=0;
+        UnitedCatalogProjection Project(int rating,bool evidence=true)
+        {
+            builds++;
+            var header=JsonSerializer.SerializeToElement(new{schemaVersion=1,server=scope.Server.ToString("N"),profile=scope.Profile.ToString("N"),malAccount=0,languageRevision="1",coverage=new[]{"media"},legacyLibraries=Array.Empty<string>(),libraries=new[]{new{id=library,name="Film",category="movies"}}});
+            var row=JsonSerializer.SerializeToElement(new{id=item,type="Movie",title="Film",library_ids=new[]{library},rating});
+            return new(scope,header,new[]{row},new Probe()){ColdEvidence=evidence?JsonSerializer.Serialize(new{marker="server-only-validation",rating}):null};
+        }
+        Task<UnitedCatalogPacket> Build(int rating,bool evidence=true)=>store.ExchangeAsync(scope,1,null,_=>Task.FromResult(Project(rating,evidence)),default);
+        Task<IUnitedCatalogProof?> Recover(string json,CancellationToken cancel)
+        {recoveries++;Check(json.Contains("server-only-validation"),"only matching private evidence reaches verifier");return Task.FromResult<IUnitedCatalogProof?>(new Probe());}
+        var old=await Build(1,false);store.ClearBaselines();
+        var seeded=await Build(1);Check(old.Revision==seeded.Revision&&Count(db,"SELECT COUNT(*) FROM profile_validation")==1,"existing 272 revision gets evidence without rebuilding SQL rows");
+        store.ClearBaselines();
+        var denied=await store.TryReadStartupAsync(scope,1,(_,_,_)=>Task.FromResult(false),()=>true,default);
+        Check(denied is null,"unverified disk snapshot is not published");
+        var superseded=await store.TryReadStartupAsync(scope,1,(_,_,_)=>Task.FromResult(true),()=>false,default);
+        Check(superseded is null,"changed access generation rejects startup");
+        var fast=await store.TryReadStartupAsync(scope,1,(baseline,evidence,_)=>Task.FromResult(baseline.Entries.Count==1&&evidence is not null),()=>true,default);
+        Check(fast is {ReconciliationPending:true,Mode:"full"}&&fast.Revision==seeded.Revision&&builds==2&&recoveries==0,"startup serves only authorized baseline without projecting or claiming freshness");
+        store.ClearBaselines();
+        var recovered=await store.ExchangeAsync(scope,1,null,_=>throw new Exception("valid cold snapshot must not reproject"),default,
+            verifyUnchanged:(_,_)=>throw new Exception("cold verification already performed"),recoverColdProof:Recover,verifyPublication:p=>p is Probe);
+        Check(recovered.Mode=="full"&&recovered.Revision==seeded.Revision&&recovered.Changed.Length==1&&builds==2&&recoveries==1,"fresh device gets exact durable full packet after live verification");
+        Check(!JsonSerializer.Serialize(recovered,UnitedCatalogPacket.WireJson).Contains("server-only-validation"),"comparison inputs never leave server");
+        store.ClearBaselines();
+        var rejected=await store.ExchangeAsync(scope,1,seeded.Revision,_=>Task.FromResult(Project(2)),default,verifyUnchanged:(_,_)=>Task.FromResult(false),
+            recoverColdProof:(_,_)=>Task.FromResult<IUnitedCatalogProof?>(null));
+        Check(rejected.Mode=="delta"&&rejected.Changed.Length==1&&builds==3,"source or permission mismatch falls back to fresh projection");
+        store.ClearBaselines();RunSql(db,"UPDATE profile_validation SET evidence_hash='bad'");
+        await store.ExchangeAsync(scope,1,null,_=>Task.FromResult(Project(3)),default,verifyUnchanged:(_,_)=>Task.FromResult(false),recoverColdProof:(_,_)=>throw new Exception("corrupt evidence reached verifier"));
+        Check(builds==4,"corrupt evidence is ignored");
+        store.ClearBaselines();RunSql(db,"UPDATE profile_validation SET revision='bad'");
+        await store.ExchangeAsync(scope,1,null,_=>Task.FromResult(Project(4)),default,verifyUnchanged:(_,_)=>Task.FromResult(false),recoverColdProof:(_,_)=>throw new Exception("wrong revision evidence reached verifier"));
+        Check(builds==5,"evidence is bound to the exact snapshot revision");
+        store.ClearBaselines();
+        var beforePatch=await store.ExchangeAsync(scope,1,null,_=>Task.FromResult(Project(5)),default,recoverColdProof:(_,_)=>throw new Exception("forced full check cannot use evidence"));
+        Check(builds==6,"full check always builds from sources");
+        store.ClearBaselines();
+        var delta=await store.ExchangeAsync(scope,1,beforePatch.Revision,_=>throw new Exception("scoped cold patch must not reproject"),default,
+            verifyUnchanged:(_,_)=>Task.FromResult(false),recoverColdProof:(_,_)=>Task.FromResult<IUnitedCatalogProof?>(null),
+            patchColdRows:(evidence,baseline,_)=>Task.FromResult<UnitedWatchlistPatch?>(new(scope,new Dictionary<Guid,DateTimeOffset?>{{Guid.Parse(item),DateTimeOffset.UtcNow}},new Probe()){ColdEvidence=evidence}));
+        Check(delta.Mode=="delta"&&delta.Changed.Length==1&&delta.Removed.Length==0&&builds==6,"cold source patch transmits just the changed row");
+
+        store.ClearBaselines();await store.ClearAsync(default);Check(Count(db,"SELECT COUNT(*) FROM profile_validation")==0,"derived reset removes validation partition");
     }
     private static async Task VerifySourcesAndRestore(string directory)
     {

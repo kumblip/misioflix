@@ -38,9 +38,9 @@ public sealed partial class UnitedCatalogStore
         }
         return (Canonical(JsonSerializer.SerializeToElement(technical)),Canonical(JsonSerializer.SerializeToElement(personal)));
     }
-    private static string JoinRow(string shared,string personal)
+    private static string JoinRow(string shared,JsonObject row)
     {
-        var common=JsonNode.Parse(shared)!.AsObject();var row=JsonNode.Parse(personal)!.AsObject();
+        var common=JsonNode.Parse(shared)!.AsObject();
         static void Merge(JsonObject target,JsonObject source,IReadOnlySet<string> allowed)
         {
             foreach(var (key,value) in source){Require(allowed.Contains(key)&&!target.ContainsKey(key),"Invalid shared United field");target[key]=value?.DeepClone();}
@@ -60,7 +60,8 @@ public sealed partial class UnitedCatalogStore
         return Canonical(JsonSerializer.SerializeToElement(row));
     }
     // One SQLite database per installation, never open the rollback JSON store.
-    // No persistent authorization proof, credential or filesystem media path.
+    // No persistent authorization grant or credential. Validation evidence is
+    // server-private and separate from the transmitted catalogue.
     internal const string DatabaseDdl = """
 CREATE TABLE IF NOT EXISTS profiles (
  server TEXT NOT NULL, profile TEXT NOT NULL, revision TEXT NOT NULL,
@@ -146,6 +147,39 @@ CREATE TRIGGER IF NOT EXISTS library_unref_update AFTER UPDATE OF shared_hash ON
  AND NOT EXISTS(SELECT 1 FROM profile_libraries WHERE server=OLD.server AND library=OLD.library AND shared_hash=OLD.shared_hash);
 END;
 """;
+    private const int MaxColdEvidenceBytes=8*1024*1024;
+    private const string ColdEvidenceDdl="CREATE TABLE IF NOT EXISTS profile_validation (server TEXT NOT NULL, profile TEXT NOT NULL, revision TEXT NOT NULL, evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json)), evidence_hash TEXT NOT NULL, PRIMARY KEY(server,profile), FOREIGN KEY(server,profile) REFERENCES profiles(server,profile) ON DELETE CASCADE) WITHOUT ROWID";
+    private static bool HasColdEvidenceTable(SqliteConnection db,SqliteTransaction? tx)=>Scalar(db,tx,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='profile_validation'") is not null;
+    private static string? ReadColdEvidence(SqliteConnection db,SqliteTransaction tx,string server,string profile,string revision)
+    {
+        if(!HasColdEvidenceTable(db,tx))return null;
+        using var cmd=Command(db,tx,"SELECT evidence_json,evidence_hash FROM profile_validation WHERE server=$p0 AND profile=$p1 AND revision=$p2 AND length(CAST(evidence_json AS BLOB))<=$p3",server,profile,revision,MaxColdEvidenceBytes);
+        using var reader=cmd.ExecuteReader();if(!reader.Read())return null;
+        var json=reader.GetString(0);return Digest(server+"\n"+profile+"\n"+revision+"\n"+json)==reader.GetString(1)?json:null;
+    }
+    private static void PutColdEvidence(SqliteConnection db,SqliteTransaction tx,string server,string profile,Snapshot snapshot)
+    {
+        if(snapshot.ColdEvidence is not { } json||System.Text.Encoding.UTF8.GetByteCount(json)>MaxColdEvidenceBytes)
+        {
+            if(HasColdEvidenceTable(db,tx))Execute(db,tx,"DELETE FROM profile_validation WHERE server=$p0 AND profile=$p1",server,profile);
+            return;
+        }
+        Execute(db,tx,ColdEvidenceDdl);
+        Execute(db,tx,"INSERT INTO profile_validation VALUES($p0,$p1,$p2,$p3,$p4) ON CONFLICT(server,profile) DO UPDATE SET revision=excluded.revision,evidence_json=excluded.evidence_json,evidence_hash=excluded.evidence_hash WHERE revision<>excluded.revision OR evidence_hash<>excluded.evidence_hash",server,profile,snapshot.Revision,json,Digest(server+"\n"+profile+"\n"+snapshot.Revision+"\n"+json));
+    }
+    private async Task SaveColdEvidenceAsync(UnitedCatalogScope scope,Snapshot snapshot,CancellationToken cancel,Func<bool>? stillCurrent)
+    {
+        await DiskGate.WaitAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            using var db=OpenDatabase(true);using var tx=db.BeginTransaction();
+            if(ReadRevision(db,tx,scope)!=snapshot.Revision||stillCurrent is not null&&!stillCurrent())return;
+            PutColdEvidence(db,tx,scope.Server.ToString("N"),scope.Profile.ToString("N"),snapshot);
+            cancel.ThrowIfCancellationRequested();if(stillCurrent is not null&&!stillCurrent())return;tx.Commit();
+        }
+        catch(Exception ex) when(IsDiskError(ex)){/* Optional accelerator; never blocks authorized full reads. */}
+        finally{DiskGate.Release();}
+    }
     private static SqliteCommand Command(SqliteConnection db,SqliteTransaction? tx,string sql,params object?[] values)
     {
         var cmd=db.CreateCommand();cmd.Transaction=tx;cmd.CommandText=sql;
@@ -224,7 +258,8 @@ END;
             }
             Require(rows.Count==count,"Incomplete United database profile");
             using var h=JsonDocument.Parse(header);var rebuilt=Build(scope,new(scope,h.RootElement,rows),cancel,materialize:false,storedViews:externalViews);
-            tx.Commit();return Task.FromResult<Snapshot?>(rebuilt.Revision==revision?rebuilt:null);
+            var evidence=ReadColdEvidence(db,tx,server,profile,revision);
+            tx.Commit();return Task.FromResult<Snapshot?>(rebuilt.Revision==revision?rebuilt with {ColdEvidence=evidence}:null);
         }
         catch(Exception ex) when(IsDiskError(ex)){return Task.FromResult<Snapshot?>(null);}
     }
@@ -265,6 +300,7 @@ END;
             }
             SaveDatabaseHeader(db,tx,server,profile,header,before,cancel);
             SaveCarouselViews(db,tx,server,profile,snapshot.CarouselViews?.ToDictionary(x=>x.Key,x=>x.Value,StringComparer.Ordinal)??header.Carousels,cancel);
+            PutColdEvidence(db,tx,server,profile,snapshot);
             cancel.ThrowIfCancellationRequested();if(stillCurrent is not null&&!stillCurrent())return false;
             tx.Commit();return true;
         }

@@ -728,7 +728,7 @@ public sealed class MisioFlixController : ControllerBase
         catch(OperationCanceledException) when(cancel.IsCancellationRequested){}
     }
 
-    public sealed record UnitedSyncRequest(int SchemaVersion,string? Revision,bool Fresh=false,bool FullCheck=false,bool CompactHeader=false,bool HeaderDelta=false);
+    public sealed record UnitedSyncRequest(int SchemaVersion,string? Revision,bool Fresh=false,bool FullCheck=false,bool CompactHeader=false,bool HeaderDelta=false,bool Startup=false);
     [HttpPost("api/catalog/united/sync")]
     [Authorize]
     [RequestSizeLimit(4096)]
@@ -738,7 +738,7 @@ public sealed class MisioFlixController : ControllerBase
         Response.Headers.CacheControl = "private, no-store";
         try
         {
-            var packet = await _catalog.ReadUnitedCatalogAsync(Request,input.SchemaVersion,input.Revision,cancel,input.Fresh,input.FullCheck,input.CompactHeader,input.HeaderDelta).ConfigureAwait(false);
+            var packet = await _catalog.ReadUnitedCatalogAsync(Request,input.SchemaVersion,input.Revision,cancel,input.Fresh,input.FullCheck,input.CompactHeader,input.HeaderDelta,input.Startup).ConfigureAwait(false);
             return new JsonResult(packet, UnitedCatalogPacket.WireJson);
         }
         catch (UnauthorizedAccessException) { return Forbid(); }

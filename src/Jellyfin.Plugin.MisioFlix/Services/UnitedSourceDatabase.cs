@@ -39,6 +39,24 @@ CREATE TABLE IF NOT EXISTS source_records(domain TEXT NOT NULL, owner TEXT NOT N
         using var checkedJson=JsonDocument.Parse(row.Json);
         Execute(db,tx,"INSERT INTO source_records(domain,owner,record_key,json) VALUES($p0,$p1,$p2,$p3) ON CONFLICT(domain,owner,record_key) DO UPDATE SET json=excluded.json WHERE json<>excluded.json",domain,row.Owner,row.Key,row.Json);
     }
+    internal string? ColdPrivateSourceStamp(Guid profile)
+    {
+        try
+        {
+            if(!File.Exists(DatabasePath))return null;
+            using var db=OpenDatabase(false);using var tx=db.BeginTransaction(deferred:true);
+            if(Convert.ToInt32(Scalar(db,tx,"SELECT COUNT(*) FROM source_migrations WHERE domain IN ('watch-history','watchlist')"))!=2)return null;
+            using var hash=System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+            using var cmd=Command(db,tx,"SELECT domain,record_key,json FROM source_records WHERE owner=$p0 AND domain IN ('watch-history','watchlist') ORDER BY domain,record_key",profile.ToString("N"));
+            using(var reader=cmd.ExecuteReader())while(reader.Read())for(var i=0;i<3;i++)
+            {
+                var bytes=System.Text.Encoding.UTF8.GetBytes(reader.GetString(i));
+                hash.AppendData(BitConverter.GetBytes(bytes.Length));hash.AppendData(bytes);
+            }
+            tx.Commit();return Convert.ToHexString(hash.GetHashAndReset());
+        }
+        catch(Exception ex) when(IsDiskError(ex)){return null;}
+    }
     internal SourceRow[] ReadSource(string domain,string? owner=null)
     {
         using var db=OpenSources();using var cmd=owner is null?Command(db,null,"SELECT owner,record_key,json FROM source_records WHERE domain=$p0 ORDER BY owner,record_key",domain):Command(db,null,"SELECT owner,record_key,json FROM source_records WHERE domain=$p0 AND owner=$p1 ORDER BY record_key",domain,owner);
