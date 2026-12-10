@@ -1,5 +1,7 @@
 using System.Text.Json;
 using MediaBrowser.Controller.Entities;
+using Jellyfin.Data.Enums;
+using MediaBrowser.Controller.Entities.TV;
 using Microsoft.AspNetCore.Http;
 
 namespace Jellyfin.Plugin.MisioFlix.Services;
@@ -31,7 +33,7 @@ public sealed partial class MisioFlixCatalogService
     private sealed record UnitedStartupItem(string Type,Guid Root);
     // Only IDs and parent relationships on the unrestricted startup path. No UserData,
     // images, overview, NFO, history, MAL HTTP, collection projection or carousel build.
-    private async Task<Dictionary<Guid,UnitedStartupItem>?> ReadUnitedStartupIdsAsync(Uri origin,string auth,string uid,IEnumerable<Guid> ids,CancellationToken cancel,Guid? parent=null,bool allowMissing=false)
+    private async Task<Dictionary<Guid,UnitedStartupItem>?> ReadUnitedStartupIdsAsync(Uri origin,string auth,string uid,IEnumerable<Guid> ids,CancellationToken cancel,Guid? parent=null,bool allowMissing=false,bool recursiveParent=false)
     {
         var requested=ids.Distinct().ToArray();if(requested.Length>UnitedCatalogStore.MaxRows)return null;
         var allowed=new Dictionary<Guid,UnitedStartupItem>();
@@ -40,7 +42,7 @@ public sealed partial class MisioFlixCatalogService
         async Task<Dictionary<Guid,UnitedStartupItem>?> ReadBatch(Guid[] batch)
         {
             var path=$"Items?UserId={Uri.EscapeDataString(uid)}&Ids={Uri.EscapeDataString(string.Join(',',batch.Select(x=>x.ToString("N"))))}"+
-                (parent.HasValue?$"&ParentId={parent.Value:N}&Recursive=false":"&Recursive=true")+
+                (parent.HasValue?$"&ParentId={parent.Value:N}&Recursive={(recursiveParent?"true":"false")}":"&Recursive=true")+
                 "&IncludeItemTypes=Movie,Series,Season,Folder,BoxSet,Episode&CollapseBoxSetItems=false&Fields=ParentId&EnableUserData=false&EnableImages=false&EnableTotalRecordCount=false"+$"&Limit={batch.Length}";
             using var doc=await GetJsonAsync(origin,path,auth,cancel).ConfigureAwait(false);
             var items=Get(doc.RootElement,"Items");if(items.ValueKind!=JsonValueKind.Array)return null;
@@ -79,7 +81,103 @@ public sealed partial class MisioFlixCatalogService
         }
         return allowed;
     }
-    private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null,long? diagnostic=null,bool allowUnrestrictedEngineUser=false,bool verifyEngineRelations=false,bool allowRestrictedEngineMovies=false)
+#if UNITED_ENGINE_DEVELOPMENT
+    // Local inventory is only a comparison set, NOT an authorization grant.
+    // Every child must also be present in authenticated, recursively scoped
+    // Jellyfin results. No full-library reads or global catalog rebuild.
+    private async Task<bool> VerifyRestrictedUnitedFamiliesAsync(Uri origin,string auth,string uid,
+        IReadOnlyDictionary<Guid,JsonElement> rows,IReadOnlySet<string> allowedFolders,CancellationToken cancel)
+    {
+        const int cap=global::MisioFlix.United.Development.StartupAccessInput.RestrictedFamilyMemberLimit;
+        var allChildren=new HashSet<Guid>();
+        var counts=new Dictionary<Guid,(int Seasons,int Episodes)>();
+        var childGroups=new Dictionary<Guid,HashSet<Guid>>();
+        foreach(var (root,row) in rows)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(Text(Get(row,"type"))!="Series")continue;
+            var children=_library.GetItemList(new InternalItemsQuery{ParentId=root,Recursive=true,
+                IncludeItemTypes=new[]{BaseItemKind.Season,BaseItemKind.Episode},Limit=cap+1,EnableTotalRecordCount=false}).ToArray();
+            if(children.Length>cap||allChildren.Count+children.Length>cap||
+                !global::MisioFlix.United.Development.StartupAccessInput.SameFamilyMembers(children.Select(x=>x.Id),children.Select(x=>x.Id)))return false;
+            var seasons=children.OfType<Season>().ToDictionary(x=>x.Id);
+            var episodes=children.OfType<Episode>().ToArray();
+            if(seasons.Count+episodes.Length!=children.Length||seasons.Values.Any(s=>s.SeriesId!=root)||
+                episodes.Any(e=>e.SeriesId!=root||!seasons.ContainsKey(e.SeasonId)))return false;
+            // Inventory query uses the exact family, but require every child
+            // to be independently accessible in a granted physical library.
+            foreach(var child in children)
+            {
+                if(!allChildren.Add(child.Id))return false;
+                var libs=_library.GetCollectionFolders(child).Select(f=>f.Id).Distinct().ToArray();
+                if(libs.Length==0||libs.Any(l=>!allowedFolders.Contains(l.ToString("N"))))return false;
+                foreach(var lib in libs)
+                {
+                    if(!childGroups.TryGetValue(lib,out var group))childGroups[lib]=group=new();
+                    group.Add(child.Id);
+                }
+            }
+            counts[root]=(seasons.Count,episodes.Length);
+            foreach(var season in seasons.Keys)counts[season]=(0,episodes.Count(e=>e.SeasonId==season));
+            // Check the whole family in the user's native parent scope.
+            var path=$"Items?UserId={Uri.EscapeDataString(uid)}&ParentId={root:N}&Recursive=true"+
+                "&IncludeItemTypes=Season,Episode&CollapseBoxSetItems=false&Fields=ParentId&EnableUserData=false&EnableImages=false"+
+                $"&EnableTotalRecordCount=true&Limit={cap+1}";
+            using var doc=await GetJsonAsync(origin,path,auth,cancel).ConfigureAwait(false);
+            var items=Get(doc.RootElement,"Items");var total=Get(doc.RootElement,"TotalRecordCount");
+            if(items.ValueKind!=JsonValueKind.Array||items.GetArrayLength()>cap||
+                total.ValueKind!=JsonValueKind.Number||!total.TryGetInt32(out int size)||size!=children.Length)return false;
+            var ids=new List<Guid>();
+            foreach(var item in items.EnumerateArray())
+            {
+                if(!Guid.TryParse(Text(Get(item,"Id")),out var id))return false;
+                var type=Text(Get(item,"Type"));
+                if(type=="Season"?!seasons.ContainsKey(id):type!="Episode"||!episodes.Any(e=>e.Id==id))return false;
+                ids.Add(id);
+            }
+            if(!global::MisioFlix.United.Development.StartupAccessInput.SameFamilyMembers(children.Select(x=>x.Id),ids))return false;
+        }
+        foreach(var (lib,ids) in childGroups)
+        {
+            var found=await ReadUnitedStartupIdsAsync(origin,auth,uid,ids,cancel,parent:lib,recursiveParent:true).ConfigureAwait(false);
+            if(found is null||!global::MisioFlix.United.Development.StartupAccessInput.SameFamilyMembers(ids,found.Keys))return false;
+        }
+        foreach(var (id,row) in rows)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var type=Text(Get(row,"type"));int seasons=0,episodes=0,members=0;
+            if(type is "Series" or "Season")
+            {
+                if(!counts.TryGetValue(id,out var count))return false;
+                (seasons,episodes)=count;
+            }
+            if(type=="BoxSet")
+            {
+                var memberIds=Strings(Get(row,"member_ids")).Select(Guid.Parse).ToArray();
+                members=memberIds.Length;
+                // Counts alone cannot prove membership. Compare the entire
+                // native child set, including the empty-collection case.
+                var path=$"Items?UserId={Uri.EscapeDataString(uid)}&ParentId={id:N}&Recursive=false&CollapseBoxSetItems=false"+
+                    $"&EnableUserData=false&EnableImages=false&EnableTotalRecordCount=true&Limit={cap+1}";
+                using var doc=await GetJsonAsync(origin,path,auth,cancel).ConfigureAwait(false);
+                var items=Get(doc.RootElement,"Items");var total=Get(doc.RootElement,"TotalRecordCount");
+                if(items.ValueKind!=JsonValueKind.Array||items.GetArrayLength()>cap||
+                    total.ValueKind!=JsonValueKind.Number||!total.TryGetInt32(out int count)||count!=members)return false;
+                var found=new List<Guid>();
+                foreach(var item in items.EnumerateArray())
+                {
+                    if(!Guid.TryParse(Text(Get(item,"Id")),out var member)||!rows.TryGetValue(member,out var saved)||
+                        Text(Get(item,"Type"))!=Text(Get(saved,"nativeType")))return false;
+                    found.Add(member);
+                }
+                if(!global::MisioFlix.United.Development.StartupAccessInput.SameFamilyMembers(memberIds,found))return false;
+            }
+            if(!global::MisioFlix.United.Development.StartupAccessInput.RestrictedCounts(row,seasons,episodes,members))return false;
+        }
+        return true;
+    }
+#endif
+    private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null,long? diagnostic=null,bool allowUnrestrictedEngineUser=false,bool verifyEngineRelations=false,bool allowRestrictedEngineMovies=false,bool allowRestrictedEngineFamily=false)
     {
         var phase="unitedStartupPolicy";var phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         void Next(string next){observe?.Invoke(phase,System.Diagnostics.Stopwatch.GetElapsedTime(phaseStarted).TotalMilliseconds);phase=next;phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();}
@@ -98,15 +196,16 @@ public sealed partial class MisioFlixCatalogService
             // The engine-only opt-in is a separate live access decision, never
             // a claim that the saved policy or source freshness was proven.
             // Legacy callers retain the original policy-evidence requirement.
-            bool engineUser=false,engineRestricted=false;
+            bool engineUser=false,engineRestricted=false,engineFamily=false;
 #if UNITED_ENGINE_DEVELOPMENT
             engineUser=allowUnrestrictedEngineUser&&authenticatedUser is { } currentUser&&
                 global::MisioFlix.United.Development.StartupAccessInput.EligibleUnrestrictedUser(currentUser,scope.Profile);
-            engineRestricted=allowRestrictedEngineMovies&&authenticatedUser is { } restrictedUser&&
+            engineRestricted=(allowRestrictedEngineMovies||allowRestrictedEngineFamily)&&authenticatedUser is { } restrictedUser&&
                 global::MisioFlix.United.Development.StartupAccessInput.RestrictedFolders(restrictedUser,scope.Profile) is not null;
+            engineFamily=engineRestricted&&allowRestrictedEngineFamily&&!allowRestrictedEngineMovies;
 #endif
             if(!engineRestricted&&(!policy.Value.Unrestricted||(oldPolicy!=policy.Value.Hash&&!policy.Value.Administrator&&!engineUser)))return false;
-            if(allowUnrestrictedEngineUser&&!engineUser||allowRestrictedEngineMovies&&!engineRestricted||
+            if(allowUnrestrictedEngineUser&&!engineUser||allowRestrictedEngineMovies&&!engineRestricted||allowRestrictedEngineFamily&&!engineFamily||
                 verifyEngineRelations&&!engineUser&&!engineRestricted)return false;
             using var h=JsonDocument.Parse(baseline.HeaderJson);var header=h.RootElement;
             var account=Get(header,"malAccount");if(!account.TryGetInt32(out var linked)||linked!=_mal.LinkedMalAccountId(uid))return false;
@@ -144,7 +243,15 @@ public sealed partial class MisioFlixCatalogService
                 // or complex aggregate through the limited restricted path.
                 var allowed=global::MisioFlix.United.Development.StartupAccessInput.RestrictedFolders(authenticatedUser!.Value,scope.Profile);
                 var bounded=baseline.Entries.Select(x=>new global::MisioFlix.United.Development.ReadProjectionRow(Guid.Parse(x.Key),x.Value.Json)).ToArray();
-                if(allowed is null||!global::MisioFlix.United.Development.StartupAccessInput.RestrictedMovieRows(bounded,bounded,allowed,null))return false;
+                if(allowed is null)return false;
+                if(engineFamily)
+                {
+                    if(!global::MisioFlix.United.Development.StartupAccessInput.RestrictedFamilyRows(bounded,bounded,allowed,null)||
+                        global::MisioFlix.United.Development.StartupAccessInput.PageVerificationHeader(
+                            new global::MisioFlix.United.Development.Scope(scope.Server,scope.Profile),linked,baseline.HeaderJson,bounded,null,bounded) is null)return false;
+                    if(!await VerifyRestrictedUnitedFamiliesAsync(origin,auth,uid,rows,allowed,cancel).ConfigureAwait(false))return false;
+                }
+                else if(!global::MisioFlix.United.Development.StartupAccessInput.RestrictedMovieRows(bounded,bounded,allowed,null))return false;
             }
 #endif
             var resume=Get(header,"resume");var resumeRows=new List<(Guid Id,Guid Root,string Type)>();
@@ -189,7 +296,7 @@ public sealed partial class MisioFlixCatalogService
                 // The hint may fail for a virtual or nested library; use the existing
                 // per-row physical/scoped verification in that case.
                 Dictionary<Guid,UnitedStartupItem>? found;
-                try{found=await ReadUnitedStartupIdsAsync(origin,auth,uid,ids,cancel,parent:lib,allowMissing:!engineRestricted).ConfigureAwait(false);}
+                try{found=await ReadUnitedStartupIdsAsync(origin,auth,uid,ids,cancel,parent:lib,allowMissing:!engineRestricted,recursiveParent:engineFamily).ConfigureAwait(false);}
                 catch(HttpRequestException){found=null;}
                 if(found is null){if(engineRestricted)return false;continue;}
                 direct[lib]=found.Where(x=>live.TryGetValue(x.Key,out var row)&&row==x.Value).Select(x=>x.Key).ToHashSet();
@@ -214,7 +321,7 @@ public sealed partial class MisioFlixCatalogService
                     !Guid.TryParse(library,out var lib)||!direct.TryGetValue(lib,out var verified)||!verified.Contains(id));
                 // For restricted users a physical/global lookup is never
                 // evidence of an allowed library edge. No fallback here.
-                if(engineRestricted&&(needsLocal||type!="Movie"||native!="Movie"))return false;
+                if(engineRestricted&&(needsLocal||!engineFamily&&(type!="Movie"||native!="Movie")))return false;
                 BaseItem? local=null;
                 if(needsLocal)
                 {
@@ -277,6 +384,22 @@ public sealed partial class MisioFlixCatalogService
             {
                 if(!views.Any(x=>x.id==lib.ToString("N")))return false;
                 var allowed=await ReadUnitedStartupIdsAsync(origin,auth,uid,ids,cancel,parent:lib).ConfigureAwait(false);if(allowed is null)return false;
+            }
+            if(engineFamily)
+            {
+                // A recursive membership proof cannot prove a direct shelf.
+                var shelves=new Dictionary<Guid,HashSet<Guid>>();
+                foreach(var (id,row) in rows)foreach(var shelf in Strings(Get(row,"shelf_ids")))
+                {
+                    if(!Guid.TryParse(shelf,out var lib)||!viewIds.Contains(lib))return false;
+                    if(!shelves.TryGetValue(lib,out var group))shelves[lib]=group=new();
+                    group.Add(id);
+                }
+                foreach(var (lib,ids) in shelves)
+                {
+                    var scopedShelf=await ReadUnitedStartupIdsAsync(origin,auth,uid,ids,cancel,parent:lib).ConfigureAwait(false);
+                    if(scopedShelf is null||scopedShelf.Any(x=>!live.TryGetValue(x.Key,out var item)||item!=x.Value))return false;
+                }
             }
             Next("unitedStartupBadges");
             if(oldBadges.Count>0)

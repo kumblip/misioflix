@@ -110,11 +110,13 @@ public sealed partial class MisioFlixCatalogService
             if(!Current())return null;
             var store=new EngineStore(Path.Combine(Path.GetDirectoryName(_homePreferencesPath)!,
                 "united-database-v1",UnitedCatalogStore.DatabaseName));
-            async Task<bool> Verify(Scope actual,int linked,string? context,IReadOnlyList<ReadProjectionRow> rows,IReadOnlyList<ReadProjectionRow>? closure,string? viewKey,CancellationToken ct)
+            bool restrictedFamily=false;
+            async Task<bool> Verify(Scope actual,int linked,string? context,IReadOnlyList<ReadProjectionRow> rows,IReadOnlyList<ReadProjectionRow>? closure,string? viewKey,bool pending,CancellationToken ct)
             {
                 if(!Current()||actual!=scope||linked!=account)return false;
                 if(closure is null)return false;
-                if(restricted is not null&&!StartupAccessInput.RestrictedMovieRows(rows,closure,restricted,viewKey))return false;
+                restrictedFamily=restricted is not null&&!StartupAccessInput.RestrictedMovieRows(rows,closure,restricted,viewKey);
+                if(restrictedFamily&&(pending||!StartupAccessInput.RestrictedFamilyRows(rows,closure,restricted!,viewKey)))return false;
                 var header=StartupAccessInput.PageVerificationHeader(actual,linked,context,rows,viewKey,closure);if(header is null)return false;
                 using var meta=JsonDocument.Parse(header);
                 async Task<bool> HeaderCurrent()
@@ -128,7 +130,8 @@ public sealed partial class MisioFlixCatalogService
                 var entries=closure.ToDictionary(row=>row.Id.ToString("N"),row=>new UnitedCatalogEntry(row.Id.ToString("N"),UnitedDigest(row.Json),row.Json),StringComparer.Ordinal);
                 if(!await VerifyUnitedStartupAccessAsync(caller,origin,auth,uid,nativeScope,new UnitedPatchBaseline(entries,header),
                     null,ct,authenticatedUser:me,allowUnrestrictedEngineUser:restricted is null,
-                    verifyEngineRelations:true,allowRestrictedEngineMovies:restricted is not null).ConfigureAwait(false))return false;
+                    verifyEngineRelations:true,allowRestrictedEngineMovies:restricted is not null&&!restrictedFamily,
+                    allowRestrictedEngineFamily:restrictedFamily).ConfigureAwait(false))return false;
                 // The saved shelf is not itself proof of a current native
                 // direct-child edge. Validate the requested library page live.
                 if(viewKey is not null&&viewKey.StartsWith("library:",StringComparison.Ordinal)&&viewKey!="library:collections"&&rows.Count!=0)
@@ -143,14 +146,15 @@ public sealed partial class MisioFlixCatalogService
             object? result;
             if(ids is not null)
                 result=await store.ReadAuthorizedSliceAsync(new SliceAuthorization(scope,
-                    (p,ct)=>Verify(p.Scope,p.MalAccount,p.AccessContext,p.Rows,p.AccessRows,null,ct),Current,true,true),
+                    (p,ct)=>Verify(p.Scope,p.MalAccount,p.AccessContext,p.Rows,p.AccessRows,null,p.ReconciliationPending,ct),Current,true,true),
                     ids,revision,()=>DateTimeOffset.UtcNow,cancel).ConfigureAwait(false);
             else if(key is not null)
                 result=await store.ReadAuthorizedViewPageAsync(new ViewAuthorization(scope,
-                    (p,ct)=>Verify(p.Scope,p.MalAccount,p.AccessContext,p.Rows,p.AccessRows,p.Key,ct),Current,true,true),
+                    (p,ct)=>Verify(p.Scope,p.MalAccount,p.AccessContext,p.Rows,p.AccessRows,p.Key,p.ReconciliationPending,ct),Current,true,true),
                     key,offset,limit,revision,()=>DateTimeOffset.UtcNow,cancel).ConfigureAwait(false);
             else return null;
             cancel.ThrowIfCancellationRequested();
+            if(restrictedFamily&&result is ProjectionSlice {ReconciliationPending:true})return null;
             return Current()?result as T:null;
         }
         catch(Exception ex) when(ex is HttpRequestException or UnauthorizedAccessException or JsonException or

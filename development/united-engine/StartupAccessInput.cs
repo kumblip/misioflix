@@ -94,6 +94,7 @@ internal static class StartupAccessInput
             if(facts.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
                 (facts.ValueKind!=JsonValueKind.Object||!Id(facts,"id",row.Id)||Text(facts,"type")!="Movie"||
                 !NoAnime(facts)||!NoAggregate(facts)||!EmptyText(Get(facts,"parent_series_id"))||
+                Get(facts,"library_ids").ValueKind!=JsonValueKind.Undefined&&
                 !Known(Get(facts,"library_ids"),libs.EnumerateArray().Select(x=>x.GetString()!),false)))return false;
             var history=Get(r,"history");
             if(history.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
@@ -114,6 +115,84 @@ internal static class StartupAccessInput
             EmptyText(Get(e,"malSeriesId"))&&AbsentOrZero(Get(e,"malSeasonNumber"));
         static bool NoAggregate(JsonElement e)=>new[]{"seasons","episodes","season_count","episode_count","season_number","collectionCount",
             "memberCollectionCount"}.All(k=>AbsentOrZero(Get(e,k)))&&EmptyText(Get(e,"memberCollectionName"));
+    }
+
+    // D.3b.3b: explicit native family/collection slices, no view or startup
+    // pagination. The page shape checker already validates the reciprocal
+    // closure. This gate adds folder grants and exact aggregate input shapes.
+    internal const int RestrictedFamilyRootLimit=16;
+    internal const int RestrictedFamilyMemberLimit=512;
+    internal static bool RestrictedFamilyRows(IReadOnlyList<ReadProjectionRow> rows,
+        IReadOnlyList<ReadProjectionRow>? closure,IReadOnlySet<string> allowedFolders,string? key)
+    {
+        if(key is not null||rows.Count is <1 or >EngineStore.SliceRowLimit||closure is null||
+            closure.Count>EngineStore.AccessClosureLimit||rows.Any(r=>!closure.Contains(r))||
+            closure.Select(r=>r.Id).Distinct().Count()!=closure.Count)return false;
+        int roots=0;
+        foreach(var row in closure)
+        {
+            using var doc=JsonDocument.Parse(row.Json);var r=doc.RootElement;
+            var type=Text(r,"type");
+            if(!Id(r,"id",row.Id)||type is not ("Movie" or "Series" or "Season" or "BoxSet")||
+                Text(r,"nativeType")!=type)return false;
+            if(type is "Series" or "BoxSet" && ++roots>RestrictedFamilyRootLimit)return false;
+            var libs=Get(r,"library_ids");var shelves=Get(r,"shelf_ids");
+            if(!Known(libs,allowedFolders,true)||!Known(shelves,libs.EnumerateArray().Select(x=>x.GetString()!),false))return false;
+            var facts=Get(r,"facts");
+            if(facts.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
+                (facts.ValueKind!=JsonValueKind.Object||!Id(facts,"id",row.Id)||Text(facts,"type")!=type||
+                Get(facts,"library_ids").ValueKind!=JsonValueKind.Undefined&&
+                !Known(Get(facts,"library_ids"),libs.EnumerateArray().Select(x=>x.GetString()!),false)))return false;
+            var card=Get(r,"card");var variants=Get(r,"cardVariants");
+            if(type!="Season"&&(card.ValueKind!=JsonValueKind.Object||Text(card,"type")!=type))return false;
+            if(variants.ValueKind==JsonValueKind.Object&&variants.EnumerateObject().Any(x=>Text(x.Value,"type")!=type))return false;
+            var history=Get(r,"history");
+            if(history.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
+                (history.ValueKind!=JsonValueKind.Object||!Id(history,"id",row.Id)||Text(history,"type")!=type))return false;
+            var local=Get(r,"localWatch");
+            if(local.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
+                (local.ValueKind!=JsonValueKind.Object||!OptionalId(local,"id",row.Id)||
+                type=="BoxSet"&&!EmptyText(Get(local,"nextItem"))))return false;
+        }
+        return true;
+    }
+
+    // Exact current visible counts; unknown saved count is not an assertion.
+    // Remaining is historical/profile-owned, but may not exceed visible episodes.
+    // A native family proof must separately establish ALL live child IDs.
+    internal static bool RestrictedCounts(JsonElement row,int seasons,int episodes,int members)
+    {
+        if(seasons<0||episodes<0||members<0)return false;
+        var type=Text(row,"type");
+        if(type is not ("Movie" or "Series" or "Season" or "BoxSet")||
+            type!="Series"&&seasons!=0||type is not ("Series" or "Season")&&episodes!=0||
+            type!="BoxSet"&&members!=0)return false;
+        bool Match(JsonElement e,string key,int expected)
+        {
+            var v=Get(e,key);
+            return v.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null||
+                v.ValueKind==JsonValueKind.Number&&v.TryGetInt32(out int n)&&n==expected;
+        }
+        bool Remaining(JsonElement e)
+        {
+            var v=Get(e,"remaining");
+            return v.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null||
+                v.ValueKind==JsonValueKind.Number&&v.TryGetInt32(out int n)&&n>=0&&n<=episodes;
+        }
+        bool Fields(JsonElement e)=>Match(e,"season_count",seasons)&&Match(e,"episode_count",episodes)&&Remaining(e);
+        bool Card(JsonElement e)=>Match(e,"seasons",seasons)&&Match(e,"episodes",episodes)&&Match(e,"collectionCount",members);
+        if(!Fields(row)||!Fields(Get(row,"facts"))||!Card(Get(row,"card")))return false;
+        var variants=Get(row,"cardVariants");
+        return variants.ValueKind!=JsonValueKind.Object||variants.EnumerateObject().All(x=>Card(x.Value));
+    }
+
+    // Compare exact identities, not just totals (same-count substitution must fail).
+    internal static bool SameFamilyMembers(IEnumerable<Guid> expected,IEnumerable<Guid> actual)
+    {
+        var a=expected.ToArray();var b=actual.ToArray();
+        return a.Length<=RestrictedFamilyMemberLimit&&a.Length==b.Length&&
+            !a.Contains(Guid.Empty)&&!b.Contains(Guid.Empty)&&a.Distinct().Count()==a.Length&&
+            b.Distinct().Count()==b.Length&&a.ToHashSet().SetEquals(b);
     }
 
     // Only IDs present in the saved library list may appear in the bounded

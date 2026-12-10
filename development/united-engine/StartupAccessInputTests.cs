@@ -242,6 +242,46 @@ internal static class StartupAccessInputTests
         Check(!RestrictedRead(),"folder surrogate deferred");
         movieRow["nativeType"]="Movie";movieRow["type"]="Series";
         Check(!RestrictedRead(),"series aggregate deferred");
+        movieRow["type"]="Movie";
+        movieRow["facts"]!.AsObject().Remove("library_ids");
+        Check(RestrictedRead(),"production facts without library_ids accepted");
         Console.WriteLine("All C# restricted movie access input tests passed.");
+        var familyGrants=new HashSet<string>{library.ToString("N"),foreign.ToString("N")};
+        pageRow["card"]!["type"]="Series";
+        boxRow["card"]!["type"]="BoxSet";
+        seasonRow["parent_series_id"]=root.ToString("N");
+        bool Family(ReadProjectionRow[] requested,ReadProjectionRow[] closure,string? key=null)
+            =>StartupAccessInput.RestrictedFamilyRows(requested,closure,familyGrants,key);
+        Check(Family([Season()],[Season(),Root(),Box()]),"restricted native season closure eligible");
+        Check(Family([Box()],[Box(),Root()]),"restricted collection closure eligible");
+        Check(!Family([Box()],[Box(),Root()],"library:collections"),"restricted collection view deferred");
+        Check(!StartupAccessInput.RestrictedFamilyRows([Box()],[Box(),Root()],grants!,null),"ungranted collection library refused");
+        pageRow["anime"]=true;pageRow["card"]!["anime"]=true;
+        Check(Family([Root()],[Root(),Box()]),"native anime eligible for full family proof");
+        pageRow["nativeType"]="Folder";
+        Check(!Family([Root()],[Root(),Box()]),"folder surrogate family refused");
+        pageRow["nativeType"]="Series";
+        pageRow["season_count"]=1;pageRow["episode_count"]=12;
+        pageRow["card"]!["seasons"]=1;pageRow["card"]!["episodes"]=12;
+        pageRow["facts"]=JsonSerializer.SerializeToNode(new{id=root.ToString("N"),type="Series",season_count=1,episode_count=12,remaining=6});
+        bool Counts(JsonNode row,int s,int e,int m)=>StartupAccessInput.RestrictedCounts(JsonSerializer.SerializeToElement(row),s,e,m);
+        Check(Counts(pageRow,1,12,0),"exact family counts accepted");
+        Check(!Counts(pageRow,1,11,0),"hidden or removed episode count refused");
+        pageRow["facts"]!["remaining"]=13;
+        Check(!Counts(pageRow,1,12,0),"remaining cannot exceed visible episodes");
+        pageRow["facts"]!["remaining"]=6;
+        pageRow["card"]!["episodes"]=13;
+        Check(!Counts(pageRow,1,12,0),"card count mismatch refused");
+        pageRow["card"]!["episodes"]=12;
+        seasonRow["episode_count"]=12;
+        Check(Counts(seasonRow,0,12,0)&&!Counts(seasonRow,0,11,0),"season counts checked independently");
+        Check(Counts(boxRow,0,0,1)&&!Counts(boxRow,0,0,2),"collection count checked independently");
+        Check(StartupAccessInput.SameFamilyMembers([root,season],[season,root]),"exact family identities independent of order");
+        Check(!StartupAccessInput.SameFamilyMembers([root,season],[root,foreign]),"same-size substituted child refused");
+        Check(!StartupAccessInput.SameFamilyMembers([root,season],[root,root]),"duplicate child refused");
+        Check(!StartupAccessInput.SameFamilyMembers([root],[root,season]),"extra child refused");
+        var large=Enumerable.Range(0,StartupAccessInput.RestrictedFamilyMemberLimit+1).Select(_=>Guid.NewGuid()).ToArray();
+        Check(!StartupAccessInput.SameFamilyMembers(large,large),"family inventory cap enforced");
+        Console.WriteLine("All C# restricted family access input tests passed.");
     }
 }
