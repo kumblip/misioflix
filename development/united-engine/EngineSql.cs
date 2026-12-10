@@ -5,8 +5,8 @@ internal static class EngineSql
 {
     internal const string Schema = """
 CREATE TABLE IF NOT EXISTS united_engine_schema (
- id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL CHECK(version=3));
-INSERT INTO united_engine_schema(id,version) VALUES(1,3) ON CONFLICT(id) DO NOTHING;
+ id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL CHECK(version=4));
+INSERT INTO united_engine_schema(id,version) VALUES(1,4) ON CONFLICT(id) DO NOTHING;
 CREATE TABLE IF NOT EXISTS united_engine_state (
  server TEXT NOT NULL, scope TEXT NOT NULL,
  generation INTEGER NOT NULL DEFAULT 0 CHECK(generation>=0),
@@ -60,6 +60,11 @@ CREATE TABLE IF NOT EXISTS united_temporal_due (
  PRIMARY KEY(server,scope,root),
  FOREIGN KEY(server,scope) REFERENCES united_engine_state(server,scope)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS united_temporal_order ON united_temporal_due(server,scope,due_ms,root);
+CREATE TABLE IF NOT EXISTS united_shared_receipt (
+ server TEXT NOT NULL, scope TEXT NOT NULL CHECK(scope='00000000000000000000000000000000'),
+ generation INTEGER NOT NULL CHECK(generation>0), root_count INTEGER NOT NULL CHECK(root_count BETWEEN 1 AND 256),
+ root_hash TEXT NOT NULL, PRIMARY KEY(server,scope,generation),
+ FOREIGN KEY(server,scope) REFERENCES united_engine_state(server,scope)) WITHOUT ROWID;
 """;
     internal const string Ensure = "INSERT INTO united_engine_state(server,scope) VALUES($s,$p) ON CONFLICT(server,scope) DO NOTHING";
     internal const string State = "SELECT generation,serial,head,cursor,gap,gap_reason,prepared,shared_generation FROM united_engine_state WHERE server=$s AND scope=$p";

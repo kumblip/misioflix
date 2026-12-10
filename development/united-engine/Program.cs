@@ -111,6 +111,7 @@ try
     StoredViewWriterTests.Run(directory);
     ProjectionHeaderWriterTests.Run(directory);
     ProjectionCoordinatorTests.Run(directory);
+    SharedMetadataTests.Run(directory);
     Console.WriteLine("All C# engine tests passed.");
 }
 finally{Directory.Delete(directory,true);}

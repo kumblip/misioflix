@@ -63,14 +63,14 @@ internal sealed partial class EngineStore
         using var db=Open();using var tx=db.BeginTransaction(deferred:false);
         // An existing version marker with missing tables is damage, not an empty database.
         // Never silently recreate a lost journal/checkpoint table and call it current.
-        const string names="'united_engine_schema','united_engine_state','united_change_log','united_source_checkpoint','united_source_fingerprint','united_dependency','united_revision_log','united_temporal_coverage','united_temporal_due'";
+        const string names="'united_engine_schema','united_engine_state','united_change_log','united_source_checkpoint','united_source_fingerprint','united_dependency','united_revision_log','united_temporal_coverage','united_temporal_due','united_shared_receipt'";
         using var count=Command(db,tx,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ("+names+")");
         long tables=Convert.ToInt64(count.ExecuteScalar());
         if(tables!=0)
         {
-            if(tables!=9)throw new InvalidOperationException("Incomplete engine schema; restore or repair explicitly");
+            if(tables!=10)throw new InvalidOperationException("Incomplete engine schema; restore or repair explicitly");
             using var check=Command(db,tx,"SELECT version FROM united_engine_schema WHERE id=1");
-            if(Convert.ToInt64(check.ExecuteScalar())!=3)throw new InvalidOperationException("Unknown engine schema");
+            if(Convert.ToInt64(check.ExecuteScalar())!=4)throw new InvalidOperationException("Unknown engine schema");
         }
         Run(db,tx,EngineSql.Schema);tx.Commit(); // PRAGMA user_version deliberately untouched
     }
@@ -234,6 +234,17 @@ internal sealed partial class EngineStore
         // Retain a bounded replay window. Never remove unacknowledged entries.
         Run(db,tx,EngineSql.PruneEvents,Args(batch.Scope,("$cut",Math.Max(0,current.Head-1024))));
         Run(db,tx,EngineSql.PruneRevisions,Args(batch.Scope,("$cut",Math.Max(0,generation-256))));
+        if(batch.Scope.IsShared)
+        {
+            Run(db,tx,"DELETE FROM united_shared_receipt WHERE server=$s AND scope=$p AND generation<=$cut",
+                Args(batch.Scope,("$cut",Math.Max(0,generation-256))));
+            // A generic shared commit with no revision can change source
+            // mappings without a replayable transition. Fail closed for all
+            // private scopes rather than preserve a false same-generation seal.
+            if(deltas.Length==0)
+                Run(db,tx,"UPDATE united_engine_state SET gap=1,gap_reason=$reason,serial=serial+1 WHERE server=$s AND scope<>$p",
+                    Args(batch.Scope,("$reason",(int)GapReason.Unknown)));
+        }
         finalize?.Invoke(db,tx);
         tx.Commit();return CommitResult.Committed;
     }
