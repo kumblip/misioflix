@@ -1,0 +1,452 @@
+/* MisioFlix United: one session-scoped, immutable record store.
+ * No automatic installation or network requests on view navigation.
+ * Transport/auth and the existing view rules are injected by home.js.
+ */
+(function(root,factory){
+  const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.MisioFlixUnited=api;
+})(globalThis,function(){'use strict';
+  const SCHEMA=1,MAX_ROWS=30000,MAX_HEADER_BYTES=4*1024*1024,MAX_BYTES=168*1024*1024,MAX_VIEW_BYTES=8*1024*1024,MAX_CAROUSEL_BYTES=32*1024*1024,MAX_CAROUSEL_VIEWS=16384;
+  const guid=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x)&&x!=='0'.repeat(32);
+  const hash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+  const types=new Set(['Movie','Series','Season','BoxSet']);
+  const need=(v,msg)=>{if(!v)throw Error(msg);};
+  const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+  const frozen=x=>{if(x&&typeof x==='object'&&!Object.isFrozen(x)){for(const v of Object.values(x))frozen(v);Object.freeze(x);}return x;};
+  // Pure SHA-256 fallback for a Jellyfin server served over HTTP (no secure WebCrypto context).
+  const K=new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+  const encoder=new TextEncoder(),hex=xs=>Array.from(xs,x=>x.toString(16).padStart(2,'0')).join('');
+  const rotate=(x,n)=>(x>>>n)|(x<<(32-n));
+  function sha256(value){
+    const bytes=encoder.encode(value),n=bytes.length,len=Math.ceil((n+9)/64)*64;
+    const buf=new Uint8Array(len);buf.set(bytes);buf[n]=128;
+    const v=new DataView(buf.buffer);v.setUint32(len-8,Math.floor(n/0x20000000));v.setUint32(len-4,n*8);
+    const H=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]),W=new Uint32Array(64);
+    for(let i=0;i<len;i+=64){
+      for(let j=0;j<16;j++)W[j]=v.getUint32(i+j*4);
+      for(let j=16;j<64;j++){const a=W[j-15],b=W[j-2];W[j]=(W[j-16]+(rotate(a,7)^rotate(a,18)^(a>>>3))+W[j-7]+(rotate(b,17)^rotate(b,19)^(b>>>10)))>>>0;}
+      let [a,b,c,d,e,f,g,h]=H;
+      for(let j=0;j<64;j++){const t1=(h+(rotate(e,6)^rotate(e,11)^rotate(e,25))+((e&f)^(~e&g))+K[j]+W[j])>>>0,t2=((rotate(a,2)^rotate(a,13)^rotate(a,22))+((a&b)^(a&c)^(b&c)))>>>0;h=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0;}
+      [a,b,c,d,e,f,g,h].forEach((x,j)=>H[j]=(H[j]+x)>>>0);
+    }return Array.from(H,x=>x.toString(16).padStart(8,'0')).join('');
+  }
+  async function digest(text){if(globalThis.crypto?.subtle){return hex(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',encoder.encode(text))));}return sha256(text);}
+  const sessionKey=s=>s&&guid(s.server)&&guid(s.profile)&&typeof s.session==='string'&&s.session.length?JSON.stringify([s.server,s.profile,s.session]):null;
+  const diskKey=s=>s.server+':'+s.profile;
+  const manifest=(headerHash,entries)=>headerHash+'\n'+[...entries].sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0).map(([id,e])=>id+':'+e.hash+'\n').join('');
+  async function parseEntry(e){
+    need(plain(e)&&guid(e.id)&&hash(e.hash)&&typeof e.json==='string'&&e.json.length<=1024*1024,'Invalid United record envelope');
+    need(await digest(e.json)===e.hash,'United record checksum mismatch');
+    const row=JSON.parse(e.json);
+    need(plain(row)&&row.id===e.id&&types.has(row.type)&&typeof row.title==='string'&&Array.isArray(row.library_ids)&&row.library_ids.every(guid)&&new Set(row.library_ids).size===row.library_ids.length,'Invalid United record');
+    return {id:e.id,hash:e.hash,json:e.json,row:frozen(row)};
+  }
+  async function decodeHeader(json,expected){
+    need(typeof json==='string'&&json.length<=MAX_HEADER_BYTES,'Invalid United header');const h=JSON.parse(json);
+    need(plain(h)&&h.schemaVersion===SCHEMA&&h.server===expected.server&&h.profile===expected.profile&&Array.isArray(h.libraries)&&Array.isArray(h.coverage)&&h.coverage.every(x=>typeof x==='string')&&new Set(h.coverage).size===h.coverage.length,'United scope or schema mismatch');
+    need((h.malAccount===null||Number.isSafeInteger(h.malAccount)&&h.malAccount>=0)&&typeof h.languageRevision==='string','Invalid United header revisions');
+    const ids=new Set();for(const lib of h.libraries){need(plain(lib)&&guid(lib.id)&&typeof lib.name==='string'&&typeof lib.category==='string'&&!ids.has(lib.id),'Invalid library');ids.add(lib.id);}
+    return {header:frozen(h),headerHash:await digest(json),ids};
+  }
+  function checkRelations(entries,libraries){
+    for(const {row} of entries.values()){
+      need(row.library_ids.every(id=>libraries.has(id)),'United row references inaccessible library');
+      if(row.shelf_ids!==undefined)need(Array.isArray(row.shelf_ids)&&row.shelf_ids.every(id=>row.library_ids.includes(id)),'Invalid shelf membership');
+      if(row.card!==undefined)need(plain(row.card)&&row.card.id===row.id&&row.card.type===row.type,'Invalid United card');
+      if(row.cardVariants!==undefined)need(plain(row.cardVariants)&&Object.values(row.cardVariants).every(c=>plain(c)&&c.id===row.id&&c.type===row.type),'Invalid United card variant');
+      if(row.type==='Season')need(guid(row.parent_series_id)&&entries.get(row.parent_series_id)?.row.type==='Series','Orphaned season');
+      if(row.collection_ids!==undefined)need(Array.isArray(row.collection_ids)&&row.collection_ids.every(id=>guid(id)&&entries.get(id)?.row.type==='BoxSet'),'Invalid collection reference');
+      if(row.member_ids!==undefined)need(row.type==='BoxSet'&&Array.isArray(row.member_ids)&&row.member_ids.every(id=>guid(id)&&entries.has(id)),'Invalid collection member');
+    }
+  }
+  function carouselBits(value,count){
+    if(typeof value!=='string'||!/^b1:[A-Za-z0-9_-]*$/.test(value))return null;
+    try{const encoded=value.slice(3),raw=atob(encoded.replace(/-/g,'+').replace(/_/g,'/'));
+      if(raw.length!==Math.ceil(count/8)||btoa(raw).replace(/=+$/,'').replace(/\+/g,'-').replace(/\//g,'_')!==encoded||count%8&&raw.charCodeAt(raw.length-1)>>(count%8))return null;
+      return Uint8Array.from(raw,c=>c.charCodeAt(0));
+    }catch{return null;}
+  }
+  const carouselViewList=views=>views==null?undefined:[...views].map(([key,membersJson])=>({key,membersJson}));
+  async function decodeCarouselViews(packet,baseline,header,entries){
+    if(header.carouselIndexHash===undefined){need(packet.carouselViews==null&&packet.removedCarouselViews==null,'Unexpected United carousel payload');return {views:null,bytes:0};}
+    need(hash(header.carouselIndexHash)&&header.carouselIndex===undefined,'Invalid United carousel manifest');
+    const changes=packet.carouselViews,removed=packet.removedCarouselViews;
+    need(Array.isArray(changes)&&Array.isArray(removed)&&changes.length<=MAX_CAROUSEL_VIEWS&&removed.length<=MAX_CAROUSEL_VIEWS,'Invalid United carousel delta');
+    const views=packet.mode==='full'?new Map():new Map(baseline?.carouselViews||[]),touched=new Set();
+    need(packet.mode!=='full'||removed.length===0,'Invalid full carousel removal');
+    for(const key of removed){need(typeof key==='string'&&views.has(key)&&!touched.has(key),'Invalid United carousel removal');touched.add(key);views.delete(key);}
+    for(const view of changes){need(plain(view)&&typeof view.key==='string'&&view.key.length>0&&view.key.length<=20064&&typeof view.membersJson==='string'&&!touched.has(view.key),'Invalid United carousel record');touched.add(view.key);views.set(view.key,view.membersJson);}
+    need(views.size<=MAX_CAROUSEL_VIEWS,'Too many United carousel views');
+    let bytes=0,wireBytes=0;const hashes=[];
+    for(const key of [...views.keys()].sort()){
+      const raw=views.get(key);wireBytes+=encoder.encode(key).length+encoder.encode(raw).length+128;bytes+=6*(key.length+raw.length)+128;
+      need(wireBytes<=MAX_CAROUSEL_BYTES&&bytes<=MAX_BYTES,'United carousel data budget exceeded');
+      const list=JSON.parse(raw);need(Array.isArray(list)?new Set(list).size===list.length&&list.every(id=>guid(id)&&entries.has(id)):!!carouselBits(list,entries.size),'Invalid United carousel member');
+      hashes.push(await digest(key)+':'+await digest(raw)+'\n');
+    }
+    need(await digest(hashes.join(''))===header.carouselIndexHash,'United carousel manifest checksum mismatch');
+    return {views,bytes};
+  }
+  async function decode(packet,baseline,session){
+    need(plain(packet)&&packet.schemaVersion===SCHEMA&&hash(packet.revision)&&['full','delta','unchanged'].includes(packet.mode),'Invalid United response');
+    need(Array.isArray(packet.changed)&&Array.isArray(packet.removed)&&packet.changed.length<=MAX_ROWS&&packet.removed.length<=MAX_ROWS,'Invalid United delta');
+    // A verified, byte-identical header from the same bound session needs no
+    // repeat JSON parse or SHA-256. No disk/wire data bypasses the first validation.
+    if(packet.mode==='unchanged'){
+      need(packet.headerEdits==null&&packet.carouselViews==null&&packet.removedCarouselViews==null,'Unexpected unchanged header delta');
+      need(baseline&&packet.baseRevision===baseline.revision&&packet.changed.length===0&&packet.removed.length===0&&packet.revision===baseline.revision&&(packet.headerJson===''||packet.headerJson===baseline.headerJson)&&packet.count===baseline.entries.size&&baseline.header.server===session.server&&baseline.header.profile===session.profile,'Invalid unchanged packet');
+      return {...baseline,changed:[],removed:[]};
+    }
+    if(packet.mode==='full')need(packet.baseRevision===null&&packet.removed.length===0&&packet.headerJson!=='','Invalid full snapshot');
+    else need(baseline&&packet.baseRevision===baseline.revision&&baseline.header.server===session.server&&baseline.header.profile===session.profile,'United delta base mismatch');
+    // Negotiated compact headers refer ONLY to the verified matching base.
+    const edits=packet.headerEdits;
+    if(edits!=null)need(packet.mode==='delta'&&packet.headerJson===''&&baseline&&Array.isArray(edits),'Invalid United header delta');
+    const headerJson=edits!=null?patchHeader(baseline.headerJson,edits):packet.headerJson===''?baseline?.headerJson:packet.headerJson;
+    const {header,headerHash,ids}=baseline&&baseline.headerJson===headerJson&&baseline.header.server===session.server&&baseline.header.profile===session.profile&&baseline.headerHash
+      ? {header:baseline.header,headerHash:baseline.headerHash,ids:new Set(baseline.header.libraries.map(x=>x.id))}:await decodeHeader(headerJson,session);
+    const entries=packet.mode==='full'?new Map():new Map(baseline.entries),touched=new Set();
+    for(const id of packet.removed){need(guid(id)&&entries.has(id)&&!touched.has(id),'Invalid removal');touched.add(id);entries.delete(id);}
+    // Bound payload before parsing and hash only new/changed records; unchanged records retain object identity.
+    let incoming=0;for(const e of packet.changed){need(plain(e)&&typeof e.json==='string','Invalid record');incoming+=6*e.json.length+1024;need(incoming<=MAX_BYTES,'United data budget exceeded');}
+    for(let i=0;i<packet.changed.length;i+=64){
+      const batch=await Promise.all(packet.changed.slice(i,i+64).map(parseEntry));
+      for(const entry of batch){need(!touched.has(entry.id),'Duplicate United update');touched.add(entry.id);const old=entries.get(entry.id)||baseline?.entries.get(entry.id);entries.set(entry.id,old?.hash===entry.hash?old:entry);}
+    }
+    need(entries.size===packet.count&&entries.size<=MAX_ROWS,'United count mismatch');
+    let bytes=6*headerJson.length;for(const e of entries.values())bytes+=6*e.json.length+1024;
+    need(bytes<=MAX_BYTES,'United data budget exceeded');checkRelations(entries,ids);
+    if(header.carouselNextCheck!==undefined)need(Number.isSafeInteger(header.carouselNextCheck)&&header.carouselNextCheck>=0,'Invalid United carousel deadline');
+    if(header.carouselIndex!==undefined){
+      need(plain(header.carouselIndex),'Invalid United carousel index');
+      for(const [key,list] of Object.entries(header.carouselIndex))need(typeof key==='string'&&(Array.isArray(list)?new Set(list).size===list.length&&list.every(id=>guid(id)&&entries.has(id)):!!carouselBits(list,entries.size)),'Invalid United carousel member');
+    }
+    const external=await decodeCarouselViews(packet,baseline,header,entries);bytes+=external.bytes;need(bytes<=MAX_BYTES,'United data budget exceeded');
+    need(await digest(manifest(headerHash,entries))===packet.revision,'United manifest checksum mismatch');
+    const changed=[],removed=[];for(const [id,e] of entries)if(baseline?.entries.get(id)?.hash!==e.hash)changed.push(id);
+    if(baseline)for(const id of baseline.entries.keys())if(!entries.has(id))removed.push(id);
+    return {revision:packet.revision,header,headerHash,headerJson,entries,bytes,changed,removed,carouselOrder:null,carouselViews:external.views};
+  }
+  const serialize=s=>({schemaVersion:SCHEMA,mode:'full',baseRevision:null,revision:s.revision,headerJson:s.headerJson,count:s.entries.size,changed:[...s.entries.values()].map(({id,hash,json})=>({id,hash,json})),removed:[],carouselViews:carouselViewList(s.carouselViews),removedCarouselViews:s.carouselViews==null?undefined:[]});
+  // Disk codec preserves exact original wire bytes (including escaped Unicode,
+  // number spellings and property order). JSON.stringify(JSON.parse(wire)) is
+  // NOT a valid substitute for the canonical bytes authenticated by the server.
+  const diskTechnical=new Set(['id','type','nativeType','title','search_titles','year','air_year','air_season','plot','kind','genres','has_image','date_added','season_number','mal_id','parent_series_id','pl_audio','pl_subtitles','en_subtitles','other_audio','other_subtitles','community_rating','duration_minutes','flags']);
+  const diskCard=new Set(['id','serverId','type','title','year','format','description','genres','hasPrimary','malId']);
+  const diskFacts=new Set(['id','type','title','year','parent_series_id','community_rating','duration_minutes']);
+  function rawMembers(raw){
+    if(typeof raw!=='string'||raw[0]!=='{'||raw.at(-1)!=='}')return null;
+    const body=raw.slice(1,-1);if(body==='')return [];if(!body.trim())return null;
+    const result=[];let depth=0,quoted=false,escaped=false,start=0;
+    function add(end){const member=body.slice(start,end),match=/^\s*("(?:[^"\\]|\\.)*")\s*:\s*/s.exec(member);need(match,'Invalid United disk member');result.push({name:JSON.parse(match[1]),member,prefix:match[0],value:member.slice(match[0].length)});}
+    for(let i=0;i<body.length;i++){
+      const c=body[i];if(quoted){if(escaped)escaped=false;else if(c==='\\')escaped=true;else if(c==='"')quoted=false;continue;}
+      if(c==='"')quoted=true;else if(c==='{'||c==='[')depth++;else if(c==='}'||c===']')depth--;else if(c===','&&depth===0){add(i);start=i+1;}
+    }
+    need(!quoted&&depth===0,'Invalid United disk object');add(body.length);return result;
+  }
+  function patchHeader(raw,edits){
+    need(Array.isArray(edits)&&edits.length>0&&edits.length<=2048,'Invalid United header delta');
+    const tree=new Map();let total=0;
+    for(const edit of edits){
+      need(plain(edit)&&Array.isArray(edit.path)&&edit.path.length>0&&edit.path.length<=3&&edit.path.every(k=>typeof k==='string'&&/^[A-Za-z0-9_]+$/.test(k))&&(edit.json===null||typeof edit.json==='string'),'Invalid United header edit');
+      total+=edit.json?.length||0;need(total<=MAX_HEADER_BYTES,'United header delta too large');
+      let map=tree;for(const k of edit.path.slice(0,-1)){if(!map.has(k))map.set(k,new Map());need(map.get(k) instanceof Map,'Conflicting United header edit');map=map.get(k);}
+      const last=edit.path.at(-1);need(!map.has(last),'Duplicate United header edit');map.set(last,edit.json);
+    }
+    function apply(value,map){const members=rawMembers(value);need(members,'Invalid United header delta target');const out=new Map(members.map(m=>[m.name,m.member]));const prior=new Map(members.map(m=>[m.name,m]));
+      for(const [name,change] of map){const old=prior.get(name);if(change instanceof Map){need(old,'Missing United header member');out.set(name,old.prefix+apply(old.value,change));}else if(change===null){need(old,'Missing United header removal');out.delete(name);}else{JSON.parse(change);out.set(name,(old?.prefix||JSON.stringify(name)+':')+change);}}
+      return '{'+[...out.keys()].sort().map(k=>out.get(k)).join(',')+'}';
+    }
+    return apply(raw,tree);
+  }
+  function splitDiskObject(raw,kind){
+    const members=rawMembers(raw);if(!members)return {shared:{},layout:raw};
+    const shared=Object.create(null),layout=[];
+    for(const {name,member,prefix,value} of members){
+      const fields=kind==='row'?diskTechnical:kind==='card'?diskCard:kind==='facts'?diskFacts:null;
+      if(fields?.has(name)){shared[name]=member;layout.push(['s',name]);continue;}
+      const nested=kind==='row'&&name==='facts'?'facts':kind==='row'&&name==='card'?'card':kind==='row'&&name==='cardVariants'?'variants':kind==='variants'&&(name==='anime'||name==='movies')?'card':null;
+      if(nested&&rawMembers(value)!==null){const part=splitDiskObject(value,nested);shared[name]=part.shared;layout.push(['n',name,prefix,part.layout]);}
+      else layout.push(member);
+    }
+    return {shared,layout};
+  }
+  function joinDiskObject(shared,layout){
+    if(typeof layout==='string')return layout;
+    need(Array.isArray(layout)&&plain(shared),'Invalid United shared layout');
+    return '{'+layout.map(part=>{
+      if(typeof part==='string')return part;
+      need(Array.isArray(part)&&Object.hasOwn(shared,part[1]),'Missing United shared field');
+      if(part[0]==='s'){need(typeof shared[part[1]]==='string','Invalid United shared field');return shared[part[1]];}
+      need(part[0]==='n'&&typeof part[2]==='string','Invalid United nested field');return part[2]+joinDiskObject(shared[part[1]],part[3]);
+    }).join(',')+'}';
+  }
+  function splitDiskHeader(raw){
+    const parts=new Map();
+    function walk(value,kind){const members=rawMembers(value);if(!members)return value;
+      return members.map(m=>{
+        if(kind==='entries'||kind==='versions'){const key=kind+':'+m.name;parts.set(key,m.member);return ['p',key];}
+        const next=kind==='header'&&m.name==='mal'?'mal':kind==='mal'&&['entries','versions'].includes(m.name)?m.name:null;
+        return next&&rawMembers(m.value)!==null?['n',m.prefix,walk(m.value,next)]:m.member;
+      });
+    }
+    return {layout:walk(raw,'header'),parts};
+  }
+  function joinDiskHeader(layout,parts){
+    if(typeof layout==='string')return layout;need(Array.isArray(layout),'Invalid United header layout');
+    return '{'+layout.map(part=>{if(typeof part==='string')return part;need(Array.isArray(part),'Invalid United header member');if(part[0]==='p'){need(parts.has(part[1]),'Missing United MAL record');return parts.get(part[1]);}need(part[0]==='n','Invalid United header member');return part[1]+joinDiskHeader(part[2],parts);}).join(',')+'}';
+  }
+  // A separate physical DB, NOT an in-place upgrade of the rollback stores.
+  // One transaction updates shared references, profile rows, MAL entries and
+  // revision. Old data is never displayed before the authenticated exchange.
+  function indexedDBStorage(options={}){
+    const dbName=options.dbName||'mf-united-database-v1',maxProfiles=options.maxProfiles||4,limit=options.maxBytes||MAX_BYTES;
+    const stores=['snapshots','meta','rows','shared','malEntries'];let promise;
+    function open(){if(!globalThis.indexedDB)return Promise.reject(Error('IndexedDB unavailable'));if(!promise){
+      let failed=false;const attempt=new Promise((resolve,reject)=>{
+        const r=indexedDB.open(dbName,1);const fail=e=>{failed=true;reject(e);};
+        r.onupgradeneeded=()=>{if(failed){r.transaction?.abort();return;}const db=r.result;db.createObjectStore('snapshots',{keyPath:'key'});db.createObjectStore('meta',{keyPath:'key'});db.createObjectStore('rows',{keyPath:['key','id']}).createIndex('byShared','sharedKey');db.createObjectStore('shared',{keyPath:'key'});db.createObjectStore('malEntries',{keyPath:['key','part']});};
+        r.onsuccess=()=>{const db=r.result;if(failed){db.close();return;}if(!stores.every(x=>db.objectStoreNames.contains(x))){db.close();fail(Error('United database name conflicts with a rollback store'));return;}db.onversionchange=()=>{db.close();if(promise===tracked)promise=null;};resolve(db);};
+        r.onerror=()=>fail(r.error);r.onblocked=()=>fail(Error('IndexedDB blocked'));
+      });const tracked=attempt.catch(e=>{if(promise===tracked)promise=null;throw e;});promise=tracked;
+    }return promise;}
+    async function tx(mode,fn){const db=await open();return new Promise((resolve,reject)=>{
+      const t=db.transaction(stores,mode);let value,error;const safe=cb=>event=>{try{cb(event);}catch(e){error=e;try{t.abort();}catch{};}};
+      t.oncomplete=()=>resolve(value);t.onerror=()=>reject(error||t.error);t.onabort=()=>reject(error||t.error||Error('IndexedDB aborted'));
+      try{fn(Object.fromEntries(stores.map(name=>[name,t.objectStore(name)])),x=>value=x,safe);}catch(e){error=e;try{t.abort();}catch{}reject(e);}
+    });}
+    const range=key=>IDBKeyRange.bound([key,''],[key,'\uffff']);
+    const readReq=(r,safe,fn)=>{r.onsuccess=safe(()=>fn(r.result));};
+    async function prepare(key,packet){
+      const server=key.split(':')[0];need(guid(server)&&guid(key.split(':')[1])&&key.split(':').length===2,'Invalid United disk scope');
+      const changed=[];
+      for(let i=0;i<packet.changed.length;i+=64){changed.push(...await Promise.all(packet.changed.slice(i,i+64).map(async e=>{
+        const {shared,layout}=splitDiskObject(e.json,'row'),json=JSON.stringify(shared),sharedKey=server+':'+await digest(json);
+        return {row:{key,id:e.id,hash:e.hash,sharedKey,layout},json};
+      })));}
+      const header=splitDiskHeader(packet.headerJson),headerHash=await digest(packet.headerJson);
+      for(const view of packet.carouselViews||[])header.parts.set('carousel:'+view.key,view.membersJson);
+      return {changed,header,headerHash};
+    }
+    function adjustReferences(s,oldRows,newRows,safe){
+      const touched=new Map();for(const row of oldRows)if(row){need(typeof row.sharedKey==='string','Invalid United shared reference');touched.set(row.sharedKey,undefined);}
+      for(const {row,json} of newRows)touched.set(row.sharedKey,json);
+      // All profile row changes were queued first. The index supplies the
+      // exact reference count even if the cached count was corrupted.
+      for(const [key,newJson] of touched)readReq(s.rows.index('byShared').count(key),safe,refs=>readReq(s.shared.get(key),safe,old=>{
+        if(refs===0){if(old)s.shared.delete(key);return;}
+        const json=newJson??old?.json;need(typeof json==='string','Missing United shared metadata');
+        if(!old||old.refs!==refs||old.json!==json)s.shared.put({key,json,refs});
+      }));
+    }
+    async function save(key,baseRevision,packet,bytes,full){
+      if(bytes>limit)return false;const prepared=await prepare(key,packet);
+      const result=await tx('readwrite',(s,done,safe)=>{
+        readReq(s.snapshots.get(key),safe,old=>{
+          const delta=baseRevision!=null;
+          if(delta&&!(old?.format===3&&old.packet.revision===baseRevision)){done({conflict:true});return;}
+          const headerChanged=!delta||old.headerHash!==prepared.headerHash;
+          readReq(s.meta.getAll(),safe,all=>{
+            const evicted=[];let used=bytes,count=1;
+            for(const x of all.filter(x=>x.key!==key).sort((a,b)=>b.at-a.at)){if(count>=maxProfiles||used+x.bytes>limit)evicted.push(x.key);else{used+=x.bytes;count++;}}
+            const oldRows=[];let previousParts=[];const requests=[];
+            if(!delta)requests.push([s.rows.getAll(range(key)),x=>oldRows.push(...x)]);
+            else for(const id of new Set([...packet.removed,...prepared.changed.map(x=>x.row.id)]))requests.push([s.rows.get([key,id]),x=>{if(x)oldRows.push(x);}]);
+            for(const evict of evicted)requests.push([s.rows.getAll(range(evict)),x=>oldRows.push(...x)]);
+            if(headerChanged&&delta)requests.push([s.malEntries.getAll(range(key)),x=>previousParts=x]);
+            function commit(){
+              if(!delta){s.rows.delete(range(key));s.malEntries.delete(range(key));}
+              for(const id of packet.removed)s.rows.delete([key,id]);
+              for(const {row} of prepared.changed)s.rows.put(row);
+              for(const evict of evicted){s.snapshots.delete(evict);s.meta.delete(evict);s.rows.delete(range(evict));s.malEntries.delete(range(evict));}
+              adjustReferences(s,oldRows,prepared.changed,safe);
+              if(headerChanged){const before=new Map(previousParts.map(p=>[p.part,p.value]));
+                for(const part of before.keys())if(!prepared.header.parts.has(part))s.malEntries.delete([key,part]);
+                for(const [part,value] of prepared.header.parts)if(before.get(part)!==value)s.malEntries.put({key,part,value});
+              }
+              const {changed,removed,headerJson,carouselViews,removedCarouselViews,...manifest}=packet;
+              s.snapshots.put({key,format:3,headerHash:prepared.headerHash,headerLayout:prepared.header.layout,packet:{...manifest,mode:'full',baseRevision:null},viewIndexes:old?.packet?.revision===packet.revision?old.viewIndexes:undefined});
+              s.meta.put({key,bytes,at:Date.now()});done({full:!delta,changed:packet.changed.length,removed:packet.removed.length});
+            }
+            if(!requests.length)commit();else{let left=requests.length;for(const [request,consume] of requests)readReq(request,safe,value=>{consume(value);if(!--left)commit();});}
+          });
+        });
+      });
+      if(result?.conflict){need(typeof full==='function','United disk base changed');return save(key,null,full(),bytes,null);}return result;
+    }
+    return {
+      read:key=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{
+        if(!value){done(null);return;}need(value.format===3,'Invalid United disk format');
+        readReq(s.rows.getAll(range(key)),safe,rows=>readReq(s.malEntries.getAll(range(key)),safe,mal=>{
+          const headerJson=joinDiskHeader(value.headerLayout,new Map(mal.map(x=>[x.part,x.value]))),common=new Map(),keys=[...new Set(rows.map(r=>r.sharedKey))];
+          function finish(){const changed=rows.map(({id,hash,sharedKey,layout})=>({id,hash,json:joinDiskObject(common.get(sharedKey),layout)}));const external=JSON.parse(headerJson).carouselIndexHash!==undefined;const carouselViews=external?mal.filter(x=>x.part.startsWith('carousel:')).map(x=>({key:x.part.slice(9),membersJson:x.value})):undefined;done({...value.packet,headerJson,changed,removed:[],carouselViews,removedCarouselViews:external?[]:undefined});}
+          if(!keys.length)finish();else{let left=keys.length;for(const k of keys)readReq(s.shared.get(k),safe,entry=>{need(entry&&entry.refs>0&&k.startsWith(key.split(':')[0]+':'),'Missing United shared record');common.set(k,JSON.parse(entry.json));if(!--left)finish();});}
+        }));
+      })),
+      readViews:(key,revision)=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>done(value?.packet?.revision===revision?value.viewIndexes||[]:[]))),
+      writeViews:(key,revision,indexes)=>tx('readwrite',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{if(value?.packet?.revision!==revision){done(false);return;}s.snapshots.put({...value,viewIndexes:indexes});done(true);})),
+      write:(key,packet,bytes)=>save(key,null,packet,bytes,null),
+      writeDelta:(key,baseRevision,packet,bytes,full)=>save(key,baseRevision,packet,bytes,full),
+      remove:key=>tx('readwrite',(s,done,safe)=>readReq(s.rows.getAll(range(key)),safe,rows=>{s.snapshots.delete(key);s.meta.delete(key);s.rows.delete(range(key));s.malEntries.delete(range(key));adjustReferences(s,rows,[],safe);})),
+      clear:()=>tx('readwrite',s=>{for(const store of Object.values(s))store.clear();})
+    };
+  }
+  function create({getSession,transport,storage=null,onError=()=>{},requireCoverage=[]}){
+    need(typeof getSession==='function'&&typeof transport==='function','Missing United adapter');
+    let identity=null,scope=null,active=null,candidate=null,flight=null,generation=0,controller=null,authorizationEpoch=0;
+    let writes=Promise.resolve(),persistedRevision=null,persistenceError=null;const overlays=new Map();let headerOverlay=null,localRevision=0;const views=new Map(),listeners=new Set();let viewSaveQueued=false;let stats={requests:0,full:0,delta:0,unchanged:0,localViews:0,discarded:0};
+    const tell=event=>{for(const fn of listeners)try{fn(event);}catch(e){onError(e);}};
+    function clear(reason){const old=active;generation++;authorizationEpoch++;controller?.abort();controller=null;flight=null;active=null;candidate=null;overlays.clear();headerOverlay=null;localRevision++;views.clear();if(old)tell({kind:'clear',reason});}
+    function bind(){const next=getSession(),key=sessionKey(next);if(key!==identity){identity=key;scope=key?{server:next.server,profile:next.profile}:null;persistedRevision=null;persistenceError=null;clear('session');}return key;}
+    function ready(){bind();return !!identity&&!!active;}
+    function requireActive(){need(ready(),'United catalog not authorized');return active;}
+    function current(key,gen){return sessionKey(getSession())===key&&identity===key&&generation===gen;}
+    function persist(s,key,gen,previous){if(!storage)return;const disk=diskKey(scope);writes=writes.catch(onError).then(async()=>{if(!current(key,gen))return;
+      let result;
+      if(previous&&typeof storage.writeDelta==='function'&&persistedRevision===previous.revision){
+        const changed=s.changed.map(id=>{const {hash,json}=s.entries.get(id);return {id,hash,json};});
+        const packet={schemaVersion:SCHEMA,mode:'delta',baseRevision:previous.revision,revision:s.revision,headerJson:s.headerJson,count:s.entries.size,changed,removed:s.removed,carouselViews:carouselViewList(s.carouselViews),removedCarouselViews:s.carouselViews==null?undefined:[]};
+        result=await storage.writeDelta(disk,previous.revision,packet,s.bytes,()=>serialize(s));
+      }else result=await storage.write(disk,serialize(s),s.bytes);
+      if(result===false)throw Error('Przekroczono limit IndexedDB');
+      if(current(key,gen)){persistedRevision=s.revision;persistenceError=null;}
+    }).catch(error=>{if(current(key,gen)){persistedRevision=null;persistenceError=String(error?.message||error);}onError(error);});}
+    async function loadDisk(expected,key,gen){if(!storage)return null;try{const raw=await storage.read(diskKey(expected));if(!current(key,gen))return null;if(!raw){persistedRevision=null;return null;}const decoded=await decode(raw,null,expected);if(!current(key,gen))return null;persistedRevision=decoded.revision;
+      if(!active&&storage.readViews){try{const list=await storage.readViews(diskKey(expected),decoded.revision);if(current(key,gen)&&!active)restoreViews(list,decoded);}catch(e){onError(e);}}
+      return decoded;}catch(e){if(current(key,gen)){persistedRevision=null;persistenceError=String(e?.message||e);}onError(e);return null;}}
+    function saveViews(){
+      if(!storage?.writeViews||viewSaveQueued||overlays.size||headerOverlay||!active)return;
+      viewSaveQueued=true;const key=identity,gen=generation;
+      Promise.resolve().then(()=>{viewSaveQueued=false;if(!current(key,gen)||!active||overlays.size||headerOverlay)return;const s=active,disk=diskKey(scope),revision=s.revision,viewRev=s.revision+':'+localRevision;
+        const indexes=[...views].filter(([,v])=>v.persistent&&v.revision===viewRev).map(([key,v])=>({key,version:v.version,ids:v.ids,random:v.random}));
+        writes=writes.catch(onError).then(()=>current(key,gen)&&active?.revision===revision?storage.writeViews(disk,revision,indexes):null).catch(onError);
+      });
+    }
+    function restoreViews(list,state){
+      if(!Array.isArray(list)||list.length>128)return;
+      let used=0;for(const v of list){if(!plain(v)||typeof v.key!=='string'||v.key.length>2048||typeof v.version!=='string'||v.version.length>32768||!Array.isArray(v.ids)||v.ids.length>MAX_ROWS||new Set(v.ids).size!==v.ids.length||!v.ids.every(id=>state.entries.has(id)))continue;
+        used+=v.ids.length*72+v.key.length*2+v.version.length*2+512;if(used>MAX_VIEW_BYTES)break;
+        views.set(v.key,{ids:Object.freeze(v.ids.slice()),revision:'disk:'+state.revision,version:v.version,persistent:true,random:!!v.random});
+      }
+    }
+    function impact(previous,next,ids,headerChanged){
+      const libraries=new Set(),domains=new Set();
+      const different=(a,b)=>a!==b&&JSON.stringify(a)!==JSON.stringify(b);
+      for(const id of ids){
+        const before=overlays.get(id)||previous?.entries.get(id)?.row,after=next.entries.get(id)?.row;
+        for(const row of [before,after])if(row){for(const lib of row.library_ids)libraries.add(lib);if(row.type==='BoxSet'||row.collection_ids?.length)libraries.add('collections');}
+        if(!before||!after||different(before.library_ids,after.library_ids)||different(before.shelf_ids,after.shelf_ids)||before.parent_series_id!==after.parent_series_id||different(before.member_ids,after.member_ids))domains.add('membership');
+        if(!before||!after||['watch','localWatch','history','watch_status','facts'].some(k=>different(before[k],after[k])))domains.add('watch');
+        if(before?.plannedAt!==after?.plannedAt)domains.add('watchlist');
+      }
+      if(headerChanged){const old=headerOverlay||previous?.header;const h=next.header;
+        if(different(old?.libraries,h.libraries)||different(old?.legacyLibraries,h.legacyLibraries)||old?.languageRevision!==h.languageRevision)domains.add('membership');
+        if(different(old?.mal,h.mal)||different(old?.resume,h.resume)||old?.malAccount!==h.malAccount||different(old?.malConnection,h.malConnection))domains.add('watch');
+      }
+      return {libraries:[...libraries],domains:[...domains]};
+    }
+    function publish(next,key,gen,alreadyStored=false,signal=null){
+      need(current(key,gen),'United session superseded');need(requireCoverage.every(c=>next.header.coverage.includes(c)),'United projection is incomplete');
+      const previous=active||candidate,patched=[...overlays.keys()],patchedHeader=!!headerOverlay;
+      const changed=[...new Set([...next.changed,...patched.filter(id=>next.entries.has(id))])],headerChanged=patchedHeader||previous?.headerJson!==next.headerJson;
+      const affected=impact(previous,next,[...changed,...next.removed],headerChanged);
+      const oldViewRev=previous?.revision+':'+localRevision;
+      for(const v of views.values()){
+        if(v.revision==='disk:'+next.revision&&!patched.length&&!patchedHeader){v.revision=next.revision+':'+(localRevision+(previous?.revision!==next.revision?1:0));continue;}
+        if(!headerChanged&&!patched.length&&!patchedHeader&&previous&&v.revision===oldViewRev){v.pendingIds=new Set([...changed,...next.removed]);v.pendingTo=next.revision;}
+        else if(previous&&v.pendingIds&&v.pendingTo===previous.revision&&!headerChanged&&!patched.length&&!patchedHeader){for(const id of [...changed,...next.removed])v.pendingIds.add(id);v.pendingTo=next.revision;}
+        else {v.pendingIds=null;v.pendingTo=null;}
+      }
+      overlays.clear();headerOverlay=null;if(previous?.revision!==next.revision||patched.length||patchedHeader)localRevision++;
+      active=next;candidate=null;if(!alreadyStored&&(previous?.revision!==next.revision||persistedRevision!==next.revision))persist(next,key,gen,previous);
+      tell({kind:previous?'delta':'ready',revision:next.revision,changed,removed:next.removed,headerChanged,...affected,sourceRevision:signal?.sourceRevision,accessRevision:signal?.accessRevision});
+    }
+    function fetch(force=false,fresh=false,fullCheck=false){
+      const key=bind();if(!key)return Promise.reject(Error('No authenticated United session'));
+      if(flight)return flight;if(active&&!force)return Promise.resolve(active.revision);
+      const gen=generation,expected={...scope};controller=new AbortController();const signal=controller.signal;
+      let job;job=(async()=>{
+        const baseline=active||candidate||await loadDisk(expected,key,gen);need(current(key,gen),'United session superseded');
+        if(!active&&baseline)candidate=baseline; // private, unexposed delta baseline for a retry
+        stats.requests++;const packet=await transport({revision:baseline?.revision||null,schemaVersion:SCHEMA,compactHeader:true,headerDelta:true,...(fresh?{fresh:true}:{}),...(fullCheck?{fullCheck:true}:{})},{signal,scope:expected});
+        if(!current(key,gen)){stats.discarded++;throw Error('United session superseded');}
+        let next;try{next=await decode(packet,baseline,expected);need(requireCoverage.every(c=>next.header.coverage.includes(c)),'United projection is incomplete');}catch(e){if(current(key,gen))clear('invalid authorized response');throw e;}publish(next,key,gen,!active&&persistedRevision===next.revision&&packet.mode==='unchanged',packet);stats[packet.mode]++;return next.revision;
+      })().catch(e=>{if(current(key,gen)&&(e.status===401||e.status===403||/^HTTP (401|403)$/.test(String(e.message))||/scope or schema mismatch|manifest checksum|Orphaned season|inaccessible library|Invalid collection/.test(String(e.message))))clear('authorization or integrity');throw e;}).finally(()=>{if(flight===job){flight=null;controller=null;}});
+      flight=job;return job;
+    }
+    function view(key,{filter=()=>true,compare=null,random=false,shuffle=false,version='',persistent=false,rowLocal=false,candidateIds=null }={}){
+      const state=requireActive();need(typeof key==='string'&&key.length<=2048,'Invalid view key');need(typeof filter==='function','Invalid view predicate');
+      const rev=state.revision+':'+localRevision;const old=views.get(key);if(!shuffle&&old?.revision===rev&&old.version===version)return old.ids;
+      let matches;
+      if(Array.isArray(candidateIds)&&!overlays.size&&!headerOverlay)matches=candidateIds.map(id=>state.entries.get(id)?.row).filter(row=>row&&filter(row));
+      else if(rowLocal&&!shuffle&&old?.version===version&&old.pendingTo===state.revision&&old.pendingIds&&!overlays.size&&!headerOverlay){
+        const ids=new Set(old.ids);for(const id of old.pendingIds){ids.delete(id);const row=state.entries.get(id)?.row;if(row&&filter(row))ids.add(id);}
+        matches=[...ids].map(id=>state.entries.get(id)?.row).filter(Boolean);
+      }else matches=[...state.entries.values()].map(e=>overlays.get(e.id)||e.row).filter(filter);
+      if(compare)matches.sort((a,b)=>compare(a,b)||(a.id<b.id?-1:a.id>b.id?1:0));
+      let ids=matches.map(r=>r.id);
+      if(random){const pool=new Set(ids);const retained=!shuffle&&old?.version===version?old.ids.filter(id=>pool.delete(id)):[];const rest=[...pool];for(let i=rest.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[rest[i],rest[j]]=[rest[j],rest[i]];}ids=retained.concat(rest);}
+      ids=Object.freeze(ids);views.delete(key);views.set(key,{ids,revision:rev,version,position:old?.position||null,persistent,random});let used=[...views.values()].reduce((n,v)=>n+v.ids.length*72+v.version.length*2+512,0);while(views.size>128||used>MAX_VIEW_BYTES){const k=views.keys().next().value;used-=views.get(k).ids.length*72+views.get(k).version.length*2+512;views.delete(k);}stats.localViews++;if(persistent)saveViews();return ids;
+    }
+    return Object.freeze({
+      open:()=>fetch(false),sync:(fresh=false,fullCheck=false)=>fetch(true,fresh,fullCheck),ready,
+      // Permission revocation / logout must call this before any cached view is displayed.
+      invalidateAccess:()=>{bind();clear('access changed');},
+      // Same-session verification retains a delta baseline, not a permission grant.
+      // The public read methods remain closed until the authenticated reply arrives.
+      revalidate:(fullCheck=false)=>{bind();if(!identity)return Promise.reject(Error('No authenticated United session'));
+        if(active){candidate=active;active=null;authorizationEpoch++;tell({kind:'suspended'});}
+        // A live authenticated exchange already performs final scope checks.
+        // Hide the old generation while it finishes instead of aborting it
+        // and requesting the identical catalog a second time.
+        if(flight)return flight;
+        return fetch(true,true,fullCheck);
+      },
+      // A confirmed mutation supersedes earlier reads. A later mutation can supersede this refresh too.
+      supersede:()=>{bind();generation++;controller?.abort();controller=null;flight=null;},
+      afterMutation:(fullCheck=false)=>{bind();generation++;controller?.abort();controller=null;flight=null;return fetch(true,true,fullCheck);},
+      // Overlays are never stored to disk or advertised as server revisions. The
+      // next authenticated sync reconciles them against the canonical manifest.
+      patchConfirmed({rows=[],header=null,domains=[]}={}){
+        const state=requireActive(),next=[],suppliedHeader=header!=null;
+        for(const row of rows){const old=overlays.get(row.id)||state.entries.get(row.id)?.row;need(old&&row.type===old.type&&row.library_ids===old.library_ids,'Invalid confirmed patch');if(row!==old&&JSON.stringify(row)!==JSON.stringify(old))next.push(frozen(row));}
+        if(header){need(header.server===state.header.server&&header.profile===state.header.profile&&header.libraries===state.header.libraries,'Invalid confirmed header patch');if(JSON.stringify(header)===JSON.stringify(headerOverlay||state.header))header=null;}
+        if(!next.length&&!header)return rows.length>0||suppliedHeader; // already applied; do not cancel a useful exchange
+
+        generation++;controller?.abort();controller=null;flight=null;
+        for(const v of views.values()){v.pendingIds=null;v.pendingTo=null;}for(const row of next)overlays.set(row.id,row);if(header)headerOverlay=frozen(header);localRevision++;
+        tell({kind:'local',revision:state.revision,changed:next.map(r=>r.id),removed:[],headerChanged:!!header,domains:[...domains],libraries:[...new Set(next.flatMap(r=>r.library_ids))]});return true;
+      },
+      get:id=>{const state=requireActive();return overlays.get(id)||state.entries.get(id)?.row||null;},
+      header:()=>{const state=requireActive();return headerOverlay||state.header;},
+      // Index is valid only for the authenticated generation and not for a local
+      // overlay or a definition edited since the server made its projection.
+      materialized:(key,definition=null)=>{
+        const state=requireActive();if(overlays.size||headerOverlay)return null;
+        const index=state.header.carouselIndex,external=state.carouselViews?.get(key);if(external===undefined&&(!index||!Object.prototype.hasOwnProperty.call(index,key)))return null;
+        if(definition&&Array.isArray(definition.ranges?.days)&&Number.isFinite(state.header.carouselNextCheck)&&Date.now()>=state.header.carouselNextCheck)return null;
+        if(definition){
+          const saved=state.header.carouselRules?.customCarousels?.find(d=>d.key===key);
+          const same=(a,b)=>a===b||!!a&&!!b&&typeof a==='object'&&typeof b==='object'&&Array.isArray(a)===Array.isArray(b)&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.prototype.hasOwnProperty.call(b,k)&&same(a[k],b[k]));
+          const predicate=d=>Object.fromEntries(Object.entries(d).filter(([k])=>!['name','sort','hidden'].includes(k)));
+          if(!saved||!same(predicate(saved),predicate(definition)))return null;
+        }
+        const encoded=external===undefined?index[key]:JSON.parse(external);if(Array.isArray(encoded))return Object.freeze(encoded);
+        const bits=carouselBits(encoded,state.entries.size);if(!bits)return null;
+        const ids=state.carouselOrder||(state.carouselOrder=[...state.entries.keys()].sort());
+        const selected=[];for(let byte=0;byte<bits.length;byte++){let mask=bits[byte];while(mask){const bit=31-Math.clz32(mask&-mask);selected.push(ids[byte*8+bit]);mask&=mask-1;}}return Object.freeze(selected);
+      },
+      revision:()=>requireActive().revision,viewRevision:()=>requireActive().revision+':'+localRevision,
+      view,
+      page:(ids,offset=0,limit=24)=>{const s=requireActive();need(Array.isArray(ids)&&Number.isSafeInteger(offset)&&offset>=0&&Number.isSafeInteger(limit)&&limit>=0&&limit<=1000,'Invalid view page');return ids.slice(offset,offset+limit).map(id=>overlays.get(id)||s.entries.get(id)?.row).filter(Boolean);},
+      remember:(key,position)=>{requireActive();const v=views.get(key);if(v)v.position=frozen({...position});},
+      position:key=>{requireActive();return views.get(key)?.position||null;},
+      subscribe:fn=>{listeners.add(fn);return ()=>listeners.delete(fn);},
+      stats:()=>({...stats,ready:ready(),rows:active?.entries.size||0,estimatedBytes:active?.bytes||0,views:views.size,authorizationEpoch}),
+      flush:()=>writes,
+      flushDurable:async()=>{const key=bind(),s=requireActive(),gen=generation;need(!!storage,'IndexedDB unavailable');await writes;if(persistedRevision!==s.revision){persist(s,key,gen,null);await writes;}need(current(key,gen)&&active?.revision===s.revision&&persistedRevision===s.revision,persistenceError||'Nie potwierdzono zapisu IndexedDB');let check=await loadDisk({...scope},key,gen);if(current(key,gen)&&active?.revision===s.revision&&check?.revision!==s.revision){persist(s,key,gen,null);await writes;check=await loadDisk({...scope},key,gen);}need(current(key,gen)&&active?.revision===s.revision&&check?.revision===s.revision,'Nie potwierdzono odczytu IndexedDB');return true;},
+      reset:async()=>{bind();const disk=scope?diskKey(scope):null;clear('reset');await writes;persistedRevision=null;persistenceError=null;if(storage&&disk)await storage.remove(disk);}
+    });
+  }
+  return Object.freeze({create,indexedDBStorage,sha256,digest,manifest,decode,SCHEMA,MAX_ROWS,MAX_BYTES,diskCodec:Object.freeze({splitDiskObject,joinDiskObject,splitDiskHeader,joinDiskHeader,patchHeader})});
+});

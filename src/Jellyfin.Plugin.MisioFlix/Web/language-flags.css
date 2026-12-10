@@ -1,0 +1,33 @@
+/* MisioFlix language ornaments — compact horizontal row below type/year, LEFT. */
+html.misioflix-skin :is(.mf-home-poster,.cardScalable,.MuiCardMedia-root) > .mf-language-flags {
+  position:absolute!important;left:6px!important;right:auto!important;top:61px!important;bottom:auto!important;
+  z-index:7;display:flex;flex-direction:row;flex-wrap:nowrap;gap:2px;align-items:center;
+  width:max-content;max-width:none;padding:0;background:transparent;border:0;
+  box-shadow:none;pointer-events:none;line-height:0;
+}
+html.misioflix-skin .mf-language-flags-item {
+  display:inline-flex;align-items:center;justify-content:center;
+  background:rgba(23,13,31,.83);border:1px solid rgba(255,235,247,.45);
+  border-radius:5px;padding:2px;box-shadow:0 1px 4px #0009;
+}
+html.misioflix-skin svg.mf-language-flag {
+  display:block;width:16px;height:16px;filter:drop-shadow(0 1px 1px #0007);
+}
+@media(max-width:600px) {
+  html.misioflix-skin :is(.mf-home-poster,.cardScalable,.MuiCardMedia-root) > .mf-language-flags {
+    top:56px!important;left:4px!important;right:auto!important;bottom:auto!important;gap:2px;
+  }
+  html.misioflix-skin .mf-language-flags-item {padding:1px;border-radius:4px}
+  html.misioflix-skin svg.mf-language-flag {width:14px;height:14px}
+}
+/* Respect native overlays, genre chips and Jellyfin card input controls. */
+html.misioflix-skin .card[data-mf-card="1"] .mf-language-flags {max-width:calc(100% - 8px)}
+/* Resume tile: flags in their own header cell, between i and hide. */
+html.misioflix-skin .mf-home-resume-card > .mf-language-flags {
+  position:relative!important;inset:auto!important;grid-column:3;grid-row:1;
+  z-index:4;display:flex;flex-direction:row;flex-wrap:nowrap;align-items:center;gap:3px;
+  width:max-content;max-width:100%;padding:0;background:transparent;
+  border:0;box-shadow:none;pointer-events:none;line-height:0;
+}
+html.misioflix-skin .mf-home-resume-card svg.mf-language-flag {width:18px;height:18px}
+html.misioflix-skin :is(.mf-home-watchlist-shelf,.mf-home-watchlist-dialog) .mf-home-poster > .mf-language-flags {flex-direction:column;align-items:flex-start}

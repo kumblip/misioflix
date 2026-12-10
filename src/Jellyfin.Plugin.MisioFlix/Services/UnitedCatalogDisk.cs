@@ -1,0 +1,296 @@
+using Microsoft.Data.Sqlite;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Jellyfin.Plugin.MisioFlix.Services;
+
+public sealed partial class UnitedCatalogStore
+{
+    // Shared records are content addressed. A different authorized metadata
+    // variant never replaces another profile's verified generation. Membership,
+    // personal state and access-sensitive counts stay in the profile partition.
+    internal const string DatabaseName="misioflix-united.db";
+    private const int DatabaseSchema=1;
+    private string DatabasePath=>Path.Combine(_directory,DatabaseName);
+    private static readonly HashSet<string> TechnicalFields=new(StringComparer.Ordinal)
+    {
+        "id","type","nativeType","title","search_titles","year","air_year","air_season","plot","kind","genres","has_image","date_added","season_number","mal_id","parent_series_id","pl_audio","pl_subtitles","en_subtitles","other_audio","other_subtitles","community_rating","duration_minutes","flags"
+    };
+    private static readonly HashSet<string> TechnicalCardFields=new(StringComparer.Ordinal)
+    {"id","serverId","type","title","year","format","description","genres","hasPrimary","malId"};
+    private static readonly HashSet<string> TechnicalFactFields=new(StringComparer.Ordinal)
+    {"id","type","title","year","parent_series_id","community_rating","duration_minutes"};
+    private static (string Technical,string Personal) SplitRow(string json)
+    {
+        var personal=JsonNode.Parse(json)!.AsObject();var technical=new JsonObject();
+        static void Move(JsonObject from,JsonObject to,IEnumerable<string> names)
+        {
+            foreach(var name in names)if(from.TryGetPropertyValue(name,out var value)){to[name]=value?.DeepClone();from.Remove(name);}
+        }
+        Move(personal,technical,TechnicalFields);
+        if(personal["facts"] is JsonObject facts){var shared=new JsonObject();Move(facts,shared,TechnicalFactFields);technical["facts"]=shared;}
+        if(personal["card"] is JsonObject card){var shared=new JsonObject();Move(card,shared,TechnicalCardFields);technical["card"]=shared;}
+        if(personal["cardVariants"] is JsonObject variants)
+        {
+            var sharedVariants=new JsonObject();foreach(var (key,value) in variants)if((key is "anime" or "movies") && value is JsonObject variant)
+            {var shared=new JsonObject();Move(variant,shared,TechnicalCardFields);sharedVariants[key]=shared;}
+            if(sharedVariants.Count>0)technical["cardVariants"]=sharedVariants;
+        }
+        return (Canonical(JsonSerializer.SerializeToElement(technical)),Canonical(JsonSerializer.SerializeToElement(personal)));
+    }
+    private static string JoinRow(string shared,string personal)
+    {
+        var common=JsonNode.Parse(shared)!.AsObject();var row=JsonNode.Parse(personal)!.AsObject();
+        static void Merge(JsonObject target,JsonObject source,IReadOnlySet<string> allowed)
+        {
+            foreach(var (key,value) in source){Require(allowed.Contains(key)&&!target.ContainsKey(key),"Invalid shared United field");target[key]=value?.DeepClone();}
+        }
+        foreach(var (key,value) in common)
+        {
+            if(key=="facts") {Require(value is JsonObject&&row["facts"] is JsonObject,"Invalid shared United facts");Merge(row["facts"]!.AsObject(),value!.AsObject(),TechnicalFactFields);}
+            else if(key=="card") {Require(value is JsonObject&&row["card"] is JsonObject,"Invalid shared United card");Merge(row["card"]!.AsObject(),value!.AsObject(),TechnicalCardFields);}
+            else if(key=="cardVariants")
+            {
+                Require(value is JsonObject&&row["cardVariants"] is JsonObject,"Invalid shared United variants");
+                foreach(var (category,variant) in value!.AsObject())
+                {Require((category is "anime" or "movies")&&variant is JsonObject&&row["cardVariants"]![category] is JsonObject,"Invalid shared United variant");Merge(row["cardVariants"]![category]!.AsObject(),variant!.AsObject(),TechnicalCardFields);}
+            }
+            else {Require(TechnicalFields.Contains(key)&&!row.ContainsKey(key),"Invalid shared United property");row[key]=value?.DeepClone();}
+        }
+        return Canonical(JsonSerializer.SerializeToElement(row));
+    }
+    // One SQLite database per installation, never open the rollback JSON store.
+    // No persistent authorization proof, credential or filesystem media path.
+    internal const string DatabaseDdl = """
+CREATE TABLE IF NOT EXISTS profiles (
+ server TEXT NOT NULL, profile TEXT NOT NULL, revision TEXT NOT NULL,
+ header_json TEXT NOT NULL, row_count INTEGER NOT NULL CHECK(row_count>=0),
+ PRIMARY KEY(server,profile)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS carousel_due ON profiles(json_extract(header_json,'$.carouselNextCheck')) WHERE json_extract(header_json,'$.carouselNextCheck') IS NOT NULL;
+CREATE TABLE IF NOT EXISTS profile_carousel_views (
+ server TEXT NOT NULL, profile TEXT NOT NULL, view_key TEXT NOT NULL,
+ members_json TEXT NOT NULL CHECK(json_valid(members_json)),
+ PRIMARY KEY(server,profile,view_key),
+ FOREIGN KEY(server,profile) REFERENCES profiles(server,profile) ON DELETE CASCADE
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS shared_items (
+ server TEXT NOT NULL, item TEXT NOT NULL, content_hash TEXT NOT NULL, json TEXT NOT NULL,
+ PRIMARY KEY(server,item,content_hash)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS profile_items (
+ server TEXT NOT NULL, profile TEXT NOT NULL, item TEXT NOT NULL,
+ row_hash TEXT NOT NULL, shared_hash TEXT NOT NULL, personal_json TEXT NOT NULL,
+ PRIMARY KEY(server,profile,item),
+ FOREIGN KEY(server,profile) REFERENCES profiles(server,profile) ON DELETE CASCADE,
+ FOREIGN KEY(server,item,shared_hash) REFERENCES shared_items(server,item,content_hash)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS item_refs ON profile_items(server,item,shared_hash);
+CREATE TABLE IF NOT EXISTS shared_relations (
+ server TEXT NOT NULL, item TEXT NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL,
+ PRIMARY KEY(server,item,kind,target)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS profile_relations (
+ server TEXT NOT NULL, profile TEXT NOT NULL, item TEXT NOT NULL, kind TEXT NOT NULL,
+ ordinal INTEGER NOT NULL, target TEXT NOT NULL,
+ PRIMARY KEY(server,profile,item,kind,ordinal),
+ FOREIGN KEY(server,profile,item) REFERENCES profile_items(server,profile,item) ON DELETE CASCADE,
+ FOREIGN KEY(server,item,kind,target) REFERENCES shared_relations(server,item,kind,target)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS relation_refs ON profile_relations(server,item,kind,target);
+CREATE INDEX IF NOT EXISTS carousel_members ON profile_relations(server,profile,kind,target,item);
+CREATE TRIGGER IF NOT EXISTS relation_unref_delete AFTER DELETE ON profile_relations BEGIN
+ DELETE FROM shared_relations WHERE server=OLD.server AND item=OLD.item AND kind=OLD.kind AND target=OLD.target
+ AND NOT EXISTS(SELECT 1 FROM profile_relations WHERE server=OLD.server AND item=OLD.item AND kind=OLD.kind AND target=OLD.target);
+END;
+CREATE TRIGGER IF NOT EXISTS relation_unref_update AFTER UPDATE OF target ON profile_relations
+ WHEN OLD.target<>NEW.target BEGIN
+ DELETE FROM shared_relations WHERE server=OLD.server AND item=OLD.item AND kind=OLD.kind AND target=OLD.target
+ AND NOT EXISTS(SELECT 1 FROM profile_relations WHERE server=OLD.server AND item=OLD.item AND kind=OLD.kind AND target=OLD.target);
+END;
+CREATE TABLE IF NOT EXISTS shared_libraries (
+ server TEXT NOT NULL, library TEXT NOT NULL, content_hash TEXT NOT NULL, json TEXT NOT NULL,
+ PRIMARY KEY(server,library,content_hash)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS profile_libraries (
+ server TEXT NOT NULL, profile TEXT NOT NULL, library TEXT NOT NULL, ordinal INTEGER NOT NULL,
+ shared_hash TEXT NOT NULL, personal_json TEXT NOT NULL,
+ PRIMARY KEY(server,profile,library),
+ FOREIGN KEY(server,profile) REFERENCES profiles(server,profile) ON DELETE CASCADE,
+ FOREIGN KEY(server,library,shared_hash) REFERENCES shared_libraries(server,library,content_hash)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS library_refs ON profile_libraries(server,library,shared_hash);
+CREATE TABLE IF NOT EXISTS profile_mal_entries (
+ server TEXT NOT NULL, profile TEXT NOT NULL, mal_id TEXT NOT NULL,
+ entry_json TEXT, version_json TEXT,
+ CHECK(entry_json IS NOT NULL OR version_json IS NOT NULL),
+ PRIMARY KEY(server,profile,mal_id),
+ FOREIGN KEY(server,profile) REFERENCES profiles(server,profile) ON DELETE CASCADE
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS item_unref_delete AFTER DELETE ON profile_items BEGIN
+ DELETE FROM shared_items WHERE server=OLD.server AND item=OLD.item AND content_hash=OLD.shared_hash
+ AND NOT EXISTS(SELECT 1 FROM profile_items WHERE server=OLD.server AND item=OLD.item AND shared_hash=OLD.shared_hash);
+END;
+CREATE TRIGGER IF NOT EXISTS item_unref_update AFTER UPDATE OF shared_hash ON profile_items
+ WHEN OLD.shared_hash<>NEW.shared_hash BEGIN
+ DELETE FROM shared_items WHERE server=OLD.server AND item=OLD.item AND content_hash=OLD.shared_hash
+ AND NOT EXISTS(SELECT 1 FROM profile_items WHERE server=OLD.server AND item=OLD.item AND shared_hash=OLD.shared_hash);
+END;
+CREATE TRIGGER IF NOT EXISTS library_unref_delete AFTER DELETE ON profile_libraries BEGIN
+ DELETE FROM shared_libraries WHERE server=OLD.server AND library=OLD.library AND content_hash=OLD.shared_hash
+ AND NOT EXISTS(SELECT 1 FROM profile_libraries WHERE server=OLD.server AND library=OLD.library AND shared_hash=OLD.shared_hash);
+END;
+CREATE TRIGGER IF NOT EXISTS library_unref_update AFTER UPDATE OF shared_hash ON profile_libraries
+ WHEN OLD.shared_hash<>NEW.shared_hash BEGIN
+ DELETE FROM shared_libraries WHERE server=OLD.server AND library=OLD.library AND content_hash=OLD.shared_hash
+ AND NOT EXISTS(SELECT 1 FROM profile_libraries WHERE server=OLD.server AND library=OLD.library AND shared_hash=OLD.shared_hash);
+END;
+""";
+    private static SqliteCommand Command(SqliteConnection db,SqliteTransaction? tx,string sql,params object?[] values)
+    {
+        var cmd=db.CreateCommand();cmd.Transaction=tx;cmd.CommandText=sql;
+        for(var i=0;i<values.Length;i++)cmd.Parameters.AddWithValue("$p"+i,(object?)values[i]??DBNull.Value);
+        return cmd;
+    }
+    private static int Execute(SqliteConnection db,SqliteTransaction? tx,string sql,params object?[] values)
+    {using var cmd=Command(db,tx,sql,values);return cmd.ExecuteNonQuery();}
+    private static object? Scalar(SqliteConnection db,SqliteTransaction? tx,string sql,params object?[] values)
+    {using var cmd=Command(db,tx,sql,values);return cmd.ExecuteScalar();}
+    private SqliteConnection OpenDatabase(bool write)
+    {
+        if(write)
+        {
+            Directory.CreateDirectory(_directory);
+            if(!OperatingSystem.IsWindows())File.SetUnixFileMode(_directory,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+        }
+        var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=DatabasePath,Mode=write?SqliteOpenMode.ReadWriteCreate:SqliteOpenMode.ReadOnly,Pooling=false,DefaultTimeout=10}.ToString());
+        try
+        {
+            db.Open();Execute(db,null,"PRAGMA foreign_keys=ON");
+            var version=Convert.ToInt32(Scalar(db,null,"PRAGMA user_version"));
+            if(write)
+            {
+                if(!OperatingSystem.IsWindows())File.SetUnixFileMode(DatabasePath,UnixFileMode.UserRead|UnixFileMode.UserWrite);
+                Execute(db,null,"PRAGMA synchronous=FULL");
+                // No PRAGMA max_page_count cache quota: history and MAL source
+                // records must be writable independently of the derived catalogue.
+                // SQLite and the actual available filesystem space remain limits.
+                if(version==0)
+                {
+                    using var init=db.BeginTransaction();Execute(db,init,DatabaseDdl);Execute(db,init,SourceDdl);Execute(db,init,"PRAGMA user_version=1");init.Commit();version=1;
+                }
+            }
+            Require(version==DatabaseSchema,"Unsupported United database schema; preserve and migrate before writing");
+            if(write&&!HasCarouselTable(db,null))
+                Execute(db,null,"CREATE TABLE IF NOT EXISTS profile_carousel_views (server TEXT NOT NULL, profile TEXT NOT NULL, view_key TEXT NOT NULL, members_json TEXT NOT NULL CHECK(json_valid(members_json)), PRIMARY KEY(server,profile,view_key), FOREIGN KEY(server,profile) REFERENCES profiles(server,profile) ON DELETE CASCADE) WITHOUT ROWID");
+            return db;
+        }
+        catch{db.Dispose();throw;}
+    }
+    private static string? ReadRevision(SqliteConnection db,SqliteTransaction? tx,UnitedCatalogScope scope)=>
+        Scalar(db,tx,"SELECT revision FROM profiles WHERE server=$p0 AND profile=$p1",scope.Server.ToString("N"),scope.Profile.ToString("N")) as string;
+    private bool DiskHeadMatches(UnitedCatalogScope scope,string revision)
+    {
+        try{if(!File.Exists(DatabasePath))return false;using var db=OpenDatabase(false);return ReadRevision(db,null,scope)==revision;}
+        catch(Exception ex) when(IsDiskError(ex)){return false;}
+    }
+    private static bool IsDiskError(Exception ex)=>ex is SqliteException or IOException or UnauthorizedAccessException or JsonException or InvalidDataException or ArgumentException or InvalidOperationException or NullReferenceException;
+    private Task<Snapshot?> ReadAsync(UnitedCatalogScope scope,CancellationToken cancel)
+    {
+        try
+        {
+            cancel.ThrowIfCancellationRequested();if(!File.Exists(DatabasePath))return Task.FromResult<Snapshot?>(null);
+            using var db=OpenDatabase(false);using var tx=db.BeginTransaction(deferred:true);
+            var server=scope.Server.ToString("N");var profile=scope.Profile.ToString("N");string revision,core;int count;
+            using(var cmd=Command(db,tx,"SELECT revision,header_json,row_count FROM profiles WHERE server=$p0 AND profile=$p1",server,profile))
+            using(var reader=cmd.ExecuteReader())
+            {
+                if(!reader.Read())return Task.FromResult<Snapshot?>(null);
+                revision=reader.GetString(0);core=reader.GetString(1);count=reader.GetInt32(2);
+            }
+            Require(Hash(revision)&&count>=0&&count<=MaxRows,"Invalid United database manifest");
+            var header=ReadDatabaseHeader(db,tx,server,profile,core,cancel,out var externalViews);
+            var relations=ReadRelations(db,tx,server,profile,cancel);
+            var rows=new List<JsonElement>(count);long bytes=header.Length+CarouselBytes(externalViews);
+            using(var cmd=Command(db,tx,"SELECT p.item,p.row_hash,p.shared_hash,s.json,p.personal_json FROM profile_items p JOIN shared_items s ON s.server=p.server AND s.item=p.item AND s.content_hash=p.shared_hash WHERE p.server=$p0 AND p.profile=$p1 ORDER BY p.item",server,profile))
+            using(var reader=cmd.ExecuteReader())while(reader.Read())
+            {
+                cancel.ThrowIfCancellationRequested();var id=reader.GetString(0);var rowHash=reader.GetString(1);var commonHash=reader.GetString(2);var common=reader.GetString(3);
+                Require(GuidN(id)&&Hash(rowHash)&&Hash(commonHash)&&Digest(common)==commonHash,"Invalid United shared record");
+                var reconstructed=JoinRow(common,RestoreRelations(reader.GetString(4),relations.GetValueOrDefault(id)));
+                Require(Digest(reconstructed)==rowHash,"Invalid United personal record");
+                bytes+=System.Text.Encoding.UTF8.GetByteCount(reconstructed)+256;Require(bytes<=MaxSnapshotBytes&&rows.Count<count,"United database size mismatch");
+                using var row=JsonDocument.Parse(reconstructed);Require(Field(row.RootElement,"id")==id,"Invalid United item identity");rows.Add(row.RootElement.Clone());
+            }
+            Require(rows.Count==count,"Incomplete United database profile");
+            using var h=JsonDocument.Parse(header);var rebuilt=Build(scope,new(scope,h.RootElement,rows),cancel,materialize:false,storedViews:externalViews);
+            tx.Commit();return Task.FromResult<Snapshot?>(rebuilt.Revision==revision?rebuilt:null);
+        }
+        catch(Exception ex) when(IsDiskError(ex)){return Task.FromResult<Snapshot?>(null);}
+    }
+    private async Task<bool> SaveAsync(UnitedCatalogScope scope,Snapshot snapshot,CancellationToken cancel,Snapshot? previous=null,Func<bool>? stillCurrent=null)
+    {
+        await DiskGate.WaitAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            using var db=OpenDatabase(true);using var tx=db.BeginTransaction();
+            var server=scope.Server.ToString("N");var profile=scope.Profile.ToString("N");
+            // Delta is legal ONLY against the exact durable base. Never use a
+            // RAM revision to overwrite an unrelated on-disk generation.
+            if(stillCurrent is not null&&!stillCurrent())return false;
+            var diskRevision=ReadRevision(db,tx,scope);
+            var delta=previous is not null&&diskRevision==previous.Revision;
+            if(!delta)previous=null;
+            var header=SplitDatabaseHeader(snapshot.HeaderJson);
+            var before=previous is null?null:SplitDatabaseHeader(previous.HeaderJson);
+            Execute(db,tx,"INSERT INTO profiles(server,profile,revision,header_json,row_count) VALUES($p0,$p1,$p2,$p3,$p4) ON CONFLICT(server,profile) DO UPDATE SET revision=excluded.revision,header_json=excluded.header_json,row_count=excluded.row_count WHERE revision<>excluded.revision OR header_json<>excluded.header_json OR row_count<>excluded.row_count",server,profile,snapshot.Revision,header.Core,snapshot.Entries.Count);
+            if(!delta)
+            {
+                Execute(db,tx,"DELETE FROM profile_items WHERE server=$p0 AND profile=$p1",server,profile);
+                Execute(db,tx,"DELETE FROM profile_libraries WHERE server=$p0 AND profile=$p1",server,profile);
+                Execute(db,tx,"DELETE FROM profile_mal_entries WHERE server=$p0 AND profile=$p1",server,profile);
+            }
+            else foreach(var id in previous!.Entries.Keys.Where(id=>!snapshot.Entries.ContainsKey(id)))
+                Execute(db,tx,"DELETE FROM profile_items WHERE server=$p0 AND profile=$p1 AND item=$p2",server,profile,id);
+            foreach(var entry in snapshot.Entries.Values)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if(previous is not null&&previous.Entries.TryGetValue(entry.Id,out var prior)&&prior.Hash==entry.Hash)continue;
+                var (common,personal)=SplitRow(entry.Json);var hash=Digest(common);
+                var (state,links)=SplitRelations(personal);
+                Execute(db,tx,"INSERT INTO shared_items VALUES($p0,$p1,$p2,$p3) ON CONFLICT(server,item,content_hash) DO UPDATE SET json=excluded.json WHERE json<>excluded.json",server,entry.Id,hash,common);
+                Execute(db,tx,"INSERT INTO profile_items VALUES($p0,$p1,$p2,$p3,$p4,$p5) ON CONFLICT(server,profile,item) DO UPDATE SET row_hash=excluded.row_hash,shared_hash=excluded.shared_hash,personal_json=excluded.personal_json",server,profile,entry.Id,entry.Hash,hash,state);
+                var oldLinks=previous is not null&&previous.Entries.TryGetValue(entry.Id,out var priorEntry)?SplitRelations(priorEntry.Json).Links:null;
+                SaveRelations(db,tx,server,profile,entry.Id,links,oldLinks);
+            }
+            SaveDatabaseHeader(db,tx,server,profile,header,before,cancel);
+            SaveCarouselViews(db,tx,server,profile,snapshot.CarouselViews?.ToDictionary(x=>x.Key,x=>x.Value,StringComparer.Ordinal)??header.Carousels,cancel);
+            cancel.ThrowIfCancellationRequested();if(stillCurrent is not null&&!stillCurrent())return false;
+            tx.Commit();return true;
+        }
+        catch(Exception ex) when(IsDiskError(ex)){return false;}
+        finally{DiskGate.Release();}
+    }
+    internal UnitedCatalogScope[] PreparedScopes()
+    {
+        if(!File.Exists(DatabasePath))return Array.Empty<UnitedCatalogScope>();
+        using var db=OpenDatabase(false);using var cmd=Command(db,null,"SELECT server,profile FROM profiles ORDER BY server,profile");
+        using var reader=cmd.ExecuteReader();var result=new List<UnitedCatalogScope>();
+        while(reader.Read())if(Guid.TryParseExact(reader.GetString(0),"N",out var server)&&Guid.TryParseExact(reader.GetString(1),"N",out var profile)&&server!=Guid.Empty&&profile!=Guid.Empty)result.Add(new(server,profile));
+        return result.ToArray();
+    }
+    internal object DatabaseSummary(Guid server)
+    {
+        if(!File.Exists(DatabasePath))return new{items=0,itemVersions=0,relations=0,libraries=0,profiles=0,personalRows=0,malEntries=0,carouselViews=0,bytes=0L,warningBytes=DatabaseWarningBytes,storageWarning=false};
+        using var db=OpenDatabase(false);using var tx=db.BeginTransaction(deferred:true);var key=server.ToString("N");
+        int Count(string sql)=>Convert.ToInt32(Scalar(db,tx,sql,key));
+        var bytes=new FileInfo(DatabasePath).Length;
+        var result=new{items=Count("SELECT COUNT(DISTINCT item) FROM shared_items WHERE server=$p0"),itemVersions=Count("SELECT COUNT(*) FROM shared_items WHERE server=$p0"),relations=Count("SELECT COUNT(*) FROM shared_relations WHERE server=$p0"),libraries=Count("SELECT COUNT(DISTINCT library) FROM shared_libraries WHERE server=$p0"),profiles=Count("SELECT COUNT(*) FROM profiles WHERE server=$p0"),personalRows=Count("SELECT COUNT(*) FROM profile_items WHERE server=$p0"),malEntries=Count("SELECT COUNT(*) FROM profile_mal_entries WHERE server=$p0"),carouselViews=HasCarouselTable(db,tx)?Count("SELECT COUNT(*) FROM profile_carousel_views WHERE server=$p0"):0,bytes,warningBytes=DatabaseWarningBytes,storageWarning=bytes>=DatabaseWarningBytes};tx.Commit();return result;
+    }
+    private void ClearDatabase()
+    {
+        if(!File.Exists(DatabasePath))return;
+        using var db=OpenDatabase(true);using var tx=db.BeginTransaction();
+        Execute(db,tx,"DELETE FROM profiles");Execute(db,tx,"DELETE FROM shared_items");Execute(db,tx,"DELETE FROM shared_libraries");Execute(db,tx,"DELETE FROM shared_relations");tx.Commit();
+    }
+}

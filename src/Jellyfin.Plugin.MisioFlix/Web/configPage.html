@@ -1,0 +1,1735 @@
+<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><title>MisioFlix</title></head><body>
+<div data-role="page" class="page type-interior pluginConfigurationPage" id="misioflixConfigPage">
+ <style>
+ #misioflixConfigPage .mf-config-collapse{border:1px solid rgba(255,190,222,.27);border-radius:12px;margin:12px 0;background:rgba(255,255,255,.025)}
+ #misioflixConfigPage .mf-config-collapse>summary{display:list-item;cursor:pointer;padding:14px 16px;color:#ffe6f4;font-size:17px;font-weight:650;list-style-position:inside}
+ #misioflixConfigPage .mf-health-row{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid rgba(255,190,222,.14);overflow-wrap:anywhere}
+ #misioflixConfigPage .mf-health-row>span{min-width:0;flex:0 1 43%}
+ #misioflixConfigPage .mf-health-row>strong{min-width:0;flex:1;text-align:right;font-weight:600;overflow-wrap:anywhere}
+ #misioflixConfigPage .mf-health-row[data-state="ok"]>strong{color:#8bd5a7}
+ #misioflixConfigPage .mf-health-row[data-state="warn"]>strong{color:#eec68d}
+ #misioflixConfigPage .mf-config-collapse>summary:focus-visible{outline:2px solid #ffb7d9;outline-offset:2px}
+ #misioflixConfigPage .mf-config-collapse[open]>summary{border-bottom:1px solid rgba(255,190,222,.2)}
+ #misioflixConfigPage .mf-config-collapse> :not(summary){margin-left:14px;margin-right:14px}
+ #misioflixConfigPage .mf-proposal{border:1px solid rgba(255,190,222,.25);border-radius:10px;margin:12px 0;padding:0 10px 12px}
+ #misioflixConfigPage .mf-proposal>summary{padding:12px 4px;font-weight:650;cursor:pointer}
+ #misioflixConfigPage .mf-proposal-genre-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:6px 10px;max-height:310px;overflow:auto;padding:10px;border:1px solid #77526c;border-radius:9px}
+ #misioflixConfigPage .mf-proposal-genre-list label{display:flex;gap:8px;align-items:center;min-width:0;padding:4px;cursor:pointer}
+ #misioflixConfigPage .mf-proposal-genre-list span{overflow-wrap:anywhere}
+ #misioflixConfigPage .mf-proposal-genre-toggle{margin:10px 0}
+ #misioflixConfigPage .mf-proposal-genre-toggle summary{cursor:pointer;font-weight:550;padding:8px 0}
+ #misioflixConfigPage .mf-proposal-mode{display:flex;gap:16px;flex-wrap:wrap;margin:12px 0}
+ /* v0.4.110: reorderable admin proposals, without touching MAL sections. */
+ #misioflixConfigPage .mf-proposal>summary{display:list-item;user-select:none}
+ #misioflixConfigPage .mf-proposal-drag-handle{display:inline-flex;align-items:center;justify-content:center;margin-right:9px;min-width:27px;min-height:28px;border:1px solid rgba(245,167,207,.4);border-radius:7px;background:rgba(255,255,255,.07);cursor:grab;touch-action:none;vertical-align:middle;color:#ffe6f4;font-size:17px}
+ #misioflixConfigPage .mf-proposal-drag-handle:active{cursor:grabbing}
+ #misioflixConfigPage .mf-proposal-drag-handle:focus-visible{outline:2px solid #f4a5ce;outline-offset:2px}
+ #misioflixConfigPage .mf-proposal.mf-proposal-being-dragged{opacity:.48}
+ #misioflixConfigPage .mf-proposal.mf-proposal-drop-target{border-color:#f4a5ce;box-shadow:0 0 0 2px rgba(244,165,206,.35)}
+
+#misioflixConfigPage .mf-lib-entry{border:1px solid rgba(255,190,222,.24);border-radius:10px;padding:12px;margin:12px 0}
+#misioflixConfigPage .mf-lib-entry h3{font-size:16px;margin:0 0 6px}
+#misioflixConfigPage .mf-lib-meta{font-size:12px;opacity:.82;overflow-wrap:anywhere;margin-bottom:10px}
+#misioflixConfigPage .mf-lib-fields{display:grid;grid-template-columns:minmax(170px,1fr) minmax(170px,1fr);gap:14px;margin:10px 0}
+#misioflixConfigPage .mf-lib-entry select,#misioflixConfigPage .mf-lib-entry textarea{width:100%;max-width:100%;box-sizing:border-box}
+#misioflixConfigPage .mf-lib-entry textarea{min-height:60px;resize:vertical;font-family:monospace}
+#misioflixConfigPage .mf-lib-path-label{display:block;margin:8px 0}
+#misioflixConfigPage .mf-carousel-entry{display:flex;gap:10px;align-items:center;border:1px solid rgba(255,190,222,.23);border-radius:9px;padding:9px;margin:7px 0;flex-wrap:wrap}
+#misioflixConfigPage .mf-carousel-entry .mf-carousel-main{flex:1;min-width:190px}
+#misioflixConfigPage .mf-carousel-entry .mf-carousel-main strong{display:block}
+#misioflixConfigPage .mf-carousel-entry .mf-carousel-main small{display:block;opacity:.8;overflow-wrap:anywhere}
+#misioflixConfigPage .mf-carousel-entry .mf-carousel-actions{display:flex;gap:6px}
+#misioflixConfigPage .mf-carousel-entry .mf-carousel-actions button{min-width:34px;min-height:34px}
+
+@media(max-width:620px){#misioflixConfigPage .mf-lib-fields{grid-template-columns:1fr}}
+
+ /* Compact admin layout: preserve native Jellyfin inputs and all existing IDs. */
+ #misioflixConfigPage [data-role="content"]{max-width:1080px;margin:0 auto;padding:8px 14px 24px;box-sizing:border-box}
+ #misioflixConfigPage [data-role="content"]>h1{font-size:21px;line-height:1.25;margin:8px 0 12px}
+ #misioflixConfigPage [data-role="content"]>hr{display:none}
+ #misioflixConfigPage .mf-config-collapse{margin:6px 0;border-radius:9px}
+ #misioflixConfigPage .mf-config-collapse>summary{padding:9px 12px;font-size:15px}
+ #misioflixConfigPage .mf-config-collapse>:not(summary){margin-left:10px;margin-right:10px}
+ #misioflixConfigPage .mf-config-collapse p{margin:6px 0 9px;line-height:1.4}
+ #misioflixConfigPage .mf-config-collapse section{padding:6px 0 10px!important}
+ #misioflixConfigPage .mf-config-help{border:1px solid rgba(255,190,222,.18);border-radius:7px;margin:3px 0 7px;padding:0 8px}
+ #misioflixConfigPage .mf-config-help>summary{cursor:pointer;color:#f2cde1;font-size:13px;padding:6px 0}
+ #misioflixConfigPage .mf-config-help>p{font-size:13px}
+ #misioflixConfigPage .mf-carousel-entry{display:grid;grid-template-columns:20px minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:5px 8px;margin:4px 0;min-height:39px;border-radius:7px}
+ #misioflixConfigPage .mf-carousel-entry .mf-carousel-main{min-width:0}
+ #misioflixConfigPage .mf-carousel-entry .mf-carousel-main strong{font-size:14px;line-height:1.25}
+ #misioflixConfigPage .mf-carousel-entry .mf-carousel-main small{font-size:11px;opacity:.72;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ #misioflixConfigPage .mf-carousel-entry button{padding:5px 9px;min-height:32px;margin:0;line-height:1.25;font-size:12px}
+ #misioflixConfigPage .mf-carousel-entry .mf-carousel-actions{gap:3px;white-space:nowrap}
+ #misioflixConfigPage .mf-carousel-entry .mf-carousel-actions button{min-width:32px;min-height:32px;padding:4px 8px}
+ #misioflixConfigPage .mf-lib-entry{padding:0 9px;margin:5px 0;border-radius:8px}
+ #misioflixConfigPage .mf-lib-entry>summary{cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:42px;padding:5px 2px;font-size:14px;font-weight:600}
+ #misioflixConfigPage .mf-lib-entry>summary::marker{color:#f5b9d8}
+ #misioflixConfigPage .mf-lib-entry>summary .mf-lib-summary-right{font-weight:400;font-size:11px;opacity:.8;text-align:right;max-width:58%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ #misioflixConfigPage .mf-lib-entry[open]>summary{border-bottom:1px solid rgba(255,190,222,.14)}
+ #misioflixConfigPage .mf-lib-entry .mf-lib-meta{margin:6px 0 4px;font-size:11px}
+ #misioflixConfigPage .mf-lib-entry .mf-lib-fields{gap:8px;margin:4px 0}
+ #misioflixConfigPage .mf-lib-entry .mf-lib-fields label{font-size:13px}
+ #misioflixConfigPage .mf-lib-entry select{min-height:33px;padding-top:5px;padding-bottom:5px;margin:3px 0}
+ #misioflixConfigPage .mf-lib-entry textarea{min-height:42px;max-height:125px;padding:8px;resize:vertical;font-size:12px}
+ #misioflixConfigPage .mf-lib-entry .mf-lib-path-label{margin:4px 0}
+ #misioflixConfigPage .mf-lib-entry button{min-height:32px;padding:5px 10px;margin:4px 0 8px;font-size:12px}
+ #misioflixConfigPage .mf-carousel-entry:focus-within,#misioflixConfigPage .mf-lib-entry:focus-within{border-color:#f5b9d8}
+ @media(max-width:740px){
+  #misioflixConfigPage [data-role="content"]{padding:6px 8px 18px}
+  #misioflixConfigPage .mf-carousel-entry{grid-template-columns:20px minmax(0,1fr) auto;gap:5px}
+  #misioflixConfigPage .mf-carousel-entry .mf-carousel-edit{grid-column:2;justify-self:start}
+  #misioflixConfigPage .mf-carousel-entry .mf-carousel-actions{grid-column:3;grid-row:1/3}
+  #misioflixConfigPage .mf-lib-entry .mf-lib-fields{grid-template-columns:1fr}
+  #misioflixConfigPage .mf-lib-entry>summary .mf-lib-summary-right{max-width:50%}
+ }
+ #misioflixConfigPage .mf-plugin-overview-return{display:inline-flex;align-items:center;gap:7px;margin:20px 0 30px;padding:12px 16px;border:1px solid rgba(245,167,207,.6);border-radius:11px;text-decoration:none!important;background:#43243e;color:#ffe9f6!important;font-weight:650}
+ #misioflixConfigPage .mf-plugin-overview-return:hover{background:#5f3151}
+
+ /* 188: compact, scoped administration layout. No global Jellyfin styling. */
+ #misioflixConfigPage [data-role="content"]{font-size:13px;line-height:1.35;padding:6px 12px 14px}
+ #misioflixConfigPage [data-role="content"]>h1{font-size:19px;margin:4px 0 7px}
+ #misioflixConfigPage .mf-config-collapse{margin:3px 0;border-radius:6px;min-width:0}
+ #misioflixConfigPage .mf-config-collapse>summary{padding:6px 8px;font-size:13px;line-height:1.35;overflow-wrap:anywhere}
+ #misioflixConfigPage .mf-config-collapse>:not(summary){margin-left:7px;margin-right:7px}
+ #misioflixConfigPage .mf-config-collapse p{margin:4px 0 5px;line-height:1.35}
+ #misioflixConfigPage .mf-config-collapse section{padding:4px 0 6px!important}
+ #misioflixConfigPage .mf-config-collapse h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:0;padding:0}
+ #misioflixConfigPage .mf-config-collapse .inputContainer,#misioflixConfigPage .mf-config-collapse .checkboxContainer{margin:4px 0!important}
+ #misioflixConfigPage .mf-config-collapse button{font-size:12px;line-height:1.3;min-height:30px;padding:5px 9px;margin:3px 3px 3px 0}
+ #misioflixConfigPage .mf-config-collapse input:not([type="checkbox"]),#misioflixConfigPage .mf-config-collapse select{font-size:13px;min-height:30px;padding:4px 7px;box-sizing:border-box}
+ #misioflixConfigPage .mf-config-collapse label{font-size:13px;line-height:1.35}
+ #misioflixConfigPage .mf-config-help{margin:3px 0 4px;padding:0 6px}
+ #misioflixConfigPage .mf-config-help>summary{font-size:12px;padding:4px 0}
+ #misioflixConfigPage .mf-maintenance-toggle{display:inline-flex;align-items:center;gap:6px;margin:3px 10px 3px 0}
+ #misioflixConfigPage .mf-proposal{margin:4px 0;padding:0 7px 5px}
+ #misioflixConfigPage .mf-proposal>summary{padding:5px 3px;font-size:13px}
+ #misioflixConfigPage .mf-lib-entry>summary{min-height:32px;font-size:13px}
+ #misioflixConfigPage .mf-carousel-entry{min-height:32px;padding:3px 6px}
+ #misioflixConfigPage .mf-plugin-overview-return{margin:7px 0;padding:6px 9px;font-size:12px}
+ @media(min-width:950px){
+  #misioflixConfigPage [data-role="content"]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 8px;align-items:start}
+  #misioflixConfigPage [data-role="content"]>h1,#misioflixConfigPage [data-role="content"]>.mf-config-collapse[open],#misioflixConfigPage .mf-plugin-overview-navigation{grid-column:1/-1}
+  #misioflixConfigPage .mf-config-collapse{margin:0}
+  #misioflixConfigPage #mf-compatibility-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 10px}
+  #misioflixConfigPage #mf-compatibility-form>div:not(.checkboxContainer),#misioflixConfigPage #mf-compatibility-status{grid-column:1/-1}
+ }
+ </style>
+ <div data-role="content">
+  <h1>MisioFlix — konfiguracja integracji</h1>
+  <details class="mf-config-collapse">
+   <summary>MyAnimeList — aplikacja i autoryzacja</summary>
+  <p>Wpisz dane własnej aplikacji z <a href="https://myanimelist.net/apiconfig">MAL API Config</a>.
+   Wspólne Client ID dotyczy całej instalacji Jellyfin, ale każdy użytkownik łączy własne konto MAL w swoim profilu MisioFlix. Użytkownicy mogą korzystać z MAL jednocześnie. Nie wpisuj tokenów ręcznie.</p>
+  <form id="mf-config-form">
+   <div class="inputContainer"><label class="inputLabel" for="mf-mal-client">MAL Client ID</label>
+    <input class="emby-input" id="mf-mal-client" type="text" autocomplete="off" /></div>
+   <div class="inputContainer"><label class="inputLabel" for="mf-mal-secret">MAL Client Secret (jeśli aplikacja posiada)</label>
+    <input class="emby-input" id="mf-mal-secret" type="password" autocomplete="new-password" /></div>
+   <div class="inputContainer"><label class="inputLabel" for="mf-mal-redirect">Redirect URL — dokładnie taki jak w rejestracji aplikacji MAL</label>
+    <input class="emby-input" id="mf-mal-redirect" type="url" placeholder="http://localhost:8765/callback" autocomplete="off" /></div>
+   <details class="mf-config-help"><summary>Instrukcja połączenia MAL</summary>
+<p><strong>Zalecany tryb bez domeny:</strong> wpisz <code>http://localhost:8765/callback</code> zarówno tutaj,
+      jak i w formularzu MAL. Każdy użytkownik loguje się na stronie MAL, kopiuje pełny adres localhost
+      z paska przeglądarki (nawet jeśli strona nie odpowiada) i wkleja go w zakładce „Moje MAL”.
+      Nie trzeba uruchamiać serwera na localhost ani skonfigurować Tailscale Serve.</p>
+   <p><strong>Alternatywa:</strong> jeśli masz działającą domenę HTTPS, dotychczasowy automatyczny callback
+      <code>https://twoj-adres/MisioFlix/api/mal/callback</code> nadal działa.</p>
+   <p><strong>Odnawianie:</strong> wtyczka sama kontroluje tokeny co 12 godzin, również bez aktywnych użytkowników.
+      Wymaga działającego Jellyfin oraz internetu na NAS-ie. Odłączenie Tailscale na telefonie nie rozłącza konta MAL.</p>
+   </details>
+    <button type="submit" class="raised button-submit emby-button">Zapisz ustawienia MAL</button>
+   <p id="mf-config-status" aria-live="polite"></p>
+  </form>
+  </details>
+  <hr style="margin:26px 0;border-color:#77526c" />
+  <details class="mf-config-collapse" id="mf-library-paths-panel">
+   <summary>Biblioteki Jellyfin — ścieżki i klasyfikacja</summary>
+   <section style="padding:8px 0 20px">
+    <details class="mf-config-help"><summary>Informacje o rolach i ścieżkach</summary>
+    <p>Lista obejmuje <strong>wszystkie biblioteki Jellyfina</strong>, w tym dodane później. Ładowana jest na żywo z Jellyfina, a konfiguracja MisioFlixa jest przypisana do identyfikatorów bibliotek — zmiana nazwy nie zeruje przypisania.</p>
+    <p>Ścieżki podawaj <strong>w formie widocznej z kontenera Jellyfin</strong> (np. <code>/media/raid/anime_lektor</code>), po jednej w wierszu. <strong>Zapis zmienia wyłącznie rozpoznawanie pozycji w MisioFlixie; nie przenosi folderów ani nie edytuje bibliotek Jellyfina.</strong></p>
+    <p><strong>Rola całej biblioteki</strong> — wybierz Filmy i seriale (lokalna baza Jellyfina), Anime PL, Anime ENG albo Anime PL+ENG. Wszystkie tytuły z biblioteki anime korzystają z NFO + MAL. Biblioteka PL+ENG będzie widoczna przy obu filtrach języka w wyszukiwarce anime.</p>
+    </details>
+    <p>Widoczność i kolejność karuzel każdy użytkownik ustawia na stronie głównej przez „Wybierz biblioteki” lub „Wybierz gatunki”. Dotychczasowy zapis globalny pozostaje domyślnym układem; uprawnienia nadal określa Jellyfin.</p>
+    <button type="button" class="raised emby-button" id="mf-library-reload">Odśwież listę bibliotek z Jellyfina</button>
+    <button type="button" class="raised button-submit emby-button" id="mf-library-save-top">Zapisz ścieżki i role w MisioFlixie</button>
+    <p id="mf-library-save-state" role="status" aria-live="polite">Sprawdzanie zapisanych ról…</p>
+    <div id="mf-library-list" aria-label="Wykryte biblioteki"></div>
+    <button type="button" class="raised button-submit emby-button" id="mf-library-save">Zapisz ścieżki i role w MisioFlixie</button>
+    <p id="mf-library-status" role="status" aria-live="polite">Odczytywanie bibliotek…</p>
+   </section>
+  </details>
+  <hr style="margin:26px 0;border-color:#77526c" />
+  <details class="mf-config-collapse" id="mf-language-index-panel">
+   <summary>Flagi PL / ENG — dźwięk i napisy</summary>
+   <section style="padding:12px 0 20px">
+    <details class="mf-config-help"><summary>Zasady rozpoznawania języków</summary>
+<p>Małe flagi na kartach oznaczają rzeczywiste ścieżki audio i napisy. Dla filmu/odcinka z <strong>jedną</strong> ścieżką audio biblioteka kończąca się na PL albo ENG określa język dźwięku. Przy wielu ścieżkach rozstrzygają metadane Jellyfina.</p>
+    <p>MisioFlix przechowuje rozpoznane języki <strong>trwale na serwerze NAS</strong>. Przeglądanie wcześniej zapisanych kart nie uruchamia ponownego skanowania. Nowe pozycje trafiają do indeksu podczas kolejnego odświeżenia. Pełny indeks odświeża się co 3 dni lub ręcznie.</p>
+    </details>
+    <label class="mf-maintenance-toggle"><input type="checkbox" id="mf-language-index-auto" checked disabled /> Automatycznie co 3 dni</label>
+    <button type="button" class="raised emby-button" id="mf-language-index-refresh">Odśwież bazę języków audio i napisów</button>
+    <p id="mf-language-index-status" role="status" aria-live="polite">Odczytuję stan indeksu…</p>
+   </section>
+  </details>
+  <hr style="margin:26px 0;border-color:#77526c" />
+  <details class="mf-config-collapse"><summary>Kolekcje Jellyfina z NFO</summary>
+  <section id="mf-nfo-collections-panel" aria-labelledby="mf-nfo-collections-heading" style="padding:12px 0 20px">
+   <h2 id="mf-nfo-collections-heading">Kolekcje Jellyfina z plików NFO</h2>
+   <details class="mf-config-help"><summary>Zasady synchronizacji NFO</summary>
+<p>MisioFlix odczytuje powtarzające się tagi <code>&lt;set&gt;</code> z <code>movie.nfo</code>, <code>tvshow.nfo</code> i <code>season.nfo</code>. Każdy sezon anime może należeć do osobnej kolekcji, niezależnie od całego serialu.
+      Tworzy rzeczywiste kolekcje Jellyfina, dodaje brakujące filmy i seriale oraz usuwa nieaktualne powiązania po usunięciu tagu.
+      Puste kolekcje utworzone przez MisioFlix są usuwane. Ręcznie utworzone kolekcje i powiązania spoza NFO pozostają nienaruszone.
+      Przy uszkodzonym NFO lub niedostępnym dysku usuwanie jest blokowane. MisioFlix nie zmienia NFO ani filmów.</p>
+   </details>
+    <label class="inputContainer" style="display:flex;align-items:center;gap:10px;cursor:pointer">
+    <input type="checkbox" id="mf-nfo-collections-auto" checked />
+    <span>Automatyczna synchronizacja co 3 dni</span>
+   </label>
+   <button type="button" class="raised emby-button" id="mf-nfo-collections-sync">Synchronizuj kolekcje z NFO teraz</button>
+   <button type="button" class="raised emby-button" id="mf-nfo-collections-report">Pokaż raport bibliotek, filmów, seriali i sezonów</button>
+   <p id="mf-nfo-collections-status" role="status" aria-live="polite">Stan synchronizacji jest odczytywany z serwera.</p>
+   <pre id="mf-nfo-collections-report-text" aria-live="polite" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:440px;overflow-y:auto;background:rgba(0,0,0,.25);padding:12px;border-radius:8px" hidden></pre>
+   <small>Jeśli liczba tagów &lt;set&gt; i &lt;sorttitle&gt; jest taka sama, odpowiadają sobie kolejnością wpisów. MisioFlix ustawia kolejność pozycji we własnych BoxSetach, bez nadpisywania globalnego SortName. Przy niepełnym mapowaniu nie zmienia kolejności.</small>
+  </section>
+  </details>
+  <hr style="margin:26px 0;border-color:#77526c" />
+  <details class="mf-config-collapse"><summary>Stałe okładki kolekcji Jellyfina</summary>
+  <section id="mf-native-cover-panel" aria-labelledby="mf-native-cover-heading" style="padding:12px 0 22px">
+   <h2 id="mf-native-cover-heading">Stałe okładki kolekcji Jellyfina</h2>
+   <details class="mf-config-help"><summary>Jak działa generowanie okładek?</summary>
+<p>Jeżeli BoxSet nie ma własnej okładki Primary, MisioFlix może połączyć 1–4 plakaty jego filmów i seriali w <strong>jeden obraz JPEG</strong> i zapisać go w Jellyfinie jako natywną okładkę kolekcji. Dzięki temu plakat pozostaje widoczny po przejściu między bibliotekami i w zwykłym Jellyfinie. <strong>Istniejące okładki nigdy nie są nadpisywane</strong>; wtyczka nie zmienia NFO ani plików wideo.</p>
+   <p>To osobne działanie administratora, nie automatyczna synchronizacja. Po późniejszym dodaniu filmów gotowa okładka pozostaje bez zmian; można ją ręcznie zmienić lub usunąć w edytorze obrazów Jellyfina.</p>
+   </details>
+    <button type="button" class="raised emby-button" id="mf-native-cover-generate">Wygeneruj i zapisz brakujące okładki kolekcji</button>
+   <p id="mf-native-cover-status" role="status" aria-live="polite">Nie uruchomiono generowania okładek.</p>
+  </section>
+  </details>
+  <hr style="margin:26px 0;border-color:#77526c" />
+  <details class="mf-config-collapse"><summary>Aktualizacje MisioFlix</summary>
+  <section id="mf-updates-panel" aria-labelledby="mf-updates-heading" style="padding:12px 0 22px">
+   <h2 id="mf-updates-heading">Aktualizacje MisioFlix</h2>
+   <p>Porównanie GitHub Release, manifestu i katalogu Jellyfina. Wymuszenie zapisuje w Jellyfinie adres zweryfikowanego manifestu konkretnej rewizji GitHuba; nie instaluje pakietów ani nie zastępuje DLL.</p>
+   <dl style="display:grid;grid-template-columns:minmax(170px,220px) 1fr;gap:9px;margin:12px 0">
+    <dt>Wersja zainstalowana</dt><dd id="mf-update-installed">Nie sprawdzono</dd>
+    <dt>Najnowsza wersja GitHub</dt><dd id="mf-update-github">Nie sprawdzono</dd>
+    <dt>Manifest repozytorium</dt><dd id="mf-update-manifest">Nie sprawdzono</dd>
+    <dt>Katalog Jellyfin</dt><dd id="mf-update-catalog">Nie sprawdzono</dd>
+    <dt>Ostatnia kontrola</dt><dd id="mf-update-checked">—</dd>
+   </dl>
+   <label class="inputContainer" style="display:flex;align-items:center;gap:10px;cursor:pointer">
+    <input type="checkbox" id="mf-update-auto" checked />
+    <span>Automatyczne sprawdzanie co 15 minut (bez automatycznego instalowania)</span>
+   </label>
+   <div style="display:flex;gap:10px;flex-wrap:wrap;margin:14px 0">
+    <button type="button" class="raised emby-button" id="mf-update-check">Wymuś aktualizację katalogu Jellyfina</button>
+    <button type="button" class="emby-button" id="mf-update-install" disabled>Zainstaluj aktualizację</button>
+   </div>
+   <p id="mf-update-status" role="status" aria-live="polite">Gotowe do sprawdzenia.</p>
+   <p><small>Instalacja odbywa się wyłącznie przez mechanizm Jellyfina, z repozytorium MisioFlix. Nie jest możliwa, dopóki odpowiednia zgodna wersja nie pojawi się w jego katalogu. Po instalacji może być wymagany restart serwera.</small></p>
+  </section>
+  </details>
+ <details class="mf-config-collapse" id="mf-backups-panel">
+  <summary>Kopie zapasowe MisioFlix</summary>
+  <p>Pełne kopie ZIP: historia, konfiguracja, oceny Jellyfin i bieżące archiwum MAL. Kopie zawierają dane prywatne i tokeny MAL — nie udostępniaj ich publicznie.</p>
+  <p>Dzienne: długość bieżącego miesiąca · miesięczne: 6 · przed aktualizacją: 20 przejść między wersjami.</p>
+  <div style="display:flex;flex-wrap:wrap;gap:8px">
+   <button type="button" class="raised emby-button" id="mf-backup-refresh">Odśwież</button>
+   <button type="button" class="raised emby-button" id="mf-backup-create">Utwórz kopię</button>
+   <button type="button" class="emby-button" id="mf-backup-cancel" hidden>Anuluj przywracanie</button>
+  </div>
+  <p id="mf-backup-status" role="status" aria-live="polite">Otwórz panel, aby wczytać kopie.</p>
+  <div id="mf-backup-list"></div>
+  <p><small>Przywrócenie wymaga tej samej wersji MisioFlixa, z której pochodzi kopia. Po zatwierdzeniu uruchom ponownie Jellyfin; przed przywróceniem powstanie dodatkowa kopia zabezpieczająca. Kopie nie obejmują całej bazy ani kont Jellyfin.</small></p>
+ </details>
+ <details class="mf-config-collapse" id="mf-health-panel">
+  <summary>Centrum diagnostyczne</summary>
+  <p>Kontrola na żądanie. Skan NFO filmów, seriali, sezonów i folderów używanych przez kolekcje nie zmienia plików ani kolekcji. Odczyt historii, listy i MAL dotyczy bieżącego administratora. Eksport NFO zawiera lokalne ścieżki plików.</p>
+  <div style="display:flex;flex-wrap:wrap;gap:8px">
+   <button type="button" class="raised" data-mf-health="state">Sprawdź stan</button>
+   <button type="button" class="raised" data-mf-health="scan">Sprawdź NFO</button>
+   <button type="button" class="raised" data-mf-health="problems">Problemy NFO</button>
+   <button type="button" class="raised" data-mf-health="export">Eksport raportu</button>
+  </div>
+  <p id="mf-health-status" role="status">Wybierz kontrolę.</p>
+  <div id="mf-health-results"></div>
+  <div id="mf-health-nfo"></div>
+ </details>
+ <details class="mf-config-collapse" id="mf-united-panel">
+  <summary>Baza United</summary>
+  <p>Przy pierwszej instalacji przygotuj wspólną bazę katalogową. MisioFlix zachowa poprzednie katalogi i kopię danych źródłowych, sprawdzi biblioteki i dane wszystkich profili oraz pobierze dane podłączonych kont MAL. Nie zmienia plików multimediów ani list w MAL.</p>
+  <div style="display:flex;flex-wrap:wrap;gap:8px">
+   <button type="button" class="raised button-submit" id="mf-united-prepare">Przygotuj bazę</button>
+   <button type="button" class="raised" id="mf-united-refresh">Odśwież bazę</button>
+  </div>
+  <p>Aktualizacje źródłowe bez otwartej przeglądarki wymagają klucza API Jellyfin w zmiennej środowiskowej NAS <code>MISIOFLIX_UNITED_SERVICE_API_KEY</code>. Nie wklejaj klucza w ustawieniach ani w logach. Przeliczenia czasowe działają również bez tego klucza.</p>
+  <p id="mf-united-status" role="status" aria-live="polite">Odświeżanie ręczne sprawdza aktualny stan bibliotek i MAL; nie usuwa bazy ani historii.</p>
+ </details>
+ <details class="mf-config-collapse" id="mf-diagnostics-panel">
+  <summary>Diagnostyka wydajności</summary>
+  <p>Rozpocznij diagnostykę, korzystaj normalnie z MisioFlixa, a następnie wybierz „Zakończ i pobierz raport”. Automatycznie wykrywane są zacięcia, długie operacje i błędy. Limit: godzina. Dane przeglądarki pozostają w tej karcie również po przeładowaniu, jeżeli dostępny jest zapis sesji. Raport nie zawiera tytułów, tokenów ani adresów.</p>
+  <p>Serwer zbiera dane globalnie. Pasek rejestratora umożliwia oznaczanie zacięć oraz pobranie pełnego raportu. Wyłączenie i czyszczenie usuwa dane; eksport ich nie usuwa.</p>
+  <div style="display:flex;flex-wrap:wrap;gap:8px">
+   <button type="button" id="mf-diag-on" class="raised button-submit">Rozpocznij diagnostykę</button>
+   <button type="button" id="mf-diag-off" class="raised">Wyłącz i wyczyść</button>
+   <button type="button" id="mf-diag-refresh" class="raised">Odśwież wyniki</button>
+   <button type="button" id="mf-diag-reset" class="raised">Wyzeruj</button>
+   <button type="button" id="mf-diag-export" class="raised">Eksport JSON</button>
+   <button type="button" id="mf-diag-finish" class="raised button-submit">Zakończ i pobierz raport</button>
+  </div>
+  <div style="margin-top:12px">
+   <button type="button" id="mf-diag-browser-cache" class="raised">Wyczyść cache przeglądarki</button>
+   <button type="button" id="mf-diag-server-cache" class="raised">Wyczyść cache operacyjny serwera</button>
+   <button type="button" id="mf-diag-cold-cache" class="raised">Wyczyść wszystkie odtwarzalne cache (zimny start)</button>
+   <p><small>Przeglądarka: usuwa lokalne katalogi i odtwarzalne cache wyświetlania MAL; serwer pozostaje rozgrzany. Operacyjny serwer: dodatkowo czyści cache w pamięci, zachowuje trwały katalog startowy i techniczny indeks. Zimny start: usuwa również trwały katalog startowy i indeks techniczny. Żaden tryb nie usuwa archiwum MAL, historii, ocen, rund, kont, watchlist ani konfiguracji. Zamknij inne karty Jellyfin i zatrzymaj odtwarzanie. Cache HTTP obrazów, natywny cache Jellyfin i dysku pozostają poza zakresem.</small></p>
+  </div>
+  <p id="mf-diag-status" role="status" aria-live="polite">Otwórz panel, aby pobrać stan.</p>
+  <div style="overflow-x:auto"><table style="width:100%;text-align:left"><thead><tr><th>Metryka</th><th>Próbki / łącznie</th><th>Śr. ms</th><th>P95 ms</th><th>Maks. ms</th></tr></thead><tbody id="mf-diag-metrics"></tbody></table></div>
+  <p id="mf-diag-cache"></p>
+  <p><small>Filtr: synchroniczna aktualizacja DOM, nie czas pobrania plakatów. Play: przekazanie do natywnego przycisku, nie pierwsza klatka. Katalog klienta: sieć i JSON; serwer: czas akcji API, bez serializacji. Cache: wyłącznie karty propozycji (zimny: brak kart w cache; ciepły: wszystkie karty w cache; mieszany: nieokreślony).</small></p>
+ </details>
+ <details class="mf-config-collapse" id="mf-compatibility-panel">
+  <summary>Kompatybilność z innymi wtyczkami — moduły Web</summary>
+  <p>Wyłącz tylko moduł, który koliduje z inną wtyczką. Ustawienie dotyczy wszystkich klientów Jellyfin Web. Zapisz i odśwież całe okno (Ctrl+F5); nie wystarczy przejście do innej zakładki Jellyfin.</p>
+  <details class="mf-config-help"><summary>Zależności modułów i wskazówki</summary>
+<p>Motyw jest wspólną bazą wizualną. Jego wyłączenie wstrzymuje też Home, układ szczegółów, doładowywanie bibliotek, interfejsy MAL i flagi. Ustawienia podrzędne zostają zachowane. Wyłączenie samego układu szczegółów nie wyłącza Play/Resume na Home. Wyłączanie Home przywraca natywne widoki Jellyfina (sekcje ustawiasz w preferencjach użytkownika).</p>
+  <p>Ustawienia dotyczą modułów Web. Wyłączenie ramek historii nie usuwa danych i nie zatrzymuje zapisu odtwarzania; wyłączenie diagnostyki Web nie wyłącza pomiarów serwera. Zadania MAL i NFO pozostają niezależne.</p>
+  </details>
+    <form id="mf-compatibility-form">
+   <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebSkinEnabled" checked /> <span>Motyw CSS i dekoracje natywnych kart</span></label></div>
+   <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebHomeEnabled" checked /> <span>Strona główna, karuzele i wyszukiwarka</span></label></div>
+   <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebDetailsEnabled" checked /> <span>Rozszerzony układ szczegółów</span></label></div>
+   <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebLibraryScrollEnabled" checked /> <span>Doładowywanie natywnych bibliotek</span></label></div>
+   <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebNextWatchEnabled" checked /> <span>Oznaczanie poprzedniego odcinka po kliknięciu Dalej</span></label></div>
+   <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebPlayerBackEnabled" checked /> <span>Powrót z odtwarzacza do sezonu</span></label></div>
+   <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebMalEnabled" checked /> <span>Interfejs MyAnimeList</span></label></div>
+   <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebLanguageFlagsEnabled" checked /> <span>Flagi audio i napisów</span></label></div>
+   <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebLocalWatchEnabled" checked /> <span>Ramki i liczniki historii MisioFlix</span></label></div>
+   <div class="checkboxContainer"><label><input type="checkbox" data-mf-web-module="WebDiagnosticsEnabled" checked /> <span>Diagnostyka przeglądarki</span></label></div>
+   <div style="display:flex;flex-wrap:wrap;gap:8px">
+    <button type="submit" class="raised button-submit" id="mf-compatibility-save" disabled>Zapisz moduły</button>
+    <button type="button" class="raised" id="mf-compatibility-reset" disabled>Włącz wszystkie</button>
+    <button type="button" class="raised" id="mf-compatibility-reload">Wczytaj ustawienia</button>
+   </div>
+   <p id="mf-compatibility-status" role="status" aria-live="polite">Otwórz panel, aby wczytać ustawienia.</p>
+  </form>
+ </details>
+ <div class="mf-plugin-overview-navigation">
+  <a id="mf-plugin-overview-return" class="mf-plugin-overview-return" href="#/dashboard/plugins/97d15b37b868492b83daeb67b16a0d44?name=MisioFlix">← Wróć do MisioFlix — widok ogólny wtyczki</a>
+ </div>
+ </div>
+ <script>
+ (()=>{
+  const view=document.querySelector('#misioflixConfigPage');
+  const pluginId='97d15b37-b868-492b-83da-eb67b16a0d44';
+  (()=>{
+   const panel=view.querySelector('#mf-united-panel');if(!panel?.querySelector)return;
+   const status=panel.querySelector('#mf-united-status'),buttons=[panel.querySelector('#mf-united-prepare'),panel.querySelector('#mf-united-refresh')];
+   if(!status||buttons.some(b=>!b))return;
+   let busy=false;
+   const apiOf=()=>typeof ApiClient!=='undefined'&&ApiClient?ApiClient:window.ApiClient||window.ConnectionManager?.getApiClient?.();
+   const tokenOf=api=>typeof api?.accessToken==='function'?api.accessToken():api?.accessToken;
+   async function run(refresh){
+    if(busy)return;const api=apiOf(),token=tokenOf(api),uid=api?.getCurrentUserId?.();if(!api||!token){status.textContent='Brak aktywnej sesji administratora.';return;}
+    const current=()=>api===apiOf()&&token===tokenOf(api)&&uid===api.getCurrentUserId?.();
+    busy=true;buttons.forEach(b=>b.disabled=true);status.textContent=refresh?'Sprawdzanie zmian bibliotek i MAL…':'Przygotowywanie bazy i kopii migracyjnej…';
+    try{
+     const headers={Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-united-admin", Version="0.4.271", Token="'+String(token).replace(/["\r\n]/g,'')+'"'};
+     const response=await fetch(api.getUrl('MisioFlix/api/catalog/united/prepare')+'?refresh='+refresh,{method:'POST',headers,cache:'no-store'});
+     const data=await response.json().catch(()=>({}));if(!current())throw Error('Zmieniono sesję Jellyfin');if(!response.ok)throw Error(data.error||'HTTP '+response.status);
+     if(!Number.isInteger(data.profiles)||!Number.isInteger(data.prepared))throw Error('Nieprawidłowa odpowiedź serwera');
+     let text=(data.complete?'Baza przygotowana. ':'Przygotowanie częściowe. ')+'Profile: '+data.prepared+'/'+data.profiles+' · MAL odświeżone: '+data.malRefreshed+' · błędy MAL: '+data.malErrors+'.';
+     if(data.database&&Number.isInteger(data.database.items))text+=' Wspólne produkcje: '+data.database.items+' · biblioteki: '+data.database.libraries+' · powiązania: '+data.database.relations+' · rekordy profili: '+data.database.personalRows+' · wpisy MAL: '+data.database.malEntries+' · baza: '+(data.database.bytes/1048576).toFixed(2)+' MiB.';
+     if(data.database&&Number.isInteger(data.database.carouselViews))text+=' · indeksy karuzel: '+data.database.carouselViews+'.';
+     if(data.background)text+=data.background.configured?' Klucz usługi ustawiony (nie oznacza potwierdzenia połączenia); aktualne profile: '+data.background.freshProfiles+'/'+data.profiles+'.':' Aktualizacje źródłowe bez klienta wyłączone: brak klucza usługi.';
+     if(data.database?.storageWarning===true)text+=' Baza przekracza próg ostrzeżenia 512 MiB. Sprawdź wolne miejsce i kopie zapasowe; historia nie jest automatycznie usuwana.';
+     if(data.profileSetChanged===true)text+=' Lista profili zmieniła się podczas przygotowania. Uruchom odświeżanie ponownie.';
+     const failed=(data.results||[]).filter(x=>!x.ready||x.error);if(failed.length)text+=' Niepełne profile: '+failed.map(x=>String(x.profile)+' ('+String(x.error||'brak trwałego zapisu')+')').join(', ')+'.';
+     status.textContent=text;
+     if(typeof window.MisioFlixSyncUnitedNow==='function'){
+      try{const local=await window.MisioFlixSyncUnitedNow();if(current())status.textContent=text+(local?' Baza tej przeglądarki zapisana.':' Baza przeglądarki zostanie wczytana przy użyciu MisioFlixa.');}
+      catch(error){if(current())status.textContent=text+' Nie potwierdzono zapisu IndexedDB: '+error.message+'.';}
+     }
+    }catch(error){status.textContent='Nie potwierdzono przygotowania: '+error.message;}
+    finally{busy=false;buttons.forEach(b=>b.disabled=false);}
+   }
+   buttons[0]?.addEventListener('click',()=>void run(false));buttons[1]?.addEventListener('click',()=>void run(true));
+  })();
+  const compatibility=(()=>{
+   const panel=view.querySelector('#mf-compatibility-panel');
+   if(!panel || typeof panel.querySelectorAll!=='function')return {activate(){}};
+   const form=panel.querySelector('#mf-compatibility-form');
+   const status=panel.querySelector('#mf-compatibility-status');
+   const save=panel.querySelector('#mf-compatibility-save');
+   const reset=panel.querySelector('#mf-compatibility-reset');
+   const reload=panel.querySelector('#mf-compatibility-reload');
+   const fields=Array.from(panel.querySelectorAll('[data-mf-web-module]'));
+   let busy=false,loaded=false;
+   function controls(){
+    save.disabled=reset.disabled=busy||!loaded;
+    reload.disabled=busy;
+    for(const field of fields)field.disabled=busy||!loaded;
+   }
+   async function load(){
+    if(busy)return;
+    busy=true;loaded=false;controls();status.textContent='Wczytywanie ustawień…';
+    try{
+     const config=await ApiClient.getPluginConfiguration(pluginId);
+     for(const field of fields)field.checked=config[field.dataset.mfWebModule]!==false;
+     loaded=true;status.textContent='Ustawienia wczytane.';
+    }catch(e){status.textContent='Błąd wczytywania: '+e.message;}
+    finally{busy=false;controls();}
+   }
+   async function store(event){
+    event.preventDefault();if(busy||!loaded)return;
+    busy=true;controls();status.textContent='Zapisywanie…';
+    try{
+     const config=await ApiClient.getPluginConfiguration(pluginId);
+     for(const field of fields)config[field.dataset.mfWebModule]=field.checked;
+     await ApiClient.updatePluginConfiguration(pluginId,config);
+     status.textContent='Zapisano. Odśwież całe okno Jellyfin (Ctrl+F5), aby zastosować zmiany.';
+    }catch(e){status.textContent='Błąd zapisu: '+e.message;}
+    finally{busy=false;controls();}
+   }
+   form.addEventListener('submit',store);
+   reset.addEventListener('click',()=>{if(!busy&&loaded){for(const field of fields)field.checked=true;status.textContent='Włączono wszystkie pola. Zapisz, aby zastosować.';}});
+   reload.addEventListener('click',()=>void load());
+   panel.addEventListener('toggle',()=>{if(panel.open&&!loaded)void load();});
+   controls();
+   return {activate(){if(panel.open)void load();}};
+  })();
+  const diagnostics=(()=>{
+   const panel=view.querySelector('#mf-diagnostics-panel');
+   if(!panel || typeof panel.querySelector!=='function')return {activate(){}};
+   const status=panel.querySelector('#mf-diag-status'), tbody=panel.querySelector('#mf-diag-metrics'), cache=panel.querySelector('#mf-diag-cache');
+   const names={catalog:'Katalog',shelf:'Biblioteka',shelves:'Biblioteki (batch)',recommendationCards:'Karty propozycji',recommendationGenres:'Gatunki',resume:'Oglądaj dalej',libraries:'Lista bibliotek',collections:'Kolekcje',recommendations:'Przygotowanie propozycji',carouselRender:'Renderowanie karuzeli',filterChange:'Zmiana filtra',playHandoff:'Play / Resume'};
+   const buttons=[...panel.querySelectorAll('button')];
+   let active=null, startupIssue=null;
+   const getApi=()=>typeof ApiClient!=='undefined'&&ApiClient?ApiClient:window.ApiClient||window.ConnectionManager?.getApiClient?.();
+   const getToken=api=>typeof api?.accessToken==='function'?api.accessToken():api?.accessToken;
+   async function query(path,method,signal){
+    const api=getApi(), token=getToken(api);
+    if(!token)throw Error('Brak aktywnej sesji administratora. Zaloguj się ponownie.');
+    if(typeof api?.getUrl!=='function')throw Error('Klient Jellyfin nie jest jeszcze gotowy. Spróbuj ponownie.');
+    const user=api.getCurrentUserId?.(),server=typeof api.serverId==='function'?api.serverId():api.serverId;
+    const current=()=>getApi()===api&&getToken(api)===token&&api.getCurrentUserId?.()===user&&(typeof api.serverId==='function'?api.serverId():api.serverId)===server;
+    const url=api.getUrl('MisioFlix/api/diagnostics'+path);
+    const headers={Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-diagnostics", Version="0.4.245", Token="'+String(token).replace(/["\r\n]/g,'')+'"'};
+    const response=await fetch(url,{method,cache:'no-store',headers,signal});
+    if(!response.ok)throw Error('HTTP '+response.status+(response.status===401||response.status===403?' — wymagane uprawnienia administratora':response.status===404?' — sprawdź wersję wtyczki i restart serwera':''));
+    const result=await response.json();
+    if(!current())throw Error('Zmieniono sesję Jellyfin');
+    if(typeof result?.enabled!=='boolean'||!Array.isArray(result.metrics))throw Error('Nieprawidłowa odpowiedź API diagnostyki');
+    return result;
+   }
+   async function ensureSession(){
+    if(window.MisioFlixDiagnosticSession)return window.MisioFlixDiagnosticSession;
+    const api=getApi();if(typeof api?.getPluginConfiguration!=='function'){startupIssue='browser-module-missing';return null;}
+    try{const config=await api.getPluginConfiguration(pluginId);if(config.WebDiagnosticsEnabled===false){startupIssue='browser-module-disabled';return null;}
+      await new Promise((resolve,reject)=>{const script=document.createElement('script');const timer=setTimeout(()=>{script.remove();reject(Error('timeout'));},5000);script.onload=()=>{clearTimeout(timer);resolve();};script.onerror=()=>{clearTimeout(timer);script.remove();reject(Error('load'));};script.src=document.querySelector('script[data-misioflix="diagnostics"]')?.src||api.getUrl('MisioFlix/assets/diagnostics.js')+'?startup='+Date.now();document.head.appendChild(script);});
+    }catch{startupIssue='browser-module-load-failed';return null;}
+    if(!window.MisioFlixDiagnosticSession)startupIssue='browser-module-missing';
+    return window.MisioFlixDiagnosticSession||null;
+   }
+   const issueNames={'browser-recording-not-active':'brak aktywnej sesji pomiarów przeglądarki','browser-module-missing':'brak modułu diagnostycznego','browser-module-disabled':'moduł diagnostyczny wyłączony w kompatybilności','browser-module-load-failed':'nie udało się załadować modułu','api-client-unavailable':'nie odnaleziono klienta Jellyfin','authentication-unavailable':'brak uwierzytelnienia','user-id-unavailable':'nie rozpoznano użytkownika','server-id-unavailable':'nie rozpoznano serwera','identity-check-failed':'błąd rozpoznawania sesji','browser-start-failed':'błąd inicjalizacji rejestratora','browser-started':'rejestrator uruchomiony','page-restored':'odzyskano pomiary po przeładowaniu','session-start':'rozpoczęto sesję','browser-paused':'zatrzymano rejestrator','time-limit':'osiągnięto limit czasu','report-complete':'raport kompletny','server-report-unavailable':'brak raportu serwera','identity-temporarily-unavailable':'chwilowo brak dostępu do sesji','account-changed':'zmieniono konto','logged-out':'wylogowano','identity-lost':'utracono sesję'};
+   function paint(server){
+    window.MisioFlixDiagnosticSession?.bindApi?.(getApi);
+    const browser=window.MisioFlixDiagnosticSession?.snapshot()||null;
+    status.textContent='Serwer: '+(server.enabled?'włączona':'wyłączona')+' · ta karta: '+(browser?.enabled?'włączona':'wyłączona');
+    const runtime=browser?.performance;
+    if(runtime && browser.enabled && !runtime.active)status.textContent='Serwer: '+(server.enabled?'włączona':'wyłączona')+' · ta karta: zatrzymana';
+    if(runtime && browser.enabled)status.textContent+=' · '+(runtime.active?'Nagrywanie':'Zatrzymano')+' · próbki: '+runtime.timeline.length+' · czas: '+Math.round(runtime.elapsedMs/1000)+' s';
+    if(browser?.session){const b=browser.session,segments=b.previousSegments||[];status.textContent+=' · stan: '+({recording:'nagrywanie',paused:'zatrzymano',finished:'zakończono',failed:'błąd startu','waiting-identity':'oczekiwanie na sesję',idle:'gotowy'}[b.state]||b.state)+' · zapis: '+(b.storageStatus==='available'?'aktywny':b.storageStatus==='unknown'?'jeszcze nie sprawdzono':'niedostępny')+' · segmenty: '+segments.length+' · automatyczne zdarzenia: '+((runtime?.incidents?.length||0)+segments.reduce((n,x)=>n+(x.performance?.incidents?.length||0),0));if(b.lifecycle?.length)status.textContent+=' · ostatnie zdarzenie: '+(issueNames[b.lifecycle.at(-1).code]||b.lifecycle.at(-1).code);if(b.storageTruncated)status.textContent+=' · zapis ograniczony limitem';}
+    const tabs=window.MisioFlixDiagnosticSession?.tabStatus?.();if(tabs)status.textContent+=' · karty z pomiarami: '+(1+tabs.peers.length)+(tabs.transport==='unavailable'?' (brak obsługi komunikacji między kartami)':'');
+    if(startupIssue)status.textContent+=' · '+(issueNames[startupIssue]||startupIssue);
+    if(server.stopReason)status.textContent+=' · serwer zatrzymany: '+server.stopReason;
+    tbody.replaceChildren();
+    for(const [source,data] of [['Serwer',server],['Przeglądarka',browser]]){
+     for(const m of data?.metrics||[]){
+      const tr=document.createElement('tr');
+      for(const value of [source+' — '+(names[m.operation]||m.operation)+(m.cache==='warm'?' (ciepły)':m.cache==='cold'?' (zimny)':''),m.sampleCount+' / '+m.totalCount,...[m.meanMs,m.p95Ms,m.maxMs].map(n=>Number.isFinite(n)?n.toFixed(1):'—')]){
+       const td=document.createElement('td');td.textContent=value;tr.appendChild(td);
+      }tbody.appendChild(tr);
+     }
+    }
+    const c=browser?.cache;
+    cache.textContent='Cache kart: '+(c?c.hits+' trafień / '+c.misses+' chybień'+(c.hitRate===null?'': ' ('+(100*c.hitRate).toFixed(1)+'%)'):'brak danych')+' · błędy API: serwer '+server.apiErrors+', przeglądarka '+(browser?.apiErrors??'—');
+    return {schemaVersion:3,server,browser,startupIssue,startup:window.MisioFlixStartup?.snapshot?.()||null};
+   }
+   async function run(action){
+    // A passive refresh must not swallow an explicit click. Cancel it and
+    // ignore its stale response; never overlap two state-changing requests.
+    if(active){
+     if(active.action!=='refresh'||action==='refresh')return;
+     active.controller.abort();
+    }
+    const controller=new AbortController(), request={action,controller};
+    active=request;
+    const mutating=action==='on'||action==='off'||action==='reset'||action==='finish';
+    buttons.forEach(b=>b.disabled=action!=='refresh');
+    status.textContent=({on:'Włączanie diagnostyki…',off:'Wyłączanie diagnostyki…',reset:'Zerowanie pomiarów…',export:'Przygotowanie eksportu…',refresh:'Pobieranie stanu diagnostyki…',finish:'Zatrzymywanie i eksport…'})[action];
+    let timedOut=false;
+    const timeout=setTimeout(()=>{timedOut=true;controller.abort();},12000);
+    try{
+     if(action==='finish'||action==='export')window.MisioFlixDiagnosticSession?.bindApi?.(getApi);
+     if(action==='finish'&&window.MisioFlixDiagnosticSession?.isEnabled?.()){const session=window.MisioFlixDiagnosticSession;session.bindApi?.(getApi);const result=await session.finish?.();if(result?.server){paint(result.server);if(result.serverError)status.textContent+=' · '+(issueNames[result.serverError]||result.serverError);}else status.textContent='Pobrano raport przeglądarki; serwer niedostępny. Ponów eksport po przywróceniu połączenia.';return;}
+     const path=action==='on'?'/enable?enabled=true':action==='off'?'/enable?enabled=false':action==='reset'?'/reset':action==='finish'?'/enable?enabled=false&capture=true':'';
+     const server=await query(path,mutating?'POST':'GET',controller.signal);
+     if(active!==request)return;
+     let session=window.MisioFlixDiagnosticSession;
+     if(action==='on'&&server.enabled){startupIssue=null;session=await ensureSession();if(active!==request)return;const started=session?.setEnabled(true,getApi);if(started===false){await new Promise(resolve=>setTimeout(resolve,300));if(active!==request)return;session.setEnabled(true,getApi);}}
+     if(action==='on'&&!server.enabled)session?.setEnabled(false,getApi);
+     if(action==='off'){startupIssue=null;session?.setEnabled(false,getApi);}
+     if(action==='reset'){if(server.enabled)session?.reset();else session?.setEnabled(false,getApi);}
+     if(action==='finish')session?.pause?.();
+     if((action==='finish'||action==='export')&&!session?.isEnabled?.())startupIssue=startupIssue||'browser-recording-not-active';
+     const report=paint(server);
+     if(action==='on'&&!server.enabled)status.textContent+=' · Serwer nie potwierdził włączenia.';
+     if(action==='off'&&server.enabled)status.textContent+=' · Serwer nie potwierdził wyłączenia.';
+     if(action==='on'&&server.enabled&&!report.browser?.enabled)status.textContent+=' · Pomiary tej karty nieaktywne — przyczyna w raporcie (Eksport JSON).';
+     if(action==='on'&&server.enabled&&report.browser?.performance&& !report.browser.performance.active)status.textContent+=' · Rejestrator nie rozpoczął pomiarów.';
+     if(action==='export'||action==='finish'){
+      const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));
+      const link=document.createElement('a');link.href=url;link.download='MisioFlix-diagnostics.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+     }
+    }catch(e){if(active===request){tbody.replaceChildren();cache.textContent='';status.textContent=timedOut?'Brak odpowiedzi po 12 s. Odśwież wyniki, aby sprawdzić stan serwera.':'Diagnostyka niedostępna: '+e.message;}}
+    finally{clearTimeout(timeout);if(active===request){active=null;buttons.forEach(b=>b.disabled=false);}}
+   }
+   async function resetColdCache(e,mode){
+    e.preventDefault();if(active)return;
+    if(!window.confirm('Wyczyścić odtwarzalne cache MisioFlixa i przeładować ustawienia? Zamknij inne karty Jellyfin, zatrzymaj odtwarzanie i zapisz zmiany konfiguracji. Historia, oceny, MAL i ustawienia pozostaną.'))return;
+    const api=getApi(),token=getToken(api);if(!token){status.textContent='Brak aktywnej sesji administratora.';return;}
+    const user=api.getCurrentUserId?.(),server=typeof api.serverId==='function'?api.serverId():api.serverId;
+    const current=()=>getApi()===api&&getToken(api)===token&&api.getCurrentUserId?.()===user&&(typeof api.serverId==='function'?api.serverId():api.serverId)===server;
+    const controller=new AbortController(),request={action:'cold-cache',controller};active=request;
+    buttons.forEach(b=>b.disabled=true);window.MisioFlixColdResetInProgress=true;
+    status.textContent='Czyszczenie cache…';
+    const timer=setTimeout(()=>controller.abort(),30000);
+    let completed=false;
+    try{
+     if(await window.MisioFlixResetUnited?.()!==true)throw Error('Nie potwierdzono resetu United w tej przeglądarce');
+     // Pre-United browser stores are retained for rollback; reset only the United database.
+     if(!current())throw Error('Zmieniono sesję Jellyfin');
+     const headers={Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-diagnostics", Version="0.4.266", Token="'+String(token).replace(/["\r\n]/g,'')+'"'};
+     if(mode!=='browser'){const response=await fetch(api.getUrl('MisioFlix/api/performance-cache/reset')+(mode==='operational'?'?full=false':''),{method:'POST',headers,cache:'no-store',signal:controller.signal});
+     if(!response.ok||(await response.json())?.cleared!==true)throw Error('Serwer nie potwierdził czyszczenia (HTTP '+response.status+')');}
+     if(!current())throw Error('Zmieniono sesję Jellyfin');
+     status.textContent='Cache wyczyszczony. Po przeładowaniu rozpocznij nową diagnostykę przed wejściem na Home.';
+     window.location.reload();completed=true;
+    }catch(error){status.textContent='Nie potwierdzono pełnego czyszczenia: '+error.message+'. Nie rozpoczynaj pomiaru; ponów próbę.';}
+    finally{clearTimeout(timer);if(!completed){window.MisioFlixColdResetInProgress=false;active=null;buttons.forEach(b=>b.disabled=false);}}
+   }
+   panel.querySelector('#mf-diag-cold-cache')?.addEventListener('click',e=>void resetColdCache(e,'full'));
+   panel.querySelector('#mf-diag-browser-cache')?.addEventListener('click',e=>void resetColdCache(e,'browser'));
+   panel.querySelector('#mf-diag-server-cache')?.addEventListener('click',e=>void resetColdCache(e,'operational'));
+   for(const action of ['on','off','refresh','reset','export','finish'])panel.querySelector('#mf-diag-'+action)?.addEventListener('click',e=>{e.preventDefault();void run(action);});
+   panel.addEventListener('toggle',()=>{if(panel.open)void run('refresh');});
+   return {activate(){if(panel.open)void run('refresh');}};
+  })();
+
+  const healthPanel=view.querySelector('#mf-health-panel');
+  if(healthPanel && typeof healthPanel.querySelector==='function' && typeof healthPanel.querySelectorAll==='function'){
+   const status=healthPanel.querySelector('#mf-health-status'),results=healthPanel.querySelector('#mf-health-results'),nfo=healthPanel.querySelector('#mf-health-nfo');
+   const buttons=[...healthPanel.querySelectorAll('button[data-mf-health]')];
+   let active=false,report={},reportToken=null;
+   const getApi=()=>typeof ApiClient!=='undefined'&&ApiClient?ApiClient:window.ApiClient||window.ConnectionManager?.getApiClient?.();
+   const tokenOf=api=>typeof api?.accessToken==='function'?api.accessToken():api?.accessToken;
+   function line(host,label,value,state){const p=document.createElement('div'),left=document.createElement('span'),right=document.createElement('strong');p.className='mf-health-row';if(state)p.dataset.state=state;left.textContent=label;right.textContent=String(value);p.appendChild(left);p.appendChild(right);host.appendChild(p);}
+   function showNfoProblems(data,api,token){
+    if(getApi()!==api||tokenOf(api)!==token)return;
+    const dialog=document.createElement('dialog');
+    dialog.style.cssText='background:#231323;color:#f5e4ef;border:1px solid #795069;border-radius:16px;padding:20px;width:min(760px,90vw);max-height:85vh;overflow:auto;box-sizing:border-box';
+    const heading=document.createElement('h2');heading.textContent='Problemy NFO';dialog.appendChild(heading);
+    const close=document.createElement('button');close.type='button';close.className='raised';close.textContent='Zamknij';close.addEventListener('click',()=>dialog.close());dialog.appendChild(close);
+    const group=(title,items)=>{
+     const h=document.createElement('h3');h.textContent=title;dialog.appendChild(h);
+     if(!items.length){const p=document.createElement('p');p.textContent='Brak pozycji.';dialog.appendChild(p);}
+     for(const item of items){
+      const card=document.createElement('div');card.style.cssText='border:1px solid #795069;border-radius:8px;padding:10px;margin:8px 0;overflow-wrap:anywhere';
+      const name=document.createElement('strong');name.textContent=item.name||item.id;card.appendChild(name);
+      if(item.path)line(card,'Ścieżka',item.path);
+      if(item.error)line(card,item.error,(item.message||'')+(item.line?' (linia '+item.line+', kolumna '+item.column+')':''));
+      const id=String(item.id||'').replace(/-/g,'');
+      if(/^[a-f0-9]{32}$/i.test(id)){
+       const link=document.createElement('a');link.textContent='Otwórz pozycję w Jellyfin';link.href='#/details?id='+id;link.style.cssText='display:block;margin-top:8px;color:#edb8df';link.addEventListener('click',()=>dialog.close());card.appendChild(link);
+      }
+      dialog.appendChild(card);
+     }
+    };
+    group('Brak NFO ('+data.missing+')',data.missingProblems||[]);
+    group('Błędne lub niedostępne NFO ('+data.invalid+')',data.problems||[]);
+    if(data.truncated||data.problemsTruncated){const p=document.createElement('p');p.textContent='Raport ograniczony limitem skanowania lub liczby pozycji.';dialog.appendChild(p);}
+    dialog.addEventListener('close',()=>dialog.remove());document.body.appendChild(dialog);dialog.showModal();
+   }
+   for(const button of buttons)button.addEventListener('click',async()=>{
+    if(active)return;let action=button.dataset.mfHealth;const api=getApi(),token=tokenOf(api);const openProblems=action==='problems';
+    if(!token){report={};reportToken=null;results.replaceChildren();nfo.replaceChildren();status.textContent='Brak sesji administratora.';return;}
+    if(reportToken!==token){report={};results.replaceChildren();nfo.replaceChildren();reportToken=token;}
+    if(openProblems){if(report.nfo){showNfoProblems(report.nfo,api,token);return;}action='scan';}
+    if(action==='export'){
+     if(!report.state&&!report.nfo){status.textContent='Najpierw wykonaj kontrolę.';return;}
+     const url=URL.createObjectURL(new Blob([JSON.stringify({schemaVersion:1,...report,browserPerformance:window.MisioFlixDiagnosticSession?.snapshot()||null},null,2)],{type:'application/json'}));
+     const link=document.createElement('a');link.href=url;link.download='MisioFlix-centrum-diagnostyczne.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;
+    }
+    active=true;buttons.forEach(b=>b.disabled=true);status.textContent='Sprawdzanie…';
+    const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),action==='scan'?180000:60000);
+    try{
+     const path=action==='scan'?'nfo-collections/scan':'diagnostics/state';
+     const headers={Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-diagnostics", Version="0.4.215", Token="'+String(token).replace(/["\r\n]/g,'')+'"'};
+     const response=await fetch(api.getUrl('MisioFlix/api/'+path),{headers,cache:'no-store',signal:controller.signal});
+     if(!response.ok)throw Error('HTTP '+response.status);
+     const data=await response.json();if(getApi()!==api||tokenOf(api)!==token)throw Error('Zmieniono sesję Jellyfin');
+     if(action==='scan'){
+      if(!Array.isArray(data.problems))throw Error('Nieprawidłowy raport NFO');report.nfo=data;nfo.replaceChildren();
+      line(nfo,'NFO','Sprawdzono '+data.scanned+'; błędne '+data.invalid+'; brak pliku '+data.missing);
+      if(data.truncated||data.problemsTruncated)line(nfo,'Uwaga','Raport ograniczony limitem skanowania lub liczby błędów.');
+      for(const problem of data.problems){const box=document.createElement('div');box.style.cssText='border:1px solid #795069;border-radius:8px;padding:8px;margin:6px 0;overflow-wrap:anywhere';line(box,problem.name||problem.id,problem.path);line(box,problem.error,problem.message+(problem.line?' (linia '+problem.line+', kolumna '+problem.column+')':''));nfo.appendChild(box);}
+     }else{
+      if(!data.checks)throw Error('Nieprawidłowy raport stanu');report.state=data;results.replaceChildren();
+      line(results,'MisioFlix',data.version+(data.enabled?' · włączony':' · wyłączony'));line(results,'Jellyfin','Połączono','ok');
+      const c=data.checks;line(results,'MAL',c.mal.ok?(c.mal.data.connected?'Połączono':'Nie połączono'):c.mal.error,c.mal.ok&&c.mal.data.connected?'ok':'warn');
+      line(results,'Historia oglądania',c.storage.ok?'Odczytano: '+c.storage.data.historyRoots:c.storage.error,c.storage.ok?'ok':'warn');
+      line(results,'Do obejrzenia',c.storage.ok?'Odczytano: '+c.storage.data.watchlistEntries:c.storage.error,c.storage.ok?'ok':'warn');
+      line(results,'Indeks językowy',c.languageIndex.ok?c.languageIndex.data.indexed+' pozycji':c.languageIndex.error,c.languageIndex.ok?'ok':'warn');
+      line(results,'NFO — ostatnia synchronizacja',data.nfo?.running?'W toku':data.nfo?.lastRunUtc?(data.nfo.error||new Date(data.nfo.lastRunUtc).toLocaleString('pl-PL')):'Brak danych');
+      line(results,'Diagnostyka wydajności',data.performance.enabled?'Włączona':'Wyłączona');
+     }
+     status.textContent='Kontrola zakończona.';if(openProblems)showNfoProblems(report.nfo,api,token);
+    }catch(e){if(getApi()!==api||tokenOf(api)!==token){report={};reportToken=null;results.replaceChildren();nfo.replaceChildren();}else if(action==='scan'){delete report.nfo;nfo.replaceChildren();}else{delete report.state;results.replaceChildren();}status.textContent='Kontrola niedostępna: '+e.message;}
+    finally{clearTimeout(timeout);active=false;buttons.forEach(b=>b.disabled=false);}
+   });
+  }
+
+  // Independent status. Install/scheduled task operations go through
+  // Jellyfin's NATIVE admin-protected endpoints with user's own API token.
+  const updates=(function(){
+   const panel=view.querySelector('#mf-updates-panel');
+   const refs={installed:panel.querySelector('#mf-update-installed'),
+    github:panel.querySelector('#mf-update-github'),manifest:panel.querySelector('#mf-update-manifest'),
+    catalog:panel.querySelector('#mf-update-catalog'),checked:panel.querySelector('#mf-update-checked'),
+    status:panel.querySelector('#mf-update-status'),check:panel.querySelector('#mf-update-check'),
+    install:panel.querySelector('#mf-update-install'),auto:panel.querySelector('#mf-update-auto')};
+   const GUID='97d15b37-b868-492b-83da-eb67b16a0d44';
+   const REPO='https://raw.githubusercontent.com/kumblip/misioflix/main/manifest.json';
+   const repoPrefix='https://raw.githubusercontent.com/kumblip/misioflix/';
+   let pinnedRevision=null;
+   let snapshot=null;
+   let timer=null;
+   let refreshSeq=0;
+   const get=(obj,...names)=>{for(const name of names){if(obj&&obj[name]!==undefined)return obj[name];}return undefined;};
+   const norm=v=>String(v||'').replace(/^v/i,'').trim();
+   const compare=(a,b)=>{const aa=norm(a).split('.').map(Number),bb=norm(b).split('.').map(Number);
+    if(!aa.length||!bb.length||aa.some(x=>!Number.isInteger(x))||bb.some(x=>!Number.isInteger(x)))return 0;
+    for(let i=0;i<4;i++){if((aa[i]||0)!==(bb[i]||0))return (aa[i]||0)>(bb[i]||0)?1:-1;}return 0;};
+   const status=t=>{refs.status.textContent=t;};
+   const api=path=>typeof ApiClient?.getUrl==='function'?ApiClient.getUrl(path):'/'+path;
+   const auth=()=>{
+     const t=typeof ApiClient?.accessToken==='function'?ApiClient.accessToken():ApiClient?.accessToken;
+     if(!t)throw Error('Brak aktywnego tokenu Jellyfin.');
+     return {Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-updates", Version="0.4.99", Token="'+String(t).replace(/["\r\n]/g,'')+'"'};
+   };
+   async function query(path,method='GET',payload=null){
+    const h=auth();
+    if(payload!==null)h['Content-Type']='application/json';
+    const response=await fetch(api(path),{method,headers:h,cache:'no-store',
+      ...(payload!==null?{body:JSON.stringify(payload)}:{})});
+    if(!response.ok){
+      let details='';
+      try{const data=await response.json();details=String(data?.error||data?.message||'');}catch(_){}
+      throw Error(method+' '+path+': HTTP '+response.status+(details?' – '+details:''));
+    }
+    if(response.status===204||response.status===202)return null;
+    return await response.json();
+   }
+   // Canonical URL, earlier cache-buster and immutable commit-pinned URLs
+   // all belong to this plugin. Never treat an unrelated repository as ours.
+   const isOwnRepo=url=>{
+    const clean=String(url||'').split(/[?#]/)[0].replace(/\/$/,'');
+    if(clean===REPO)return true;
+    if(!clean.startsWith(repoPrefix)||!clean.endsWith('/manifest.json'))return false;
+    return /^[a-f0-9]{40}$/i.test(clean.slice(repoPrefix.length,-'/manifest.json'.length));
+   };
+   async function readCatalog(){
+    const [packages,repositories]=await Promise.all([query('Packages'),query('Repositories')]);
+    const items=Array.isArray(packages)?packages:get(packages,'Items','items')||[];
+    const repoList=Array.isArray(repositories)?repositories:[];
+    const ownRepo=repoList.find(r=>isOwnRepo(get(r,'Url','url')) && get(r,'Enabled','enabled')!==false);
+    const repoOK=!!ownRepo;
+    const pkg=items.find(p=>String(get(p,'Guid','guid')||'').toLowerCase()===GUID)
+      ||items.find(p=>String(get(p,'Name','name')||'').toLowerCase()==='misioflix');
+    const versions=get(pkg,'Versions','versions')||[];
+    const max=versions.map(v=>({version:norm(get(v,'Version','version')),abi:get(v,'TargetAbi','targetAbi')}))
+      .filter(v=>/^\d+(\.\d+){2,3}$/.test(v.version))
+      .sort((a,b)=>compare(b.version,a.version));
+    return {repoOK,repoUrl:get(ownRepo,'Url','url')||REPO,versions:max};
+   }
+   async function refresh(force){
+    const seq=++refreshSeq;
+    refs.check.disabled=true;refs.install.disabled=true;
+    status(force?'Odczytuję aktualne dane ze wszystkich źródeł…':'Sprawdzam aktualizacje…');
+    // The server may serialize record properties as PascalCase while browser
+    // clients normally expect camelCase. Accept BOTH without losing dates,
+    // versions or useful source error messages.
+    const raw=await Promise.allSettled([
+      query('MisioFlix/api/updates/status'+(force?'?force=true':'')),
+      readCatalog(),
+      query('Plugins')
+    ]);
+    if(seq!==refreshSeq)return null; // never let an older request erase fresh results
+    const remoteError=raw[0].status==='rejected'?String(raw[0].reason?.message||raw[0].reason):null;
+    const source=raw[0].status==='fulfilled'?raw[0].value:null;
+    const remote=source?{
+      installedVersion:get(source,'installedVersion','InstalledVersion'),
+      gitHubVersion:get(source,'gitHubVersion','GitHubVersion'),
+      gitHubError:get(source,'gitHubError','GitHubError'),
+      repositoryVersion:get(source,'repositoryVersion','RepositoryVersion'),
+      repositoryTargetAbi:get(source,'repositoryTargetAbi','RepositoryTargetAbi'),
+      repositoryError:get(source,'repositoryError','RepositoryError'),
+      checkedAt:get(source,'checkedAt','CheckedAt')
+    }:null;
+    const catalog=raw[1].status==='fulfilled'?raw[1].value:null;
+    const catError=raw[1].status==='rejected'?String(raw[1].reason?.message||raw[1].reason):null;
+    const plugins=raw[2].status==='fulfilled'?raw[2].value:null;
+    const pluginError=raw[2].status==='rejected'?String(raw[2].reason?.message||raw[2].reason):null;
+    const installedItem=Array.isArray(plugins)?plugins.find(p=>
+      String(get(p,'Id','id')||'').toLowerCase()===GUID ||
+      String(get(p,'Name','name')||'').toLowerCase()==='misioflix'):null;
+    const installedFromJellyfin=get(installedItem,'Version','version');
+    const installed=norm(installedFromJellyfin||remote?.installedVersion);
+    const installedValid=/^\d+(\.\d+){2,3}$/.test(installed);
+    const gh=norm(remote?.gitHubVersion);
+    let manifest=norm(remote?.repositoryVersion);
+    const githubError=remote?.gitHubError||remoteError;
+    const manifestError=remote?.repositoryError||remoteError;
+    snapshot={remote,catalog,installed:installedValid?installed:null};
+    refs.installed.textContent=installedValid?installed:('Błąd odczytu: '+(pluginError||remoteError||
+      'Jellyfin nie zwrócił wersji wtyczki'));
+    refs.github.textContent=/^\d+(\.\d+){2,3}$/.test(gh)?gh:
+      'Brak odczytu GitHub Release: '+(githubError||'odpowiedź nie zawiera wersji');
+    refs.manifest.textContent=/^\d+(\.\d+){2,3}$/.test(manifest)?
+      manifest+' (ABI '+(remote?.repositoryTargetAbi||'?')+')':
+      'Brak odczytu manifestu: '+(manifestError||'odpowiedź nie zawiera wersji');
+    refs.catalog.textContent=catError?'Błąd katalogu: '+catError:
+      catalog&&!catalog.repoOK?'Brak aktywnego repozytorium MisioFlix':
+      catalog?.versions?.length?catalog.versions[0].version:'MisioFlix nie jest widoczny w katalogu';
+    const checked=remote?.checkedAt?new Date(remote.checkedAt):new Date();
+    refs.checked.textContent=(Number.isNaN(checked.getTime())?new Date():checked).toLocaleString('pl-PL')+
+      (remote?.checkedAt?'':' (odczyt lokalny)');
+    // When the admin has just successfully pinned a manifest through Jellyfin,
+    // trust that independently verified revision instead of a possibly stale
+    // moving /main URL still returned by the separate discovery service.
+    // The repository URL survives page reloads because it is persisted by
+    // Jellyfin. Recognize it even if this browser has no in-memory pin yet.
+    const repoUrl=String(catalog?.repoUrl||'');
+    const isCommitted=/^https:\/\/raw\.githubusercontent\.com\/kumblip\/misioflix\/[a-f0-9]{40}\/manifest\.json$/i.test(repoUrl);
+    const newestNative=catalog?.versions?.[0];
+    const nativePinned=(isCommitted&&newestNative&&compare(newestNative.version,manifest)>=0)?
+      {version:newestNative.version,abi:newestNative.abi}:null;
+    const trustedPin=pinnedRevision||nativePinned;
+    if(remote&&trustedPin&&catalog?.versions?.some(v=>norm(v.version)===norm(trustedPin.version))){
+      remote.repositoryVersion=trustedPin.version;
+      remote.repositoryTargetAbi=trustedPin.abi;
+      refs.manifest.textContent=trustedPin.version+' (ABI '+trustedPin.abi+', wczytano przez Jellyfin)';
+    }
+    manifest=norm(remote?.repositoryVersion);
+    const matchingCatalog=catalog?.versions?.find(v=>norm(v.version)===manifest);
+    const abiCompatible=norm(remote?.repositoryTargetAbi)==='12.4.0.0' &&
+      (!matchingCatalog?.abi||norm(matchingCatalog.abi)==='12.4.0.0');
+    // A GitHub API failure must not block installing an independently validated
+    // version from Jellyfin's repository. Never use GitHub data as an install URL.
+    const releaseCompatible=!/^\d+(\.\d+){2,3}$/.test(gh)||compare(gh,manifest)===0;
+    const installable=!!(installedValid&&manifest&&catalog?.repoOK&&matchingCatalog&&
+      abiCompatible&&releaseCompatible&&compare(manifest,installed)>0);
+    refs.install.disabled=!installable;
+    if(catError)status('Nie udało się odczytać katalogu Jellyfin: '+catError);
+    else if(!catalog?.repoOK)status('Repozytorium MisioFlix jest nieaktywne w Jellyfin.');
+    else if(!remote)status('Katalog Jellyfin odczytany, ale serwerowy odczyt GitHub/manifestu zakończył się błędem: '+remoteError);
+    else if(!manifest)status('Katalog Jellyfin odczytany. Manifest: '+(manifestError||'brak dostępnej wersji'));
+    else if(gh&&compare(gh,manifest)>0)status('GitHub Release '+gh+' jest nowszy niż manifest '+manifest+'.');
+    else if(!matchingCatalog)status('Manifest wskazuje '+manifest+', a katalog Jellyfin nie zawiera tej wersji. Wybierz wymuszenie.');
+    else if(!abiCompatible)status('Wersja '+manifest+' ma niezgodne ABI względem Jellyfin 12.4.');
+    else if(installable)status('Dostępna aktualizacja '+manifest+'. Możesz zlecić instalację przez Jellyfin.');
+    else if(installedValid&&compare(manifest,installed)<=0)
+      status('Dane odświeżono. MisioFlix '+installed+' jest aktualny wg manifestu i katalogu Jellyfin.'+
+        (!gh?' Odczyt GitHub Release nie powiódł się.':''));
+    else status('Dane odświeżono. Instalacja jest obecnie niedostępna; sprawdź szczegóły pól powyżej.');
+    refs.check.disabled=false;
+    return {remote,catalog,installed:installedValid?installed:null,errors:{remoteError,catError,pluginError}};
+   }
+   async function forceCheck(){
+    refs.check.disabled=true;refs.install.disabled=true;
+    status('Proszę o wczytanie nowego manifestu przez natywny menedżer Jellyfina…');
+    let result=null;
+    try{
+      // ADMIN ONLY. Server uses Jellyfin IInstallationManager.GetPackages()
+      // to verify a Git SHA-pinned manifest, then persists exactly this one
+      // repository URL through IServerConfigurationManager.SaveConfiguration().
+      // Do not POST /Repositories from the browser or edit system.xml/DLLs.
+      const data=await query('MisioFlix/api/updates/native-catalog/refresh','POST');
+      const version=norm(get(data,'repositoryVersion','RepositoryVersion'));
+      const abi=norm(get(data,'repositoryTargetAbi','RepositoryTargetAbi'));
+      if(!get(data,'verifiedByJellyfin','VerifiedByJellyfin')||
+         !/^\d+(\.\d+){2,3}$/.test(version)||abi!=='12.4.0.0')
+         throw Error('Jellyfin nie potwierdził zgodnej wersji manifestu.');
+      pinnedRevision={version,abi};
+      result=await refresh(true); // Read /Packages AFTER native config saved.
+      if(!result?.catalog?.versions?.some(v=>norm(v.version)===version))
+        status('Zapisano manifest '+version+' w konfiguracji Jellyfina, lecz /Packages nadal go nie pokazuje. Sprawdź log Jellyfina lub inne repozytoria.');
+      else status('Jellyfin wczytał manifest '+version+' i udostępnia tę wersję w swoim katalogu. Możesz zainstalować aktualizację.');
+    }catch(error){
+      const message=String(error?.message||error);
+      // 400 from our endpoint includes a meaningful reason in its JSON body.
+      pinnedRevision=null;
+      try{await refresh(true);}catch(_){}
+      status('Wymuszenie aktualizacji katalogu Jellyfina nie powiodło się: '+message);
+    }finally{refs.check.disabled=false;}
+   }
+   async function install(){
+    if(!snapshot||refs.install.disabled)return;
+    const version=norm(snapshot.remote?.repositoryVersion);
+    // Only exact version verified in both GitHub and native Jellyfin catalog.
+    if(!snapshot.catalog?.repoOK||!snapshot.catalog.versions.some(v=>norm(v.version)===version)||
+       norm(snapshot.remote.repositoryTargetAbi)!=='12.4.0.0'||
+       (snapshot.remote.gitHubVersion&&norm(snapshot.remote.gitHubVersion)!==version))return;
+    if(!window.confirm('Zlecić instalację MisioFlix '+version+' przez Jellyfin? Po zakończeniu może być wymagany restart serwera.'))return;
+    refs.install.disabled=true;
+    try{
+     status('Tworzenie i weryfikacja kopii przed aktualizacją '+snapshot.installed+' → '+version+'…');
+     await query('MisioFlix/api/backups/before-update','POST',{targetVersion:version});
+     const params=new URLSearchParams({assemblyGuid:GUID,version,repositoryUrl:snapshot.catalog.repoUrl});
+     await query('Packages/Installed/MisioFlix?'+params.toString(),'POST');
+     status('Jellyfin przyjął zlecenie instalacji '+version+'. Sprawdź stan instalacji w panelu wtyczek. Po aktualizacji może być wymagany restart.');
+    }catch(error){status('Nie udało się zlecić instalacji: '+error.message);}
+   }
+   refs.check.addEventListener('click',forceCheck);
+   refs.install.addEventListener('click',install);
+   refs.auto.addEventListener('change',async()=>{
+    const selected=refs.auto.checked;
+    try{const config=await ApiClient.getPluginConfiguration(pluginId);
+      config.AutoCheckUpdates=selected;
+      await ApiClient.updatePluginConfiguration(pluginId,config);
+      status(selected?'Włączono sprawdzanie co 15 minut.':'Wyłączono automatyczne sprawdzanie; ręczne nadal działa.');
+    }catch(error){refs.auto.checked=!selected;status('Nie zapisano ustawienia: '+error.message);}
+   });
+   function activate(){
+    ApiClient.getPluginConfiguration(pluginId).then(config=>{
+      refs.auto.checked=config.AutoCheckUpdates!==false;
+    }).catch(()=>{});
+    void refresh(false);
+    if(timer!==null)window.clearInterval(timer);
+    timer=window.setInterval(()=>{
+      if(panel.isConnected&&refs.auto.checked)void refresh(false);
+    },15*60*1000);
+   }
+   return {activate};
+  })();
+
+  // Admin-only native NFO -> BoxSet reconciliation, independent of MAL.
+  const nfoCollections=(()=>{
+   const panel=view.querySelector('#mf-nfo-collections-panel');
+   if(!panel || typeof panel.querySelector!=='function')return {activate(){}};
+   const auto=panel.querySelector('#mf-nfo-collections-auto');
+   const sync=panel.querySelector('#mf-nfo-collections-sync');
+   const report=panel.querySelector('#mf-nfo-collections-report');
+   const reportText=panel.querySelector('#mf-nfo-collections-report-text');
+   const message=panel.querySelector('#mf-nfo-collections-status');
+   const auth=()=>{
+    const t=typeof ApiClient?.accessToken==='function'?ApiClient.accessToken():ApiClient?.accessToken;
+    if(!t)throw Error('Brak aktywnego tokenu Jellyfin.');
+    return {Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-nfo-collections", Version="0.4.99", Token="'+String(t).replace(/["\r\n]/g,'')+'"'};
+   };
+   async function request(method,path){
+    const url=typeof ApiClient?.getUrl==='function'?ApiClient.getUrl(path):'/'+path;
+    const r=await fetch(url,{method,headers:auth(),cache:'no-store'});
+    if(!r.ok)throw Error('HTTP '+r.status);
+    return await r.json();
+   }
+   function show(result){
+    if(!result)return;
+    const pick=(a,b)=>result[a]??result[b];
+    const last=pick('lastRunUtc','LastRunUtc');
+    message.textContent=(pick('running','Running')?'Trwa synchronizacja. ':'')+
+      (last?'Ostatnie wykonanie: '+new Date(last).toLocaleString('pl-PL')+'. ':'')+
+      'Przeskanowano: '+(pick('scannedMedia','ScannedMedia')??0)+
+      ', znaleziono NFO: '+(pick('foundNfo','FoundNfo')??0)+
+      ', kolekcje NFO: '+(pick('referencedCollections','ReferencedCollections')??0)+
+      ', nowe kolekcje: '+(pick('createdCollections','CreatedCollections')??0)+
+      ', dodane pozycje: '+(pick('addedMemberships','AddedMemberships')??0)+
+      ', usunięte powiązania: '+(pick('removedMemberships','RemovedMemberships')??0)+
+      ', usunięte puste kolekcje: '+(pick('deletedCollections','DeletedCollections')??0)+
+      ', ustawiona kolejność: '+(pick('reorderedCollections','ReorderedCollections')??0)+
+      (pick('error','Error')?' — '+pick('error','Error'):'');
+   }
+   async function showReport(){
+    report.disabled=true;
+    try{
+     const info=await request('GET','MisioFlix/api/nfo-collections/report');
+     reportText.hidden=false;
+     if(!info){reportText.textContent='Brak zakończonej synchronizacji. Najpierw użyj przycisku synchronizacji.';return;}
+     const field=(o,lower,upper)=>o?.[lower]??o?.[upper]??0;
+     const groups=field(info,'collections','Collections');
+     const complete=field(info,'completeScan','CompleteScan')===true;
+     const lines=[
+      'Kompletność skanu: '+(complete?'potwierdzona':'NIEPOTWIERDZONA — usuwanie powiązań i pustych kolekcji zablokowane'),
+      'Pozycje znalezione w Jellyfinie: '+field(info,'totalJellyfinItems','TotalJellyfinItems')+
+       ', odczytane NFO: '+field(info,'totalNfoRead','TotalNfoRead')+
+       ', pozycje z <set>: '+field(info,'totalItemsWithSet','TotalItemsWithSet'),
+      'Filmy Jellyfina: '+field(info,'moviesScanned','MoviesScanned')+
+       ', seriale: '+field(info,'seriesScanned','SeriesScanned')+
+       ', sezony: '+field(info,'seasonsScanned','SeasonsScanned')+
+       ', foldery z rozpoznanym NFO: '+field(info,'foldersWithNfo','FoldersWithNfo'),
+      'Filmy z NFO: '+field(info,'moviesWithNfo','MoviesWithNfo')+
+       ', seriale z NFO: '+field(info,'seriesWithNfo','SeriesWithNfo')+
+       ', sezony z NFO: '+field(info,'seasonsWithNfo','SeasonsWithNfo'),
+      'Pozycje z <set>: filmy '+field(info,'moviesWithSet','MoviesWithSet')+
+       ', seriale '+field(info,'seriesWithSet','SeriesWithSet')+
+       ', sezony '+field(info,'seasonsWithSet','SeasonsWithSet'),
+      '', 'Biblioteki Jellyfina (znalezione / NFO / z <set> / brak NFO / błędne NFO):'
+     ];
+     const libraries=field(info,'libraries','Libraries');
+     if(Array.isArray(libraries)&&libraries.length){
+      for(const lib of libraries){
+       lines.push('• '+field(lib,'name','Name')+': '+
+         field(lib,'jellyfinItems','JellyfinItems')+' / '+field(lib,'readNfo','ReadNfo')+' / '+
+         field(lib,'withSet','WithSet')+' / '+field(lib,'missingNfo','MissingNfo')+' / '+
+         field(lib,'invalidNfo','InvalidNfo')+
+         (field(lib,'complete','Complete')===false?' [NIEKOMPLETNA]':''));
+      }
+     }else lines.push('Brak pozycji w raporcie bibliotek — sprawdź skan i konfigurację.');
+     lines.push('', 'Kolekcje z brakującymi powiązaniami:');
+     const missing=(Array.isArray(groups)?groups:[]).filter(c=>field(c,'missingMovieCount','MissingMovieCount')+
+      field(c,'missingSeriesCount','MissingSeriesCount')+field(c,'missingSeasonCount','MissingSeasonCount')>0);
+     if(!missing.length)lines.push('Brak brakujących powiązań wśród NFO rozpoznanych przez skaner.');
+     for(const c of missing.slice(0,60)){
+      lines.push(String(field(c,'name','Name'))+': oczekiwane filmy/seriale '+
+       field(c,'expectedMovies','ExpectedMovies')+'/'+field(c,'expectedSeries','ExpectedSeries')+
+       ', sezony '+field(c,'expectedSeasons','ExpectedSeasons')+
+       ', w Jellyfinie '+field(c,'actualMovies','ActualMovies')+'/'+field(c,'actualSeries','ActualSeries')+
+       ' (sezony '+field(c,'actualSeasons','ActualSeasons')+')'+
+       ', brak filmów '+field(c,'missingMovieCount','MissingMovieCount')+
+       ', brak sezonów '+field(c,'missingSeasonCount','MissingSeasonCount'));
+      const names=field(c,'missingMovieNames','MissingMovieNames');
+      if(Array.isArray(names)&&names.length)lines.push('  Brakujące: '+names.join(', '));
+     }
+     for(const [label,lower,upper] of [
+      ['Filmy bez odnalezionego NFO','moviesWithoutNfoExamples','MoviesWithoutNfoExamples'],
+      ['Filmy z NFO bez <set>','moviesWithoutSetExamples','MoviesWithoutSetExamples'],
+      ['Filmy z uszkodzonym NFO','invalidMovieNfoExamples','InvalidMovieNfoExamples']
+     ]){
+      const rows=field(info,lower,upper);
+      lines.push('',label+': '+(Array.isArray(rows)&&rows.length?rows.join(', '):'brak w próbie'));
+     }
+     reportText.textContent=lines.join('\n');
+    }catch(error){reportText.hidden=false;reportText.textContent='Błąd raportu: '+error.message;}
+    finally{report.disabled=false;}
+   }
+   report.addEventListener('click',()=>{void showReport();});
+   async function activate(){
+    try{
+     const config=await ApiClient.getPluginConfiguration(pluginId);
+     auto.checked=config.AutoSyncNfoCollections!==false;
+     show(await request('GET','MisioFlix/api/nfo-collections/status'));
+    }catch(error){message.textContent='Nie udało się odczytać stanu synchronizacji: '+error.message;}
+   }
+   auto.addEventListener('change',async()=>{
+    const selected=auto.checked;
+    try{
+     const config=await ApiClient.getPluginConfiguration(pluginId);
+     config.AutoSyncNfoCollections=selected;
+     await ApiClient.updatePluginConfiguration(pluginId,config);
+     message.textContent=selected?'Włączono synchronizację automatyczną.':'Wyłączono automatyczną synchronizację; ręczna nadal jest dostępna.';
+    }catch(error){auto.checked=!selected;message.textContent='Błąd zapisu ustawienia: '+error.message;}
+   });
+   sync.addEventListener('click',async()=>{
+    sync.disabled=true;message.textContent='Synchronizuję kolekcje na serwerze Jellyfin…';
+    try{show(await request('POST','MisioFlix/api/nfo-collections/sync'));await showReport();}
+    catch(error){message.textContent='Nie udało się przeprowadzić synchronizacji: '+error.message;}
+    finally{sync.disabled=false;}
+   });
+   return {activate};
+  })();
+
+  // v0.4.99: Explicit admin-only generation of real native BoxSet Primary posters.
+  // Separate from NFO reconciliation. Uses Jellyfin's own protected Image API;
+  // never touches media files, NFO, or an already existing collection poster.
+  const permanentCollectionPosters=(()=>{
+   const panel=view.querySelector('#mf-native-cover-panel');
+   if(!panel || typeof panel.querySelector!=='function')return {activate(){}};
+   const button=panel.querySelector('#mf-native-cover-generate');
+   const status=panel.querySelector('#mf-native-cover-status');
+   if(!button||!status)return {activate(){}};
+   let active=false;
+   const guid=value=>{
+    const id=String(value||'').replace(/-/g,'').toLowerCase();
+    return /^[0-9a-f]{32}$/.test(id)?id:'';
+   };
+   const url=path=>typeof ApiClient?.getUrl==='function'?ApiClient.getUrl(path):'/'+path;
+   function auth(){
+    const token=typeof ApiClient?.accessToken==='function'?ApiClient.accessToken():ApiClient?.accessToken;
+    if(typeof token!=='string'||!token)throw Error('Zaloguj się jako administrator Jellyfina.');
+    return {Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-primary-posters", Version="0.4.99", Token="'+token.replace(/["\r\n]/g,'')+'"'};
+   }
+   async function request(path,options={}){
+    const response=await fetch(url(path),{cache:'no-store',headers:auth(),...options});
+    if(!response.ok)throw Error('HTTP '+response.status+' przy '+String(path).split('?')[0]);
+    return response;
+   }
+   async function json(path){return await (await request(path)).json();}
+   async function currentUser(){
+    let uid=guid(typeof ApiClient?.getCurrentUserId==='function'?ApiClient.getCurrentUserId():'');
+    if(!uid && typeof ApiClient?.getCurrentUser==='function')uid=guid((await ApiClient.getCurrentUser())?.Id);
+    if(!uid)throw Error('Nie można ustalić zalogowanego użytkownika Jellyfina.');
+    return uid;
+   }
+   async function listCollections(uid){
+    const seen=new Map(),limit=80;
+    for(let start=0;start<4000;start+=limit){
+     const query=new URLSearchParams({IncludeItemTypes:'BoxSet',Recursive:'true',
+      CollapseBoxSetItems:'false',EnableImages:'true',StartIndex:String(start),Limit:String(limit)});
+     const result=await json('Users/'+uid+'/Items?'+query);
+     const list=Array.isArray(result?.Items)?result.Items:[];
+     for(const item of list){
+      const id=guid(item?.Id);
+      if(id && String(item?.Type)==='BoxSet')seen.set(id,item);
+     }
+     const total=Number(result?.TotalRecordCount);
+     if(list.length<limit || (Number.isFinite(total)&&start+list.length>=total))return [...seen.values()];
+    }
+    throw Error('Zbyt wiele kolekcji. Przerwano, aby nie przetworzyć niepełnej listy.');
+   }
+   async function hasNativePoster(id){
+    // Authoritative check: ImageTags from collection lists can be stale.
+    const infos=await json('Items/'+id+'/Images');
+    if(!Array.isArray(infos))throw Error('Niekompletne informacje o grafikach kolekcji.');
+    return infos.some(image=>String(image?.ImageType||image?.Type||'').toLowerCase()==='primary');
+   }
+   async function listPosters(uid,id){
+    const query=new URLSearchParams({ParentId:id,Recursive:'false',StartIndex:'0',Limit:'60',
+     EnableImages:'true',ImageTypeLimit:'1',EnableUserData:'false'});
+    const result=await json('Users/'+uid+'/Items?'+query);
+    if(!Array.isArray(result?.Items))throw Error('Niekompletna lista członków kolekcji.');
+    return result.Items.filter(x=>['Movie','Series'].includes(String(x?.Type)) && guid(x?.Id) && x?.ImageTags?.Primary)
+     .slice(0,4).map(x=>guid(x.Id));
+   }
+   async function posterBitmap(id){
+    const response=await request('Items/'+id+'/Images/Primary?maxHeight=750&quality=88');
+    const blob=await response.blob();
+    if(!blob.type.startsWith('image/'))throw Error('Nieobsługiwany format obrazu.');
+    if(typeof createImageBitmap==='function')return await createImageBitmap(blob);
+    // Older WebKit: decode a same-origin Blob before drawing, avoiding CORS-taint.
+    return await new Promise((resolve,reject)=>{
+     const objectUrl=URL.createObjectURL(blob);
+     const image=new Image();
+     image.onload=()=>{URL.revokeObjectURL(objectUrl);resolve(image);};
+     image.onerror=()=>{URL.revokeObjectURL(objectUrl);reject(Error('Nie można wczytać plakatu.'));};
+     image.src=objectUrl;
+    });
+   }
+   function drawCover(context,image,x,y,w,h){
+    const iw=Number(image.naturalWidth||image.width),ih=Number(image.naturalHeight||image.height);
+    if(!iw||!ih)throw Error('Plakat nie ma poprawnych wymiarów.');
+    const scale=Math.max(w/iw,h/ih),dw=iw*scale,dh=ih*scale;
+    context.drawImage(image,x+(w-dw)/2,y+(h-dh)/2,dw,dh);
+   }
+   function renderCollage(images){
+    const canvas=document.createElement('canvas');
+    canvas.width=840;canvas.height=1260;
+    const ctx=canvas.getContext('2d',{alpha:false});
+    if(!ctx)throw Error('Przeglądarka nie udostępnia tworzenia obrazów Canvas.');
+    ctx.fillStyle='#241728';ctx.fillRect(0,0,840,1260);
+    const g=5,W=840,H=1260,m=Math.floor((W-g)/2),n=Math.floor((H-g)/2);
+    const cells=images.length===1?[[0,0,W,H]]:
+     images.length===2?[[0,0,m,H],[m+g,0,W-m-g,H]]:
+     images.length===3?[[0,0,m,H],[m+g,0,W-m-g,n],[m+g,n+g,W-m-g,H-n-g]]:
+     [[0,0,m,n],[m+g,0,W-m-g,n],[0,n+g,m,H-n-g],[m+g,n+g,W-m-g,H-n-g]];
+    for(let i=0;i<images.length;i++)drawCover(ctx,images[i],...cells[i]);
+    return canvas.toDataURL('image/jpeg',0.89).split(',')[1];
+   }
+   async function buildPoster(ids){
+    const bitmaps=[];
+    try{
+     for(const id of ids){
+      try{bitmaps.push(await posterBitmap(id));}catch(_){/* Other posters can still make a full collage. */}
+     }
+     if(!bitmaps.length)return '';
+     return renderCollage(bitmaps);
+    }finally{
+     for(const bitmap of bitmaps){if(typeof bitmap.close==='function')bitmap.close();}
+    }
+   }
+   async function run(){
+    if(active)return;
+    active=true;button.disabled=true;
+    let created=0,already=0,empty=0,errors=[];
+    try{
+     const uid=await currentUser();
+     status.textContent='Sprawdzam kolekcje i obecność okładek w Jellyfinie…';
+     const items=await listCollections(uid);
+     if(!items.length){status.textContent='Nie znaleziono dostępnych kolekcji Jellyfina.';return;}
+     const missing=[];
+     for(const item of items){
+      const id=guid(item.Id);
+      try{if(await hasNativePoster(id))already++;else missing.push(item);}catch(e){errors.push(String(item.Name||id)+': '+e.message);}
+     }
+     if(!missing.length){status.textContent='Każda sprawdzona kolekcja ma już okładkę.'+(errors.length?' Błędy odczytu: '+errors.length+'.':'');return;}
+     if(!window.confirm('MisioFlix znalazł '+missing.length+' kolekcji bez okładki Primary.\n\n'+
+       'Wygenerować dla nich po jednym stałym plakacie i zapisać w Jellyfinie?\n'+
+       'Plakaty istniejących kolekcji pozostaną bez zmian.')){
+      status.textContent='Anulowano. Nie przesłano żadnych grafik.';return;
+     }
+     for(let i=0;i<missing.length;i++){
+      const item=missing[i],id=guid(item.Id),name=String(item.Name||id);
+      status.textContent='Tworzę okładki: '+(i+1)+'/'+missing.length+' — '+name+
+       '. Zapisane: '+created+', pominięte: '+(already+empty)+', błędy: '+errors.length+'.';
+      try{
+       // A freshly added manual poster takes precedence, even mid-operation.
+       if(await hasNativePoster(id)){already++;continue;}
+       const actual=await json('Users/'+uid+'/Items/'+id);
+       if(actual?.Type!=='BoxSet')throw Error('Pozycja nie jest kolekcją BoxSet.');
+       const ids=await listPosters(uid,id);
+       if(!ids.length){empty++;continue;}
+       const data=await buildPoster(ids);
+       if(!data){empty++;continue;}
+       if(await hasNativePoster(id)){already++;continue;}
+       // Jellyfin 12.4 expects a base64 BODY, *not* binary or multipart.
+       await request('Items/'+id+'/Images/Primary',{method:'POST',
+        headers:{...auth(),'Content-Type':'image/jpeg'},body:data});
+       if(!await hasNativePoster(id))throw Error('Jellyfin nie potwierdził zapisu grafiki Primary.');
+       created++;
+      }catch(e){errors.push(name+': '+e.message);}
+     }
+     status.textContent='Zakończono. Zapisane nowe okładki: '+created+
+      '; istniejące pozostawione: '+already+'; bez dostępnych plakatów: '+empty+
+      '; błędy: '+errors.length+(errors.length?' (przykłady: '+errors.slice(0,3).join(' | ')+')':'')+
+      '. Odśwież stronę główną, aby zobaczyć nowe natywne obrazy.';
+    }catch(e){status.textContent='Generowanie przerwane: '+e.message;}
+    finally{active=false;button.disabled=false;}
+   }
+   button.addEventListener('click',()=>{void run();});
+   return {activate(){/* No automatic write or background operation. */}};
+  })();
+
+  // v0.4.108: independent, collapsible admin genre proposals (AND / OR).
+  const recommendations=(()=>{
+   const panel=view.querySelector('#mf-recommendation-config');
+   if(!panel||typeof panel.querySelector!=='function')return {activate(){}};
+   const list=panel.querySelector('#mf-recommendation-list');
+   const status=panel.querySelector('#mf-recommendation-status');
+   const save=panel.querySelector('#mf-recommendation-save');
+   const add=panel.querySelector('#mf-recommendation-add');
+   const clean=x=>String(x||'').trim().slice(0,100);
+   const key=x=>clean(x).toLocaleLowerCase('pl');
+   let names=[];
+   let libraries=[];
+   let proposals=[];
+   let busy=false;
+   const el=(tag,cls,caption)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(caption!==undefined)node.textContent=caption;return node;};
+   function moveProposal(from,to){
+    if(!Number.isInteger(from)||!Number.isInteger(to)||from<0||to<0||from>=proposals.length||to>=proposals.length||from===to)return false;
+    // Preserve the open/closed state of each exact preset, not its old index.
+    const opened=new Set([...list.querySelectorAll('.mf-proposal[open]')].map(node=>node._mfProposal));
+    const moved=proposals.splice(from,1)[0];proposals.splice(to,0,moved);
+    render(opened);
+    status.textContent='Zmieniono kolejność propozycji. Kliknij „Zapisz propozycje”, aby ją zachować.';
+    return true;
+   }
+   function render(opened=null){
+    list._mfDragSource=null;
+    list.replaceChildren();
+    if(!proposals.length)list.append(el('p','','Brak zestawów. Kliknij „+ Dodaj propozycję”.'));
+    proposals.forEach((preset,index)=>{
+     const outer=el('details','mf-proposal'); // Each proposal starts collapsed.
+     outer._mfProposal=preset;
+     if(opened?.has(preset))outer.open=true;
+     const summary=el('summary');
+     const grip=el('span','mf-proposal-drag-handle','⠿');
+     grip.tabIndex=0;grip.draggable=true;grip.setAttribute('role','button');
+     grip.setAttribute('aria-label','Przeciągnij propozycję '+(index+1)+' w nowe miejsce; strzałki góra/dół przenoszą klawiaturą');
+     grip.title='Przeciągnij, aby zmienić kolejność; ↑ / ↓ na klawiaturze';
+     const summaryLabel=el('span','mf-proposal-name','Propozycja '+(index+1)+' — '+(preset.genres.length?preset.genres.join(' / '):'wybierz gatunki'));
+     summary.append(grip,summaryLabel);
+     grip.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();});
+     grip.addEventListener('keydown',e=>{
+      if(e.key!=='ArrowUp'&&e.key!=='ArrowDown')return;
+      e.preventDefault();e.stopPropagation();
+      const old=proposals.indexOf(preset),target=old+(e.key==='ArrowUp'?-1:1);
+      if(moveProposal(old,target))list.querySelectorAll('.mf-proposal-drag-handle')[target]?.focus();
+     });
+     grip.addEventListener('dragstart',e=>{
+      const from=proposals.indexOf(preset);if(from<0)return;
+      e.stopPropagation();
+      list._mfDragSource=from;outer.classList.add('mf-proposal-being-dragged');
+      if(e.dataTransfer){e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain','misioflix-proposal-'+from);}
+     });
+     outer.addEventListener('dragover',e=>{
+      if(!Number.isInteger(list._mfDragSource))return;
+      e.preventDefault();if(e.dataTransfer)e.dataTransfer.dropEffect='move';
+      list.querySelectorAll('.mf-proposal-drop-target').forEach(node=>node.classList.remove('mf-proposal-drop-target'));
+      outer.classList.add('mf-proposal-drop-target');
+     });
+     outer.addEventListener('drop',e=>{
+      if(!Number.isInteger(list._mfDragSource))return;
+      e.preventDefault();e.stopPropagation();
+      const from=list._mfDragSource;list._mfDragSource=null;
+      moveProposal(from,proposals.indexOf(preset));
+     });
+     grip.addEventListener('dragend',()=>{
+      list._mfDragSource=null;
+      list.querySelectorAll('.mf-proposal').forEach(node=>node.classList.remove('mf-proposal-being-dragged','mf-proposal-drop-target'));
+     });
+     // Pointer-based drop targets for touch/pen: native HTML draggable isn't
+     // reliable in Jellyfin mobile/WebViews. Only the grip starts reordering.
+     let pointer=null;
+     grip.addEventListener('pointerdown',e=>{
+      if(e.pointerType==='mouse'||!e.isPrimary)return;
+      e.preventDefault();e.stopPropagation();
+      pointer={id:e.pointerId,startY:e.clientY,to:proposals.indexOf(preset),moved:false};
+      try{grip.setPointerCapture(e.pointerId);}catch(_){ }
+     });
+     grip.addEventListener('pointermove',e=>{
+      if(!pointer||pointer.id!==e.pointerId)return;
+      if(!pointer.moved&&Math.abs(e.clientY-pointer.startY)<8)return;
+      pointer.moved=true;e.preventDefault();
+      outer.classList.add('mf-proposal-being-dragged');
+      const hovered=document.elementFromPoint(e.clientX,e.clientY)?.closest?.('.mf-proposal');
+      const target=hovered?proposals.indexOf(hovered._mfProposal):-1;
+      list.querySelectorAll('.mf-proposal-drop-target').forEach(node=>node.classList.remove('mf-proposal-drop-target'));
+      if(target>=0){pointer.to=target;hovered.classList.add('mf-proposal-drop-target');}
+     },{passive:false});
+     function finishPointer(e){
+      if(!pointer||pointer.id!==e.pointerId)return;
+      const to=pointer.to,moved=pointer.moved;pointer=null;
+      try{if(grip.hasPointerCapture(e.pointerId))grip.releasePointerCapture(e.pointerId);}catch(_){ }
+      outer.classList.remove('mf-proposal-being-dragged');
+      list.querySelectorAll('.mf-proposal-drop-target').forEach(node=>node.classList.remove('mf-proposal-drop-target'));
+      if(moved)moveProposal(proposals.indexOf(preset),to);
+     }
+     grip.addEventListener('pointerup',finishPointer);
+     grip.addEventListener('pointercancel',()=>{pointer=null;outer.classList.remove('mf-proposal-being-dragged');});
+     const info=el('p','','Wybrano '+preset.genres.length+' gatunków.');
+     const modes=el('div','mf-proposal-mode');
+     for(const [value,label] of [['any','Co najmniej jeden z wybranych gatunków'],['all','Wszystkie wybrane gatunki']]){
+      const wrapper=el('label');const radio=el('input');radio.type='radio';radio.name='mf-proposal-mode-'+index;
+      radio.value=value;radio.checked=(preset.matchAll?'all':'any')===value;
+      radio.addEventListener('change',()=>{if(radio.checked)preset.matchAll=value==='all';});
+      wrapper.append(radio,document.createTextNode(' '+label));modes.append(wrapper);
+     }
+     // Opt-out selector: unchecked library IDs are stored, new IDs default to ON.
+     const libraryPanel=el('details','mf-proposal-genre-toggle');
+     const excludedList=()=>new Set((preset.excludedLibraryIds||[]).map(x=>String(x).replace(/-/g,'').toLowerCase()));
+     const librarySummary=el('summary','','Biblioteki: wszystkie');
+     const libraryGrid=el('div','mf-proposal-genre-list');
+     libraryGrid.setAttribute('aria-label','Biblioteki propozycji '+(index+1));
+     const allLabel=el('label'),allInput=el('input');allInput.type='checkbox';
+     const allName=el('span','','Zaznacz wszystkie obecne biblioteki');
+     allLabel.append(allInput,allName);
+     const hint=el('p','','Nowe biblioteki zawsze otrzymują TAK. Zapamiętywane są tylko ręczne wykluczenia (NIE).');
+     const entries=el('div','mf-proposal-genre-list');
+     function paintLibraries(){
+       const excluded=excludedList();
+       allInput.checked=excluded.size===0;
+       librarySummary.textContent='Biblioteki: '+(excluded.size?'wyłączone ('+excluded.size+')':'wszystkie (także przyszłe)');
+       entries.replaceChildren();
+       if(!libraries.length){entries.append(el('p','','Nie wczytano listy bibliotek — zapisane wykluczenia pozostają bez zmian.'));return;}
+       for(const library of libraries){
+         const label=el('label'),check=el('input');check.type='checkbox';
+         check.checked=!excluded.has(library.id);
+         check.addEventListener('change',()=>{
+           const next=excludedList();
+           if(check.checked)next.delete(library.id);else next.add(library.id);
+           preset.excludedLibraryIds=[...next];paintLibraries();
+         });
+         label.append(check,el('span','',library.name));entries.append(label);
+       }
+     }
+     allInput.addEventListener('change',()=>{
+       if(allInput.checked)preset.excludedLibraryIds=[];
+       else preset.excludedLibraryIds=[...new Set([...(preset.excludedLibraryIds||[]),...libraries.map(x=>x.id)])];
+       paintLibraries();
+     });
+     libraryGrid.append(allLabel,hint);libraryPanel.append(librarySummary,libraryGrid,entries);
+     libraryPanel.addEventListener('toggle',()=>{if(libraryPanel.open)paintLibraries();});
+     const choices=el('details','mf-proposal-genre-toggle');
+     const toggle=el('summary','','Pokaż gatunki');
+     const search=el('input','emby-input');search.type='search';search.placeholder='Znajdź gatunek…';
+     search.setAttribute('aria-label','Filtr gatunków propozycji '+(index+1));
+     search.style.cssText='width:100%;max-width:520px;margin:10px 0';
+     const grid=el('div','mf-proposal-genre-list');grid.setAttribute('role','group');
+     grid.setAttribute('aria-label','Gatunki propozycji '+(index+1));
+     const selection=new Map(preset.genres.map(g=>[key(g),g]));
+     function updateName(){
+      preset.genres=[...selection.values()];
+      info.textContent='Wybrano '+preset.genres.length+' gatunków.';
+      summaryLabel.textContent='Propozycja '+(proposals.indexOf(preset)+1)+' — '+(preset.genres.length?preset.genres.join(' / '):'wybierz gatunki');
+     }
+     function paint(){
+      grid.replaceChildren();const q=key(search.value);
+      const all=new Map([...names,...selection.values()].filter(Boolean).map(g=>[key(g),g]));
+      const visible=[...all.values()].sort((a,b)=>a.localeCompare(b,'pl')).filter(g=>key(g).includes(q));
+      if(!visible.length)grid.append(el('p','','Brak gatunków pasujących do wyszukiwania.'));
+      for(const name of visible){
+       const label=el('label');const input=el('input');input.type='checkbox';input.checked=selection.has(key(name));
+       input.addEventListener('change',()=>{
+        if(input.checked)selection.set(key(name),name);else selection.delete(key(name));
+        updateName();
+       });
+       label.append(input,el('span','',name));grid.append(label);
+      }
+     }
+     search.addEventListener('input',paint);
+     choices.addEventListener('toggle',()=>{toggle.textContent=choices.open?'Ukryj gatunki':'Pokaż gatunki';if(choices.open)paint();});
+     choices.append(toggle,search,grid);
+     const remove=el('button','emby-button','Usuń propozycję');remove.type='button';
+     remove.addEventListener('click',()=>{proposals.splice(index,1);render();status.textContent='Zmiana oczekuje na zapis.';});
+     outer.append(summary,info,modes,choices,libraryPanel,remove);list.append(outer);
+    });
+   }
+   async function activate(){
+    try{
+     status.textContent='';
+     const cfg=await ApiClient.getPluginConfiguration(pluginId);
+     const stored=Array.isArray(cfg.RecommendationSets)?cfg.RecommendationSets:[];
+     if(stored.length){
+      proposals=stored.slice(0,48).map(x=>({genres:(Array.isArray(x.Genres)?x.Genres:[]).map(clean).filter(Boolean).slice(0,52),matchAll:x.MatchAll===true,
+       excludedLibraryIds:(Array.isArray(x.ExcludedLibraryIds)?x.ExcludedLibraryIds:[]).map(id=>String(id).replace(/-/g,'').toLowerCase()).filter(id=>/^[a-f0-9]{32}$/.test(id)),
+       legacyLibraryIds:x.AllLibraries===false?(Array.isArray(x.LibraryIds)?x.LibraryIds:[]).map(id=>String(id).replace(/-/g,'').toLowerCase()).filter(id=>/^[a-f0-9]{32}$/.test(id)):null}));
+     }else if(Array.isArray(cfg.RecommendationGenres)&&cfg.RecommendationGenres.length){
+      proposals=cfg.RecommendationGenres.slice(0,48).map(g=>({genres:[clean(g)].filter(Boolean),matchAll:false,excludedLibraryIds:[]}));
+     }else proposals=[{genres:[],matchAll:false,excludedLibraryIds:[]},{genres:[],matchAll:false,excludedLibraryIds:[]}];
+     names=[...new Set(proposals.flatMap(x=>x.genres))];
+     try {
+       const raw=typeof ApiClient?.accessToken==='function'?ApiClient.accessToken():ApiClient?.accessToken;
+       const url=typeof ApiClient?.getUrl==='function'?ApiClient.getUrl('Library/VirtualFolders'):'/Library/VirtualFolders';
+       const response=await fetch(url,{cache:'no-store',headers:{Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-proposals-libraries", Version="1", Token="'+String(raw||'').replace(/["\r\n]/g,'')+'"'}});
+       if(!response.ok)throw Error('HTTP '+response.status);
+       const rows=await response.json();if(!Array.isArray(rows))throw Error('Niepoprawna lista');
+       libraries=rows.map(x=>({id:String(x.ItemId||'').replace(/-/g,'').toLowerCase(),name:String(x.Name||x.ItemId||'')}))
+         .filter(x=>/^[a-f0-9]{32}$/.test(x.id)).sort((a,b)=>a.name.localeCompare(b.name,'pl'));
+     }catch(_){libraries=[];} // Never discard stored library IDs on a temporary API error.
+     // Convert old allowlists into a blacklist of currently known libraries.
+     // Future IDs are absent from this blacklist and thus automatically enabled.
+     for(const preset of proposals){
+       if(!Array.isArray(preset.legacyLibraryIds))continue;
+       if(!libraries.length)continue; // A failed discovery must not erase legacy choices.
+       const allowed=new Set(preset.legacyLibraryIds);
+       preset.excludedLibraryIds=[...new Set([...(preset.excludedLibraryIds||[]),...libraries.filter(x=>!allowed.has(x.id)).map(x=>x.id)])];
+       preset.legacyLibraryIds=null;
+     }
+     render();
+     const token=typeof ApiClient?.accessToken==='function'?ApiClient.accessToken():ApiClient?.accessToken;
+     if(typeof token!=='string'||!token)throw Error('Brak autoryzacji Jellyfin.');
+     const path=typeof ApiClient.getUrl==='function'?ApiClient.getUrl('MisioFlix/api/home/recommendation-options'):'/MisioFlix/api/home/recommendation-options';
+     const response=await fetch(path,{cache:'no-store',headers:{Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-config-proposals", Version="0.4.108", Token="'+token.replace(/["\r\n]/g,'')+'"'}});
+     if(!response.ok)throw Error('HTTP '+response.status);
+     const data=await response.json();
+     const all=new Map();
+     for(const g of [...names,...(Array.isArray(data?.anime)?data.anime:[]),...(Array.isArray(data?.media)?data.media:[])]){
+      const value=clean(g);if(value&&!all.has(key(value)))all.set(key(value),value);
+     }
+     names=[...all.values()].sort((a,b)=>a.localeCompare(b,'pl'));
+     // Do not discard unsaved selections if fetching the options ends late.
+     for(const detail of list.querySelectorAll('.mf-proposal-genre-toggle[open]'))detail.dispatchEvent(new Event('toggle'));
+    }catch(e){status.textContent='Nie można wczytać wszystkich gatunków: '+e.message+'. Zachowane gatunki pozostają dostępne.';}
+   }
+   add.addEventListener('click',()=>{
+    if(proposals.length>=48){status.textContent='Maksymalnie 48 zestawów propozycji.';return;}
+    proposals.push({genres:[],matchAll:false,excludedLibraryIds:[]});render();
+    const newPanel=list.lastElementChild;if(newPanel?.tagName==='DETAILS')newPanel.open=true;
+    status.textContent='Nowa propozycja oczekuje na zapis.';
+   });
+   save.addEventListener('click',async()=>{
+    if(busy)return;busy=true;save.disabled=true;
+    try{
+     const cfg=await ApiClient.getPluginConfiguration(pluginId);
+     if(proposals.some(p=>Array.isArray(p.legacyLibraryIds)))throw Error('Odśwież listę bibliotek przed zapisaniem — nie można bezpiecznie przenieść starszych wyborów.');
+     cfg.RecommendationSets=proposals.map(p=>({Genres:[...new Map(p.genres.filter(Boolean).map(g=>[key(g),clean(g)])).values()].slice(0,52),MatchAll:!!p.matchAll,
+      AllLibraries:true,LibraryIds:[],ExcludedLibraryIds:[...new Set((p.excludedLibraryIds||[]).filter(x=>/^[a-f0-9]{32}$/.test(x)))]}));
+     cfg.RecommendationGenres=[]; // No duplicate legacy rails after saving.
+     await ApiClient.updatePluginConfiguration(pluginId,cfg);
+     status.textContent='Zapisano '+proposals.filter(p=>p.genres.length).length+' aktywnych propozycji.';
+    }catch(e){status.textContent='Błąd zapisywania propozycji: '+e.message;}
+    finally{busy=false;save.disabled=false;}
+   });
+   return {activate};
+  })();
+
+  const languageIndex=(()=>{
+   const panel=view.querySelector('#mf-language-index-panel');
+   const button=view.querySelector('#mf-language-index-refresh');
+   const status=view.querySelector('#mf-language-index-status');
+   const auto=view.querySelector('#mf-language-index-auto');
+   const api=path=>typeof ApiClient?.getUrl==='function'?ApiClient.getUrl(path):'/'+path;
+   function auth(){
+    const token=typeof ApiClient?.accessToken==='function'?ApiClient.accessToken():ApiClient?.accessToken;
+    if(!token)throw Error('Brak autoryzacji Jellyfin.');
+    return {Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-language-index", Version="1", Token="'+String(token).replace(/["\r\n]/g,'')+'"'};
+   }
+   const format=data=>'Zapisanych pozycji: '+Number(data?.indexed??data?.Indexed??0)+
+     '. Ostatni zapis: '+(data?.updatedUtc??data?.UpdatedUtc?new Date(data.updatedUtc??data.UpdatedUtc).toLocaleString('pl-PL'):'brak')+'.';
+   async function query(method,path){
+    const response=await fetch(api('MisioFlix/api/language-flags/'+path),{method,headers:auth(),cache:'no-store'});
+    if(!response.ok){let reason='HTTP '+response.status;try{const body=await response.json();reason=body?.error||body?.message||reason;}catch(_){}throw Error(reason);}
+    return await response.json();
+   }
+   async function activate(){if(!panel)return;try{
+    if(auto){const config=await ApiClient.getPluginConfiguration(pluginId);auto.checked=config.AutoRefreshLanguageFlags!==false;auto.disabled=false;}
+    status.textContent=format(await query('GET','index-status'));
+   }catch(e){status.textContent='Nie można odczytać bazy języków: '+e.message;}}
+   auto?.addEventListener('change',async()=>{
+    const selected=auto.checked;auto.disabled=true;
+    try{const config=await ApiClient.getPluginConfiguration(pluginId);config.AutoRefreshLanguageFlags=selected;await ApiClient.updatePluginConfiguration(pluginId,config);status.textContent=selected?'Włączono odświeżanie co 3 dni.':'Wyłączono automatyczne odświeżanie; ręczne nadal dostępne.';}
+    catch(e){auto.checked=!selected;status.textContent='Błąd zapisu: '+e.message;}
+    finally{auto.disabled=false;}
+   });
+   button?.addEventListener('click',async()=>{
+    if(button.disabled)return;
+    button.disabled=true;status.textContent='Odświeżam języki z metadanych Jellyfin… Poprzedni indeks pozostaje aktywny.';
+    try{const data=await query('POST','refresh');status.textContent='Odświeżono. '+format(data)+' Odśwież widok wtyczki, aby zobaczyć nowe flagi.';}
+    catch(e){status.textContent='Odświeżanie nie powiodło się: '+e.message+'. Zachowano poprzedni indeks.';}
+    finally{button.disabled=false;}
+   });
+   return {activate};
+  })();
+
+  
+  // Jellyfin admin page: physical paths are discovered from /Library/VirtualFolders.
+  // We only save MisioFlix classification; NEVER POST changes to Jellyfin libraries.
+  // One carousel = one verified Jellyfin library ID (or global Collections).
+  // No media/NFO scans and no server-side filesystem edits occur here.
+  const homeCarousels=(()=>{
+   const panel=view.querySelector('#mf-carousel-layout-panel');
+   if(!panel || typeof panel.querySelector!=='function')return {activate(){}};
+   const list=panel.querySelector('#mf-carousel-list');
+   const status=panel.querySelector('#mf-carousel-status');
+   const reload=panel.querySelector('#mf-carousel-reload');
+   const save=panel.querySelector('#mf-carousel-save');
+   const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
+   const normalizedId=v=>String(v||'').trim().replace(/-/g,'').toLowerCase();
+   const auth=()=>{
+     const raw=typeof ApiClient?.accessToken==='function'?ApiClient.accessToken():ApiClient?.accessToken;
+     if(!raw)throw Error('Brak autoryzacji Jellyfina.');
+     return {Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-carousel-admin", Version="1", Token="'+String(raw).replace(/["\r\n]/g,'')+'"'};
+   };
+   let rows=[],busy=false,loaded=false;
+   function render(){
+     list.replaceChildren();
+     rows.forEach((row,index)=>{
+       const item=el('div');item.className='mf-carousel-entry';
+       const enabled=el('input');enabled.type='checkbox';enabled.checked=row.visible;
+       enabled.setAttribute('aria-label','Pokaż karuzelę '+row.name);
+       enabled.addEventListener('change',()=>{row.visible=enabled.checked;});
+       item.append(enabled);
+       const main=el('div');main.className='mf-carousel-main';
+       const displayName=row.id==='collections'?'Kolekcje — globalne':
+         (row.kind==='boxsets'||row.name.toLocaleLowerCase('pl-PL')==='kolekcje')?row.name+' — biblioteka Jellyfina':row.name;
+       main.append(el('strong',(index+1)+'. '+displayName));
+       main.append(el('small','ID: '+row.id+' | Ścieżki: '+(row.paths.length?row.paths.join(' | '):'kolekcje globalne / brak ścieżki')));
+       item.append(main);
+       if(row.id!=='collections'){
+         const edit=el('button','Edytuj ścieżki');edit.type='button';edit.className='raised emby-button mf-carousel-edit';
+         edit.setAttribute('aria-label','Przejdź do ścieżek biblioteki '+row.name);
+         edit.addEventListener('click',()=>{
+           const sourcePanel=view.querySelector('#mf-library-paths-panel');
+           if(!sourcePanel)return;
+           sourcePanel.open=true;
+           const source=sourcePanel.querySelector?.('[data-mf-library-id="'+row.id+'"]');
+           if(source){source.open=true;source.scrollIntoView?.({block:'center',behavior:'smooth'});source.querySelector?.('textarea')?.focus?.();}
+           else sourcePanel.scrollIntoView?.({block:'start',behavior:'smooth'});
+         });
+         item.append(edit);
+       }
+       const actions=el('div');actions.className='mf-carousel-actions';
+       for(const [caption,delta] of [['↑',-1],['↓',1]]){
+         const button=el('button',caption);button.type='button';button.className='raised emby-button';
+         button.disabled=index+delta<0||index+delta>=rows.length;
+         button.setAttribute('aria-label',(delta<0?'Przesuń w górę: ':'Przesuń w dół: ')+row.name);
+         button.addEventListener('click',()=>{
+           const other=index+delta;[rows[index],rows[other]]=[rows[other],rows[index]];render();
+         });
+         actions.append(button);
+       }
+       item.append(actions);list.append(item);
+     });
+   }
+   async function load(){
+     if(busy)return;busy=true;reload.disabled=true;save.disabled=true;
+     status.textContent='Pobieranie bibliotek Jellyfina i układu karuzel…';
+     try{
+       const url=typeof ApiClient?.getUrl==='function'?ApiClient.getUrl('Library/VirtualFolders'):'/Library/VirtualFolders';
+       const [response,config]=await Promise.all([fetch(url,{headers:auth(),cache:'no-store'}),ApiClient.getPluginConfiguration(pluginId)]);
+       if(!response.ok)throw Error('Nie można odczytać bibliotek: HTTP '+response.status);
+       const libraries=await response.json();if(!Array.isArray(libraries))throw Error('Nieprawidłowa lista bibliotek.');
+       const mapping=new Map((config.LibraryPaths||[]).map(x=>[normalizedId(x.LibraryId),x]));
+       // Jellyfin /Library/VirtualFolders is allowed to omit CollectionType
+       // for a mixed/untyped media library. The path configuration panel has
+       // always treated that omission as 'mixed'; this carousel panel must do
+       // exactly the same, or Anime PL/ENG disappear from administration.
+       // Explicitly configured anime roles are also accepted even if Jellyfin
+       // reports an unexpected collection type after a rename or rescan.
+       // Every valid Jellyfin library belongs in the carousel settings,
+       // including mixed/untyped and any future media library. Role only
+       // controls metadata/integrations, never shelf eligibility.
+       const classified=libraries.filter(x=>normalizedId(x.ItemId)).map(x=>{
+         const id=normalizedId(x.ItemId),entry=mapping.get(id);
+         const paths=Array.isArray(entry?.Paths)&&entry.Paths.length?entry.Paths:Array.isArray(x.Locations)?x.Locations:[];
+         return {id,name:String(x.Name||id),kind:String(x.CollectionType||'').toLowerCase(),paths:paths.map(String),role:String(entry?.Role||''),visible:true};
+       });
+       const anime=classified.filter(x=>x.role.startsWith('anime_')||(!config.LibraryPathsConfigured&&x.name.toLowerCase().includes('anime')));
+       const others=classified.filter(x=>!anime.includes(x));
+       const fresh=[...anime,{id:'collections',name:'Kolekcje',kind:'virtual',paths:[],visible:true},...others];
+       const savedOrder=(config.HomeCarouselOrder||[]).map(normalizedId);
+       const hidden=new Set((config.HiddenHomeCarousels||[]).map(normalizedId));
+       const rank=new Map(savedOrder.map((id,index)=>[id,index]));
+       // Place old, recognized choices first; newly added libraries always appear.
+       rows=fresh.map((r,index)=>({...r,visible:!hidden.has(r.id),defaultIndex:index}));
+       if(savedOrder.length)rows.sort((a,b)=>(rank.get(a.id)??(savedOrder.length+a.defaultIndex))-(rank.get(b.id)??(savedOrder.length+b.defaultIndex)));
+       loaded=true;render();status.textContent='Wczytano '+rows.length+' karuzel. Zmiany działają po zapisaniu i odświeżeniu strony głównej.';
+     }catch(e){loaded=false;list.replaceChildren();status.textContent='Błąd: '+e.message;}
+     finally{busy=false;reload.disabled=false;save.disabled=!loaded;}
+   }
+   async function store(){
+     if(!loaded||busy)return;busy=true;reload.disabled=true;save.disabled=true;
+     status.textContent='Zapisywanie układu karuzel…';
+     try{
+       const config=await ApiClient.getPluginConfiguration(pluginId);
+       config.HomeCarouselOrder=rows.map(row=>row.id);
+       config.HiddenHomeCarousels=rows.filter(row=>!row.visible).map(row=>row.id);
+       await ApiClient.updatePluginConfiguration(pluginId,config);
+       status.textContent='Zapisano kolejność i widoczność. Odśwież stronę główną MisioFlixa.';
+     }catch(e){status.textContent='Błąd zapisu: '+e.message;}
+     finally{busy=false;reload.disabled=false;save.disabled=false;}
+   }
+   reload.addEventListener('click',()=>{void load();});
+   save.addEventListener('click',()=>{void store();});
+   return {activate(){void load();}};
+  })();
+
+  const libraryPaths=(()=>{
+   const panel=view.querySelector('#mf-library-paths-panel');
+   if(!panel||typeof panel.querySelector!=='function')return {activate(){}};
+   const list=panel.querySelector('#mf-library-list');
+   const status=panel.querySelector('#mf-library-status');
+   const reload=panel.querySelector('#mf-library-reload');
+   const save=panel.querySelector('#mf-library-save');
+   const saveTop=panel.querySelector('#mf-library-save-top');
+   const saveState=panel.querySelector('#mf-library-save-state');
+   function setSaveDisabled(value){save.disabled=value;saveTop.disabled=value;}
+   function setStatus(text){status.textContent=text;saveState.textContent=text;}
+   function markDirty(row, marker){row.confirmed=false;marker.textContent='Rola/ścieżki: niezapisane zmiany';setStatus('Niezapisane zmiany — kliknij Zapisz ścieżki i role.');}
+   const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
+   const equalPaths=(a,b)=>JSON.stringify(a||[])===JSON.stringify(b||[]);
+   const cleanPaths=value=>String(value||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+   let rows=[];
+   let loaded=false;
+   let busy=false;
+   const guessRole=name=>{
+     const pl=/^anime(?:\s|_|-)*(?:pl|polski|lektor)/i.test(name);
+     const en=/^anime(?:\s|_|-)*(?:eng|en|english)/i.test(name);
+     if(pl&&en||/^anime.*(?:pl\s*[+\/]\s*eng|eng\s*[+\/]\s*pl)/i.test(name))return 'anime_both';
+     return pl?'anime_pl':en?'anime_eng':'other';
+   };
+   const guessAudio=name=>/(?:\s|_|-)*eng$/i.test(name)?'en':/(?:\s|_|-)*pl$/i.test(name)?'pl':'auto';
+   const normalizedId=value=>String(value||'').replace(/-/g,'').trim().toLowerCase();
+   const validRoot=p=>p.startsWith('/')&&p.length<=1024&&!p.includes('\u0000')&&p.split('/').every(segment=>segment!=='..');
+   const auth=()=>{
+    const raw=typeof ApiClient?.accessToken==='function'?ApiClient.accessToken():ApiClient?.accessToken;
+    if(!raw)throw Error('Brak tokenu administratora Jellyfin.');
+    return {Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-library-admin", Version="1", Token="'+String(raw).replace(/["\r\n]/g,'')+'"'};
+   };
+   async function discover(){
+    const url=typeof ApiClient?.getUrl==='function'?ApiClient.getUrl('Library/VirtualFolders'):'/Library/VirtualFolders';
+    const response=await fetch(url,{headers:auth(),cache:'no-store'});
+    if(!response.ok)throw Error('Odczyt bibliotek Jellyfina: HTTP '+response.status);
+    const data=await response.json();
+    if(!Array.isArray(data))throw Error('Jellyfin zwrócił nieprawidłową listę bibliotek.');
+    return data;
+   }
+   function render(){
+    list.replaceChildren();
+    if(!rows.length){list.append(el('p','Nie znaleziono bibliotek.'));return;}
+    for(const row of rows){
+     const box=el('details');box.className='mf-lib-entry';
+     box.setAttribute('data-mf-library-id',row.id);
+     const title=el('summary');
+     const name=el('span',row.name);
+     const right=el('span',row.role.replace('anime_','Anime ').toUpperCase()+' · '+(row.paths[0]||'brak ścieżki'));
+     right.className='mf-lib-summary-right';right.title=row.paths.join(' | ');
+     title.append(name,right);box.append(title);
+     const meta=el('div','ID: '+row.id+' | Typ Jellyfin: '+row.kind);
+     meta.className='mf-lib-meta';box.append(meta);
+     const marker=el('div',row.confirmed?'Rola i ścieżki: zapisane na serwerze':'Rola i ścieżki: propozycja / niezapisane zmiany');
+     marker.className='mf-lib-meta';box.append(marker);
+     const fields=el('div');fields.className='mf-lib-fields';
+     const roleLabel=el('label','Typ w MisioFlix');
+     const role=el('select');role.className='emby-select';
+     for(const [value,caption] of [['other','Filmy i seriale — Jellyfin'],['anime_pl','Anime PL — NFO + MAL'],['anime_eng','Anime ENG — NFO + MAL'],['anime_both','Anime PL+ENG — NFO + MAL']]){
+      const option=el('option',caption);option.value=value;role.append(option);
+     }
+     role.value=row.role;role.addEventListener('change',()=>{row.role=role.value;markDirty(row,marker);right.textContent=row.role.replace('anime_','Anime ').toUpperCase()+' · '+(row.paths[0]||'brak ścieżki');});
+     roleLabel.append(role);fields.append(roleLabel);
+     const audioLabel=el('label','Jedna ścieżka bez języka — domyślnie');
+     const audio=el('select');audio.className='emby-select';
+     for(const [value,caption] of [['auto','Wykryj z nazwy biblioteki'],['pl','Polski'],['en','Angielski']]){
+      const option=el('option',caption);option.value=value;audio.append(option);
+     }
+     audio.value=row.audio;audio.addEventListener('change',()=>{row.audio=audio.value;markDirty(row,marker);});
+     audioLabel.append(audio);fields.append(audioLabel);box.append(fields);
+     const pathLabel=el('label','Ścieżki używane przez MisioFlix (po jednej w wierszu)');
+     pathLabel.className='mf-lib-path-label';
+     const input=el('textarea');input.className='emby-input';input.value=row.paths.join('\n');
+     input.addEventListener('input',()=>{row.paths=cleanPaths(input.value);markDirty(row,marker);right.textContent=row.role.replace('anime_','Anime ').toUpperCase()+' · '+(row.paths[0]||'brak ścieżki');right.title=row.paths.join(' | ');});
+     pathLabel.append(input);box.append(pathLabel);
+     const expected=el('div','Aktualne ścieżki Jellyfina: '+(row.livePaths.length?row.livePaths.join(' | '):'brak'));
+     expected.className='mf-lib-meta';box.append(expected);
+     const restore=el('button','Użyj ścieżek Jellyfina');restore.type='button';restore.className='emby-button raised';
+     restore.addEventListener('click',()=>{row.paths=[...row.livePaths];markDirty(row,marker);input.value=row.paths.join('\n');right.textContent=row.role.replace('anime_','Anime ').toUpperCase()+' · '+(row.paths[0]||'brak ścieżki');right.title=row.paths.join(' | ');});
+     box.append(restore);list.append(box);
+    }
+   }
+   async function load(){
+    if(busy)return;
+    busy=true;reload.disabled=true;setSaveDisabled(true);
+    setStatus('Odczytywanie wszystkich bibliotek Jellyfina…');
+    try{
+     const [config,libraries]=await Promise.all([ApiClient.getPluginConfiguration(pluginId),discover()]);
+     // Save an explicitly customized path until the admin uses "Użyj ścieżek Jellyfina".
+     // Unmodified paths follow physical folder renames automatically on reload.
+     const prior=new Map((config.LibraryPaths||[]).map(r=>[normalizedId(r.LibraryId),r]));
+     rows=libraries.filter(lib=>normalizedId(lib.ItemId)).map(lib=>{
+      const id=normalizedId(lib.ItemId),saved=prior.get(id);
+      const livePaths=Array.isArray(lib.Locations)?lib.Locations.map(String).filter(Boolean):[];
+      const savedPaths=Array.isArray(saved?.Paths)?saved.Paths:[];
+      const oldLivePaths=Array.isArray(saved?.JellyfinPaths)?saved.JellyfinPaths:[];
+      const paths=saved&&savedPaths.length&&!equalPaths(savedPaths,oldLivePaths)?savedPaths:livePaths;
+      const name=String(lib.Name||id);
+      return {id,name,kind:String(lib.CollectionType||'mixed'),livePaths,
+        paths:[...paths],confirmed:config.LibraryPathsConfigured===true&&Boolean(saved)&&equalPaths(paths,savedPaths)&&equalPaths(livePaths,oldLivePaths),role:String(saved?.Role==='simkl'?'other':saved?.Role||guessRole(name)),
+        audio:String(saved?.AudioLanguage||guessAudio(name))};
+     }).sort((a,b)=>a.name.localeCompare(b.name,'pl'));
+     loaded=true;render();
+     setStatus(rows.every(row=>row.confirmed)&&config.LibraryPathsConfigured===true
+      ? 'Odczytano '+rows.length+' bibliotek. Role i ścieżki są zapisane na serwerze.'
+      : 'UWAGA: Są niezapisane role lub zmienione ścieżki. Kliknij „Zapisz ścieżki i role”, aby aktywować aktualne przypisania.');
+    }catch(e){loaded=false;setStatus('Błąd: '+e.message+'. Nic nie zapisano.');}
+    finally{busy=false;reload.disabled=false;setSaveDisabled(!loaded);}
+   }
+   async function store(){
+    if(!loaded||busy)return;
+    const problems=[];const assigned=new Map();
+    for(const row of rows){
+     if(row.paths.length>16)problems.push(row.name+': maks. 16 ścieżek');
+     if(row.paths.some(p=>!validRoot(p)))problems.push(row.name+': nieprawidłowa ścieżka kontenera');
+     if(!['other','anime_pl','anime_eng','anime_both'].includes(row.role))problems.push(row.name+': nieznana rola');
+     // Virtual libraries may have no physical roots. Their role is still keyed by ID.
+     for(const path of row.paths){
+      if(assigned.has(path)&&assigned.get(path)!==row.role)problems.push('Niejednoznaczna ścieżka '+path);
+      assigned.set(path,row.role);
+     }
+    }
+    if(problems.length){setStatus('Nie zapisano: '+problems.join('; '));return;}
+    busy=true;setSaveDisabled(true);reload.disabled=true;
+    setStatus('Zapisywanie ustawień MisioFlixa…');
+    try{
+     const config=await ApiClient.getPluginConfiguration(pluginId);
+     // Do not overwrite independent MAL, update or recommendation settings.
+     config.LibraryPaths=rows.map(row=>({LibraryId:row.id,Name:row.name,
+      Role:row.role,AudioLanguage:row.audio,Paths:row.paths,JellyfinPaths:row.livePaths}));
+     config.LibraryPathsConfigured=true;
+         config.LibraryPathsRevision=String(Date.now());
+     const pl=rows.find(r=>['anime_pl','anime_both'].includes(r.role)&&r.paths.length);
+     const en=rows.find(r=>['anime_eng','anime_both'].includes(r.role)&&r.paths.length);
+     // Compatibility for modules/older versions that only inspect two legacy roots.
+     config.AnimeRoot=pl?pl.paths[0]:'';
+     config.AnimeOriginalRoot=en?en.paths[0]:'';
+     await ApiClient.updatePluginConfiguration(pluginId,config);
+     const verified=await ApiClient.getPluginConfiguration(pluginId);
+     const savedMap=new Map((verified.LibraryPaths||[]).map(row=>[normalizedId(row.LibraryId),row]));
+     for(const row of rows){
+      const actual=savedMap.get(row.id);
+      row.confirmed=verified.LibraryPathsConfigured===true&&actual?.Role===row.role&&
+       actual?.AudioLanguage===row.audio&&equalPaths(actual?.Paths,row.paths)&&equalPaths(actual?.JellyfinPaths,row.livePaths);
+     }
+     render();
+     if(!rows.every(row=>row.confirmed))throw Error('Serwer nie potwierdził wszystkich przypisań bibliotek.');
+     setStatus('Zapisano i potwierdzono '+rows.length+' bibliotek na serwerze. Odśwież MisioFlix.');
+    }catch(e){setStatus('Błąd zapisu lub potwierdzenia: '+e.message);}
+    finally{busy=false;setSaveDisabled(false);reload.disabled=false;}
+   }
+   reload.addEventListener('click',()=>{void load();});
+   save.addEventListener('click',()=>{void store();});
+   saveTop.addEventListener('click',()=>{void store();});
+   return {activate(){void load();}};
+  })();
+
+  const backups=(function(){
+   const panel=view.querySelector('#mf-backups-panel');
+   if(!panel||typeof panel.querySelector!=='function'||typeof panel.addEventListener!=='function')return {activate(){}};
+   const status=panel.querySelector('#mf-backup-status'), list=panel.querySelector('#mf-backup-list');
+   const create=panel.querySelector('#mf-backup-create'), refresh=panel.querySelector('#mf-backup-refresh'), cancel=panel.querySelector('#mf-backup-cancel');
+   if(!status||!list||!create||!refresh||!cancel)return {activate(){}};
+   const get=(o,k)=>o?.[k]??o?.[k[0].toUpperCase()+k.slice(1)];
+   let busy=false;
+   const api=path=>typeof ApiClient?.getUrl==='function'?ApiClient.getUrl('MisioFlix/api/backups'+path):'/MisioFlix/api/backups'+path;
+   function headers(){const t=typeof ApiClient?.accessToken==='function'?ApiClient.accessToken():ApiClient?.accessToken;
+    if(!t)throw Error('Brak tokenu Jellyfin.');
+    return {Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-backups", Version="0.4.188", Token="'+String(t).replace(/["\r\n]/g,'')+'"'};}
+   async function request(path='',method='GET',body){
+    const h=headers(); if(body!==undefined)h['Content-Type']='application/json';
+    const response=await fetch(api(path),{method,headers:h,cache:'no-store',...(body!==undefined?{body:JSON.stringify(body)}:{})});
+    if(!response.ok){let msg='HTTP '+response.status;try{msg=(await response.json()).error||msg;}catch(_){}throw Error(msg);}
+    return response;
+   }
+   function button(label,fn){const b=document.createElement('button');b.type='button';b.className='emby-button';b.textContent=label;b.addEventListener('click',fn);return b;}
+   async function load(){
+    const data=await (await request()).json();
+    const pending=!!get(data,'pendingRestore'); cancel.hidden=!pending; create.disabled=pending;
+    const files=get(data,'files')||[]; list.replaceChildren();
+    const current=get(data,'version');
+    status.textContent='Wersja '+current+' · '+files.length+' kopii · limit dzienny '+get(data,'dailyKeep')+(pending?' · Oczekuje restartu Jellyfin.':'')+(get(data,'restoreResult')?' · '+get(data,'restoreResult'):'')+(get(data,'error')?' · Ostatni błąd: '+get(data,'error'):'');
+    for(const entry of files){
+     const name=get(entry,'name'), version=get(entry,'version'), target=get(entry,'targetVersion');
+     const row=document.createElement('div'); row.style.cssText='display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #77526c';
+     const label=document.createElement('span');label.style.cssText='flex:1;min-width:180px;overflow-wrap:anywhere';
+     label.textContent=name+' · '+(Number(get(entry,'bytes'))/1024/1024).toFixed(2)+' MB · '+new Date(get(entry,'created')).toLocaleString('pl-PL')+' · '+version+(target?' → '+target:'');row.appendChild(label);
+     row.appendChild(button('Pobierz',()=>run(async()=>{const blob=await (await request('/download?name='+encodeURIComponent(name))).blob();const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);} )));
+     const restore=button('Przywróć',()=>{if(window.confirm('Przywrócić '+name+'? Zastąpi aktualną historię, ustawienia i oceny po restarcie Jellyfin.'))void run(async()=>{await request('/restore','POST',{name});await load();});});
+     restore.disabled=pending||!get(entry,'canRestore');if(!get(entry,'canRestore'))restore.title='Wymagana wersja MisioFlix '+version;row.appendChild(restore);list.appendChild(row);
+    }
+   }
+   async function run(fn){if(busy)return;busy=true;refresh.disabled=true;create.disabled=true;try{await fn();}catch(e){status.textContent='Błąd kopii: '+e.message;}finally{busy=false;refresh.disabled=false;create.disabled=!cancel.hidden;}}
+   panel.addEventListener('toggle',()=>{if(panel.open)void run(load);});
+   refresh.addEventListener('click',()=>void run(load));
+   create.addEventListener('click',()=>void run(async()=>{status.textContent='Tworzenie i weryfikacja kopii…';await request('/create','POST');await load();}));
+   cancel.addEventListener('click',()=>void run(async()=>{await request('/cancel-restore','POST');await load();}));
+   return {activate(){if(panel.open)void run(load);}};
+  })();
+
+  view.addEventListener('pageshow',async()=>{
+   backups.activate();
+   updates.activate();
+   diagnostics.activate();
+   compatibility.activate();
+   void languageIndex.activate();
+   void recommendations.activate();
+   void homeCarousels.activate();
+   void nfoCollections.activate();
+   try{const config=await ApiClient.getPluginConfiguration(pluginId);
+    view.querySelector('#mf-mal-client').value=config.MalClientId||'';
+    view.querySelector('#mf-mal-secret').value=config.MalClientSecret||'';
+    view.querySelector('#mf-mal-redirect').value=config.MalRedirectUri||'';
+   }catch(e){view.querySelector('#mf-config-status').textContent='Nie udało się pobrać konfiguracji: '+e.message;}
+  });
+  view.querySelector('#mf-config-form').addEventListener('submit',async e=>{
+   e.preventDefault();const status=view.querySelector('#mf-config-status');
+   try{const config=await ApiClient.getPluginConfiguration(pluginId);
+    config.MalClientId=view.querySelector('#mf-mal-client').value.trim();
+    config.MalClientSecret=view.querySelector('#mf-mal-secret').value;
+    config.MalRedirectUri=view.querySelector('#mf-mal-redirect').value.trim();
+    await ApiClient.updatePluginConfiguration(pluginId,config);status.textContent='Ustawienia zapisane. W MisioFlix wybierz Połącz konto MAL.';
+   }catch(error){status.textContent='Błąd: '+error.message;}
+  });
+ })();
+ </script>
+</div></body></html>

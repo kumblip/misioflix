@@ -1,0 +1,31 @@
+# MisioFlix 0.4.270.0 — United, migracja i trwały katalog
+
+## Instalacja
+
+Aktualizacja kumulacyjna względem pełnego 0.4.268.0, zawiera także zmiany 0.4.269.0. Nałóż wszystkie pliki ZIP na repozytorium (zastąp istniejące pliki). Nie instaluj wcześniej osobnej poprawki 269. Zbuduj DLL przez dotychczasowe CI (.NET 10 / Jellyfin 12.4). Zachowaj kopię bieżącej DLL oraz katalogu danych Jellyfin. Po uruchomieniu wersji testowej wejdź jako administrator w ustawienia MisioFlix, rozwiń „Baza United”, wybierz „Przygotuj bazę”. Sprawdź raport każdego profilu i powiązania MAL. Nie wykonuj ręcznego czyszczenia starych magazynów. „Odśwież bazę” to dodatkowa, ręczna weryfikacja bibliotek oraz pełny odczyt MAL kont połączonych. Nie zapisuje nic do zdalnego MAL.
+
+## Migracja
+
+- Zachowane pre-United katalogi serwera i stare IndexedDB. Nowe katalogi są odrębne: `united-catalog-v1` w danych wtyczki oraz `mf-united-v1` w przeglądarce. Nie importujemy nieautoryzowanych starych projekcji jako uprawnień. Historia, rundy, watchlista i inne dane MisioFlix oraz oceny i statusy Jellyfin są odczytywane ze swoich dotychczasowych źródeł; nie kasujemy ich i nie zmieniamy formatu źródła. Kopia migracyjna `backups/full/united-przed-migracja.zip` jest tworzona i weryfikowana jednokrotnie, poza rotacją; nie zastępuje kopii całego Jellyfin.
+- Przy kolejnej wersji United kopia bazy i dzienników trafia do `united-catalog-backups/<poprzednia>-to-<nowa>`. Bieżący katalog pozostaje w miejscu; pełna budowa w RAM, jeżeli wymaga jej kontrola źródła, nie oznacza skasowania istniejącego magazynu.
+- Administrator przygotowuje autoryzowane projekcje wszystkich profili kolejno, z ich osobnymi danymi i kontami MAL. Nie zwracamy rekordów innych profili do przeglądarki administratora. Projekcja przygotowana przez administratora nie jest dowodem uprawnień sesji danego użytkownika. Przy pierwszym odczycie tego użytkownika wymagane jest ponowne uwierzytelnione sprawdzenie. Zwykły pierwszy odczyt może także utworzyć projekcję zalogowanego profilu, jeśli administrator jeszcze nie przygotował bazy.
+- Przygotowanie bazy sprawdza rzeczywisty zapis serwerowy i raportuje błędy profili, MAL, niepełne biblioteki i brak trwałego zapisu. Ponowna operacja nie usuwa katalogu. Zmiany rewizji zapisuje różnicowo, gdy pozwalają na to warunki dziennika. Przeglądarki i urządzenia zapisują własne IndexedDB dopiero w ich własnej sesji.
+
+## Korekty audytu 269
+
+- Wycofano automatyczny fallback pełnego katalogu klienta United do starego `/catalog`, `/catalog/sync`, `/catalog/startup*`. Stare magazyny nie są otwierane przez te ścieżki przy aktywnych modułach United. Stare implementacje i endpointy pozostają w źródle dla zgodności; odczyty szczegółowe/pojedyncze rekordy pozostają dostępne. Niepełna biblioteka jest raportowana zamiast udawać sukces lub wracać do starego pełnego katalogu. Uzupełnianie brakującego bezpośredniego członkostwa korzysta z autoryzowanego zakresu danej biblioteki.
+- Potwierdzone mutacje i nowe rewizje SSE oznaczają dane jako nieaktualne także poza Home. Odczyty aliasów nie używają brudnej generacji. Bufory szczegółów są unieważniane; po zatwierdzeniu generacji aktualizowane są zależne rodziny. Sesja SSE ma ponowną kontrolę autoryzacji przed zmianami i okresowo. Konfiguracja katalogowa ma kontrolę co 15 sekund, NFO w skonfigurowanych ścieżkach — zdarzenia FileSystemWatcher; w razie ograniczeń platformy pozostaje kontrola rewizji/źródeł.
+- Zapis IndexedDB śledzi ostatnią potwierdzoną rewizję. Nieudany zapis jest ponawiany także przy odpowiedzi unchanged; ręczne przygotowanie może sprawdzić odczyt zapisanej generacji. Reset diagnostyczny nie kasuje przed-United IndexedDB ani starego magazynu MAL w localStorage.
+- Serwer ponawia zapis brakującej generacji, wymusza flush pliku, sprawdza trwały zapis przygotowania. Dziennik dyskowy zapisuje zmiany rekordów i zwięzłe zmiany nagłówka (w tym pojedynczych wpisów i wersji MAL) pod warunkiem, że zapis jest mniejszy od pełnego nagłówka. Pełne przepisanie następuje m.in. przy uszkodzonym/brakującym stanie bazowym lub kompakcji dziennika. Manifest weryfikuje pełną odtworzoną generację.
+- Ręczny zapis MAL nadal korzysta z pojedynczego potwierdzonego wpisu w archiwum. Odświeżanie aliasów i otwartych szczegółów korzysta z aktualnego wpisu, w tym statusu, liczby odcinków i ocen; zachowuje niezależne ID sezonów/serii. Otwartego edytora nie zastępujemy w trakcie edycji. Harmonogram automatycznego pełnego odczytu MAL pozostaje siedmiodniowy.
+- Zachowano retencję 3 godzin bezczynności, brak pięciominutowego pełnego odczytu i brak dziesięciominutowej wymuszonej przebudowy.
+
+## Weryfikacja wykonana w środowisku przygotowania
+
+- 715 testów Python, 150 skryptów testowych Node.js: PASS (w tym dodatkowe przypadki ponawiania i weryfikacji zapisu oraz ochrony starych magazynów).
+- Składnia plików JavaScript: PASS.
+- Chromium z symulowanym API: zwykła nawigacja między dwiema bibliotekami, karuzelami i propozycjami: jeden United sync, zero starych pełnych odczytów. Retencja i powiadomienia: PASS.
+- Rzeczywista próba IndexedDB w Chromium: zablokowana przez politykę środowiska (`ERR_BLOCKED_BY_ADMINISTRATOR`). Test adaptera pamięciowego nie zastępuje tego testu.
+- Brak SDK .NET 10: nie skompilowano DLL, nie wykonano fixture C# (w tym nowych przypadków kopii wydania i selektywnego nagłówka MAL). Wymagane CI i test na serwerze przed produkcją.
+- Limity nominalne pozostają: 32 profile/512 MiB dysku serwera, 4 profile na przeglądarkę oraz budżet katalogu. W razie przekroczenia serwer raportuje brak trwałego zapisu; nie ma gwarancji rzeczywistego zużycia całego heapu poniżej 200 MiB. Kontrole uprawnień i źródeł mogą nadal skanować szerszą listę, a w razie braku dowodu poprawności wykonywać pełną projekcję. Pełny nagłówek MAL w protokole sieciowym/IndexedDB może nadal być aktualizowany przy zmianie wpisu. Nie jest to ponowne pobranie pełnej listy ze zdalnego MAL.
+- Wymagane testy na docelowym Jellyfin: przygotowanie wszystkich profili (różne prawa dostępu), inicjalizacja/odświeżenie MAL, ręczny zapis oceny i odcinków, zmiana NFO i biblioteki, restart serwera i przeglądarki, próba cofnięcia na kopii danych, zużycie RAM i dysku. Nie oznaczać gotowości produkcyjnej przed tymi testami.

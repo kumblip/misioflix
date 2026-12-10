@@ -1,0 +1,567 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Jellyfin.Plugin.MisioFlix.Services;
+
+// No auth tokens or filesystem paths are permitted in the projection. The
+// caller MUST derive this scope from the current authenticated Jellyfin user.
+public sealed record UnitedCatalogScope(Guid Server, Guid Profile)
+{
+    public string Key => $"{Server:N}:{Profile:N}";
+}
+
+/// <summary>One complete authorized generation, produced by the source adapter.
+/// A row uses the canonical CatalogItem field names and additional card/personal
+/// fields. Library-specific display overrides belong inside that same row.
+/// Never construct a projection from unverified old cache or client-supplied IDs.
+/// </summary>
+public interface IUnitedCatalogProof { long EstimatedBytes { get; } }
+public sealed record UnitedCatalogProjection(UnitedCatalogScope Scope, JsonElement Header, IReadOnlyList<JsonElement> Rows, IUnitedCatalogProof? Proof = null);
+public sealed record UnitedLanguageFields(bool? PolishAudio,bool? PolishSubtitles,bool? EnglishSubtitles,bool? OtherAudio,bool? OtherSubtitles,JsonElement? Flags);
+public sealed record UnitedWatchlistPatch(UnitedCatalogScope Scope,IReadOnlyDictionary<Guid,DateTimeOffset?> Changes,IUnitedCatalogProof Proof,IReadOnlyDictionary<Guid,double?>? NativeRatings=null,
+    IReadOnlyDictionary<Guid,JsonElement>? PersonalRows=null,JsonElement? Resume=null,JsonElement? PendingMal=null,IReadOnlyDictionary<Guid,UnitedLanguageFields>? LanguageRows=null,string? LanguageRevision=null,JsonElement? MalHeader=null,bool RefreshMetadata=false);
+public sealed record UnitedPatchBaseline(IReadOnlyDictionary<string,UnitedCatalogEntry> Entries,string HeaderJson);
+
+public sealed record UnitedCatalogEntry(string Id, string Hash, string Json);
+public sealed record UnitedHeaderEdit(string[] Path,string? Json);
+public sealed record UnitedCarouselView(string Key,string MembersJson);
+public sealed record UnitedCatalogPacket(int SchemaVersion, string Mode, string? BaseRevision,
+    string Revision, string HeaderJson, int Count, UnitedCatalogEntry[] Changed, string[] Removed)
+{
+    public string? SourceRevision {get;init;}
+    public string? AccessRevision {get;init;}
+    public bool DiskPersisted {get;init;}
+    public UnitedHeaderEdit[]? HeaderEdits {get;init;}
+    public UnitedCarouselView[]? CarouselViews {get;init;}
+    public string[]? RemovedCarouselViews {get;init;}
+}
+
+/// <summary>Revision protocol and bounded, atomic derived snapshot storage.
+/// This does not grant authorization. Every exchange obtains a current,
+/// complete authorized generation from the supplied source adapter.</summary>
+public sealed partial class UnitedCatalogStore
+{
+    public const int Schema = 1;
+    public const int MaxRows = 30_000;
+    public const long MaxSnapshotBytes = 64L * 1024 * 1024;
+    internal const int MaxHeaderBytes = 4 * 1024 * 1024;
+    // Advisory threshold only: this database also holds irreplaceable user history.
+    public const long DatabaseWarningBytes = 512L * 1024 * 1024;
+    private static readonly SemaphoreSlim[] ScopeGates = Enumerable.Range(0, 32).Select(_ => new SemaphoreSlim(1,1)).ToArray();
+    private static readonly SemaphoreSlim DiskGate = new(1,1);
+    private readonly string _directory;
+
+    private sealed record Snapshot(string Revision, string HeaderJson, SortedDictionary<string,UnitedCatalogEntry> Entries, IUnitedCatalogProof? Proof = null,long WireBytes=0,IReadOnlyDictionary<string,string>? CarouselViews=null);
+
+    public UnitedCatalogStore(string directory) => _directory = Path.GetFullPath(directory);
+
+    private static string Digest(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+    private static bool GuidN(string? id) => id is { Length:32 } && Guid.TryParseExact(id,"N",out var guid) && guid != Guid.Empty && guid.ToString("N") == id;
+    private static bool Hash(string? value) => value is { Length:64 } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+    private static void Require(bool ok, string error) { if (!ok) throw new InvalidDataException(error); }
+    private static string? Field(JsonElement element,string name) => element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name,out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+    private static JsonElement[] ArrayField(JsonElement element,string name)
+    {
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(name,out var value) || value.ValueKind != JsonValueKind.Array)
+            throw new InvalidDataException($"Invalid United array: {name}");
+        return value.EnumerateArray().ToArray();
+    }
+    private static string[] StringArray(JsonElement row,string name)
+    {
+        var values=ArrayField(row,name);
+        Require(values.All(x=>x.ValueKind==JsonValueKind.String),$"Invalid United strings: {name}");
+        return values.Select(x=>x.GetString()!).ToArray();
+    }
+    private static string Canonical(JsonElement element)
+    {
+        using var buffer = new MemoryStream();
+        using(var writer = new Utf8JsonWriter(buffer,new JsonWriterOptions { MaxDepth=48 })) Write(element,writer);
+        return Encoding.UTF8.GetString(buffer.ToArray());
+        static void Write(JsonElement e, Utf8JsonWriter w)
+        {
+            switch(e.ValueKind)
+            {
+                case JsonValueKind.Object:
+                    w.WriteStartObject();
+                    var keys=new HashSet<string>(StringComparer.Ordinal);
+                    foreach(var p in e.EnumerateObject().OrderBy(x=>x.Name,StringComparer.Ordinal))
+                    {
+                        Require(keys.Add(p.Name),"Duplicate United field");
+                        // Deliberately refuse credential/path fields even in nested objects.
+                        Require(p.Name.ToLowerInvariant() is not ("token" or "accesstoken" or "access_token" or "authorization" or "refreshtoken" or "refresh_token" or "path" or "mediapath" or "password" or "secret"),"Private credential/path in United projection");
+                        w.WritePropertyName(p.Name);Write(p.Value,w);
+                    }
+                    w.WriteEndObject();break;
+                case JsonValueKind.Array:
+                    w.WriteStartArray();foreach(var v in e.EnumerateArray())Write(v,w);w.WriteEndArray();break;
+                default:e.WriteTo(w);break;
+            }
+        }
+    }
+    private static Snapshot Build(UnitedCatalogScope expected,UnitedCatalogProjection projection,CancellationToken cancel,Snapshot? previous=null,bool materialize=true,IReadOnlyDictionary<string,string>? storedViews=null)
+    {
+        Require(expected.Server!=Guid.Empty&&expected.Profile!=Guid.Empty&&projection.Scope==expected,"United authenticated scope mismatch");
+        Require(projection.Rows.Count<=MaxRows,"United row limit exceeded");
+        var header=projection.Header;
+        Require(Field(header,"server")==expected.Server.ToString("N")&&Field(header,"profile")==expected.Profile.ToString("N"),"United header scope mismatch");
+        Require(header.TryGetProperty("schemaVersion",out var schema)&&schema.TryGetInt32(out var n)&&n==Schema,"United schema mismatch");
+        Require(Field(header,"languageRevision") is not null,"Missing United language revision");
+        Require(header.TryGetProperty("malAccount",out var mal)&&(mal.ValueKind==JsonValueKind.Null||mal.ValueKind==JsonValueKind.Number&&mal.TryGetInt64(out var account)&&account>=0&&account<=9_007_199_254_740_991L),"Invalid United MAL account");
+        var coverage=StringArray(header,"coverage");Require(coverage.Distinct(StringComparer.Ordinal).Count()==coverage.Length,"Duplicate United coverage");
+        var libraries=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var lib in ArrayField(header,"libraries"))
+        {
+            var id=Field(lib,"id");Require(GuidN(id)&&libraries.Add(id!)&&Field(lib,"name") is not null&&Field(lib,"category") is not null,"Invalid United library");
+        }
+        var entries=new SortedDictionary<string,UnitedCatalogEntry>(StringComparer.Ordinal);
+        var rows=new Dictionary<string,JsonElement>(StringComparer.Ordinal);
+        var headerJson=Canonical(header);long bytes=Encoding.UTF8.GetByteCount(headerJson);
+        Require(bytes<=MaxHeaderBytes,"United header too large");
+        foreach(var row in projection.Rows)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var id=Field(row,"id");var type=Field(row,"type");
+            Require(GuidN(id)&&(type is "Movie" or "Series" or "Season" or "BoxSet"),"Invalid United item");
+            Require(Field(row,"title") is not null,"Missing United title");
+            var memberships=StringArray(row,"library_ids");
+            Require(memberships.All(x=>libraries.Contains(x))&&memberships.Distinct(StringComparer.Ordinal).Count()==memberships.Length,"Unauthorized library reference");
+            if(row.TryGetProperty("shelf_ids",out _))Require(StringArray(row,"shelf_ids").All(memberships.Contains),"Unauthorized United shelf reference");
+            Require(rows.TryAdd(id!,row),"Duplicate United item");
+            var json=Canonical(row);var length=Encoding.UTF8.GetByteCount(json);bytes+=length+256;
+            Require(length<=1024*1024&&bytes<=MaxSnapshotBytes,"United snapshot size exceeded");
+            entries.Add(id!,previous is not null&&previous.Entries.TryGetValue(id!,out var old)&&old.Json==json?old:new(id!,Digest(json),json));
+        }
+        foreach(var (id,row) in rows)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(Field(row,"type")=="Season")
+            {
+                var parent=Field(row,"parent_series_id");
+                Require(GuidN(parent)&&rows.TryGetValue(parent!,out var root)&&Field(root,"type")=="Series","Orphaned United season");
+            }
+            if(row.TryGetProperty("collection_ids",out _))
+                foreach(var collection in StringArray(row,"collection_ids"))
+                    Require(GuidN(collection)&&rows.TryGetValue(collection,out var box)&&Field(box,"type")=="BoxSet","Unauthorized United collection reference");
+            if(row.TryGetProperty("member_ids",out _))
+                foreach(var member in StringArray(row,"member_ids"))
+                    Require(Field(row,"type")=="BoxSet"&&GuidN(member)&&rows.ContainsKey(member),"Unauthorized United collection member");
+        }
+        if(!materialize&&header.TryGetProperty("carouselIndex",out var savedIndex))
+        {
+            Require(savedIndex.ValueKind==JsonValueKind.Object,"Invalid United carousel index");
+            var orderedIds=entries.Keys.ToArray();
+            foreach(var view in savedIndex.EnumerateObject())
+            {
+                var ids=CarouselMembers(view.Value,orderedIds);
+                Require(ids is not null&&ids.All(entries.ContainsKey)&&ids.Distinct(StringComparer.Ordinal).Count()==ids.Length,"Unauthorized United carousel member");
+            }
+        }
+        IReadOnlyDictionary<string,string>? carouselViews=storedViews;
+        if(materialize)
+        {
+            var indexed=MaterializeCarouselHeader(headerJson,rows,entries,cancel,previous);
+            bytes+=Encoding.UTF8.GetByteCount(indexed.Header)-Encoding.UTF8.GetByteCount(headerJson);
+            headerJson=indexed.Header;carouselViews=indexed.Views;
+        }
+        else ValidateExternalCarouselViews(header,storedViews,entries.Keys,cancel);
+        bytes+=CarouselBytes(carouselViews);
+        Require(Encoding.UTF8.GetByteCount(headerJson)<=MaxHeaderBytes&&bytes<=MaxSnapshotBytes,"United snapshot size exceeded (including carousel views)");
+        var manifest=new StringBuilder(Digest(headerJson)).Append('\n');
+        foreach(var (id,e) in entries)manifest.Append(id).Append(':').Append(e.Hash).Append('\n');
+        return new Snapshot(Digest(manifest.ToString()),headerJson,entries,projection.Proof,bytes,carouselViews);
+    }
+    internal static bool AdvanceLanguageHeader(JsonObject header,string revision)
+    {
+        var old=header["languageRevision"]?.GetValue<string>();
+        if(string.IsNullOrEmpty(old)||string.IsNullOrEmpty(revision)||header["libraries"] is not JsonArray libraries)return false;
+        var suffix=":audio:"+old;
+        foreach(var value in libraries)
+        {
+            if(value is not JsonObject library)return false;
+            if(library["catalogRevision"] is not JsonValue field||!field.TryGetValue<string>(out var existing)||existing is null)return false;
+            if(!existing.EndsWith(suffix,StringComparison.Ordinal))return false;
+            library["catalogRevision"]=existing[..^suffix.Length]+":audio:"+revision;
+        }
+        header["languageRevision"]=revision;return true;
+    }
+    private static Snapshot? PatchWatchlist(UnitedCatalogScope scope,Snapshot previous,UnitedWatchlistPatch patch,CancellationToken cancel)
+    {
+        Require(patch.Scope==scope,"United patch scope mismatch");
+        if(patch.Changes.Count+(patch.NativeRatings?.Count??0)+(patch.PersonalRows?.Count??0)+(patch.LanguageRows?.Count??0)>MaxRows)return null;
+        var entries=new SortedDictionary<string,UnitedCatalogEntry>(previous.Entries,StringComparer.Ordinal);
+        long bytes=previous.WireBytes;
+        foreach(var (guid,at) in patch.Changes)
+        {
+            cancel.ThrowIfCancellationRequested();var id=guid.ToString("N");
+            if(!entries.TryGetValue(id,out var old))continue; // never add an inaccessible record
+            var row=JsonNode.Parse(old.Json)!.AsObject();
+            if(row["type"]?.GetValue<string>() is not ("Movie" or "Series"))return null;
+            if(at.HasValue)row["plannedAt"]=JsonSerializer.SerializeToNode(at.Value);else row.Remove("plannedAt");
+            var json=Canonical(JsonSerializer.SerializeToElement(row));var length=Encoding.UTF8.GetByteCount(json);
+            bytes+=length-Encoding.UTF8.GetByteCount(old.Json);
+            if(length>1024*1024||bytes>MaxSnapshotBytes)return null;
+            if(json!=old.Json)entries[id]=new(id,Digest(json),json);
+        }
+        if(patch.NativeRatings is { } ratings)
+        {
+            foreach(var (guid,rating) in ratings)
+            {
+                cancel.ThrowIfCancellationRequested();var id=guid.ToString("N");
+                if(!entries.TryGetValue(id,out var old))continue;
+                if(rating.HasValue&&(!double.IsFinite(rating.Value)||rating.Value<=0||rating.Value>10))return null;
+                var row=JsonNode.Parse(old.Json)!.AsObject();
+                // A native rating is independent of every other field only for ordinary
+                // native media. Anime/MAL, folders, seasons and collections use full projection.
+                if(row["type"]?.GetValue<string>() is not ("Movie" or "Series")||row["nativeType"]?.GetValue<string>()!=row["type"]?.GetValue<string>()||row["anime"]?.GetValue<bool>()!=false)return null;
+                var oldRating=row["rating"]?.GetValue<double>();if(oldRating==rating)continue;
+                row["rating"]=JsonSerializer.SerializeToNode(rating);row["rating_known"]=true;
+                if(row["card"] is JsonObject card)card["userRating"]=JsonSerializer.SerializeToNode(rating);else return null;
+                if(row["cardVariants"] is JsonObject variants)foreach(var variant in variants)
+                {
+                    if(variant.Value is not JsonObject c||c["anime"]?.GetValue<bool>()!=false)return null;
+                    c["userRating"]=JsonSerializer.SerializeToNode(rating);
+                }
+                if(row["facts"] is JsonObject facts){facts["rating"]=JsonSerializer.SerializeToNode(rating);facts["rating_known"]=true;}
+                var json=Canonical(JsonSerializer.SerializeToElement(row));var length=Encoding.UTF8.GetByteCount(json);
+                bytes+=length-Encoding.UTF8.GetByteCount(old.Json);
+                if(length>1024*1024||bytes>MaxSnapshotBytes)return null;
+                if(json!=old.Json)entries[id]=new(id,Digest(json),json);
+            }
+        }
+        if(patch.PersonalRows is { } personalRows)
+        {
+            foreach(var (guid,value) in personalRows)
+            {
+                cancel.ThrowIfCancellationRequested();var id=guid.ToString("N");
+                if(!entries.TryGetValue(id,out var old)||Field(value,"id")!=id)return null;
+                var before=JsonNode.Parse(old.Json)!.AsObject();var after=JsonNode.Parse(value.GetRawText())!.AsObject();
+                if(!SameUnitedStructure(before,after,patch.RefreshMetadata))return null;
+                var json=Canonical(value);var length=Encoding.UTF8.GetByteCount(json);
+                bytes+=length-Encoding.UTF8.GetByteCount(old.Json);
+                if(length>1024*1024||bytes>MaxSnapshotBytes)return null;
+                if(json!=old.Json)entries[id]=new(id,Digest(json),json);
+            }
+        }
+        if(patch.LanguageRows is { } languageRows)
+        {
+            if(string.IsNullOrEmpty(patch.LanguageRevision))return null;
+            foreach(var (guid,value) in languageRows)
+            {
+                cancel.ThrowIfCancellationRequested();var id=guid.ToString("N");
+                if(!entries.TryGetValue(id,out var old))return null;
+                var row=JsonNode.Parse(old.Json)!.AsObject();
+                if(row["type"]?.GetValue<string>() is not ("Movie" or "Series" or "Season"))return null;
+                var native=row["nativeType"]?.GetValue<string>();
+                if(native=="Folder"){if(value.Flags.HasValue)return null;}
+                else if(native is not ("Movie" or "Series" or "Season")||value.Flags is not JsonElement flags||Field(flags,"id")!=id)return null;
+                row["pl_audio"]=JsonSerializer.SerializeToNode(value.PolishAudio);
+                row["pl_subtitles"]=JsonSerializer.SerializeToNode(value.PolishSubtitles);
+                row["en_subtitles"]=JsonSerializer.SerializeToNode(value.EnglishSubtitles);
+                row["other_audio"]=JsonSerializer.SerializeToNode(value.OtherAudio);
+                row["other_subtitles"]=JsonSerializer.SerializeToNode(value.OtherSubtitles);
+                if(value.Flags is JsonElement flag)row["flags"]=JsonNode.Parse(flag.GetRawText());
+                var json=Canonical(JsonSerializer.SerializeToElement(row));var length=Encoding.UTF8.GetByteCount(json);
+                bytes+=length-Encoding.UTF8.GetByteCount(old.Json);
+                if(length>1024*1024||bytes>MaxSnapshotBytes)return null;
+                if(json!=old.Json)entries[id]=new(id,Digest(json),json);
+            }
+        }
+        var headerJson=previous.HeaderJson;
+        if(patch.Resume.HasValue||patch.PendingMal.HasValue||patch.LanguageRevision is not null||patch.MalHeader.HasValue)
+        {
+            var header=JsonNode.Parse(previous.HeaderJson)!.AsObject();
+            if(patch.LanguageRevision is not null&&!AdvanceLanguageHeader(header,patch.LanguageRevision))return null;
+            if(patch.Resume is JsonElement resume)
+            {
+            // Only the already-authorized roots in this snapshot can appear in the resume header.
+            foreach(var entry in ArrayField(resume,"items").Concat(ArrayField(resume,"hidden")))
+                if(!Guid.TryParse(Field(entry,"catalog_id"),out var root)||!entries.ContainsKey(root.ToString("N")))return null;
+            header["resume"]=JsonNode.Parse(resume.GetRawText());
+            }
+            if(patch.PendingMal is JsonElement pending)
+            {
+                foreach(var entry in ArrayField(pending,"items"))
+                    if(!Guid.TryParse(Field(entry,"id"),out var editor)||!entries.ContainsKey(editor.ToString("N"))||
+                       !Guid.TryParse(Field(entry,"scopeId"),out var target)||!entries.ContainsKey(target.ToString("N")))return null;
+                header["pendingMal"]=JsonNode.Parse(pending.GetRawText());
+            }
+            if(patch.MalHeader is JsonElement mal)
+            {
+                // Do not accept a replacement for a different account or an incomplete export.
+                if(mal.ValueKind!=JsonValueKind.Object||!mal.TryGetProperty("account",out var account)||!account.TryGetInt32(out var accountId)||accountId<=0||
+                    header["malAccount"]?.GetValue<int>()!=accountId||!mal.TryGetProperty("complete",out var complete)||complete.ValueKind!=JsonValueKind.True||
+                    !mal.TryGetProperty("full",out var full)||full.ValueKind!=JsonValueKind.True)return null;
+                header["mal"]=JsonNode.Parse(mal.GetRawText());
+            }
+            headerJson=Canonical(JsonSerializer.SerializeToElement(header));
+            var length=Encoding.UTF8.GetByteCount(headerJson);bytes+=length-Encoding.UTF8.GetByteCount(previous.HeaderJson);
+            if(length>MaxHeaderBytes||bytes>MaxSnapshotBytes)return null;
+        }
+        IReadOnlyDictionary<string,string>? carouselViews=previous.CarouselViews;
+        using(var currentHeader=JsonDocument.Parse(headerJson))
+        if(currentHeader.RootElement.TryGetProperty("carouselRules",out _))
+        {
+            var indexed=MaterializeCarouselHeader(headerJson,entries.ToDictionary(x=>x.Key,x=>JsonSerializer.Deserialize<JsonElement>(x.Value.Json),StringComparer.Ordinal),entries,cancel,previous);
+            bytes+=Encoding.UTF8.GetByteCount(indexed.Header)-Encoding.UTF8.GetByteCount(headerJson)+CarouselBytes(indexed.Views)-CarouselBytes(previous.CarouselViews);
+            if(bytes>MaxSnapshotBytes||Encoding.UTF8.GetByteCount(indexed.Header)>MaxHeaderBytes)return null;
+            headerJson=indexed.Header;carouselViews=indexed.Views;
+        }
+        var manifest=new StringBuilder(Digest(headerJson)).Append('\n');
+        foreach(var (id,e) in entries)manifest.Append(id).Append(':').Append(e.Hash).Append('\n');
+        return new(Digest(manifest.ToString()),headerJson,entries,patch.Proof,bytes,carouselViews);
+    }
+    // A verified native Rating-only change has no history, resume, membership
+    // or MAL dependency. Preserve the MAL rating used by anime carousel facts.
+    // Seasons have no root card; their own search/facts record still changes.
+    internal static JsonElement? NativeRatingRow(UnitedCatalogEntry entry,double? rating,bool known)
+    {
+        if(rating.HasValue&&(!double.IsFinite(rating.Value)||rating.Value<=0||rating.Value>10))return null;
+        var row=JsonNode.Parse(entry.Json)!.AsObject();
+        var type=row["type"]?.GetValue<string>();
+        if(type is not ("Movie" or "Series" or "Season")||row["nativeType"]?.GetValue<string>()!=type)return null;
+        var anime=row["anime"]?.GetValue<bool>();if(!anime.HasValue)return null;
+        row["rating"]=JsonSerializer.SerializeToNode(rating);row["rating_known"]=known;
+        if(row["card"] is JsonObject card)card["userRating"]=JsonSerializer.SerializeToNode(rating);
+        else if(type!="Season")return null;
+        if(row["cardVariants"] is JsonObject variants)foreach(var variant in variants)
+        {
+            if(variant.Value is not JsonObject c)return null;
+            c["userRating"]=JsonSerializer.SerializeToNode(rating);
+        }
+        if(!anime.Value&&row["facts"] is JsonObject facts){facts["rating"]=JsonSerializer.SerializeToNode(rating);facts["rating_known"]=known;}
+        return JsonSerializer.SerializeToElement(row);
+    }
+    private static bool SameUnitedStructure(JsonObject a,JsonObject b,bool refreshMetadata=false)
+    {
+        JsonObject Structure(JsonObject row)
+        {
+            var copy=row.DeepClone().AsObject();
+            foreach(var field in new[]{"rating","rating_known","favorite","last_played","remaining","progress_percent","watch_status","facts","watch","localWatch","history","plannedAt"})copy.Remove(field);
+            if(refreshMetadata)foreach(var field in new[]{"title","search_titles","year","air_year","air_season","plot","kind","genres","mal_id","season_number","has_image","date_added","community_rating","duration_minutes"})copy.Remove(field);
+            void StripCard(JsonObject target){target.Remove("userRating");target.Remove("positionTicks");target.Remove("watchStatus");
+                if(refreshMetadata)foreach(var field in new[]{"title","year","format","description","genres","malId","hasPrimary","serverId"})target.Remove(field);}
+
+            if(copy["card"] is JsonObject rootCard)StripCard(rootCard);
+            if(copy["cardVariants"] is JsonObject variants)foreach(var value in variants)if(value.Value is JsonObject variant)StripCard(variant);
+            return copy;
+        }
+        return JsonNode.DeepEquals(Structure(a),Structure(b));
+    }
+    private static UnitedCatalogPacket Full(Snapshot s) => new(Schema,"full",null,s.Revision,s.HeaderJson,s.Entries.Count,s.Entries.Values.ToArray(),Array.Empty<string>()){CarouselViews=ViewDelta(s.CarouselViews,null),RemovedCarouselViews=s.CarouselViews is null?null:Array.Empty<string>()};
+    // Compact delta is negotiated separately. Only object members are patched;
+    // values are original canonical wire JSON, not re-serialized by JavaScript.
+    private static UnitedHeaderEdit[]? HeaderDifference(string before,string after)
+    {
+        using var a=JsonDocument.Parse(before);using var b=JsonDocument.Parse(after);
+        var edits=new List<UnitedHeaderEdit>();
+        bool Walk(JsonElement old,JsonElement next,string[] path)
+        {
+            var prior=old.EnumerateObject().ToDictionary(x=>x.Name,x=>x.Value,StringComparer.Ordinal);
+            var current=next.EnumerateObject().ToDictionary(x=>x.Name,x=>x.Value,StringComparer.Ordinal);
+            foreach(var key in prior.Keys.Union(current.Keys,StringComparer.Ordinal).OrderBy(x=>x,StringComparer.Ordinal))
+            {
+                if(!System.Text.RegularExpressions.Regex.IsMatch(key,"^[A-Za-z0-9_]+$"))return false;
+                var member=path.Append(key).ToArray();var had=prior.TryGetValue(key,out var v);var has=current.TryGetValue(key,out var w);
+                if(had&&has&&v.GetRawText()==w.GetRawText())continue;
+                if(had&&has&&v.ValueKind==JsonValueKind.Object&&w.ValueKind==JsonValueKind.Object&&(member.SequenceEqual(new[]{"mal"})||member.SequenceEqual(new[]{"mal","entries"})||member.SequenceEqual(new[]{"mal","versions"})))
+                {if(!Walk(v,w,member))return false;}
+                else edits.Add(new(member,has?w.GetRawText():null));
+                if(edits.Count>2048)return false;
+            }
+            return true;
+        }
+        if(!Walk(a.RootElement,b.RootElement,Array.Empty<string>())||edits.Count==0)return null;
+        // If a large structural change is cheaper as a full header, use it.
+        return JsonSerializer.Serialize(edits).Length<after.Length?edits.ToArray():null;
+    }
+    private static UnitedCatalogPacket Difference(Snapshot current,Snapshot? previous,string? requested,bool compactHeader=false,bool headerDelta=false)
+    {
+        if (requested==current.Revision)
+            return new(Schema,"unchanged",requested,current.Revision,compactHeader?string.Empty:current.HeaderJson,current.Entries.Count,Array.Empty<UnitedCatalogEntry>(),Array.Empty<string>());
+        if (previous is null || previous.Revision!=requested) return Full(current);
+        var changed=current.Entries.Values.Where(e=>!previous.Entries.TryGetValue(e.Id,out var old)||old.Hash!=e.Hash).ToArray();
+        var removed=previous.Entries.Keys.Where(id=>!current.Entries.ContainsKey(id)).ToArray();
+        var edits=headerDelta&&compactHeader&&current.HeaderJson!=previous.HeaderJson?HeaderDifference(previous.HeaderJson,current.HeaderJson):null;
+        return new(Schema,"delta",requested,current.Revision,compactHeader&&(current.HeaderJson==previous.HeaderJson||edits is not null)?string.Empty:current.HeaderJson,current.Entries.Count,changed,removed){HeaderEdits=edits,CarouselViews=ViewDelta(current.CarouselViews,previous.CarouselViews),RemovedCarouselViews=current.CarouselViews is null?null:(previous.CarouselViews?.Keys??Enumerable.Empty<string>()).Where(k=>!current.CarouselViews.ContainsKey(k)).ToArray()};
+    }
+    private const long BaselineBudget = 64L * 1024 * 1024;
+    private static readonly object BaselineGate = new();
+    private static readonly Dictionary<string,(Snapshot Snapshot,long Bytes,long Order)> Baselines = new(StringComparer.Ordinal);
+    private static long BaselineBytes, BaselineOrder;
+    private string BaselineKey(UnitedCatalogScope scope) => _directory+":"+scope.Key;
+    private Snapshot? ReadBaseline(UnitedCatalogScope scope,string? revision=null)
+    {
+        lock(BaselineGate)
+        {
+            var prefix=BaselineKey(scope)+":";
+            if(revision is not null)return Baselines.TryGetValue(prefix+revision,out var exact)?exact.Snapshot:null;
+            return Baselines.Where(x=>x.Key.StartsWith(prefix,StringComparison.Ordinal)).OrderByDescending(x=>x.Value.Order).Select(x=>x.Value.Snapshot).FirstOrDefault();
+        }
+    }
+    private void RememberBaseline(UnitedCatalogScope scope,Snapshot snapshot)
+    {
+        // Multiple devices may hold different generations. Keep at most three
+        // per profile, within the SAME total RAM budget; they are delta bases,
+        // not authorization leases. Count even shared strings conservatively.
+        long bytes=2L*snapshot.HeaderJson.Length+2L*CarouselBytes(snapshot.CarouselViews)+snapshot.Entries.Values.Sum(e=>2L*e.Json.Length+512)+(snapshot.Proof?.EstimatedBytes??0);
+        lock(BaselineGate)
+        {
+            var prefix=BaselineKey(scope)+":";var key=prefix+snapshot.Revision;
+            if(Baselines.Remove(key,out var old))BaselineBytes-=old.Bytes;
+            if(bytes>BaselineBudget)return;
+            foreach(var stale in Baselines.Where(x=>x.Key.StartsWith(prefix,StringComparison.Ordinal)).OrderByDescending(x=>x.Value.Order).Skip(2).ToArray())
+                if(Baselines.Remove(stale.Key,out var value))BaselineBytes-=value.Bytes;
+            while(Baselines.Count>=8||BaselineBytes+bytes>BaselineBudget)
+            {
+                var oldest=Baselines.MinBy(x=>x.Value.Order);
+                Baselines.Remove(oldest.Key);BaselineBytes-=oldest.Value.Bytes;
+            }
+            Baselines[key]=(snapshot,bytes,++BaselineOrder);BaselineBytes+=bytes;
+        }
+    }
+    private UnitedCatalogPacket Reply(UnitedCatalogScope scope,Snapshot current,Snapshot? previous,string? revision,bool compactHeader,bool headerDelta) =>
+        Difference(current,previous?.Revision==revision?previous:revision is null?null:ReadBaseline(scope,revision),revision,compactHeader,headerDelta);
+    internal void ClearBaselines()
+    {
+        lock(BaselineGate)foreach(var key in Baselines.Keys.Where(k=>k.StartsWith(_directory+":",StringComparison.Ordinal)).ToArray())
+            if(Baselines.Remove(key,out var old))BaselineBytes-=old.Bytes;
+    }
+    public async Task ClearAsync(CancellationToken cancel)
+    {
+        var acquired = 0;
+        try
+        {
+            foreach (var gate in ScopeGates) { await gate.WaitAsync(cancel).ConfigureAwait(false); acquired++; }
+            await DiskGate.WaitAsync(cancel).ConfigureAwait(false);
+            try { ClearBaselines(); ClearDatabase(); }
+            finally { DiskGate.Release(); }
+        }
+        finally { for (var i=acquired-1;i>=0;i--) ScopeGates[i].Release(); }
+    }
+
+    // Only overlapping requests with the exact authenticated scope and
+    // credential may share work. No completed response is an access lease.
+    private static readonly object FlightsGate = new();
+    private static readonly Dictionary<string,Task<(Snapshot Current, Snapshot? Previous)>> Flights = new(StringComparer.Ordinal);
+
+    private async Task<(Snapshot Current, Snapshot? Previous)> ProjectAsync(UnitedCatalogScope scope,
+        Func<CancellationToken,Task<UnitedCatalogProjection>> readCurrentAuthorizedProjection,CancellationToken cancel,
+        Func<IUnitedCatalogProof,CancellationToken,Task<bool>>? verifyUnchanged,
+        Func<IUnitedCatalogProof,CancellationToken,Task<UnitedWatchlistPatch?>>? patchWatchlist,
+        Func<IUnitedCatalogProof,UnitedPatchBaseline,CancellationToken,Task<UnitedWatchlistPatch?>>? patchPrivateRows,Func<bool>? stillCurrent=null)
+    {
+        var gate=ScopeGates[(int)((uint)scope.GetHashCode()% (uint)ScopeGates.Length)];
+        await gate.WaitAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            if(stillCurrent is not null&&!stillCurrent())throw new InvalidOperationException("United background generation changed");
+            var previous=ReadBaseline(scope)??await ReadAsync(scope,cancel).ConfigureAwait(false);
+            // A proof is process-local and never recovered from the disk manifest.
+            if(previous?.Proof is { } proof && verifyUnchanged is not null && await verifyUnchanged(proof,cancel).ConfigureAwait(false))
+            {
+                var currentTime=DateTimeOffset.UtcNow;
+                var next=CarouselDue(previous.HeaderJson,currentTime)?RefreshCarouselSnapshot(previous,cancel):previous;
+                if(next.Revision!=previous.Revision||!DiskHeadMatches(scope,previous.Revision))
+                {
+                    await SaveAsync(scope,next,cancel,previous).ConfigureAwait(false);
+                    RememberBaseline(scope,previous);RememberBaseline(scope,next);
+                }
+                cancel.ThrowIfCancellationRequested();return (next,previous);
+            }
+            Snapshot? current=null;
+            if(previous?.Proof is { } patchProof)
+            {
+                var patch=patchPrivateRows is not null
+                    ? await patchPrivateRows(patchProof,new(previous.Entries,previous.HeaderJson),cancel).ConfigureAwait(false)
+                    : patchWatchlist is not null?await patchWatchlist(patchProof,cancel).ConfigureAwait(false):null;
+                if(patch is not null)current=PatchWatchlist(scope,previous,patch,cancel);
+            }
+            if(current is null)
+            {
+                var projected=await readCurrentAuthorizedProjection(cancel).ConfigureAwait(false);
+                current=Build(scope,projected,cancel,previous);
+            }
+            if(stillCurrent is not null&&!stillCurrent())throw new InvalidOperationException("United background generation changed");
+            if(previous?.Revision!=current.Revision||!DiskHeadMatches(scope,current.Revision))
+            {
+                var saved=await SaveAsync(scope,current,cancel,previous,stillCurrent).ConfigureAwait(false);
+                if(stillCurrent is not null&&(!saved||!stillCurrent()))throw new IOException("United background save superseded or failed");
+                if(previous is not null)RememberBaseline(scope,previous);RememberBaseline(scope,current);
+            }
+            else RememberBaseline(scope,current);
+            cancel.ThrowIfCancellationRequested();return (current,previous);
+        }
+        finally{gate.Release();}
+    }
+
+    internal async Task<(string Revision,int Count,int IncompatibleLibraries)> PrepareDurableAsync(UnitedCatalogScope scope,Func<CancellationToken,Task<UnitedCatalogProjection>> build,CancellationToken cancel,Func<bool>? stillCurrent=null)
+    {
+        var result=await ProjectAsync(scope,build,cancel,null,null,null,stillCurrent).ConfigureAwait(false);
+        var gate=ScopeGates[(int)((uint)scope.GetHashCode()%(uint)ScopeGates.Length)];
+        await gate.WaitAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            await DiskGate.WaitAsync(cancel).ConfigureAwait(false);
+            try
+            {
+                var saved=await ReadAsync(scope,cancel).ConfigureAwait(false);
+                if(stillCurrent is not null&&!stillCurrent())throw new IOException("United background generation changed after save");
+                if(saved?.Revision!=result.Current.Revision)throw new IOException("Nie potwierdzono trwałego zapisu United.");
+                using var header=JsonDocument.Parse(saved.HeaderJson);
+                return (saved.Revision,saved.Entries.Count,ArrayField(header.RootElement,"legacyLibraries").Count());
+            }
+            finally{DiskGate.Release();}
+        }
+        finally{gate.Release();}
+    }
+    internal bool IsDurable(UnitedCatalogScope scope,string revision)=>DiskHeadMatches(scope,revision);
+    public async Task<UnitedCatalogPacket> ExchangeAsync(UnitedCatalogScope authenticatedScope,int schemaVersion,string? revision,
+        Func<CancellationToken,Task<UnitedCatalogProjection>> readCurrentAuthorizedProjection,CancellationToken cancel,
+        string? credentialFingerprint = null, bool fresh = false, Func<CancellationToken,Task>? verifyJoinedAccess = null, Func<IUnitedCatalogProof,CancellationToken,Task<bool>>? verifyUnchanged = null, bool compactHeader = false,
+        Func<IUnitedCatalogProof,CancellationToken,Task<UnitedWatchlistPatch?>>? patchWatchlist = null,
+        Func<IUnitedCatalogProof,UnitedPatchBaseline,CancellationToken,Task<UnitedWatchlistPatch?>>? patchPrivateRows = null,
+        Func<IUnitedCatalogProof?,bool>? verifyPublication = null,bool headerDelta=false)
+    {
+        if(schemaVersion!=Schema||revision is not null&&!Hash(revision))throw new ArgumentException("Invalid United request");
+        if(authenticatedScope.Server==Guid.Empty||authenticatedScope.Profile==Guid.Empty)throw new UnauthorizedAccessException("Missing authenticated scope");
+        ArgumentNullException.ThrowIfNull(readCurrentAuthorizedProjection);
+        if(fresh||credentialFingerprint is null||!Hash(credentialFingerprint)||verifyJoinedAccess is null)
+        {
+            if(fresh && credentialFingerprint is not null)lock(FlightsGate){Flights.Remove(_directory+":"+authenticatedScope.Key+":"+credentialFingerprint);}
+            var own=await ProjectAsync(authenticatedScope,readCurrentAuthorizedProjection,cancel,verifyUnchanged,patchWatchlist,patchPrivateRows).ConfigureAwait(false);
+            if(verifyPublication is not null&&!verifyPublication(own.Current.Proof))throw new InvalidOperationException("United generation changed before publication");
+            return Reply(authenticatedScope,own.Current,own.Previous,revision,compactHeader,headerDelta);
+        }
+        var key=_directory+":"+authenticatedScope.Key+":"+credentialFingerprint;
+        Task<(Snapshot Current, Snapshot? Previous)>? flight;
+        TaskCompletionSource<(Snapshot Current, Snapshot? Previous)>? producer=null;
+        lock(FlightsGate)
+        {
+            if(!Flights.TryGetValue(key,out flight)||flight.IsCompleted)
+            {
+                // Bound concurrent shared registrations, not the catalogue itself.
+                if(Flights.Count<32){producer=new(TaskCreationOptions.RunContinuationsAsynchronously);flight=producer.Task;Flights[key]=flight;}
+                else flight=null;
+            }
+        }
+        if(flight is null)
+        {
+            var own=await ProjectAsync(authenticatedScope,readCurrentAuthorizedProjection,cancel,verifyUnchanged,patchWatchlist,patchPrivateRows).ConfigureAwait(false);
+            if(verifyPublication is not null&&!verifyPublication(own.Current.Proof))throw new InvalidOperationException("United generation changed before publication");
+            return Reply(authenticatedScope,own.Current,own.Previous,revision,compactHeader,headerDelta);
+        }
+        if(producer is not null)
+        {
+            try{producer.TrySetResult(await ProjectAsync(authenticatedScope,readCurrentAuthorizedProjection,cancel,verifyUnchanged,patchWatchlist,patchPrivateRows).ConfigureAwait(false));}
+            catch(OperationCanceledException ex){producer.TrySetCanceled(ex.CancellationToken);}
+            catch(Exception ex){producer.TrySetException(ex);}
+            finally{lock(FlightsGate){if(Flights.TryGetValue(key,out var current)&&ReferenceEquals(current,flight))Flights.Remove(key);}}
+        }
+        var result=await flight.WaitAsync(cancel).ConfigureAwait(false);
+        if(producer is null)await verifyJoinedAccess(cancel).ConfigureAwait(false);
+        if(verifyPublication is not null&&!verifyPublication(result.Current.Proof))throw new InvalidOperationException("United generation changed before publication");
+        return Reply(authenticatedScope,result.Current,result.Previous,revision,compactHeader,headerDelta);
+    }
+}
