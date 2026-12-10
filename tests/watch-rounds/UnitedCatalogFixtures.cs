@@ -128,6 +128,7 @@ internal static class UnitedCatalogFixtures
         await VerifySourcesAndRestore(directory);
         await VerifySelective(directory);
         VerifyFamilyPagePlan();
+        await VerifyFamilyRecovery(directory);
         await VerifyMalMetadata(directory);
         await VerifyCarousels(directory);
         await VerifyBackgroundPublication(directory);
@@ -283,6 +284,42 @@ internal static class UnitedCatalogFixtures
         pages["three"]=null;Check(UnitedFamilyPagePlan.Select(pages,known,new HashSet<Guid>{a}) is null,"legacy or missing page index");
         pages["three"]=Array.Empty<Guid>();Check(UnitedFamilyPagePlan.Select(pages,known,new HashSet<Guid>{a}) is null,"incomplete coverage");
         pages["three"]=new[]{d,Guid.NewGuid()};Check(UnitedFamilyPagePlan.Select(pages,known,new HashSet<Guid>{a}) is null,"foreign id");
+    }
+    private static async Task VerifyFamilyRecovery(string directory)
+    {
+        void Check(bool success,string error){if(!success)throw new Exception("United family recovery: "+error);}
+        var a=Guid.NewGuid();var b=Guid.NewGuid();var seasonA=Guid.NewGuid();var seasonB1=Guid.NewGuid();var seasonB2=Guid.NewGuid();var unrelated=Guid.NewGuid();
+        var known=new Dictionary<Guid,(Guid Root,string Type)>{{a,(a,"Series")},{seasonA,(a,"Season")},{b,(b,"Series")},{seasonB1,(b,"Season")},{seasonB2,(b,"Season")},{unrelated,(unrelated,"Movie")}};
+        var original=new HashSet<Guid>{a};var discovered=new HashSet<Guid>{b};
+        var expanded=UnitedFamilyRecovery.Expand(original,discovered,known);
+        Check(expanded?.SetEquals(new[]{a,seasonA,b,seasonB1,seasonB2})==true,"all seasons of both roots, no unrelated movie");
+        Check(original.SetEquals(new[]{a})&&discovered.SetEquals(new[]{b}),"does not mutate inputs before audit succeeds");
+        // Exercise the real differential store with the expanded family set.
+        // A missing second family would leave stale rows; an oversized patch
+        // would modify the unrelated movie or invoke the full projection.
+        var store=new UnitedCatalogStore(Path.Combine(directory,"united-family-recovery-fixtures"));
+        var scope=new UnitedCatalogScope(Guid.NewGuid(),Guid.NewGuid());var lib=Guid.NewGuid().ToString("N");
+        var header=JsonSerializer.SerializeToElement(new {schemaVersion=1,server=scope.Server.ToString("N"),profile=scope.Profile.ToString("N"),malAccount=0,languageRevision="1",coverage=new[]{"media"},legacyLibraries=Array.Empty<string>(),libraries=new[]{new {id=lib,name="Test",category="series"}}});
+        JsonElement Row(Guid id,string status)=>JsonSerializer.SerializeToElement(new {id=id.ToString("N"),type=known[id].Type,nativeType=known[id].Type,title="Test",parent_series_id=known[id].Type=="Season"?known[id].Root.ToString("N"):"",library_ids=new[]{lib},watch_status=status});
+        var rows=known.Keys.Select(id=>Row(id,"unwatched")).ToArray();
+        var first=await store.ExchangeAsync(scope,1,null,_=>Task.FromResult(new UnitedCatalogProjection(scope,header,rows,new Probe())),default);
+        var changes=expanded!.ToDictionary(id=>id,id=>Row(id,"watched"));
+        var next=await store.ExchangeAsync(scope,1,first.Revision,_=>throw new Exception("expanded private patch must not fully project"),default,
+            patchPrivateRows:(_,_,_)=>Task.FromResult<UnitedWatchlistPatch?>(new(scope,new Dictionary<Guid,DateTimeOffset?>(),new Probe(),PersonalRows:changes)));
+        Check(next.Mode=="delta"&&next.Count==known.Count&&next.Changed.Select(x=>x.Id).ToHashSet().SetEquals(expanded.Select(id=>id.ToString("N"))),"only expanded families in delta");
+        Check(!next.Changed.Any(x=>x.Id==unrelated.ToString("N")),"unrelated production untouched");
+        Check(UnitedFamilyRecovery.Expand(original,new HashSet<Guid>(),known)?.SetEquals(new[]{a,seasonA})==true,"transient extra change reverted during full audit");
+        Check(UnitedFamilyRecovery.Expand(original,new HashSet<Guid>{Guid.NewGuid()},known) is null,"unknown root rejected");
+        Check(UnitedFamilyRecovery.Expand(original,new HashSet<Guid>{Guid.Empty},known) is null,"empty root rejected");
+        Check(UnitedFamilyRecovery.Expand(original,new HashSet<Guid>{seasonB1},known) is null,"season cannot act as root");
+        known[b]=(b,"Movie");Check(UnitedFamilyRecovery.Expand(original,discovered,known) is null,"season attached to movie rejected");
+        known[b]=(b,"Series");known[seasonB1]=(b,"Movie");Check(UnitedFamilyRecovery.Expand(original,discovered,known) is null,"non-season child rejected");
+        known[seasonB1]=(b,"Season");known.Remove(b);Check(UnitedFamilyRecovery.Expand(original,discovered,known) is null,"missing parent rejected");
+        known[b]=(b,"Series");
+        var many=new HashSet<Guid>();for(int i=0;i<UnitedSourceClock.MaxPatchRoots;i++){var id=Guid.NewGuid();many.Add(id);known[id]=(id,"Movie");}
+        Check(UnitedFamilyRecovery.Expand(original,many,known) is null,"too many roots rejected");
+        for(int i=0;i<UnitedSourceClock.MaxPatchRows;i++)known[Guid.NewGuid()]=(b,"Season");
+        Check(UnitedFamilyRecovery.Expand(original,discovered,known) is null,"too many rows rejected");
     }
     private static async Task VerifySelective(string directory)
     {

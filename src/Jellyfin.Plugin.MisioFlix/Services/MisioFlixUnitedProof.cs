@@ -163,6 +163,8 @@ public sealed partial class MisioFlixCatalogService
         internal readonly Dictionary<Guid,double?> Ratings=new(previous.NativeRatings);
         internal readonly Dictionary<string,UnitedPageProof> Pages=new(previous.Pages,StringComparer.Ordinal);
         internal readonly HashSet<Guid> Seen=new();
+        internal readonly HashSet<Guid> UnexpectedRoots=new();
+        internal bool Recovering;
         internal readonly Dictionary<Guid,string[]> PhysicalMemberships=new();
         internal ResumeResponse? Resume;
         internal HashSet<Guid>? MetadataItems;
@@ -509,6 +511,10 @@ public sealed partial class MisioFlixCatalogService
     private async Task<bool> VerifyUnitedSourcesAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedInputPages input,UnitedProof previous,string expectedExternal,CancellationToken cancel,Dictionary<Guid,double?>? ratings=null,Dictionary<string,UnitedPageProof>? updatedPages=null,UnitedFamilyInputs? family=null,IReadOnlyDictionary<string,string>? coldPages=null,bool parallelPages=false,IReadOnlyDictionary<string,UnitedPageProof>? scopedPages=null,HashSet<Guid>? scopedPageIds=null)
     {
         if(scopedPages is not null&&(family is null||scopedPageIds is null||coldPages is not null||parallelPages))return false;
+        // Recovery is a complete authenticated audit, never a partial-page proof.
+        if(family?.Recovering==true&&(scopedPages is not null||coldPages is not null||parallelPages||family.MetadataItems is not null))return false;
+        var recoveryPages=family?.Recovering==true?new List<JsonElement>():null;
+        long recoveryChars=0;
         if(!UnitedTrackedFilesMatch(previous,input)){input.Mark("unitedSourceFilesChanged");return false;}
         var phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         var views=await GetHomeLibrariesAsync(origin,auth,uid,cancel).ConfigureAwait(false);
@@ -566,12 +572,31 @@ public sealed partial class MisioFlixCatalogService
             if(family is not null&&check.StructureHash is not null)
             {
                 if(family.MetadataItems is null?PageDigest(path,items,ignorePrivate:true)!=check.StructureHash:MetadataStructureDigest(path,items)!=check.MetadataStructureHash){input.Mark("unitedFamilyPageStructureChanged");input.Clear();return false;}
+                if(recoveryPages is not null)
+                {
+                    // Retain already fetched page arrays only for the exceptional
+                    // recovery pass. A family may span earlier and later pages.
+                    recoveryChars+=items.GetRawText().Length;
+                    if(recoveryChars>16L*1024*1024){input.Mark("unitedFamilyRecoveryLimit");input.Clear();return false;}
+                    recoveryPages.Add(items);
+                }
                 foreach(var item in items.EnumerateArray())
                 {
                     if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||!family.Seen.Add(id)||!previous.NativeRows.TryGetValue(id,out var old)){input.Clear();return false;}
                     var now=NativeProof(item,id);
-                    if(now.Root!=old.Root||now.Type!=old.Type||now.UserHash!=old.UserHash&&!family.Roots.Contains(now.Root)||
-                        family.MetadataItems is not null&&!family.MetadataItems.Contains(id)&&now.MetadataHash!=old.MetadataHash){input.Mark("unitedFamilyUnexpectedNativeChanged");input.Clear();return false;}
+                    if(now.Root!=old.Root||now.Type!=old.Type)
+                    {input.Mark("unitedFamilyUnexpectedNativeChanged");input.Mark("unitedFamilyUnexpectedIdentityChanged");input.Clear();return false;}
+                    var unexpectedPrivate=now.UserHash!=old.UserHash&&!family.Roots.Contains(now.Root);
+                    if((family.Recovering||unexpectedPrivate)&&now.MetadataHash!=old.MetadataHash||
+                        family.MetadataItems is not null&&!family.MetadataItems.Contains(id)&&now.MetadataHash!=old.MetadataHash)
+                    {input.Mark("unitedFamilyUnexpectedNativeChanged");input.Mark("unitedFamilyUnexpectedMetadataChanged");input.Clear();return false;}
+                    if(unexpectedPrivate)
+                    {
+                        input.Mark("unitedFamilyUnexpectedNativeChanged");input.Mark("unitedFamilyUnexpectedPrivateChanged");
+                        family.UnexpectedRoots.Add(now.Root);
+                        if(!family.Recovering){input.Clear();return false;}
+                        if(family.UnexpectedRoots.Count>UnitedSourceClock.MaxPatchRoots){input.Mark("unitedFamilyRecoveryLimit");input.Clear();return false;}
+                    }
                     family.NativeRows[id]=now;
                     if(family.Roots.Contains(now.Root))
                     {
@@ -602,6 +627,31 @@ public sealed partial class MisioFlixCatalogService
                 updatedPages[path]=check with {Hash=hash};
             }
         }
+        }
+        if(recoveryPages is not null)
+        {
+            // All native pages, including those outside the journal, must have
+            // been checked before any additional private scope is accepted.
+            if(!family!.Seen.SetEquals(previous.NativeRows.Keys)){input.Mark("unitedFamilyRecoveryCoverageRejected");input.Clear();return false;}
+            var known=previous.NativeRows.ToDictionary(x=>x.Key,x=>(x.Value.Root,x.Value.Type));
+            var expanded=UnitedFamilyRecovery.Expand(family.Roots,family.UnexpectedRoots,known);
+            if(expanded is null){input.Mark("unitedFamilyRecoveryLimit");input.Clear();return false;}
+            if(family.UnexpectedRoots.Count>0)
+            {
+                // Re-select from this exact authenticated full audit, not a
+                // second fetch or a mixture of different source generations.
+                family.Roots.UnionWith(family.UnexpectedRoots);family.Selected.Clear();
+                foreach(var items in recoveryPages)foreach(var item in items.EnumerateArray())
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||!expanded.Contains(id))continue;
+                    family.Selected[id]=item.Clone();
+                    if(Get(item,"UserData").ValueKind==JsonValueKind.Object)family.Ratings[id]=PersonalRating(item);else family.Ratings.Remove(id);
+                }
+                if(!expanded.SetEquals(family.Selected.Keys)){input.Mark("unitedFamilyRecoveryCoverageRejected");input.Clear();return false;}
+                input.Work("unitedFamilyRecoveryExtraRoots",family.UnexpectedRoots.Count);
+                input.Work("unitedFamilyRecoveryRows",expanded.Count);
+            }
         }
         input.Time("unitedSourcePages",phaseStarted);phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         // A batch is not an authorization grant. A normal audit compares every

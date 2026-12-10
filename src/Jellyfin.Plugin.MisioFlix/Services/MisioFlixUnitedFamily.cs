@@ -55,20 +55,25 @@ public sealed partial class MisioFlixCatalogService
         if(roots.Count>UnitedSourceClock.MaxPatchRoots||UnitedSourceClock.Current(scope.Profile)!=clock||UnitedExternalStamp(uid)!=expected){input.Mark("unitedFamilyRootsOrClock");return null;}
         var affected=previous.NativeRows.Where(x=>roots.Contains(x.Value.Root)).Select(x=>x.Key).ToHashSet();
         if(affected.Count is 0 or >UnitedSourceClock.MaxPatchRows||!roots.IsSubsetOf(affected)){input.Mark("unitedFamilyRowScope");return null;}
-        var source=new Dictionary<Guid,(CatalogItem Row,JsonObject Node)>();
-        foreach(var id in affected)
+        Dictionary<Guid,(CatalogItem Row,JsonObject Node)>? BuildSource(HashSet<Guid> ids)
         {
-            cancel.ThrowIfCancellationRequested();
-            // A folder surrogate, missing/hidden item, or non-media scope is not
-            // eligible. It must take the complete authenticated projection path.
-            if(!baseline.Entries.TryGetValue(id.ToString("N"),out var entry))return null;
-            var node=JsonNode.Parse(entry.Json)!.AsObject();
-            var row=node.Deserialize<CatalogItem>();
-            if(row is null||row.type is not ("Movie" or "Series" or "Season")||row.type!=previous.NativeRows[id].Type||
-                row.type=="Season"&&(!Guid.TryParse(row.parent_series_id,out var parent)||!roots.Contains(parent)))return null;
-            if(roots.Contains(id)&&row.type=="Season")return null;
-            source.Add(id,(row,node));
+            var result=new Dictionary<Guid,(CatalogItem Row,JsonObject Node)>();
+            foreach(var id in ids)
+            {
+                cancel.ThrowIfCancellationRequested();
+                // A folder surrogate, missing/hidden item, or non-media scope is not
+                // eligible. It must take the complete authenticated projection path.
+                if(!baseline.Entries.TryGetValue(id.ToString("N"),out var entry))return null;
+                var node=JsonNode.Parse(entry.Json)!.AsObject();
+                var row=node.Deserialize<CatalogItem>();
+                if(row is null||row.type is not ("Movie" or "Series" or "Season")||row.type!=previous.NativeRows[id].Type||
+                    row.type=="Season"&&(!Guid.TryParse(row.parent_series_id,out var parent)||!roots.Contains(parent)||parent!=previous.NativeRows[id].Root))return null;
+                if(roots.Contains(id)&&row.type=="Season")return null;
+                result.Add(id,(row,node));
+            }
+            return result;
         }
+        var source=BuildSource(affected);if(source is null)return null;
         var family=new UnitedFamilyInputs(roots,previous){Resume=resume,MetadataItems=metadataItems};
         input.Work("unitedFamilyAffectedRoots",roots.Count);input.Work("unitedFamilyAffectedRows",affected.Count);
         // Only the ordinary private-family path can reuse untouched freshness
@@ -111,10 +116,28 @@ public sealed partial class MisioFlixCatalogService
             else input.Mark("unitedFamilyScopedIndexUnavailable");
         }
         else input.Mark("unitedFamilyScopedIneligible");
+        // The scoped verifier may find private changes not represented by the
+        // journal. Only this cause enables bounded recovery, after the live
+        // unrestricted-admin access check has already succeeded. All other
+        // rejections preserve the original fallback behavior.
+        var recovering=!scoped&&attemptedScopedSources&&family.UnexpectedRoots.Count>0;
+        var recoveryPrepared=false;
+        try
+        {
         if(!scoped)
         {
-            if(attemptedScopedSources){input.Clear();family=new UnitedFamilyInputs(roots,previous){Resume=resume,MetadataItems=metadataItems};}
-            if(!await VerifyUnitedSourcesAsync(caller,origin,auth,uid,scope,input,previous,expected,cancel,family:family).ConfigureAwait(false)){input.Mark("unitedFamilySourcesRejected");return null;}
+            if(attemptedScopedSources){input.Clear();family=new UnitedFamilyInputs(roots,previous){Resume=resume,MetadataItems=metadataItems,Recovering=recovering};}
+            if(recovering)input.Mark("unitedFamilyRecoveryAttempt");
+            if(!await VerifyUnitedSourcesAsync(caller,origin,auth,uid,scope,input,previous,expected,cancel,family:family).ConfigureAwait(false))
+            {input.Mark("unitedFamilySourcesRejected");return null;}
+            if(recovering)
+            {
+                affected=previous.NativeRows.Where(x=>roots.Contains(x.Value.Root)).Select(x=>x.Key).ToHashSet();
+                source=BuildSource(affected);
+                if(source is null||!affected.SetEquals(family.Selected.Keys)||family.Resume is null)
+                {input.Clear();return null;}
+                input.Mark("unitedFamilyRecoveryVerified");
+            }
         }
         else input.Mark("unitedFamilyScopedVerified");
         if(!affected.SetEquals(family.Selected.Keys)||family.Resume is null){input.Mark("unitedFamilySelectionRejected");return null;}
@@ -138,12 +161,14 @@ public sealed partial class MisioFlixCatalogService
             var ratingBytes=previous.EstimatedBytes+128L*(family.Ratings.Count-previous.NativeRatings.Count);
             var manual=UnitedExternalStamp(uid,true);var ratingLanguageIndependent=UnitedExternalStamp(uid,exceptLanguage:true);
             if(ratingBytes>8L*1024*1024||UnitedSourceClock.Current(scope.Profile)!=clock||UnitedExternalStamp(uid)!=expected||UnitedExternalStamp(uid,exceptNativeRatings:true)!=ratingIndependent||previous.Files.Any(x=>UnitedFile(x.Key)!=x.Value)){input.Clear();return null;}
-            if(scoped&&await UnitedStartupPolicyAsync(origin,auth,scope.Profile,cancel).ConfigureAwait(false)!=scopedPolicy){input.Clear();return null;}
-            if(scoped&&(UnitedSourceClock.Current(scope.Profile)!=clock||UnitedExternalStamp(uid)!=expected||caller.Headers.Authorization.ToString()!=auth)){input.Clear();return null;}
+            if((scoped||recovering)&&await UnitedStartupPolicyAsync(origin,auth,scope.Profile,cancel).ConfigureAwait(false)!=scopedPolicy){input.Clear();return null;}
+            if((scoped||recovering)&&(UnitedSourceClock.Current(scope.Profile)!=clock||UnitedExternalStamp(uid)!=expected||caller.Headers.Authorization.ToString()!=auth)){input.Clear();return null;}
             input.Work("unitedFamilyProjectedRows",ratingRows.Count);
             var ratingProof=previous with {External=expected,Pages=family.Pages,NativeRows=family.NativeRows,NativeRatings=family.Ratings,NativeRevision=clock.Native,
                 ProfileRevision=clock.Profile,ManualIndependent=manual,NativeIndependent=ratingIndependent,LanguageIndependent=ratingLanguageIndependent,MalIndependent=previous.MalProof is null?null:UnitedMalIndependent(uid,expected),EstimatedBytes=ratingBytes,FullAuditAt=scoped?previous.FullAuditAt:DateTimeOffset.UtcNow};
-            return new(scope,new Dictionary<Guid,DateTimeOffset?>(),ratingProof,PersonalRows:ratingRows);
+            var ratingPatch=new UnitedWatchlistPatch(scope,new Dictionary<Guid,DateTimeOffset?>(),ratingProof,PersonalRows:ratingRows);
+            if(recovering){recoveryPrepared=true;input.Mark("unitedFamilyRecoveryPrepared");}
+            return ratingPatch;
         }
         var plans=_history.ReadWatchlist(scope.Profile);
         using var trace=new UnitedSourceTrace();
@@ -294,12 +319,22 @@ public sealed partial class MisioFlixCatalogService
         // generation again after all scoped helpers have completed.
         if(bytes>8L*1024*1024||UnitedSourceClock.Current(scope.Profile)!=clock||UnitedExternalStamp(uid)!=expected||
             UnitedExternalStamp(uid,exceptFamily:true)!=previous.FamilyIndependent||!trace.SourcesMatch(previous)||previous.Files.Any(x=>UnitedFile(x.Key)!=x.Value)){input.Clear();return null;}
-        if(scoped&&await UnitedStartupPolicyAsync(origin,auth,scope.Profile,cancel).ConfigureAwait(false)!=scopedPolicy){input.Clear();return null;}
-        if(scoped&&(UnitedSourceClock.Current(scope.Profile)!=clock||UnitedExternalStamp(uid)!=expected||caller.Headers.Authorization.ToString()!=auth)){input.Clear();return null;}
+        if((scoped||recovering)&&await UnitedStartupPolicyAsync(origin,auth,scope.Profile,cancel).ConfigureAwait(false)!=scopedPolicy){input.Clear();return null;}
+        if((scoped||recovering)&&(UnitedSourceClock.Current(scope.Profile)!=clock||UnitedExternalStamp(uid)!=expected||caller.Headers.Authorization.ToString()!=auth)){input.Clear();return null;}
         input.Work("unitedFamilyProjectedRows",changes.Count);
         var proof=previous with {External=expected,Pages=family.Pages,NativeRows=family.NativeRows,NativeRatings=family.Ratings,NativeRevision=clock.Native,
             ProfileRevision=clock.Profile,ManualIndependent=manualIndependent,ManualWatchlist=clock.ManualWatchlist,NativeIndependent=nativeIndependent,Watchlist=plans,
             Resume=ResumeDigest(resume),PendingUnknowns=unknowns,LanguageIndependent=languageIndependent,MalIndependent=previous.MalProof is null?null:UnitedMalIndependent(uid,expected),MalIds=malIds,EstimatedBytes=bytes,FullAuditAt=scoped?previous.FullAuditAt:DateTimeOffset.UtcNow};
-        return new(scope,new Dictionary<Guid,DateTimeOffset?>(),proof,PersonalRows:changes,Resume:JsonSerializer.SerializeToElement(visibleResume),PendingMal:pendingJson,MalHeader:malHeader,RefreshMetadata:refreshMetadata);
+        var preparedPatch=new UnitedWatchlistPatch(scope,new Dictionary<Guid,DateTimeOffset?>(),proof,PersonalRows:changes,Resume:JsonSerializer.SerializeToElement(visibleResume),PendingMal:pendingJson,MalHeader:malHeader,RefreshMetadata:refreshMetadata);
+        if(recovering){recoveryPrepared=true;input.Mark("unitedFamilyRecoveryPrepared");}
+        return preparedPatch;
+        }
+        finally
+        {
+            // A successful source audit alone is not a prepared patch. Record
+            // later projection/policy/generation failures too; the store marks
+            // actual patch application separately.
+            if(recovering&&!recoveryPrepared)input.Mark("unitedFamilyRecoveryRejected");
+        }
     }
 }

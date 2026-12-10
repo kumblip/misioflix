@@ -203,3 +203,28 @@ internal static class UnitedFamilyPagePlan
         return seen.SetEquals(known)&&selected.Count>0?selected:null;
     }
 }
+
+// Recovery may enlarge the private scope only to existing, complete families.
+// This helper does not grant access or accept structural mutations.
+internal static class UnitedFamilyRecovery
+{
+    internal static HashSet<Guid>? Expand(IReadOnlySet<Guid> original,IReadOnlySet<Guid> discovered,
+        IReadOnlyDictionary<Guid,(Guid Root,string Type)> known)
+    {
+        var roots=new HashSet<Guid>(original);roots.UnionWith(discovered);
+        if(roots.Count is 0 or >UnitedSourceClock.MaxPatchRoots)return null;
+        foreach(var root in roots)
+            if(root==Guid.Empty||!known.TryGetValue(root,out var row)||row.Root!=root||row.Type is not ("Movie" or "Series"))return null;
+        var affected=new HashSet<Guid>();
+        foreach(var (id,row) in known)
+        {
+            if(!roots.Contains(row.Root))continue;
+            if(id==Guid.Empty||row.Type is not ("Movie" or "Series" or "Season")||
+                (id==row.Root?row.Type=="Season":row.Type!="Season")||
+                (row.Type=="Season"&&known[row.Root].Type!="Series"))return null;
+            affected.Add(id);
+            if(affected.Count>UnitedSourceClock.MaxPatchRows)return null;
+        }
+        return roots.IsSubsetOf(affected)?affected:null;
+    }
+}
