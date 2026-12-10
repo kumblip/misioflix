@@ -96,6 +96,11 @@ internal static class StartupAccessInputTests
         var pageRow=JsonNode.Parse(media)!.AsObject();
         pageRow["library_ids"]=JsonSerializer.SerializeToNode(new[]{library.ToString("N")});
         pageRow["shelf_ids"]=JsonSerializer.SerializeToNode(new[]{library.ToString("N")});
+        pageRow["card"]!["id"]=root.ToString("N");
+        pageRow["card"]!["serverId"]=scope.Server.ToString("N");
+        pageRow["history"]=JsonSerializer.SerializeToNode(new{id=root.ToString("N"),libraryIds=new[]{library.ToString("N")}});
+        pageRow["localWatch"]!["rootId"]=root.ToString("N");
+        pageRow["flags"]=JsonSerializer.SerializeToNode(new{id=root.ToString("N")});
         string libraryKey="library:"+library.ToString("N");
         string? Page(string? key=null,bool empty=false)=>StartupAccessInput.PageVerificationHeader(scope,123,pageMeta.ToJsonString(),
             empty?[]:[new(root,pageRow.ToJsonString())],key);
@@ -124,7 +129,19 @@ internal static class StartupAccessInputTests
         pageRow["card"]!["memberCollectionCount"]=0;
         pageRow["card"]!["id"]=foreign.ToString("N");
         Check(Page() is null,"foreign card identity refused");
-        pageRow["card"]!.AsObject().Remove("id");
+        pageRow["card"]!["id"]=root.ToString("N");
+        pageRow["card"]!["serverId"]=foreign.ToString("N");
+        Check(Page() is null,"foreign card server refused");
+        pageRow["card"]!["serverId"]=scope.Server.ToString("N");
+        pageRow["history"]!["libraryIds"]=JsonSerializer.SerializeToNode(new[]{foreign.ToString("N")});
+        Check(Page() is null,"foreign production history libraryIds refused");
+        pageRow["history"]!["libraryIds"]=JsonSerializer.SerializeToNode(new[]{library.ToString("N")});
+        pageRow["localWatch"]!["rootId"]=foreign.ToString("N");
+        Check(Page() is null,"foreign local watch root refused");
+        pageRow["localWatch"]!["rootId"]=root.ToString("N");
+        pageRow["flags"]!["id"]=foreign.ToString("N");
+        Check(Page() is null,"foreign language flags refused");
+        pageRow["flags"]!["id"]=root.ToString("N");
         pageRow["type"]="Season";
         Check(Page() is null,"season requires separate parent closure");
         pageRow["type"]="Series";

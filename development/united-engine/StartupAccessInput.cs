@@ -171,7 +171,14 @@ internal static class StartupAccessInput
             var history=Get(r,"history");
             if(history.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
                 (history.ValueKind!=JsonValueKind.Object||!OptionalId(history,"id",row.Id)||
-                !Known(Get(history,"library_ids"),memberships.EnumerateArray().Select(x=>x.GetString()!),false)))return null;
+                !Known(Get(history,"libraryIds"),memberships.EnumerateArray().Select(x=>x.GetString()!),false)))return null;
+            var localWatch=Get(r,"localWatch");
+            if(localWatch.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
+                (localWatch.ValueKind!=JsonValueKind.Object||!OptionalId(localWatch,"id",row.Id)||
+                !OptionalId(localWatch,"rootId",row.Id)))return null;
+            var flags=Get(r,"flags");
+            if(flags.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
+                (flags.ValueKind!=JsonValueKind.Object||!OptionalId(flags,"id",row.Id)))return null;
             var facts=Get(r,"facts");
             if(facts.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
                 (facts.ValueKind!=JsonValueKind.Object||!OptionalId(facts,"id",row.Id)||!EmptyText(Get(facts,"parent_series_id"))))return null;
@@ -190,7 +197,10 @@ internal static class StartupAccessInput
     private static bool EmptyText(JsonElement v)=>v.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null||
         v.ValueKind==JsonValueKind.String&&string.IsNullOrEmpty(v.GetString());
     private static bool OptionalId(JsonElement e,string key,Guid id)=>Get(e,key).ValueKind is JsonValueKind.Undefined or JsonValueKind.Null||Id(e,key,id);
-    private static bool SafeCard(JsonElement c,Guid id,Guid server)=>!HasBadge(c)&&OptionalId(c,"id",id)&&OptionalId(c,"serverId",server);
+    private static bool SafeCard(JsonElement c,Guid id,Guid server)=>!HasBadge(c)&&Id(c,"id",id)&&
+        (EmptyText(Get(c,"serverId"))||Id(c,"serverId",server))&&
+        (Get(c,"collectionCount").ValueKind is JsonValueKind.Undefined or JsonValueKind.Null||
+            Get(c,"collectionCount").ValueKind==JsonValueKind.Number&&Get(c,"collectionCount").TryGetInt32(out int count)&&count==0);
     private static bool Known(JsonElement values,IEnumerable<string> allowed,bool requireOne)
     {
         if(values.ValueKind!=JsonValueKind.Array||requireOne&&values.GetArrayLength()==0)return false;

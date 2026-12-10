@@ -84,6 +84,7 @@ internal static class ProjectionSliceTests
         Check(result is not null&&result.Revision==revision&&result.Rows.Select(r=>r.Id).SequenceEqual([season,movie])&&!result.ReconciliationPending&&checks==1&&guards==2,"ordered bounded batch, one live authorization, two guards");
         Check(result!.Rows[1].Json==FullProjectionCodec.Prepare(a,Header(a),rows,now,default).Entries[movie.ToString("N")].Json,"exact canonical row with relations");
         Check(store.GetState(a)==aState&&store.GetState(b)==bState,"read does not acknowledge, rebuild or mutate");
+        var originalContextHash=Scalar("SELECT payload_hash FROM united_startup_read WHERE "+ScopeWhere(a));
         var scopedAuth=auth with {RequireAccessContext=true,VerifyAsync=(p,c)=>Task.FromResult(p.AccessContext is not null&&p.AccessContext.Contains("carouselRules"))};
         Check(Read(scopedAuth,[root],revision) is {AccessContext:null},"private bounded context verified and stripped");
         Check(Read(scopedAuth with {VerifyAsync=(p,c)=>{
@@ -91,7 +92,8 @@ internal static class ProjectionSliceTests
             return Task.FromResult(true);
         }},[root]) is null,"context change during slice authorization refused");
         Check(Read(scopedAuth,[root]) is null,"corrupted context refused");
-        Check(store.ReconcileProfile(Observe(a,all),()=>now).Status==CommitResult.Committed,"repair slice access context");
+        Sql("UPDATE united_startup_read SET payload_hash='"+originalContextHash+"' WHERE "+ScopeWhere(a));
+        Check(Read(scopedAuth,[root]) is not null,"restore slice context without changing revision");
         var count=checks;
         Check(Read(auth,[foreignId]) is null&&Read(auth,[movie,foreignId]) is null&&checks==count,"foreign and mixed missing IDs never return partial data");
         Check(Read(auth,[movie,movie]) is null&&Read(auth,[]) is null&&Read(auth,extra.Take(129).Select(x=>Guid.Parse(x.GetProperty("id").GetString()!)).ToArray()) is null,"request bounds enforced");

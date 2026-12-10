@@ -97,6 +97,7 @@ internal static class ProjectionViewTests
         Check(exactEnd?.NextOffset==expected.Length&&Read(auth,library,expected.Length,2,revision) is {Rows.Count:0,NextOffset:null},"exact final page followed by authorized empty page");
         Check(Read(auth,collections) is {Rows.Count:1,NextOffset:null} c&&c.Rows[0].Id==box,"explicit ID collection view");
         Check(Read(auth,key) is {Rows.Count:0,NextOffset:null},"known empty custom view");
+        var originalContextHash=Scalar("SELECT payload_hash FROM united_startup_read WHERE "+ScopeWhere(a));
         var scopedAuth=auth with {RequireAccessContext=true,VerifyAsync=(p,c)=>Task.FromResult(p.AccessContext is not null&&p.AccessContext.Contains("carouselRules"))};
         Check(Read(scopedAuth,key) is {Rows.Count:0,AccessContext:null},"empty view authorizes private context and strips it");
         Check(Read(scopedAuth with {VerifyAsync=(p,c)=>{
@@ -104,7 +105,8 @@ internal static class ProjectionViewTests
             return Task.FromResult(true);
         }},library) is null,"context change during view authorization refused");
         Check(Read(scopedAuth,library) is null,"corrupt context refused");
-        Check(store.ReconcileProfile(Observe(a,all),()=>now).Status==CommitResult.Committed,"repair view access context");
+        Sql("UPDATE united_startup_read SET payload_hash='"+originalContextHash+"' WHERE "+ScopeWhere(a));
+        Check(Read(scopedAuth,library) is not null,"restore view context without changing revision");
         var oldChecks=checks;
         Check(Read(auth,"missing-view") is null&&checks==oldChecks,"unknown view is not an empty view");
         Check(Read(auth,library,16) is null&&Read(auth,library,-1) is null&&Read(auth,library,0,129) is null&&
