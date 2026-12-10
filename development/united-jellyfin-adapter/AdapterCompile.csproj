@@ -12,5 +12,6 @@
     <Compile Include="../united-engine/OwnedSources.cs" Link="OwnedSources.cs" />
     <Compile Include="../united-engine/MalSources.cs" Link="MalSources.cs" />
     <Compile Include="../united-engine/MalFull.cs" Link="MalFull.cs" />
+    <Compile Include="../united-engine/NfoSources.cs" Link="NfoSources.cs" />
   </ItemGroup>
 </Project>

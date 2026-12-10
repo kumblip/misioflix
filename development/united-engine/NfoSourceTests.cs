@@ -1,0 +1,61 @@
+namespace MisioFlix.United.Development;
+
+internal static class NfoSourceTests
+{
+    internal static void Run(string directory)
+    {
+        var store=new EngineStore(Path.Combine(directory,"nfo-source.db"),3);
+        var server=Guid.NewGuid();var a=new Scope(server,Guid.NewGuid());var b=new Scope(server,Guid.NewGuid());var other=new Scope(Guid.NewGuid(),Guid.NewGuid());
+        var first=Guid.NewGuid();var second=Guid.NewGuid();var series=Guid.NewGuid();var episode=Guid.NewGuid();
+        var movie=new ItemAddress(ItemAddressKind.Movie,first,Guid.Empty);
+        var child=new ItemAddress(ItemAddressKind.Episode,episode,series);
+        var newMovie=new ItemAddress(ItemAddressKind.Movie,second,Guid.Empty);
+        var checkpoints=Enum.GetValues<Domain>().Select(d=>new Checkpoint(d,new string('a',64))).ToArray();
+        void Check(bool yes,string label){if(!yes)throw new Exception("NFO: "+label);Console.WriteLine("PASS NFO: "+label);}
+        void Reconcile(Scope s)
+        {
+            var batch=store.Capture(s,true)??throw new Exception("Missing batch");
+            Delta[] delta=batch.Base.Prepared?[]:[new(DeltaKind.Reset,first)];
+            Check(store.Commit(batch,new Prepared(delta,checkpoints),(db,tx)=>{})==CommitResult.Committed,"setup reconciliation");
+        }
+        void All(){Reconcile(a.Shared);Reconcile(a);Reconcile(b);}
+        store.Initialize();store.Register(a);store.Register(b);store.Register(other);Reconcile(other.Shared);Reconcile(other);
+        var otherBefore=store.GetState(other);var ingress=new EventIngress(store,server);
+        var oldPath=Path.Combine(directory,"old.nfo");var newPath=Path.Combine(directory,"new.NFO");var missing=Path.Combine(directory,"missing.nfo");
+        var adapter=new NfoNotifications(ingress,p=>p==oldPath?[movie,child]:p==newPath?[newMovie,child]:p==missing?null:throw new IOException("resolver failed"));
+        Check(adapter.Changed(oldPath)==IngressResult.Offline,"offline cannot record");
+        ingress.Start();All();
+        Check(adapter.Changed(newPath,oldPath)==IngressResult.Recorded,"rename covers both paths");
+        var batch=store.Capture(a.Shared)!;
+        Check(batch.Entries.Count==3&&batch.Entries.All(e=>e.Change.Domain==Domain.Metadata&&e.Change.Kind==EventKind.Invalidate)&&
+            batch.Entries.Select(e=>e.Change.Root).ToHashSet().SetEquals([first,second,series])&&batch.Entries.Any(e=>e.Change.SourceId==episode&&e.Change.Root==series),"deduplicated exact families and child source");
+        Check(store.Capture(a)==null,"pending shared change prevents private capture");
+        Check(adapter.Changed(oldPath)==IngressResult.Gap&&store.GetState(a.Shared).Head==batch.Base.Head&&store.GetState(a).Gap&&store.GetState(b).Gap,"overflow never appends partial batch");
+        All();
+        Check(adapter.Changed(newPath,missing)==IngressResult.Gap&&store.GetState(a).Gap&&store.GetState(b).Gap,"unknown old rename dependency");
+        All();
+        Check(adapter.Changed("relative.nfo")==IngressResult.Gap,"relative path not trusted");
+        All();
+        Check(adapter.Changed(Path.Combine(directory,"exception.nfo"))==IngressResult.Gap,"resolver exception is coverage loss");
+        All();
+        Check(adapter.CoverageLost()==IngressResult.Gap&&store.GetState(a.Shared).Gap&&store.GetState(a).Gap&&store.GetState(b).Gap,"watcher error invalidates all scopes");
+        All();
+        var watchDir=Path.Combine(directory,"nfo-watch");Directory.CreateDirectory(watchDir);
+        using(var watcher=new NfoWatchAdapter(adapter))
+        {
+            watcher.Start([watchDir]);
+            Check(store.GetState(a).Gap,"watch set startup continuity barrier");
+            All();
+        }
+        Check(store.GetState(a).Gap&&store.GetState(b).Gap,"watch set disposal continuity barrier");
+        All();
+        using(var watcher=new NfoWatchAdapter(adapter))
+        {
+            bool failed=false;try{watcher.Start([Path.Combine(directory,"nonexistent")]);}catch(DirectoryNotFoundException){failed=true;}
+            Check(failed&&store.GetState(a).Gap,"missing configured root not silently ignored");
+        }
+        Check(store.GetState(other)==otherBefore,"all gaps isolate server");
+        ingress.Stop();
+        Console.WriteLine("All C# NFO source tests passed.");
+    }
+}

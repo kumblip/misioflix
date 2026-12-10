@@ -97,6 +97,7 @@ try
     OwnedSourceTests.Run(directory);
     MalSourceTests.Run(directory);
     MalFullTests.Run(directory);
+    NfoSourceTests.Run(directory);
     Console.WriteLine("All C# engine tests passed.");
 }
 finally{Directory.Delete(directory,true);}
