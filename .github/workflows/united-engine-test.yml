@@ -1,0 +1,25 @@
+name: United — testy fundamentu A.2
+
+on:
+  push:
+    branches: [united-engine-test]
+
+permissions:
+  contents: read
+
+jobs:
+  engine-tests:
+    if: github.ref == 'refs/heads/united-engine-test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Wersja SDK
+        run: dotnet --info
+      - name: Testy SQLite
+        run: python3 development/united-engine/test_engine_sql.py
+      - name: Kompilacja i testy C# United A.2
+        run: dotnet run --project development/united-engine/EngineTests.csproj --configuration Release
