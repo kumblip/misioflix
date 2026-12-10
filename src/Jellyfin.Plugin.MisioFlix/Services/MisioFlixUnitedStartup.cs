@@ -458,13 +458,13 @@ public sealed partial class MisioFlixCatalogService
                 // scoped-library reads. Do not reproduce Jellyfin rating/tag logic.
                 var rules=global::MisioFlix.United.Development.StartupAccessInput.RestrictedContentPolicy(authenticatedUser!.Value,scope.Profile);
                 var grants=rules?.GrantedFolders(views.Select(v=>v.id));
-                var currentUser=_users.GetUserById(scope.Profile);
-                if(rules is null||grants is null||currentUser is null||!currentUser.IsParentalScheduleAllowed())return false;
+                var nativeContentUser=_users.GetUserById(scope.Profile);
+                if(rules is null||grants is null||nativeContentUser is null||!nativeContentUser.IsParentalScheduleAllowed())return false;
                 foreach(var (id,row) in rows)
                 {
                     cancel.ThrowIfCancellationRequested();
                     if(_library.GetItemById(id) is not MediaBrowser.Controller.Entities.Movies.Movie movie||
-                        !movie.IsVisible(currentUser))return false;
+                        !movie.IsVisible(nativeContentUser))return false;
                     // Physical inventory can only DENY, never grant access.
                     var physical=_library.GetCollectionFolders(movie).Select(f=>f.Id.ToString("N")).Distinct().ToArray();
                     var saved=Strings(Get(row,"library_ids")).ToHashSet(StringComparer.Ordinal);
