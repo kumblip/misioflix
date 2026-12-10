@@ -58,6 +58,7 @@ public sealed partial class MisioFlixCatalogService
         string? FamilyIndependent,long ProfileRevision,Dictionary<Guid,UnitedNativeProof> NativeRows,Dictionary<Guid,int> PendingUnknowns,string? LanguageIndependent,string LanguageRevision,Dictionary<string,LanguageFlagInfo> LanguageFlags,long EstimatedBytes):IUnitedCatalogProof
     {
         internal string? MalIndependent {get;init;}
+        internal UnitedExternalInputs? DiagnosticInputs {get;init;} // RAM only, never wire or cold evidence
         internal string? NfoIndependent {get;init;}
         internal string? NfoMalIndependent {get;init;}
         internal long SharedRevision {get;init;}
@@ -239,6 +240,30 @@ public sealed partial class MisioFlixCatalogService
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException){return null;}
     }
+    private static void MarkUnitedExternalDifference(UnitedInputPages input,UnitedExternalInputs? saved,UnitedExternalInputs? current)
+    {
+        if(current is null){input.Mark("unitedExternalUnavailable");return;}
+        if(saved is null){input.Mark("unitedExternalBaselineUnknown");return;}
+        if(saved.Clock.Shared!=current.Clock.Shared)input.Mark("unitedExternalSharedChanged");
+        if(saved.Clock.Profile!=current.Clock.Profile)input.Mark("unitedExternalProfileChanged");
+        if(saved.Clock.Native!=current.Clock.Native)input.Mark("unitedExternalNativeChanged");
+        if(saved.Mal!=current.Mal)input.Mark("unitedExternalMalLinkChanged");
+        if(saved.Archive!=current.Archive)input.Mark("unitedExternalMalArchiveChanged");
+        if(saved.Language!=current.Language||saved.Files.ElementAtOrDefault(2)!=current.Files.ElementAtOrDefault(2))input.Mark("unitedExternalLanguageChanged");
+        if(saved.Config.GetRawText()!=current.Config.GetRawText())input.Mark("unitedExternalConfigChanged");
+        if(saved.CarouselRules!=current.CarouselRules)input.Mark("unitedExternalCarouselChanged");
+        if(saved.Files.ElementAtOrDefault(0)!=current.Files.ElementAtOrDefault(0)||saved.Files.ElementAtOrDefault(1)!=current.Files.ElementAtOrDefault(1))input.Mark("unitedExternalResumeFilesChanged");
+    }
+    private static bool UnitedTrackedFilesMatch(UnitedProof previous,UnitedInputPages input)
+    {
+        foreach(var (path,state) in previous.Files)
+        {
+            if(UnitedFile(path)==state)continue;
+            input.Mark(state.Directory?"unitedTrackedDirectoryChanged":Path.GetExtension(path).Equals(".nfo",StringComparison.OrdinalIgnoreCase)?"unitedTrackedNfoChanged":"unitedTrackedMediaChanged");
+            return false;
+        }
+        return true;
+    }
     private string? UnitedExternalStamp(string uid,bool exceptManualWatchlist=false,bool exceptNativeRatings=false,bool exceptFamily=false,bool exceptLanguage=false,bool exceptMal=false)
         =>CaptureUnitedExternal(uid)?.Stamp(exceptManualWatchlist,exceptNativeRatings,exceptFamily,exceptLanguage,exceptMal);
     private async Task<JsonDocument> ReadUnitedPageAsync(Uri origin,string path,string auth,CancellationToken cancel,UnitedInputPages input)
@@ -381,7 +406,7 @@ public sealed partial class MisioFlixCatalogService
             NfoIndependent=evidence.NfoIndependent?observed.Stamp(exceptSharedMetadata:true):null,
             NfoMalIndependent=evidence.NfoMalIndependent?observed.Stamp(exceptMal:true,exceptSharedMetadata:true):null,
             MalIndependent=evidence.MalIndependent?observed.Stamp(exceptMal:true):null,MalProof=evidence.MalProof,MalIds=evidence.MalIds,
-            EstimatedBytes=Math.Max(saved.EstimatedBytes,2L*jsonLength)};
+            EstimatedBytes=Math.Max(saved.EstimatedBytes,2L*jsonLength),DiagnosticInputs=observed};
     }
     private sealed record UnitedColdNativeDigest(string Full,string Other);
     // Only fields already handled by the existing targeted native metadata
@@ -449,15 +474,16 @@ public sealed partial class MisioFlixCatalogService
     private async Task<bool> VerifyUnitedProofAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedInputPages input,IUnitedCatalogProof proof,CancellationToken cancel,bool firstLoad=false)
     {
         var stampStarted=System.Diagnostics.Stopwatch.GetTimestamp();
-        var matches=proof is UnitedProof saved&&UnitedExternalStamp(uid)==saved.External;
+        var observation=CaptureUnitedExternal(uid);
+        var matches=proof is UnitedProof saved&&observation?.Stamp()==saved.External;
         input.Time("unitedProofExternal",stampStarted);
-        if(!matches||proof is not UnitedProof previous)return input.Reject("unitedProofExternalMismatch");
+        if(!matches||proof is not UnitedProof previous){MarkUnitedExternalDifference(input,(proof as UnitedProof)?.DiagnosticInputs,observation);return input.Reject("unitedProofExternalMismatch");}
         if(firstLoad)return await VerifyUnitedSourcesAsync(caller,origin,auth,uid,scope,input,previous,previous.External,cancel,parallelPages:true).ConfigureAwait(false);
         return await VerifyUnitedSourcesAsync(caller,origin,auth,uid,scope,input,previous,previous.External,cancel).ConfigureAwait(false);
     }
     private async Task<bool> VerifyUnitedSourcesAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedInputPages input,UnitedProof previous,string expectedExternal,CancellationToken cancel,Dictionary<Guid,double?>? ratings=null,Dictionary<string,UnitedPageProof>? updatedPages=null,UnitedFamilyInputs? family=null,IReadOnlyDictionary<string,string>? coldPages=null,bool parallelPages=false)
     {
-        if(previous.Files.Any(x=>UnitedFile(x.Key)!=x.Value)){input.Mark("unitedSourceFilesChanged");return false;}
+        if(!UnitedTrackedFilesMatch(previous,input)){input.Mark("unitedSourceFilesChanged");return false;}
         var phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         var views=await GetHomeLibrariesAsync(origin,auth,uid,cancel).ConfigureAwait(false);
         input.Bind(expectedExternal,views);
@@ -487,22 +513,30 @@ public sealed partial class MisioFlixCatalogService
                 if(checkedPages.Any(x=>!x.Match)){input.Mark("unitedSourcePageMismatch");input.Time("unitedSourcePages",phaseStarted);if(UnitedExternalStamp(uid)!=expectedExternal)input.Clear();return false;}
             }
         }
-        else foreach(var (path,check) in previous.Pages)
+        else foreach(var batch in previous.Pages.Chunk(family is null?1:3))
         {
+            var replies=await Task.WhenAll(batch.Select(async pair=>
+            {
+                using var doc=await GetJsonAsync(origin,pair.Value.CheckPath,auth,cancel).ConfigureAwait(false);
+                var items=Get(doc.RootElement,"Items");
+                return (Path:pair.Key,Check:pair.Value,Items:items.ValueKind==JsonValueKind.Array?items.Clone():default,
+                    Raw:pair.Key==pair.Value.CheckPath&&items.ValueKind==JsonValueKind.Array?doc.RootElement.GetRawText():null);
+            })).ConfigureAwait(false);
+            foreach(var (path,check,items,raw) in replies)
+            {
             cancel.ThrowIfCancellationRequested();
-            using var page=await GetJsonAsync(origin,check.CheckPath,auth,cancel).ConfigureAwait(false);
-            var items=Get(page.RootElement,"Items");if(items.ValueKind!=JsonValueKind.Array){input.Clear();return false;}
-            if(path==check.CheckPath)input.Remember(path,page.RootElement.GetRawText());
+            if(items.ValueKind!=JsonValueKind.Array){input.Clear();return false;}
+            if(path==check.CheckPath)input.Remember(path,raw!);
             var hash=PageDigest(path,items);
             if(family is not null&&check.StructureHash is not null)
             {
-                if(family.MetadataItems is null?PageDigest(path,items,ignorePrivate:true)!=check.StructureHash:MetadataStructureDigest(path,items)!=check.MetadataStructureHash){input.Clear();return false;}
+                if(family.MetadataItems is null?PageDigest(path,items,ignorePrivate:true)!=check.StructureHash:MetadataStructureDigest(path,items)!=check.MetadataStructureHash){input.Mark("unitedFamilyPageStructureChanged");input.Clear();return false;}
                 foreach(var item in items.EnumerateArray())
                 {
                     if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||!family.Seen.Add(id)||!previous.NativeRows.TryGetValue(id,out var old)){input.Clear();return false;}
                     var now=NativeProof(item,id);
                     if(now.Root!=old.Root||now.Type!=old.Type||now.UserHash!=old.UserHash&&!family.Roots.Contains(now.Root)||
-                        family.MetadataItems is not null&&!family.MetadataItems.Contains(id)&&now.MetadataHash!=old.MetadataHash){input.Clear();return false;}
+                        family.MetadataItems is not null&&!family.MetadataItems.Contains(id)&&now.MetadataHash!=old.MetadataHash){input.Mark("unitedFamilyUnexpectedNativeChanged");input.Clear();return false;}
                     family.NativeRows[id]=now;
                     if(family.Roots.Contains(now.Root))
                     {
@@ -532,6 +566,7 @@ public sealed partial class MisioFlixCatalogService
                 }
                 updatedPages[path]=check with {Hash=hash};
             }
+        }
         }
         input.Time("unitedSourcePages",phaseStarted);phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         foreach(var (id,hash) in previous.Memberships)
@@ -581,7 +616,7 @@ public sealed partial class MisioFlixCatalogService
         if(patch?.Proof is not UnitedProof saved)return patch;
         var observation=CaptureUnitedExternal(uid);
         if(observation?.Stamp()!=saved.External)return null;
-        return patch with {Proof=saved with {SharedRevision=observation!.Clock.Shared,NfoIndependent=observation.Stamp(exceptSharedMetadata:true),NfoMalIndependent=observation.Stamp(exceptMal:true,exceptSharedMetadata:true)}};
+        return patch with {Proof=saved with {DiagnosticInputs=observation,SharedRevision=observation!.Clock.Shared,NfoIndependent=observation.Stamp(exceptSharedMetadata:true),NfoMalIndependent=observation.Stamp(exceptMal:true,exceptSharedMetadata:true)}};
     }
     private async Task<UnitedWatchlistPatch?> TryUnitedPrivatePatchCoreAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedInputPages input,IUnitedCatalogProof proof,UnitedPatchBaseline baseline,CancellationToken cancel)
     {

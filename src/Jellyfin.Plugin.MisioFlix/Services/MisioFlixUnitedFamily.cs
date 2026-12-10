@@ -31,8 +31,13 @@ public sealed partial class MisioFlixCatalogService
     private async Task<UnitedWatchlistPatch?> TryUnitedFamilyPatchAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,
         UnitedInputPages input,UnitedProof previous,UnitedPatchBaseline baseline,UnitedSourceClock.Stamp clock,HashSet<Guid> roots,CancellationToken cancel,bool refreshMetadata=false,JsonElement? malHeader=null,bool reconcileMalPlans=false,MisioFlixMalArchiveService.ArchivedWatchStatuses? sharedMalArchive=null,HashSet<Guid>? metadataItems=null)
     {
-        var expected=UnitedExternalStamp(uid);
-        if(expected is null||previous.FamilyIndependent is null||UnitedExternalStamp(uid,exceptFamily:true)!=previous.FamilyIndependent||previous.Files.Any(x=>UnitedFile(x.Key)!=x.Value)){input.Mark("unitedFamilyExternalChanged");return null;}
+        var observation=CaptureUnitedExternal(uid);var expected=observation?.Stamp();
+        if(expected is null||previous.FamilyIndependent is null||observation!.Stamp(exceptFamily:true)!=previous.FamilyIndependent)
+        {
+            MarkUnitedExternalDifference(input,previous.DiagnosticInputs,observation);input.Mark("unitedFamilyExternalChanged");return null;
+        }
+        if(observation.Clock!=clock){input.Mark("unitedFamilyGenerationRace");return null;}
+        if(!UnitedTrackedFilesMatch(previous,input)){input.Mark("unitedFamilyExternalChanged");return null;}
         // The global resume ordering can change after one episode completes.
         // Compare per-root content, not the order of unrelated entries. Only
         // roots whose own resume membership/position changed are dependencies.

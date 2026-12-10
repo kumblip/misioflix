@@ -114,7 +114,10 @@
     // Bound payload before parsing and hash only new/changed records; unchanged records retain object identity.
     let incoming=0;for(const e of packet.changed){need(plain(e)&&typeof e.json==='string','Invalid record');incoming+=6*e.json.length+1024;need(incoming<=MAX_BYTES,'United data budget exceeded');}
     for(let i=0;i<packet.changed.length;i+=64){
-      const batch=await Promise.all(packet.changed.slice(i,i+64).map(parseEntry));
+      const batch=await Promise.all(packet.changed.slice(i,i+64).map(e=>{
+        const old=baseline?.entries.get(e.id);
+        return old&&old.id===e.id&&old.hash===e.hash&&old.json===e.json?old:parseEntry(e);
+      }));
       for(const entry of batch){need(!touched.has(entry.id),'Duplicate United update');touched.add(entry.id);const old=entries.get(entry.id)||baseline?.entries.get(entry.id);entries.set(entry.id,old?.hash===entry.hash?old:entry);}
     }
     recordsEnd();const relationsEnd=phase("decodeRelations");
@@ -249,8 +252,8 @@
       }));
     }
     async function save(key,baseRevision,packet,bytes,full){
-      if(bytes>limit)return false;const prepared=await prepare(key,packet);
-      const result=await tx('readwrite',(s,done,safe)=>{
+      if(bytes>limit)return false;const prepEnd=phase("persistPrepare");let prepared;try{prepared=await prepare(key,packet);}finally{prepEnd();}
+      const transactionEnd=phase("persistTransaction");let result;try{result=await tx('readwrite',(s,done,safe)=>{
         readReq(s.snapshots.get(key),safe,old=>{
           const delta=baseRevision!=null;
           if(delta&&!(old?.format===3&&old.packet.revision===baseRevision)){done({conflict:true});return;}
@@ -281,6 +284,7 @@
           });
         });
       });
+      }finally{transactionEnd();}
       if(result?.conflict){need(typeof full==='function','United disk base changed');return save(key,null,full(),bytes,null);}return result;
     }
     return {

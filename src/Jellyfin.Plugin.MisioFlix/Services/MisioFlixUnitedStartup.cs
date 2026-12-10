@@ -173,7 +173,7 @@ public sealed partial class MisioFlixCatalogService
                 direct[lib]=found.Where(x=>live.TryGetValue(x.Key,out var row)&&row==x.Value).Select(x=>x.Key).ToHashSet();
             }
             observe?.Invoke("unitedStartupDirectScope",System.Diagnostics.Stopwatch.GetElapsedTime(directStarted).TotalMilliseconds);
-            double localMs=0,physicalMs=0,collectionMs=0;int localCalls=0,physicalCalls=0,collectionCalls=0,directEdges=0;
+            double localMs=0,physicalMs=0,collectionMs=0;int localCalls=0,physicalCalls=0,collectionCalls=0,directEdges=0,localSkipped=0;
             long Tick()=>System.Diagnostics.Stopwatch.GetTimestamp();
             double Elapsed(long start)=>System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             try
@@ -181,15 +181,29 @@ public sealed partial class MisioFlixCatalogService
             foreach(var (id,row) in rows)
             {
                 cancel.ThrowIfCancellationRequested();var now=live[id];var type=Text(Get(row,"type"));var native=Text(Get(row,"nativeType"));
-                var localStarted=Tick();var local=_library.GetItemById(id);localMs+=Elapsed(localStarted);localCalls++;
-                if(native!=now.Type||local is null)return false;
-                if(native=="Folder"?AnimeFolderMediaType(local.Path)!=type:native!=type)return false;
+                if(native!=now.Type)return false;
+                var libraryIds=Strings(Get(row,"library_ids"));
+                // The live authenticated ID and a positive direct-view check already
+                // prove existence/type/scope. A local object is needed only for a
+                // folder surrogate, a missing edge or a row without library edges.
+                // Never reuse a negative or unverified group result as evidence.
+                var needsLocal=native=="Folder"||libraryIds.Count==0||libraryIds.Any(library=>
+                    !Guid.TryParse(library,out var lib)||!direct.TryGetValue(lib,out var verified)||!verified.Contains(id));
+                BaseItem? local=null;
+                if(needsLocal)
+                {
+                    var localStarted=Tick();local=_library.GetItemById(id);localMs+=Elapsed(localStarted);localCalls++;
+                    if(local is null)return false;
+                }
+                else localSkipped++;
+                if(native=="Folder"?AnimeFolderMediaType(local!.Path)!=type:native!=type)return false;
                 if(type=="Season"&&(!Guid.TryParse(Text(Get(row,"parent_series_id")),out var parent)||now.Root!=parent))return false;
                 HashSet<Guid>? physical=null;
-                foreach(var library in Strings(Get(row,"library_ids")))
+                foreach(var library in libraryIds)
                 {
                     if(!Guid.TryParse(library,out var lib))return false;
                     if(direct.TryGetValue(lib,out var verified)&&verified.Contains(id)){directEdges++;continue;}
+                    if(local is null)return false;
                     if(physical is null){var at=Tick();physical=_library.GetCollectionFolders(local).Select(f=>f.Id).ToHashSet();physicalMs+=Elapsed(at);physicalCalls++;}
                     if(!physical.Contains(lib)){if(!scoped.TryGetValue(lib,out var group))scoped[lib]=group=new();group.Add(id);}
                 }
@@ -225,7 +239,7 @@ public sealed partial class MisioFlixCatalogService
             {
                 observe?.Invoke("unitedStartupLocalLookup",localMs);observe?.Invoke("unitedStartupPhysicalLookup",physicalMs);observe?.Invoke("unitedStartupCollectionLookup",collectionMs);
                 if(diagnostic is long gen)
-                    MisioFlixDiagnostics.CountWork(gen,("unitedStartupLocalCalls",localCalls),("unitedStartupPhysicalCalls",physicalCalls),("unitedStartupCollectionCalls",collectionCalls),("unitedStartupDirectEdges",directEdges),("unitedStartupRows",rows.Count),("unitedStartupReferencesCount",references.Count));
+                    MisioFlixDiagnostics.CountWork(gen,("unitedStartupLocalCalls",localCalls),("unitedStartupLocalSkipped",localSkipped),("unitedStartupPhysicalCalls",physicalCalls),("unitedStartupCollectionCalls",collectionCalls),("unitedStartupDirectEdges",directEdges),("unitedStartupRows",rows.Count),("unitedStartupReferencesCount",references.Count));
             }
             Next("unitedStartupScopedIds");
             foreach(var (lib,ids) in scoped)

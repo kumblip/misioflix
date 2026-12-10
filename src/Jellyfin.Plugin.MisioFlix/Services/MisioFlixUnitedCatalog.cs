@@ -69,7 +69,21 @@ public sealed partial class MisioFlixCatalogService
     private void DropUnitedMemory() => UnitedStore().ClearBaselines();
     private Task ClearUnitedSnapshotsAsync(CancellationToken cancel) => UnitedStore().ClearAsync(cancel);
 
+    private sealed class UnitedProjectionSupersededException : InvalidOperationException { }
+
     public async Task<UnitedCatalogPacket> ReadUnitedCatalogAsync(HttpRequest caller,int schemaVersion,string? revision,CancellationToken cancel,bool fresh=false,bool fullCheck=false,bool compactHeader=false,bool headerDelta=false,bool startup=false)
+    {
+        // Retry only an exchange abandoned BEFORE projection because the source
+        // generation moved. Reauthenticate and capture a fresh ticket, never reuse
+        // an authorization result or loop indefinitely on active playback writes.
+        try{return await ReadUnitedCatalogCoreAsync(caller,schemaVersion,revision,cancel,fresh,fullCheck,compactHeader,headerDelta,startup).ConfigureAwait(false);}
+        catch(UnitedProjectionSupersededException)
+        {
+            cancel.ThrowIfCancellationRequested();
+            return await ReadUnitedCatalogCoreAsync(caller,schemaVersion,revision,cancel,fresh,fullCheck,compactHeader,headerDelta,startup).ConfigureAwait(false);
+        }
+    }
+    private async Task<UnitedCatalogPacket> ReadUnitedCatalogCoreAsync(HttpRequest caller,int schemaVersion,string? revision,CancellationToken cancel,bool fresh,bool fullCheck,bool compactHeader,bool headerDelta,bool startup)
     {
         var diagnostic=MisioFlixDiagnostics.Begin("unitedSync");
         var started=System.Diagnostics.Stopwatch.GetTimestamp();
@@ -124,7 +138,13 @@ public sealed partial class MisioFlixCatalogService
         // concurrent full checks of the same authenticated generation coalesce.
         var credential=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{auth}\n{accessClock.Active}:{accessClock.Shared}:{accessClock.Profile}:{external}:{fresh}:{fullCheck}"))).ToLowerInvariant();
         var input=new UnitedInputPages{Observe=Observe};
-        var packet = await UnitedStore().ExchangeAsync(scope,schemaVersion,revision,ct=>BuildUnitedProjectionAsync(caller,origin,auth,uid,scope,input,ct),cancel,credential,external is null,async ct=>{
+        var packet = await UnitedStore().ExchangeAsync(scope,schemaVersion,revision,ct=>{
+            if(accessClock.Active&&(UnitedSourceClock.Current(user)!=accessClock||external is not null&&UnitedExternalStamp(uid)!=external))
+            {
+                Observe("unitedProjectionSuperseded",0);throw new UnitedProjectionSupersededException();
+            }
+            return BuildUnitedProjectionAsync(caller,origin,auth,uid,scope,input,ct);
+        },cancel,credential,external is null,async ct=>{
             var (liveOrigin,liveAuth,liveUser)=await AuthenticatedUserAsync(caller,ct).ConfigureAwait(false);
             if(liveOrigin!=origin||liveAuth!=auth||Guid.Parse(liveUser)!=user)throw new UnauthorizedAccessException("United joined profile changed");
         },fullCheck?null:(proof,ct)=>VerifyUnitedProofAsync(caller,origin,auth,uid,scope,input,proof,ct,firstLoad:revision is null),compactHeader,
@@ -382,6 +402,7 @@ public sealed partial class MisioFlixCatalogService
         var coldAfter=UnitedColdStamp(uid,afterSources);
         var coldPolicyAfter=await UnitedColdPolicyAsync(origin,auth,scope.Profile,ct).ConfigureAwait(false);
         var proof=trace.Seal(before,afterSources?.Stamp(),views,resume,beforeSources?.Stamp(true),afterSources?.Stamp(true),historyEpoch.ManualWatchlist,watchlist,beforeSources?.Stamp(exceptNativeRatings:true),afterSources?.Stamp(exceptNativeRatings:true),historyEpoch.Native,beforeSources?.Stamp(exceptFamily:true),afterSources?.Stamp(exceptFamily:true),historyEpoch.Profile,capture.PendingUnknowns,beforeSources?.Stamp(exceptLanguage:true),afterSources?.Stamp(exceptLanguage:true),flags,source.Values.Where(x=>x.type!="BoxSet").Select(x=>x.id));
+        if(proof is not null)proof=proof with {DiagnosticInputs=afterSources};
         if(proof is not null&&beforeSources?.Stamp(exceptMal:true) is { } malIndependent&&malIndependent==afterSources?.Stamp(exceptMal:true))
         {
             var malBytes=(malProof?.Bytes??0)+96L*malIds.Count;
