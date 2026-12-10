@@ -1,0 +1,12 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const listeners={},window={addEventListener:(name,cb)=>listeners[name]=cb};
+const ctx={window,URL,location:{href:'https://test.invalid/web/index.html',origin:'https://test.invalid'},performance:{now:()=>123}};
+vm.runInNewContext(fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/startup.js','utf8'),ctx);
+listeners.error({target:{tagName:'SCRIPT',src:'https://test.invalid/MisioFlix/assets/home.js?v=0.4.254.0&token=secret'}});
+listeners.error({target:window,filename:'https://test.invalid/MisioFlix/assets/marks.js',message:'secret'});
+listeners.error({target:{tagName:'SCRIPT',src:'https://foreign.invalid/MisioFlix/assets/home.js'}});
+listeners.load({target:{tagName:'LINK',href:'https://test.invalid/MisioFlix/assets/theme.css?v=0.4.254.0'}});
+listeners.unhandledrejection({reason:{stack:'Error secret\n at a (https://test.invalid/MisioFlix/assets/home.js?v=0.4.254.0:1:5)'}});
+let data=window.MisioFlixStartup.snapshot();assert.equal(data.events.length,5);assert.equal(data.events[1].phase,'asset-error');assert.equal(data.events[2].phase,'script-error');assert.equal(data.events[4].phase,'rejection');assert.ok(!JSON.stringify(data).includes('secret'));assert.ok(!JSON.stringify(data).includes('https:'));
+for(let i=0;i<100;i++)window.MisioFlixStartup.record('home.js','retry');assert.equal(window.MisioFlixStartup.snapshot().events.length,64);assert.ok(window.MisioFlixStartup.snapshot().dropped>0);
+console.log('PASS 254: early load/error/rejection recorder, privacy filtering and capacity');

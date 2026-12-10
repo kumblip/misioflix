@@ -1,0 +1,14 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const js=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/home.js','utf8');
+const css=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/theme.css','utf8');
+const server=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Services/MisioFlixViewingCatalog.cs','utf8');
+const button={dataset:{},attrs:{},setAttribute(k,v){this.attrs[k]=v},removeAttribute(k){if(k==='data-mf-pending-count')delete this.dataset.mfPendingCount;delete this.attrs[k]}};
+const pick=js.slice(js.indexOf('  function updatePendingMalBadge('),js.indexOf('  function openPendingMal('));
+const update=vm.runInNewContext(pick+'\nupdatePendingMalBadge',{discoveryRefs:{folderButtons:{querySelector:()=>button}}});
+update({connected:true,count:3,unknown:2});assert.equal(button.dataset.mfPendingCount,'3');assert.equal(button.attrs['aria-label'],'Aktualizuj MAL-a (3)');assert.match(button.title,/2/);
+update({connected:true,count:0,unknown:0});assert.equal(button.dataset.mfPendingCount,'0');
+update({connected:false,count:0});assert.equal(button.dataset.mfPendingCount,undefined);
+assert(css.includes('outline:4px solid #d38bff'));
+assert(server.includes('if(item is not (Movie or Season))continue;'));assert(server.includes('AuthorizedViewingRows(origin,auth,uid,ids,cancel)'));assert(server.includes('AnimeSourceForItem(_library,item).Length==0'));assert(server.includes('if(remote is null){Unknown(item);continue;}'));assert(server.includes('if(mid is not >0){Unknown(item);continue;}'));assert(server.includes('siblings.Count(x=>ReadNfo')); 
+assert(js.includes('onSaved:()=>void reload()'));assert(js.includes('matches.slice(shown,shown+24)'));
+console.log('PASS pending MAL: badge, authorized exact scopes, unknown exclusion, refresh and stronger outline');
