@@ -25,6 +25,57 @@ internal static class StartupAccessInput
             Get(policy,"EnableMediaPlayback").ValueKind==JsonValueKind.True;
     }
 
+    // Ordinary users can enter the experimental path only if their live
+    // policy explicitly grants playback and all folders with no restrictions.
+    // The existing production policy check remains mandatory as well.
+    internal static bool EligibleUnrestrictedUser(JsonElement user,Guid profile)
+    {
+        var policy=Get(user,"Policy");
+        bool Empty(string key)=>Get(policy,key).ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ||
+            Get(policy,key).ValueKind==JsonValueKind.Array&&Get(policy,key).GetArrayLength()==0;
+        return Id(user,"Id",profile)&&Get(policy,"IsAdministrator").ValueKind is (JsonValueKind.True or JsonValueKind.False)&&
+            Get(policy,"IsDisabled").ValueKind==JsonValueKind.False&&
+            Get(policy,"EnableMediaPlayback").ValueKind==JsonValueKind.True&&
+            Get(policy,"EnableAllFolders").ValueKind==JsonValueKind.True&&
+            Get(policy,"MaxParentalRating").ValueKind is (JsonValueKind.Null or JsonValueKind.Undefined)&&
+            Empty("BlockedTags")&&Empty("AllowedTags")&&Empty("BlockUnratedItems")&&
+            Empty("AccessSchedules")&&Empty("BlockedMediaFolders")&&Empty("ExcludedFolders");
+    }
+
+    // Only IDs present in the saved library list may appear in the bounded
+    // payload. The live verifier separately compares this list with the
+    // authenticated user's current views. No physical membership bypass.
+    internal static bool VisibleLibraryReferences(ProjectionStartup candidate)
+    {
+        using var doc=JsonDocument.Parse(candidate.MetadataJson);
+        var h=doc.RootElement;
+        var libraries=Get(h,"libraries");
+        if(libraries.ValueKind!=JsonValueKind.Array)return false;
+        var visible=new HashSet<Guid>();
+        foreach(var library in libraries.EnumerateArray())
+            if(!Guid.TryParse(Text(library,"id"),out var id)||id==Guid.Empty||!visible.Add(id))return false;
+        var legacy=Get(h,"legacyLibraries");
+        if(legacy.ValueKind!=JsonValueKind.Array||!Known(legacy,false))return false;
+        foreach(var row in candidate.ResumeRows)
+        {
+            using var media=JsonDocument.Parse(row.Json);
+            if(!Known(Get(media.RootElement,"library_ids"),true))return false;
+            var members=Get(media.RootElement,"member_ids");
+            if(members.ValueKind!=JsonValueKind.Undefined&&
+                (members.ValueKind!=JsonValueKind.Array||members.GetArrayLength()!=0))return false;
+        }
+        return true;
+        bool Known(JsonElement values,bool requireOne)
+        {
+            if(values.ValueKind!=JsonValueKind.Array||requireOne&&values.GetArrayLength()==0)return false;
+            var seen=new HashSet<Guid>();
+            foreach(var value in values.EnumerateArray())
+                if(value.ValueKind!=JsonValueKind.String||!Guid.TryParse(value.GetString(),out var id)||
+                    !visible.Contains(id)||!seen.Add(id))return false;
+            return true;
+        }
+    }
+
     internal static string? VerificationHeader(ProjectionStartup candidate)
     {
         using var doc=JsonDocument.Parse(candidate.MetadataJson);

@@ -18,9 +18,9 @@ public sealed partial class MisioFlixCatalogService
             JsonElement me=default;
             var (origin,auth,uid)=await AuthenticatedUserAsync(caller,cancel,user=>me=user.Clone()).ConfigureAwait(false);
             if(!Guid.TryParse(uid,out var profile)||profile==Guid.Empty||
-               !StartupAccessInput.EligibleAdministrator(me,profile))return null;
+               !StartupAccessInput.EligibleUnrestrictedUser(me,profile))return null;
             var policy=UnitedStartupPolicy(me,profile);
-            if(policy is null||!policy.Value.Administrator||!policy.Value.Unrestricted)return null;
+            if(policy is null||!policy.Value.Unrestricted)return null;
             using var info=await GetJsonAsync(origin,"System/Info/Public",auth,cancel).ConfigureAwait(false);
             if(!Guid.TryParse(Text(Get(info.RootElement,"Id")),out var server)||server==Guid.Empty)return null;
             var scope=new UnitedCatalogScope(server,profile);
@@ -38,7 +38,7 @@ public sealed partial class MisioFlixCatalogService
             async Task<bool> Verify(ProjectionStartup candidate,CancellationToken ct)
             {
                 if(!Current()||candidate.Scope!=new Scope(server,profile)||candidate.MalAccount!=account)return false;
-                var header=StartupAccessInput.VerificationHeader(candidate);if(header is null)return false;
+                var header=StartupAccessInput.VerificationHeader(candidate);if(header is null||!StartupAccessInput.VisibleLibraryReferences(candidate))return false;
                 using var metadata=JsonDocument.Parse(candidate.MetadataJson);
                 async Task<bool> HeaderCurrent()
                 {
@@ -51,11 +51,11 @@ public sealed partial class MisioFlixCatalogService
                 var rows=candidate.ResumeRows.ToDictionary(row=>row.Id.ToString("N"),
                     row=>new UnitedCatalogEntry(row.Id.ToString("N"),UnitedDigest(row.Json),row.Json),StringComparer.Ordinal);
                 // Reuse the production live ID, type, episode/root, library,
-                // collection and final Users/Me verifier. No fabricated old
-                // policy proof: existing null-evidence rule accepts ONLY an
-                // unrestricted administrator. Restricted users use old route.
+                // collection and final Users/Me verifier. Explicit experimental
+                // live-only mode, not fabricated historical policy evidence.
+                // Restricted profiles must still use the fully verified route.
                 if(!await VerifyUnitedStartupAccessAsync(caller,origin,auth,uid,scope,
-                    new UnitedPatchBaseline(rows,header),null,ct,authenticatedUser:me).ConfigureAwait(false))return false;
+                    new UnitedPatchBaseline(rows,header),null,ct,authenticatedUser:me,allowUnrestrictedEngineUser:true).ConfigureAwait(false))return false;
                 if(!await HeaderCurrent().ConfigureAwait(false))return false;
                 // Final live policy, including playback rights, after every
                 // async dependency and before returning to the read stamp CAS.

@@ -79,7 +79,7 @@ public sealed partial class MisioFlixCatalogService
         }
         return allowed;
     }
-    private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null,long? diagnostic=null)
+    private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null,long? diagnostic=null,bool allowUnrestrictedEngineUser=false)
     {
         var phase="unitedStartupPolicy";var phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         void Next(string next){observe?.Invoke(phase,System.Diagnostics.Stopwatch.GetElapsedTime(phaseStarted).TotalMilliseconds);phase=next;phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();}
@@ -95,7 +95,16 @@ public sealed partial class MisioFlixCatalogService
             // Missing migration evidence is accepted only for an unrestricted administrator.
             string? oldPolicy=null;
             if(evidenceJson is not null){using var ev=JsonDocument.Parse(evidenceJson);oldPolicy=Text(Get(ev.RootElement,"Policy"));}
-            if(!policy.Value.Unrestricted||(oldPolicy!=policy.Value.Hash&&!policy.Value.Administrator))return false;
+            // The engine-only opt-in is a separate live access decision, never
+            // a claim that the saved policy or source freshness was proven.
+            // Legacy callers retain the original policy-evidence requirement.
+            bool engineUser=false;
+#if UNITED_ENGINE_DEVELOPMENT
+            engineUser=allowUnrestrictedEngineUser&&authenticatedUser is { } currentUser&&
+                MisioFlix.United.Development.StartupAccessInput.EligibleUnrestrictedUser(currentUser,scope.Profile);
+#endif
+            if(!policy.Value.Unrestricted||(oldPolicy!=policy.Value.Hash&&!policy.Value.Administrator&&!engineUser))return false;
+            if(allowUnrestrictedEngineUser&&!engineUser)return false;
             using var h=JsonDocument.Parse(baseline.HeaderJson);var header=h.RootElement;
             var account=Get(header,"malAccount");if(!account.TryGetInt32(out var linked)||linked!=_mal.LinkedMalAccountId(uid))return false;
             var oldViews=Get(header,"libraries").Deserialize<HomeLibrary[]>();if(oldViews is null)return false;

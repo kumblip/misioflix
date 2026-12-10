@@ -15,6 +15,27 @@ internal static class StartupAccessInputTests
         Check(!StartupAccessInput.EligibleAdministrator(User(playback:false),scope.Profile),"no playback permission refused");
         Check(!StartupAccessInput.EligibleAdministrator(User(id:Guid.NewGuid()),scope.Profile),"cross-profile identity refused");
         Check(!StartupAccessInput.EligibleAdministrator(JsonSerializer.SerializeToElement(new{Id=scope.Profile}),scope.Profile),"missing policy refused");
+        JsonElement Live(bool admin=false,bool disabled=false,bool playback=true,bool all=true,int? rating=null,
+            string[]? tags=null,string[]? allowed=null,string[]? unrated=null,string[]? schedules=null,
+            string[]? blocked=null,string[]? excluded=null,Guid? id=null)
+            =>JsonSerializer.SerializeToElement(new{Id=id??scope.Profile,Policy=new{IsAdministrator=admin,
+                IsDisabled=disabled,EnableMediaPlayback=playback,EnableAllFolders=all,MaxParentalRating=rating,
+                BlockedTags=tags??[],AllowedTags=allowed??[],BlockUnratedItems=unrated??[],
+                AccessSchedules=schedules??[],BlockedMediaFolders=blocked??[],ExcludedFolders=excluded??[]}});
+        Check(StartupAccessInput.EligibleUnrestrictedUser(Live(),scope.Profile),"ordinary unrestricted user eligible");
+        Check(StartupAccessInput.EligibleUnrestrictedUser(Live(admin:true),scope.Profile),"unrestricted administrator eligible");
+        Check(!StartupAccessInput.EligibleUnrestrictedUser(Live(disabled:true),scope.Profile),"disabled ordinary user refused");
+        Check(!StartupAccessInput.EligibleUnrestrictedUser(Live(playback:false),scope.Profile),"no playback refused");
+        Check(!StartupAccessInput.EligibleUnrestrictedUser(Live(all:false),scope.Profile),"restricted folders refused");
+        Check(!StartupAccessInput.EligibleUnrestrictedUser(Live(rating:12),scope.Profile),"parental rating refused");
+        Check(!StartupAccessInput.EligibleUnrestrictedUser(Live(tags:["hidden"]),scope.Profile),"blocked tags refused");
+        Check(!StartupAccessInput.EligibleUnrestrictedUser(Live(allowed:["safe"]),scope.Profile),"allowed tags refused");
+        Check(!StartupAccessInput.EligibleUnrestrictedUser(Live(unrated:["Movie"]),scope.Profile),"unrated restriction refused");
+        Check(!StartupAccessInput.EligibleUnrestrictedUser(Live(schedules:["night"]),scope.Profile),"schedule restriction refused");
+        Check(!StartupAccessInput.EligibleUnrestrictedUser(Live(blocked:["folder"]),scope.Profile),"blocked folders refused");
+        Check(!StartupAccessInput.EligibleUnrestrictedUser(Live(excluded:["folder"]),scope.Profile),"excluded folders refused");
+        Check(!StartupAccessInput.EligibleUnrestrictedUser(Live(id:Guid.NewGuid()),scope.Profile),"foreign user refused");
+        Check(!StartupAccessInput.EligibleUnrestrictedUser(User(admin:false),scope.Profile),"missing folder policy refused");
         var metadata=JsonSerializer.Serialize(new{server=scope.S,profile=scope.P,malAccount=123,
             languageRevision="fixture",libraries=Array.Empty<object>(),carouselRules=new{},malConnection=new{connected=true,username="fixture",malUserId=123},
             resumeItems=new[]{new{id=episode.ToString("N"),catalog_id=root.ToString("N"),resume_type="Episode"}},resumeHasMore=true});
@@ -43,6 +64,27 @@ internal static class StartupAccessInputTests
         Check(StartupAccessInput.VerificationHeader(candidate with {ResumeRows=[new(root,n.ToJsonString())]}) is null,"variant badge refused");
         n.Remove("cardVariants");n.Remove("nativeType");
         Check(StartupAccessInput.VerificationHeader(candidate with {ResumeRows=[new(root,n.ToJsonString())]}) is null,"missing native type refused");
+        var library=Guid.NewGuid();var foreign=Guid.NewGuid();
+        var meta=JsonNode.Parse(metadata)!.AsObject();
+        meta["libraries"]=JsonSerializer.SerializeToNode(new[]{new{id=library.ToString("N")}});
+        meta["legacyLibraries"]=JsonSerializer.SerializeToNode(new[]{library.ToString("N")});
+        var bounded=JsonNode.Parse(media)!.AsObject();
+        bounded["library_ids"]=JsonSerializer.SerializeToNode(new[]{library.ToString("N")});
+        ProjectionStartup Bounded()=>candidate with {MetadataJson=meta.ToJsonString(),ResumeRows=[new(root,bounded.ToJsonString())]};
+        Check(StartupAccessInput.VisibleLibraryReferences(Bounded()),"known library references accepted");
+        bounded["library_ids"]=JsonSerializer.SerializeToNode(new[]{foreign.ToString("N")});
+        Check(!StartupAccessInput.VisibleLibraryReferences(Bounded()),"foreign row library refused");
+        bounded["library_ids"]=new JsonArray();
+        Check(!StartupAccessInput.VisibleLibraryReferences(Bounded()),"unscoped row refused");
+        bounded["library_ids"]=JsonSerializer.SerializeToNode(new[]{library.ToString("N")});
+        meta["legacyLibraries"]=JsonSerializer.SerializeToNode(new[]{foreign.ToString("N")});
+        Check(!StartupAccessInput.VisibleLibraryReferences(Bounded()),"foreign legacy library refused");
+        meta["legacyLibraries"]=new JsonArray();
+        bounded["member_ids"]=JsonSerializer.SerializeToNode(new[]{foreign.ToString("N")});
+        Check(!StartupAccessInput.VisibleLibraryReferences(Bounded()),"unverified member refused");
+        bounded.Remove("member_ids");
+        meta["libraries"]=JsonSerializer.SerializeToNode(new[]{new{id=library.ToString("N")},new{id=library.ToString("N")}});
+        Check(!StartupAccessInput.VisibleLibraryReferences(Bounded()),"duplicate library refused");
         Console.WriteLine("All C# startup access input tests passed.");
     }
 }
