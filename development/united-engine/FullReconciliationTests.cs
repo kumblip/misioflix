@@ -1,0 +1,122 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+namespace MisioFlix.United.Development;
+internal static class FullReconciliationTests
+{
+    internal static void Run(string directory)
+    {
+        var path=Path.Combine(directory,"full-reconciliation.db");
+        var store=new EngineStore(path,32);
+        var a=new Scope(Guid.NewGuid(),Guid.NewGuid());var b=new Scope(a.Server,Guid.NewGuid());
+        var root=Guid.NewGuid();var season=Guid.NewGuid();var movie=Guid.NewGuid();var box=Guid.NewGuid();var lib=Guid.NewGuid();var collectionLib=Guid.NewGuid();var source=Guid.NewGuid();
+        var key="custom:"+Guid.NewGuid().ToString("N");var emptyKey="custom:"+Guid.NewGuid().ToString("N");
+        var now=new DateTimeOffset(2026,1,1,0,0,0,TimeSpan.Zero);
+        long Ms(int d)=>now.AddDays(d).ToUnixTimeMilliseconds();
+        var cps=Enum.GetValues<Domain>().Select(d=>new Checkpoint(d,new string('a',64))).ToArray();
+        void Check(bool yes,string label){if(!yes)throw new Exception("Full reconciliation: "+label);Console.WriteLine("PASS full reconciliation: "+label);}
+        void Sql(string sql)
+        {
+            using var db=new SqliteConnection($"Data Source={path};Pooling=False;Foreign Keys=True");db.Open();
+            using var c=db.CreateCommand();c.CommandText=sql;c.ExecuteNonQuery();
+        }
+        string Scalar(string sql)
+        {
+            using var db=new SqliteConnection($"Data Source={path};Pooling=False;Foreign Keys=True");db.Open();
+            using var c=db.CreateCommand();c.CommandText=sql;return c.ExecuteScalar()?.ToString()??"";
+        }
+        string ScopeWhere(Scope s)=>"server='"+s.S+"' AND profile='"+s.P+"'";
+        string IndexWhere(Scope s)=>"server='"+s.S+"' AND scope='"+s.P+"'";
+        string Rev(Scope s)=>Scalar("SELECT revision FROM profiles WHERE "+ScopeWhere(s));
+        string Count(Scope s)=>Scalar("SELECT row_count FROM profiles WHERE "+ScopeWhere(s));
+        string View(Scope s,string k)=>Scalar("SELECT members_json FROM profile_carousel_views WHERE "+ScopeWhere(s)+" AND view_key='"+k+"'");
+        string Mal(Scope s)=>Scalar("SELECT entry_json FROM profile_mal_entries WHERE "+ScopeWhere(s)+" AND mal_id='101'");
+        string Due(Scope s)=>Scalar("SELECT min(due_ms) FROM united_temporal_due WHERE "+IndexWhere(s));
+        JsonElement Row(Guid id,string type,string title,Guid library,Guid[] boxes,Guid[] members)=>JsonSerializer.SerializeToElement(new{
+            id=id.ToString("N"),type,title,parent_series_id=type=="Season"?root.ToString("N"):null,
+            library_ids=new[]{library.ToString("N")},shelf_ids=new[]{library.ToString("N")},
+            collection_ids=boxes.Select(x=>x.ToString("N")).ToArray(),member_ids=type=="BoxSet"?members.Select(x=>x.ToString("N")).ToArray():null,
+            facts=new{watch_status="started",last_played=id==movie?"2026-01-01T00:00:00Z":null},card=new{title,progress=0}});
+        // Non-collections must not have a member_ids field at all.
+        JsonElement Media(Guid id,string type,string title,Guid[] boxes)
+        {
+            var n=JsonNode.Parse(Row(id,type,title,lib,boxes,[]).GetRawText())!.AsObject();n.Remove("member_ids");
+            return JsonSerializer.SerializeToElement(n);
+        }
+        var movieRow=Media(movie,"Movie","Movie",[box]);var rootRow=Media(root,"Series","Series",[]);var seasonRow=Media(season,"Season","Season",[]);
+        var boxRow=Row(box,"BoxSet","Collection",collectionLib,[],[movie]);
+        JsonElement[] rows=[movieRow,rootRow,seasonRow,boxRow];
+        object Entry(int progress)=>new{mal_id=101,status="watching",score=7,episodes_watched=(int?)progress,times_rewatched=(int?)0,is_rewatching=(bool?)false};
+        object Archive(int progress)
+        {
+            var entry=Entry(progress);
+            return new{account=1001,complete=true,full=true,asOf=now,count=1,entries=new Dictionary<string,object>{{"101",entry}},
+                versions=new Dictionary<string,string>{{"101",Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(entry)))}},removed=Array.Empty<int>()};
+        }
+        JsonElement Header(Scope s,int progress=1)=>JsonSerializer.SerializeToElement(new{schemaVersion=1,server=s.S,profile=s.P,
+            languageRevision="fixture",coverage=new[]{"media","cards","collections","search","watch","history","finish","flags","mal","watchlist","resume","localWatchSummary"},
+            libraries=new[]{new{id=lib.ToString("N"),name="Media",category="movies"},new{id=collectionLib.ToString("N"),name="Collections",category="collections"}},
+            legacyLibraries=Array.Empty<string>(),
+            carouselRules=new{customCarousels=new object[]{new{key,status="started",ranges=new{days=new[]{2,3}}},new{key=emptyKey,status="completed"}}},
+            malAccount=1001,malConnection=new{connected=true,malUserId=1001,username="fixture"},mal=Archive(progress),
+            resume=new{items=Array.Empty<object>(),hidden=Array.Empty<object>()},
+            pendingMal=new{items=Array.Empty<object>(),count=0,unknown=1,connected=true}});
+        FullSourceObservation CaptureFull(Scope s,bool complete=true)=>new(store.Capture(s,true)!,complete,cps,
+            [new(Domain.Metadata,source,root,new string('b',64))],[new(DependencyKind.Family,source,root,false)]);
+        FullProfileObservation Observe(Scope s,JsonElement[] data,int progress=1,bool complete=true)=>new(CaptureFull(s,complete),Header(s,progress),data,new Dictionary<Guid,int>{{movie,1}});
+        store.Initialize();Sql(ProductionRowFixture.DatabaseDdl);
+        Sql("CREATE TABLE source_migrations(domain TEXT PRIMARY KEY) WITHOUT ROWID; CREATE TABLE source_records(domain TEXT NOT NULL, owner TEXT NOT NULL, record_key TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY(domain,owner,record_key)) WITHOUT ROWID;");
+        Sql("INSERT INTO source_migrations VALUES('watch-history'); INSERT INTO source_records VALUES('watch-history','"+a.P+"','"+movie.ToString("N")+"','{\"progress\":42}');");
+        store.Register(a);store.Register(b);
+        Check(store.ReconcileShared(CaptureFull(a.Shared,false))==CommitResult.Ineligible,"incomplete shared observation refused");
+        Check(store.ReconcileShared(CaptureFull(a.Shared))==CommitResult.Committed,"initial shared reset");
+        var initial=Observe(a,rows);
+        Check(store.ReconcileProfile(initial with {Sources=initial.Sources with {Complete=false}},()=>now).Status==CommitResult.Ineligible&&Rev(a)=="","incomplete initial observation cannot publish");
+        Check(store.ReconcileProfile(initial with {Rows=[seasonRow]},()=>now).Status==CommitResult.Ineligible&&Rev(a)=="","orphan season refused");
+        Check(store.ReconcileProfile(initial with {Rows=[movieRow]},()=>now).Status==CommitResult.Ineligible&&Rev(a)=="","dangling collection refused");
+        Check(store.ReconcileProfile(initial with {Header=Header(b)},()=>now).Status==CommitResult.Ineligible&&Rev(a)=="","wrong scope refused");
+        var credential=JsonNode.Parse(movieRow.GetRawText())!.AsObject();credential["token"]="fixture";
+        Check(store.ReconcileProfile(initial with {Rows=[JsonSerializer.SerializeToElement(credential),rootRow,seasonRow,boxRow]},()=>now).Status==CommitResult.Ineligible&&Rev(a)=="","credential field refused");
+        var result=store.ReconcileProfile(initial,()=>now);
+        Check(result.Status==CommitResult.Committed&&result.Header!.Count==4&&result.Header.NextCheck==Ms(2)&&Rev(a)==result.Header.Revision,"initial complete projection and deadline");
+        Check(View(a,"library:collections")!=""&&View(a,"library:collections")!="[]"&&View(a,"library:"+collectionLib.ToString("N"))!="[]"&&View(a,emptyKey)=="[]"&&View(a,key)=="[]","collections and explicit empty views");
+        Check(Due(a)==Ms(2).ToString()&&store.ReadProjectionSeal(a)?.PendingUnknowns[movie]==1,"complete temporal index and pending map");
+        Check(store.ReconcileProfile(Observe(b,rows),()=>now).Status==CommitResult.Committed,"sibling initial reconciliation");
+        var bRev=Rev(b);var bState=store.GetState(b);var oldRev=Rev(a);var oldMal=Mal(a);
+        Check(Scalar("SELECT count(*) FROM shared_items WHERE server='"+a.S+"'")=="4","metadata deduplicated across profiles");
+        store.MarkGap(a,GapReason.Restart);var oldState=store.GetState(a);
+        Check(store.ReadProjectionSeal(a) is null,"gap makes old seal unusable");
+        var freshMovie=Media(movie,"Movie","Renamed movie",[]);
+        var replacement=Observe(a,[freshMovie],2);
+        // Replace the index with a fresh empty set. Source history remains.
+        replacement=replacement with {Sources=replacement.Sources with {Fingerprints=[],Dependencies=[]}};
+        Sql("CREATE TRIGGER reject_full_seal BEFORE UPDATE ON profile_validation BEGIN SELECT RAISE(ABORT,'full seal fault'); END;");
+        bool failed=false;try{store.ReconcileProfile(replacement,()=>now.AddDays(2));}catch(SqliteException){failed=true;}
+        Check(failed&&store.GetState(a)==oldState&&Rev(a)==oldRev&&Count(a)=="4"&&Mal(a)==oldMal&&Due(a)==Ms(2).ToString()&&
+            Scalar("SELECT count(*) FROM united_source_fingerprint WHERE "+IndexWhere(a))=="1","failure rolls back entire old projection and indices");
+        Sql("DROP TRIGGER reject_full_seal;");
+        int calls=0;failed=false;
+        try{store.ReconcileProfile(replacement,()=>++calls>=3?now.AddDays(4):now.AddDays(2));}catch(InvalidDataException){failed=true;}
+        Check(failed&&store.GetState(a)==oldState&&Rev(a)==oldRev,"clock crossing rolls back reset");
+        Check(store.Append(a,new(Guid.NewGuid(),Domain.NativeUser,EventKind.Invalidate,movie))==AppendResult.Added,"new event during full source capture");
+        Check(store.ReconcileProfile(replacement,()=>now.AddDays(2)).Status==CommitResult.Superseded&&Rev(a)==oldRev,"stale full capture refused");
+        replacement=replacement with {Sources=CaptureFull(a) with {Fingerprints=[],Dependencies=[]}};
+        var repaired=store.ReconcileProfile(replacement,()=>now.AddDays(2));
+        Check(repaired.Status==CommitResult.Committed&&repaired.Header!.Count==1&&Count(a)=="1"&&repaired.Header.NextCheck==Ms(4)&&View(a,key)!="[]"&&View(a,"library:collections")=="[]","full replacement recalculates membership and drops absent rows");
+        Check(store.ReadProjectionSeal(a)?.Revision==repaired.Header!.Revision&&store.GetState(a).Cursor==replacement.Sources.Batch.Base.Head&&
+            !store.GetState(a).Gap,"seal and acknowledged reset committed together");
+        Check(Scalar("SELECT count(*) FROM united_source_fingerprint WHERE "+IndexWhere(a))=="0"&&
+            Scalar("SELECT count(*) FROM united_dependency WHERE "+IndexWhere(a))=="0","old fingerprints and dependencies removed");
+        Check(Mal(a)!=oldMal&&Mal(b)==oldMal&&Rev(b)==bRev&&store.GetState(b)==bState&&Count(b)=="4","MAL and other profile isolation");
+        Check(Scalar("SELECT json FROM source_records WHERE owner='"+a.P+"'")=="{\"progress\":42}"&&Scalar("SELECT count(*) FROM source_migrations")=="1","authoritative history and migration marker preserved");
+        Check(Scalar("SELECT count(*) FROM shared_items WHERE server='"+a.S+"'")=="5","sibling retains previous shared variants");
+        var reopened=new EngineStore(path,32);reopened.Initialize();
+        Check(reopened.ReadProjectionSeal(a)?.Revision==repaired.Header.Revision&&reopened.ReadProjectionSeal(b)?.Revision==bRev,"durable seals after reopening");
+        var beforeReset=store.GetState(a);
+        store.MarkGap(a.Shared,GapReason.Restart);
+        Check(store.ReconcileShared(CaptureFull(a.Shared) with {Fingerprints=[],Dependencies=[]})==CommitResult.Committed,"shared full reset replaces source index");
+        Check(store.GetState(a)==beforeReset&&store.ReadSharedChanges(a).Status==PlanStatus.Reconcile&&store.ReadProjectionSeal(a) is null,"shared reset cannot be replayed as empty delta");
+        Console.WriteLine("All C# full reconciliation tests passed.");
+    }
+}
