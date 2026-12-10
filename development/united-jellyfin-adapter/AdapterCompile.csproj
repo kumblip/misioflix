@@ -18,6 +18,7 @@
     <Compile Include="../united-engine/FamilyCalculation.cs" Link="FamilyCalculation.cs" />
     <Compile Include="../united-engine/FamilyViews.cs" Link="FamilyViews.cs" />
     <Compile Include="../united-engine/TemporalIndex.cs" Link="TemporalIndex.cs" />
+    <Compile Include="../united-engine/TimedViews.cs" Link="TimedViews.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.MisioFlix/Services/UnitedCarouselText.cs" Link="UnitedCarouselText.cs" />
     <Compile Include="../../src/Jellyfin.Plugin.MisioFlix/Configuration/PluginConfiguration.cs" Link="PluginConfiguration.cs" />
   </ItemGroup>

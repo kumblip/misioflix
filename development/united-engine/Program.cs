@@ -103,6 +103,7 @@ try
     FamilyCalculationTests.Run(directory);
     FamilyViewTests.Run(directory);
     TemporalIndexTests.Run(directory);
+    TimedViewTests.Run(directory);
     Console.WriteLine("All C# engine tests passed.");
 }
 finally{Directory.Delete(directory,true);}
