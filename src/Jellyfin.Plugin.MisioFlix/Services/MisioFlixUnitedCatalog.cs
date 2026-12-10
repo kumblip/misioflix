@@ -74,6 +74,12 @@ public sealed partial class MisioFlixCatalogService
         var diagnostic=MisioFlixDiagnostics.Begin("unitedSync");
         var started=System.Diagnostics.Stopwatch.GetTimestamp();
         void Observe(string operation,double ms){if(diagnostic is long gen)MisioFlixDiagnostics.Complete(operation,gen,ms,false);}
+        Observe(revision is null?"unitedRequestNoRevision":"unitedRequestWithRevision",0);
+        if(startup)Observe("unitedRequestStartup",0);if(fresh)Observe("unitedRequestFresh",0);if(fullCheck)Observe("unitedRequestFullCheck",0);
+        void CountPacket(UnitedCatalogPacket packet)
+        {
+            if(diagnostic is long gen)MisioFlixDiagnostics.CountWork(gen,("unitedResponseRows",packet.Count),("unitedResponseChangedRows",packet.Changed.Length),("unitedResponseRemovedRows",packet.Removed.Length),("unitedResponseHeaderEdits",packet.HeaderEdits?.Length??0),("unitedResponseCarouselViews",packet.CarouselViews?.Length??0));
+        }
         var authStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         JsonElement? startupUser=null;
         var (origin,auth,uid)=await AuthenticatedUserAsync(caller,cancel,
@@ -95,7 +101,7 @@ public sealed partial class MisioFlixCatalogService
         if(startup&&revision is null&&!fresh&&!fullCheck&&accessClock.Active)
         {
             var fast=await UnitedStore().TryReadStartupAsync(scope,schemaVersion,
-                (baseline,evidence,ct)=>VerifyUnitedStartupAccessAsync(caller,origin,auth,uid,scope,baseline,evidence,ct,Observe,startupUser),
+                (baseline,evidence,ct)=>VerifyUnitedStartupAccessAsync(caller,origin,auth,uid,scope,baseline,evidence,ct,Observe,startupUser,diagnostic),
                 ()=>UnitedSourceClock.Current(user)==accessClock&&UnitedSourceClock.Ticket(user)==initialTicket&&Plugin.Instance?.Configuration.Enabled==true,cancel,Observe).ConfigureAwait(false);
             Observe(fast is null?"unitedStartupRejected":"unitedStartupServed",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             if(fast is not null)
@@ -104,16 +110,20 @@ public sealed partial class MisioFlixCatalogService
                 Observe("unitedSync",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                 // Do NOT mark background freshness: this packet has live
                 // access but its source metadata has not yet been reconciled.
+                Observe("unitedResponseFull",0);
+                CountPacket(fast);
                 return fast with {SourceRevision=initialTicket.Revision,AccessRevision=initialTicket.AccessRevision,DiskPersisted=true};
             }
         }
+        var externalStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         var external=UnitedExternalStamp(uid);
+        Observe("unitedExternalStamp",System.Diagnostics.Stopwatch.GetElapsedTime(externalStarted).TotalMilliseconds);
         // A foreground request may share another foreground proof only when
         // the authenticated generation and external stamps are identical.
         // A deliberate full check never joins a proof-only flight, but
         // concurrent full checks of the same authenticated generation coalesce.
         var credential=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{auth}\n{accessClock.Active}:{accessClock.Shared}:{accessClock.Profile}:{external}:{fresh}:{fullCheck}"))).ToLowerInvariant();
-        var input=new UnitedInputPages();
+        var input=new UnitedInputPages{Observe=Observe};
         var packet = await UnitedStore().ExchangeAsync(scope,schemaVersion,revision,ct=>BuildUnitedProjectionAsync(caller,origin,auth,uid,scope,input,ct),cancel,credential,external is null,async ct=>{
             var (liveOrigin,liveAuth,liveUser)=await AuthenticatedUserAsync(caller,ct).ConfigureAwait(false);
             if(liveOrigin!=origin||liveAuth!=auth||Guid.Parse(liveUser)!=user)throw new UnauthorizedAccessException("United joined profile changed");
@@ -137,6 +147,8 @@ public sealed partial class MisioFlixCatalogService
         var durable=UnitedStore().IsDurable(scope,packet.Revision);
         if(durable)UnitedBackgroundState.Mark(scope,backgroundTicket);
         Observe("unitedSync",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        Observe(packet.Mode=="full"?"unitedResponseFull":packet.Mode=="delta"?"unitedResponseDelta":"unitedResponseUnchanged",0);
+        CountPacket(packet);
         return packet with {SourceRevision=publishedTicket.Revision,AccessRevision=publishedTicket.AccessRevision,DiskPersisted=durable};
     }
 

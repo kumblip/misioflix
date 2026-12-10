@@ -765,18 +765,21 @@
     const timeout = window.setTimeout(() => control.abort(), timeoutMs);
     const cancel=()=>control.abort();
     if(signal?.aborted)cancel();else signal?.addEventListener('abort',cancel,{once:true});
+    const headerEnd=path==='/catalog/united/sync'?globalThis.window?.MisioFlixDiagnosticSession?.start('united.responseHeaders'):null;
     try {
       const result = await fetch(API + path, {
         method, cache:'no-store', signal:control.signal,
         headers: {...authHeader(), ...(payload ? {'Content-Type':'application/json'} : {})},
         ...(payload ? {body:JSON.stringify(payload)} : {})
       });
+      headerEnd?.();
       if(!sameRequestSession())throw Error('Zmieniono sesję Jellyfin');
       if (!result.ok) {
         if([401,403].includes(result.status)&&diagOwner===owner&&diagOwner===currentToken()){if(typeof invalidateUnitedAccess==='function')invalidateUnitedAccess(true);invalidateWatchIndex();clearSharedPosters();clearSharedMetadata();if(typeof clearRetainedHome==='function'){clearRetainedHome();clearRecommendationCardCache();}}
         throw new Error(`HTTP ${result.status}`);
       }
-      const data = await result.json();
+      const jsonEnd=path==='/catalog/united/sync'?globalThis.window?.MisioFlixDiagnosticSession?.start('united.responseJson'):null;
+      let data;try{data=await result.json();}finally{jsonEnd?.();}
       if(!sameRequestSession())throw Error('Zmieniono sesję Jellyfin');
       if(diagOwner===owner && diagOwner===currentToken()){
         if(['/home/library-cards','/home/recommendation-cards','/home/shelf','/home/shelves','/home/shelves/sync','/home/collections','/home/recommendation-watch-status','/catalog','/catalog/sync'].includes(path.split('?')[0]))adaptiveNoteRead(performance.now()-adaptiveStarted);
@@ -786,7 +789,7 @@
     } catch(error) {
       if(!signal?.aborted&&sameRequestSession())globalThis.window?.MisioFlixDiagnosticSession?.apiError();
       throw error;
-    } finally { window.clearTimeout(timeout);signal?.removeEventListener('abort',cancel); }
+    } finally { headerEnd?.();window.clearTimeout(timeout);signal?.removeEventListener('abort',cancel); }
   }
   function paw(color) {return globalThis.MisioFlixMarks.paw(document,color,'mf-home-paw');}
   const short = (v,rating=false) => globalThis.MisioFlixMarks.countText(v,{decimal:rating});

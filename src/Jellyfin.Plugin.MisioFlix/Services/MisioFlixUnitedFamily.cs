@@ -32,7 +32,7 @@ public sealed partial class MisioFlixCatalogService
         UnitedInputPages input,UnitedProof previous,UnitedPatchBaseline baseline,UnitedSourceClock.Stamp clock,HashSet<Guid> roots,CancellationToken cancel,bool refreshMetadata=false,JsonElement? malHeader=null,bool reconcileMalPlans=false,MisioFlixMalArchiveService.ArchivedWatchStatuses? sharedMalArchive=null,HashSet<Guid>? metadataItems=null)
     {
         var expected=UnitedExternalStamp(uid);
-        if(expected is null||previous.FamilyIndependent is null||UnitedExternalStamp(uid,exceptFamily:true)!=previous.FamilyIndependent||previous.Files.Any(x=>UnitedFile(x.Key)!=x.Value))return null;
+        if(expected is null||previous.FamilyIndependent is null||UnitedExternalStamp(uid,exceptFamily:true)!=previous.FamilyIndependent||previous.Files.Any(x=>UnitedFile(x.Key)!=x.Value)){input.Mark("unitedFamilyExternalChanged");return null;}
         // The global resume ordering can change after one episode completes.
         // Compare per-root content, not the order of unrelated entries. Only
         // roots whose own resume membership/position changed are dependencies.
@@ -47,9 +47,9 @@ public sealed partial class MisioFlixCatalogService
                 .Where(x=>Guid.TryParse(x.Item.catalog_id,out _)).Select(x=>(Guid.Parse(x.Item.catalog_id),JsonSerializer.Serialize(new{x.Hidden,x.Item})));
         roots=new HashSet<Guid>(roots);
         roots.UnionWith(UnitedResumeDependencies.Changed(ResumeInputs(oldResume),ResumeInputs(visibleResume)));
-        if(roots.Count>UnitedSourceClock.MaxPatchRoots||UnitedSourceClock.Current(scope.Profile)!=clock||UnitedExternalStamp(uid)!=expected)return null;
+        if(roots.Count>UnitedSourceClock.MaxPatchRoots||UnitedSourceClock.Current(scope.Profile)!=clock||UnitedExternalStamp(uid)!=expected){input.Mark("unitedFamilyRootsOrClock");return null;}
         var affected=previous.NativeRows.Where(x=>roots.Contains(x.Value.Root)).Select(x=>x.Key).ToHashSet();
-        if(affected.Count is 0 or >UnitedSourceClock.MaxPatchRows||!roots.IsSubsetOf(affected))return null;
+        if(affected.Count is 0 or >UnitedSourceClock.MaxPatchRows||!roots.IsSubsetOf(affected)){input.Mark("unitedFamilyRowScope");return null;}
         var source=new Dictionary<Guid,(CatalogItem Row,JsonObject Node)>();
         foreach(var id in affected)
         {
@@ -65,8 +65,8 @@ public sealed partial class MisioFlixCatalogService
             source.Add(id,(row,node));
         }
         var family=new UnitedFamilyInputs(roots,previous){Resume=resume,MetadataItems=metadataItems};
-        if(!await VerifyUnitedSourcesAsync(caller,origin,auth,uid,scope,input,previous,expected,cancel,family:family).ConfigureAwait(false))return null;
-        if(!affected.SetEquals(family.Selected.Keys)||family.Resume is null)return null;
+        if(!await VerifyUnitedSourcesAsync(caller,origin,auth,uid,scope,input,previous,expected,cancel,family:family).ConfigureAwait(false)){input.Mark("unitedFamilySourcesRejected");return null;}
+        if(!affected.SetEquals(family.Selected.Keys)||family.Resume is null){input.Mark("unitedFamilySelectionRejected");return null;}
         if(metadataItems is not null&&!await ReadUnitedMetadataItemsAsync(origin,auth,uid,metadataItems,family,cancel).ConfigureAwait(false))return null;
         // A family event often means just one native rating. The verified
         // rating-independent page hashes and external stamp prove that none

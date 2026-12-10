@@ -31,7 +31,7 @@ public sealed partial class MisioFlixCatalogService
     private sealed record UnitedStartupItem(string Type,Guid Root);
     // Only IDs and parent relationships on the unrestricted startup path. No UserData,
     // images, overview, NFO, history, MAL HTTP, collection projection or carousel build.
-    private async Task<Dictionary<Guid,UnitedStartupItem>?> ReadUnitedStartupIdsAsync(Uri origin,string auth,string uid,IEnumerable<Guid> ids,CancellationToken cancel,Guid? parent=null)
+    private async Task<Dictionary<Guid,UnitedStartupItem>?> ReadUnitedStartupIdsAsync(Uri origin,string auth,string uid,IEnumerable<Guid> ids,CancellationToken cancel,Guid? parent=null,bool allowMissing=false)
     {
         var requested=ids.Distinct().ToArray();if(requested.Length>UnitedCatalogStore.MaxRows)return null;
         var allowed=new Dictionary<Guid,UnitedStartupItem>();
@@ -54,7 +54,7 @@ public sealed partial class MisioFlixCatalogService
                 if(root==Guid.Empty&&type=="Episode"&&_library.GetItemById(id) is MediaBrowser.Controller.Entities.TV.Episode ep)root=ep.SeriesId;
                 rows.Add(id,new(type,root));
             }
-            return remaining.Count==0?rows:null;
+            return allowMissing?rows:remaining.Count==0?rows:null;
         }
         async Task<Dictionary<Guid,UnitedStartupItem>?> ReadCompatibleBatch(Guid[] batch)
         {
@@ -79,7 +79,7 @@ public sealed partial class MisioFlixCatalogService
         }
         return allowed;
     }
-    private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null)
+    private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null,long? diagnostic=null)
     {
         var phase="unitedStartupPolicy";var phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         void Next(string next){observe?.Invoke(phase,System.Diagnostics.Stopwatch.GetElapsedTime(phaseStarted).TotalMilliseconds);phase=next;phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();}
@@ -148,16 +148,49 @@ public sealed partial class MisioFlixCatalogService
             var memberships=new Dictionary<Guid,(Guid Id,string Name)[]>();
             var oldBadges=new Dictionary<Guid,(int Count,string Name)>();
             var jfUser=_users.GetUserById(scope.Profile);if(jfUser is null)return false;
+            // Direct authenticated library membership was already an accepted alternative
+            // to physical membership in 274. Batch it for large libraries first; only
+            // a positive matching ID/type/root can replace a physical lookup. No
+            // negative result grants access, and all unproven edges take the old path.
+            var direct=new Dictionary<Guid,HashSet<Guid>>();
+            var groups=new Dictionary<Guid,HashSet<Guid>>();
+            var viewIds=new HashSet<Guid>();foreach(var view in views){if(!Guid.TryParse(view.id,out var viewId))return false;viewIds.Add(viewId);}
+            foreach(var (id,row) in rows)foreach(var library in Strings(Get(row,"library_ids")))
+            {
+                if(!Guid.TryParse(library,out var lib))return false;
+                if(viewIds.Contains(lib)){if(!groups.TryGetValue(lib,out var group))groups[lib]=group=new();group.Add(id);}
+            }
+            var directStarted=System.Diagnostics.Stopwatch.GetTimestamp();
+            foreach(var (lib,ids) in groups.Where(x=>x.Value.Count>=128))
+            {
+                cancel.ThrowIfCancellationRequested();
+                // The hint may fail for a virtual or nested library; use the existing
+                // per-row physical/scoped verification in that case.
+                Dictionary<Guid,UnitedStartupItem>? found;
+                try{found=await ReadUnitedStartupIdsAsync(origin,auth,uid,ids,cancel,parent:lib,allowMissing:true).ConfigureAwait(false);}
+                catch(HttpRequestException){found=null;}
+                if(found is null)continue;
+                direct[lib]=found.Where(x=>live.TryGetValue(x.Key,out var row)&&row==x.Value).Select(x=>x.Key).ToHashSet();
+            }
+            observe?.Invoke("unitedStartupDirectScope",System.Diagnostics.Stopwatch.GetElapsedTime(directStarted).TotalMilliseconds);
+            double localMs=0,physicalMs=0,collectionMs=0;int localCalls=0,physicalCalls=0,collectionCalls=0,directEdges=0;
+            long Tick()=>System.Diagnostics.Stopwatch.GetTimestamp();
+            double Elapsed(long start)=>System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            try
+            {
             foreach(var (id,row) in rows)
             {
                 cancel.ThrowIfCancellationRequested();var now=live[id];var type=Text(Get(row,"type"));var native=Text(Get(row,"nativeType"));
-                if(native!=now.Type||_library.GetItemById(id) is not BaseItem local)return false;
+                var localStarted=Tick();var local=_library.GetItemById(id);localMs+=Elapsed(localStarted);localCalls++;
+                if(native!=now.Type||local is null)return false;
                 if(native=="Folder"?AnimeFolderMediaType(local.Path)!=type:native!=type)return false;
                 if(type=="Season"&&(!Guid.TryParse(Text(Get(row,"parent_series_id")),out var parent)||now.Root!=parent))return false;
-                var physical=_library.GetCollectionFolders(local).Select(f=>f.Id).ToHashSet();
+                HashSet<Guid>? physical=null;
                 foreach(var library in Strings(Get(row,"library_ids")))
                 {
                     if(!Guid.TryParse(library,out var lib))return false;
+                    if(direct.TryGetValue(lib,out var verified)&&verified.Contains(id)){directEdges++;continue;}
+                    if(physical is null){var at=Tick();physical=_library.GetCollectionFolders(local).Select(f=>f.Id).ToHashSet();physicalMs+=Elapsed(at);physicalCalls++;}
                     if(!physical.Contains(lib)){if(!scoped.TryGetValue(lib,out var group))scoped[lib]=group=new();group.Add(id);}
                 }
                 var localWatch=Get(row,"localWatch");var next=Text(Get(localWatch,"nextItem"));
@@ -176,7 +209,7 @@ public sealed partial class MisioFlixCatalogService
                 var collections=Strings(Get(row,"collection_ids"));
                 if(collections.Count>0||oldBadges.ContainsKey(id))
                 {
-                    var actual=_collections.GetCollectionsContainingItem(jfUser,id).Select(x=>(x.Id,x.Name)).OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id).ToArray();
+                    var at=Tick();var actual=_collections.GetCollectionsContainingItem(jfUser,id).Select(x=>(x.Id,x.Name)).OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id).ToArray();collectionMs+=Elapsed(at);collectionCalls++;
                     if(collections.Any(x=>!Guid.TryParse(x,out var box)||!rows.ContainsKey(box)||!actual.Any(a=>a.Id==box)))return false;
                     // Badge dependencies may be hidden even though the root is visible.
                     if(oldBadges.ContainsKey(id)&&(actual.Length==0||!rows.ContainsKey(actual[0].Id)))return false;
@@ -187,6 +220,13 @@ public sealed partial class MisioFlixCatalogService
             // user-scoped collection manager (both directions on disk).
             foreach(var (id,row) in rows)foreach(var member in Strings(Get(row,"member_ids")))
                 if(!Guid.TryParse(member,out var root)||!memberships.TryGetValue(root,out var actual)||!actual.Any(x=>x.Id==id))return false;
+            }
+            finally
+            {
+                observe?.Invoke("unitedStartupLocalLookup",localMs);observe?.Invoke("unitedStartupPhysicalLookup",physicalMs);observe?.Invoke("unitedStartupCollectionLookup",collectionMs);
+                if(diagnostic is long gen)
+                    MisioFlixDiagnostics.CountWork(gen,("unitedStartupLocalCalls",localCalls),("unitedStartupPhysicalCalls",physicalCalls),("unitedStartupCollectionCalls",collectionCalls),("unitedStartupDirectEdges",directEdges),("unitedStartupRows",rows.Count),("unitedStartupReferencesCount",references.Count));
+            }
             Next("unitedStartupScopedIds");
             foreach(var (lib,ids) in scoped)
             {

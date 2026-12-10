@@ -500,7 +500,9 @@ public sealed partial class UnitedCatalogStore
         Func<string,UnitedPatchBaseline,CancellationToken,Task<UnitedWatchlistPatch?>>? patchColdRows=null)
     {
         var gate=ScopeGates[(int)((uint)scope.GetHashCode()% (uint)ScopeGates.Length)];
+        var waitStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         await gate.WaitAsync(cancel).ConfigureAwait(false);
+        observe?.Invoke("unitedScopeWait",System.Diagnostics.Stopwatch.GetElapsedTime(waitStarted).TotalMilliseconds);
         try
         {
             if(stillCurrent is not null&&!stillCurrent())throw new InvalidOperationException("United background generation changed");

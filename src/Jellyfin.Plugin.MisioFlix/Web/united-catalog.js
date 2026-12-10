@@ -14,7 +14,10 @@
   const frozen=x=>{if(x&&typeof x==='object'&&!Object.isFrozen(x)){for(const v of Object.values(x))frozen(v);Object.freeze(x);}return x;};
   // Pure SHA-256 fallback for a Jellyfin server served over HTTP (no secure WebCrypto context).
   const K=new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
-  const encoder=new TextEncoder(),hex=xs=>Array.from(xs,x=>x.toString(16).padStart(2,'0')).join('');
+  const encoder=new TextEncoder(),hexTable=Array.from({length:256},(_,x)=>x.toString(16).padStart(2,'0'));
+  const hex=xs=>{let result='';for(const x of xs)result+=hexTable[x];return result;};
+  const trace=(event,counts)=>globalThis.MisioFlixDiagnosticSession?.united?.(event,counts);
+  const phase=name=>globalThis.MisioFlixDiagnosticSession?.start?.('united.'+name)||(()=>{});
   const rotate=(x,n)=>(x>>>n)|(x<<(32-n));
   function sha256(value){
     const bytes=encoder.encode(value),n=bytes.length,len=Math.ceil((n+9)/64)*64;
@@ -102,8 +105,10 @@
     const edits=packet.headerEdits;
     if(edits!=null)need(packet.mode==='delta'&&packet.headerJson===''&&baseline&&Array.isArray(edits),'Invalid United header delta');
     const headerJson=edits!=null?patchHeader(baseline.headerJson,edits):packet.headerJson===''?baseline?.headerJson:packet.headerJson;
+    const headerEnd=phase("decodeHeader");
     const {header,headerHash,ids}=baseline&&baseline.headerJson===headerJson&&baseline.header.server===session.server&&baseline.header.profile===session.profile&&baseline.headerHash
       ? {header:baseline.header,headerHash:baseline.headerHash,ids:new Set(baseline.header.libraries.map(x=>x.id))}:await decodeHeader(headerJson,session);
+    headerEnd();const recordsEnd=phase("decodeRecords");
     const entries=packet.mode==='full'?new Map():new Map(baseline.entries),touched=new Set();
     for(const id of packet.removed){need(guid(id)&&entries.has(id)&&!touched.has(id),'Invalid removal');touched.add(id);entries.delete(id);}
     // Bound payload before parsing and hash only new/changed records; unchanged records retain object identity.
@@ -112,6 +117,7 @@
       const batch=await Promise.all(packet.changed.slice(i,i+64).map(parseEntry));
       for(const entry of batch){need(!touched.has(entry.id),'Duplicate United update');touched.add(entry.id);const old=entries.get(entry.id)||baseline?.entries.get(entry.id);entries.set(entry.id,old?.hash===entry.hash?old:entry);}
     }
+    recordsEnd();const relationsEnd=phase("decodeRelations");
     need(entries.size===packet.count&&entries.size<=MAX_ROWS,'United count mismatch');
     let bytes=6*headerJson.length;for(const e of entries.values())bytes+=6*e.json.length+1024;
     need(bytes<=MAX_BYTES,'United data budget exceeded');checkRelations(entries,ids);
@@ -120,8 +126,11 @@
       need(plain(header.carouselIndex),'Invalid United carousel index');
       for(const [key,list] of Object.entries(header.carouselIndex))need(typeof key==='string'&&(Array.isArray(list)?new Set(list).size===list.length&&list.every(id=>guid(id)&&entries.has(id)):!!carouselBits(list,entries.size)),'Invalid United carousel member');
     }
+    relationsEnd();const carouselEnd=phase("decodeCarousels");
     const external=await decodeCarouselViews(packet,baseline,header,entries);bytes+=external.bytes;need(bytes<=MAX_BYTES,'United data budget exceeded');
+    carouselEnd();const manifestEnd=phase("decodeManifest");
     need(await digest(manifest(headerHash,entries))===packet.revision,'United manifest checksum mismatch');
+    manifestEnd();
     const changed=[],removed=[];for(const [id,e] of entries)if(baseline?.entries.get(id)?.hash!==e.hash)changed.push(id);
     if(baseline)for(const id of baseline.entries.keys())if(!entries.has(id))removed.push(id);
     return {revision:packet.revision,header,headerHash,headerJson,entries,bytes,changed,removed,carouselOrder:null,carouselViews:external.views};
@@ -296,12 +305,13 @@
     let identity=null,scope=null,active=null,candidate=null,flight=null,generation=0,controller=null,authorizationEpoch=0;
     let writes=Promise.resolve(),persistedRevision=null,persistenceError=null;const overlays=new Map();let headerOverlay=null,localRevision=0;const views=new Map(),listeners=new Set();let viewSaveQueued=false;let stats={requests:0,full:0,delta:0,unchanged:0,localViews:0,discarded:0};
     const tell=event=>{for(const fn of listeners)try{fn(event);}catch(e){onError(e);}};
-    function clear(reason){const old=active;generation++;authorizationEpoch++;controller?.abort();controller=null;flight=null;active=null;candidate=null;overlays.clear();headerOverlay=null;localRevision++;views.clear();if(old)tell({kind:'clear',reason});}
+    function clear(reason){trace('cleared',{reasonCode:({'session':1,'invalid authorized response':2,'authorization or integrity':3,'access changed':4,'reset':5})[reason]||0});const old=active;generation++;authorizationEpoch++;controller?.abort();controller=null;flight=null;active=null;candidate=null;overlays.clear();headerOverlay=null;localRevision++;views.clear();if(old)tell({kind:'clear',reason});}
     function bind(){const next=getSession(),key=sessionKey(next);if(key!==identity){identity=key;scope=key?{server:next.server,profile:next.profile}:null;persistedRevision=null;persistenceError=null;clear('session');}return key;}
     function ready(){bind();return !!identity&&!!active;}
     function requireActive(){need(ready(),'United catalog not authorized');return active;}
     function current(key,gen){return sessionKey(getSession())===key&&identity===key&&generation===gen;}
     function persist(s,key,gen,previous){if(!storage)return;const disk=diskKey(scope);writes=writes.catch(onError).then(async()=>{if(!current(key,gen))return;
+      const end=phase("persist");try{
       let result;
       if(previous&&typeof storage.writeDelta==='function'&&persistedRevision===previous.revision){
         const changed=s.changed.map(id=>{const {hash,json}=s.entries.get(id);return {id,hash,json};});
@@ -310,8 +320,9 @@
       }else result=await storage.write(disk,serialize(s),s.bytes);
       if(result===false)throw Error('Przekroczono limit IndexedDB');
       if(current(key,gen)){persistedRevision=s.revision;persistenceError=null;}
+      }finally{end();}
     }).catch(error=>{if(current(key,gen)){persistedRevision=null;persistenceError=String(error?.message||error);}onError(error);});}
-    async function loadDisk(expected,key,gen){if(!storage)return null;try{const raw=await storage.read(diskKey(expected));if(!current(key,gen))return null;if(!raw){persistedRevision=null;return null;}const decoded=await decode(raw,null,expected);if(!current(key,gen))return null;persistedRevision=decoded.revision;
+    async function loadDisk(expected,key,gen){if(!storage)return null;try{const end=phase("diskRead");let raw;try{raw=await storage.read(diskKey(expected));}finally{end();}if(!current(key,gen))return null;if(!raw){persistedRevision=null;return null;}const decodeEnd=phase("diskDecode");let decoded;try{decoded=await decode(raw,null,expected);}finally{decodeEnd();}if(!current(key,gen))return null;persistedRevision=decoded.revision;
       if(!active&&storage.readViews){try{const list=await storage.readViews(diskKey(expected),decoded.revision);if(current(key,gen)&&!active)restoreViews(list,decoded);}catch(e){onError(e);}}
       return decoded;}catch(e){if(current(key,gen)){persistedRevision=null;persistenceError=String(e?.message||e);}onError(e);return null;}}
     function saveViews(){
@@ -366,12 +377,14 @@
       if(flight)return flight;if(active&&!force)return Promise.resolve(active.revision);
       const gen=generation,expected={...scope};controller=new AbortController();const signal=controller.signal;
       let job;job=(async()=>{
-        const baseline=active||candidate||await loadDisk(expected,key,gen);need(current(key,gen),'United session superseded');
+        const baselineSource=active?'ram':candidate?'candidate':'disk';const baseline=active||candidate||await loadDisk(expected,key,gen);need(current(key,gen),'United session superseded');
         if(!active&&baseline)candidate=baseline; // private, unexposed delta baseline for a retry
-        stats.requests++;const packet=await transport({revision:baseline?.revision||null,schemaVersion:SCHEMA,compactHeader:true,headerDelta:true,...(!baseline&&!force&&!fresh&&!fullCheck?{startup:true}:{}),...(fresh?{fresh:true}:{}),...(fullCheck?{fullCheck:true}:{})},{signal,scope:expected});
+        trace('request-'+(baseline?baselineSource:'empty'),{rows:baseline?.entries.size||0,force:+!!force,fresh:+!!fresh,fullCheck:+!!fullCheck,startup:+(!baseline&&!force&&!fresh&&!fullCheck)});
+        stats.requests++;const transportEnd=phase("transport");let packet;try{packet=await transport({revision:baseline?.revision||null,schemaVersion:SCHEMA,compactHeader:true,headerDelta:true,...(!baseline&&!force&&!fresh&&!fullCheck?{startup:true}:{}),...(fresh?{fresh:true}:{}),...(fullCheck?{fullCheck:true}:{})},{signal,scope:expected});}finally{transportEnd();}
         if(!current(key,gen)){stats.discarded++;throw Error('United session superseded');}
-        let next;try{next=await decode(packet,baseline,expected);need(requireCoverage.every(c=>next.header.coverage.includes(c)),'United projection is incomplete');}catch(e){if(current(key,gen))clear('invalid authorized response');throw e;}publish(next,key,gen,!active&&persistedRevision===next.revision&&packet.mode==='unchanged',packet);stats[packet.mode]++;return next.revision;
-      })().catch(e=>{if(current(key,gen)&&(e.status===401||e.status===403||/^HTTP (401|403)$/.test(String(e.message))||/scope or schema mismatch|manifest checksum|Orphaned season|inaccessible library|Invalid collection/.test(String(e.message))))clear('authorization or integrity');throw e;}).finally(()=>{if(flight===job){flight=null;controller=null;}});
+        if(['full','delta','unchanged'].includes(packet?.mode))trace('response-'+packet.mode,{rows:packet.count,changed:packet.changed?.length,removed:packet.removed?.length,headerEdits:packet.headerEdits?.length,carouselViews:packet.carouselViews?.length});
+        let next;const decodeEnd=phase("wireDecode");try{next=await decode(packet,baseline,expected);need(requireCoverage.every(c=>next.header.coverage.includes(c)),'United projection is incomplete');}catch(e){if(current(key,gen))clear('invalid authorized response');throw e;}finally{decodeEnd();}const publishEnd=phase("publish");try{publish(next,key,gen,!active&&persistedRevision===next.revision&&packet.mode==='unchanged',packet);}finally{publishEnd();}stats[packet.mode]++;trace('published',{rows:next.entries.size,changed:next.changed.length,removed:next.removed.length});return next.revision;
+      })().catch(e=>{trace('request-failed');if(current(key,gen)&&(e.status===401||e.status===403||/^HTTP (401|403)$/.test(String(e.message))||/scope or schema mismatch|manifest checksum|Orphaned season|inaccessible library|Invalid collection/.test(String(e.message))))clear('authorization or integrity');throw e;}).finally(()=>{if(flight===job){flight=null;controller=null;}});
       flight=job;return job;
     }
     function view(key,{filter=()=>true,compare=null,random=false,shuffle=false,version='',persistent=false,rowLocal=false,candidateIds=null }={}){
@@ -395,7 +408,7 @@
       // Same-session verification retains a delta baseline, not a permission grant.
       // The public read methods remain closed until the authenticated reply arrives.
       revalidate:(fullCheck=false)=>{bind();if(!identity)return Promise.reject(Error('No authenticated United session'));
-        if(active){candidate=active;active=null;authorizationEpoch++;tell({kind:'suspended'});}
+        if(active){trace('suspended');candidate=active;active=null;authorizationEpoch++;tell({kind:'suspended'});}
         // A live authenticated exchange already performs final scope checks.
         // Hide the old generation while it finishes instead of aborting it
         // and requesting the identical catalog a second time.
@@ -403,8 +416,8 @@
         return fetch(true,true,fullCheck);
       },
       // A confirmed mutation supersedes earlier reads. A later mutation can supersede this refresh too.
-      supersede:()=>{bind();generation++;controller?.abort();controller=null;flight=null;},
-      afterMutation:(fullCheck=false)=>{bind();generation++;controller?.abort();controller=null;flight=null;return fetch(true,true,fullCheck);},
+      supersede:()=>{trace('superseded');bind();generation++;controller?.abort();controller=null;flight=null;},
+      afterMutation:(fullCheck=false)=>{trace('mutation',{fullCheck:+!!fullCheck});bind();generation++;controller?.abort();controller=null;flight=null;return fetch(true,true,fullCheck);},
       // Overlays are never stored to disk or advertised as server revisions. The
       // next authenticated sync reconciles them against the canonical manifest.
       patchConfirmed({rows=[],header=null,domains=[]}={}){

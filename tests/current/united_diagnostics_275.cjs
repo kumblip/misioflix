@@ -1,0 +1,12 @@
+const assert=require('node:assert/strict');
+const {createBrowserSampler}=require('../../src/Jellyfin.Plugin.MisioFlix/Web/diagnostics.js');
+let t=0; const listeners=new Map();
+const doc={hidden:false,querySelectorAll:()=>[],getElementsByTagName:()=>[],addEventListener(){},removeEventListener(){}};
+const win={document:doc,performance:{now:()=>t,getEntriesByType:()=>[]},location:{href:'http://local.invalid/web/',hash:'#/video?item=SECRET'},addEventListener:(n,cb)=>listeners.set(n,cb),removeEventListener:n=>listeners.delete(n)};
+const d=createBrowserSampler(win);d.united('request-empty');assert.equal(d.snapshot().markers.length,0);d.start();
+t=10;win.location.hash='#/details?id=SECRET';listeners.get('misioflix-player-returned')();
+t=20;win.location.hash='#/home';listeners.get('hashchange')();
+d.united('request-ram',{rows:2157,force:1,profile:'SECRET',fresh:0});t=40;
+d.united('response-delta',{rows:2157,changed:3,removed:0,headerEdits:2,carouselViews:1,revision:'SECRET'});d.united('published',{rows:2157,changed:3});d.united('SECRET',{rows:1});
+const markers=d.snapshot().markers;assert.ok(markers.some(x=>x.event==='united-player-returned'&&x.route==='details'));assert.ok(markers.some(x=>x.event==='united-request-ram'&&x.route==='home'&&x.rows===2157));assert.ok(markers.some(x=>x.event==='united-response-delta'&&x.changed===3));assert.ok(!JSON.stringify(markers).includes('SECRET'));
+for(let i=0;i<200;i++)d.united('published',{rows:1});assert.equal(d.snapshot().markers.length,128);d.stop();const stopped=d.snapshot().markers;d.united('response-full');assert.deepEqual(d.snapshot().markers,stopped);console.log('PASS 275: route, playback-return, bounded United packet markers and privacy');

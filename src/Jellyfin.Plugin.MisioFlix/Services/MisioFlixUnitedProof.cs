@@ -14,6 +14,10 @@ public sealed partial class MisioFlixCatalogService
     {
         private readonly Dictionary<string,string> pages=new(StringComparer.Ordinal);
         internal UnitedSharedInput? Shared;
+        internal Action<string,double>? Observe;
+        internal void Mark(string name)=>Observe?.Invoke(name,0);
+        internal bool Reject(string name){Mark(name);return false;}
+        internal void Time(string name,long started)=>Observe?.Invoke(name,System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         private long bytes;
         internal ResumeResponse? Resume;
         internal List<HomeLibrary>? Views;
@@ -444,16 +448,21 @@ public sealed partial class MisioFlixCatalogService
     }
     private async Task<bool> VerifyUnitedProofAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedInputPages input,IUnitedCatalogProof proof,CancellationToken cancel,bool firstLoad=false)
     {
-        if(proof is not UnitedProof previous||UnitedExternalStamp(uid)!=previous.External)return false;
+        var stampStarted=System.Diagnostics.Stopwatch.GetTimestamp();
+        var matches=proof is UnitedProof saved&&UnitedExternalStamp(uid)==saved.External;
+        input.Time("unitedProofExternal",stampStarted);
+        if(!matches||proof is not UnitedProof previous)return input.Reject("unitedProofExternalMismatch");
         if(firstLoad)return await VerifyUnitedSourcesAsync(caller,origin,auth,uid,scope,input,previous,previous.External,cancel,parallelPages:true).ConfigureAwait(false);
         return await VerifyUnitedSourcesAsync(caller,origin,auth,uid,scope,input,previous,previous.External,cancel).ConfigureAwait(false);
     }
     private async Task<bool> VerifyUnitedSourcesAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedInputPages input,UnitedProof previous,string expectedExternal,CancellationToken cancel,Dictionary<Guid,double?>? ratings=null,Dictionary<string,UnitedPageProof>? updatedPages=null,UnitedFamilyInputs? family=null,IReadOnlyDictionary<string,string>? coldPages=null,bool parallelPages=false)
     {
-        if(previous.Files.Any(x=>UnitedFile(x.Key)!=x.Value))return false;
+        if(previous.Files.Any(x=>UnitedFile(x.Key)!=x.Value)){input.Mark("unitedSourceFilesChanged");return false;}
+        var phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         var views=await GetHomeLibrariesAsync(origin,auth,uid,cancel).ConfigureAwait(false);
         input.Bind(expectedExternal,views);
-        if(ViewsDigest(views)!=previous.Views)return false;
+        if(ViewsDigest(views)!=previous.Views){input.Mark("unitedSourceViewsChanged");return false;}
+        input.Time("unitedSourceViews",phaseStarted);phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         if(family?.Resume is { } familyResume)input.Resume=familyResume;
         // Recheck the current user-scoped source IDs and native personal inputs, including direct
         // library membership. No NFO projection, MAL import or history build.
@@ -475,7 +484,7 @@ public sealed partial class MisioFlixCatalogService
                     return (Path:pair.Key,Raw:query==pair.Key&&items.ValueKind==JsonValueKind.Array?page.RootElement.GetRawText():null,Match:match);
                 })).ConfigureAwait(false);
                 foreach(var page in checkedPages)if(page.Raw is not null)input.Remember(page.Path,page.Raw);
-                if(checkedPages.Any(x=>!x.Match)){if(UnitedExternalStamp(uid)!=expectedExternal)input.Clear();return false;}
+                if(checkedPages.Any(x=>!x.Match)){input.Mark("unitedSourcePageMismatch");input.Time("unitedSourcePages",phaseStarted);if(UnitedExternalStamp(uid)!=expectedExternal)input.Clear();return false;}
             }
         }
         else foreach(var (path,check) in previous.Pages)
@@ -524,25 +533,29 @@ public sealed partial class MisioFlixCatalogService
                 updatedPages[path]=check with {Hash=hash};
             }
         }
+        input.Time("unitedSourcePages",phaseStarted);phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         foreach(var (id,hash) in previous.Memberships)
         {
             cancel.ThrowIfCancellationRequested();var item=_library.GetItemById(id);
             if(item is null){input.Clear();return false;}
             var memberships=_library.GetCollectionFolders(item).Select(f=>f.Id.ToString("N")).ToArray();
-            if(MembershipDigest(item.Path,memberships)!=hash){input.Clear();return false;}
+            if(MembershipDigest(item.Path,memberships)!=hash){input.Mark("unitedSourceMembershipChanged");input.Clear();return false;}
             if(family?.Selected.ContainsKey(id)==true)family.PhysicalMemberships[id]=memberships;
         }
+        input.Time("unitedSourceMembership",phaseStarted);phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         // Resume/NextUp may contain episodes outside the root/season pages;
         // these must still be freshly checked by the existing authorized reader.
         var resume=family?.Resume??await ReadResumeAsync(origin,auth,uid,cancel).ConfigureAwait(false);input.Resume=resume;
         if(family is not null){family.Resume=resume;if(family.Seen.Count!=previous.NativeRows.Count){input.Clear();return false;}}
-        else if(ResumeDigest(resume)!=previous.Resume){if(UnitedExternalStamp(uid)!=expectedExternal)input.Clear();return false;}
+        else if(ResumeDigest(resume)!=previous.Resume){input.Mark("unitedSourceResumeChanged");if(UnitedExternalStamp(uid)!=expectedExternal)input.Clear();return false;}
+        input.Time("unitedSourceResume",phaseStarted);phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         var finalViews=await GetHomeLibrariesAsync(origin,auth,uid,cancel).ConfigureAwait(false);
         var (liveOrigin,liveAuth,liveUser)=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);
         if(liveOrigin!=origin||liveAuth!=auth||Guid.Parse(liveUser)!=scope.Profile)throw new UnauthorizedAccessException("United proof scope changed");
         var same=ViewsDigest(finalViews)==previous.Views&&UnitedExternalStamp(uid)==expectedExternal&&previous.Files.All(x=>UnitedFile(x.Key)==x.Value);
         // If a verified private patch cannot be applied, the full projection may
         // still reuse the authorized direct-view pages and resume result.
+        input.Time("unitedSourceFinal",phaseStarted);if(!same)input.Mark("unitedSourceFinalChanged");
         if(!same)input.Clear();return same;
     }
     private async Task<UnitedWatchlistPatch?> TryUnitedWatchlistPatchAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedInputPages input,IUnitedCatalogProof proof,CancellationToken cancel)
@@ -574,7 +587,10 @@ public sealed partial class MisioFlixCatalogService
     {
         if(proof is not UnitedProof previous)return null;
         var clock=UnitedSourceClock.Current(scope.Profile);
-        if(!clock.Active)return null;
+        if(!clock.Active){input.Mark("unitedPatchClockInactive");return null;}
+        if(clock.Profile!=previous.ProfileRevision)input.Mark("unitedPatchProfileChanged");
+        if(clock.Shared!=previous.SharedRevision)input.Mark("unitedPatchSharedChanged");
+        if(clock.Native!=previous.NativeRevision)input.Mark("unitedPatchNativeChanged");
         // A single observation distinguishes MAL/NFO-only changes from a
         // private mutation. Do not retry other patch paths after a scoped
         // metadata import, which may have advanced the private generation.
@@ -590,13 +606,18 @@ public sealed partial class MisioFlixCatalogService
         }
         // All retained proofs are verified against live inputs. Age alone is not a mutation.
         if(previous.LanguageRevision!=_languageIndex.Revision&&previous.LanguageIndependent is not null&&UnitedExternalStamp(uid,exceptLanguage:true)==previous.LanguageIndependent)
-            return await TryUnitedLanguagePatchAsync(caller,origin,auth,uid,scope,input,previous,baseline,clock,cancel).ConfigureAwait(false);
+            {input.Mark("unitedPatchLanguage");return await TryUnitedLanguagePatchAsync(caller,origin,auth,uid,scope,input,previous,baseline,clock,cancel).ConfigureAwait(false);}
         if(clock.ManualWatchlist!=previous.ManualWatchlist&&previous.ManualIndependent is not null&&UnitedExternalStamp(uid,true)==previous.ManualIndependent)
-            return await TryUnitedWatchlistPatchAsync(caller,origin,auth,uid,scope,input,proof,cancel).ConfigureAwait(false);
-        if(previous.FamilyIndependent is not null&&UnitedExternalStamp(uid,exceptFamily:true)==previous.FamilyIndependent&&
-            UnitedSourceClock.ChangedRoots(scope.Profile,previous.ProfileRevision,clock) is { } roots)
-            return await TryUnitedFamilyPatchAsync(caller,origin,auth,uid,scope,input,previous,baseline,clock,roots,cancel).ConfigureAwait(false);
-        if(previous.NativeIndependent is null||clock.Native==previous.NativeRevision||UnitedExternalStamp(uid,exceptNativeRatings:true)!=previous.NativeIndependent)return null;
+            {input.Mark("unitedPatchWatchlist");return await TryUnitedWatchlistPatchAsync(caller,origin,auth,uid,scope,input,proof,cancel).ConfigureAwait(false);}
+        if(previous.FamilyIndependent is not null&&UnitedExternalStamp(uid,exceptFamily:true)==previous.FamilyIndependent)
+        {
+            if(UnitedSourceClock.ChangedRoots(scope.Profile,previous.ProfileRevision,clock) is { } roots)
+            {input.Mark("unitedPatchFamily");return await TryUnitedFamilyPatchAsync(caller,origin,auth,uid,scope,input,previous,baseline,clock,roots,cancel).ConfigureAwait(false);}
+            input.Mark("unitedPatchFamilyRootsUnknown");
+        }
+        else input.Mark("unitedPatchFamilyIndependentMismatch");
+        if(previous.NativeIndependent is null||clock.Native==previous.NativeRevision||UnitedExternalStamp(uid,exceptNativeRatings:true)!=previous.NativeIndependent){input.Mark("unitedPatchNoEligibleDomain");return null;}
+        input.Mark("unitedPatchNativeRating");
         var expected=UnitedExternalStamp(uid);if(expected is null)return null;
         var ratings=new Dictionary<Guid,double?>();var pages=new Dictionary<string,UnitedPageProof>(previous.Pages,StringComparer.Ordinal);
         if(!await VerifyUnitedSourcesAsync(caller,origin,auth,uid,scope,input,previous,expected,cancel,ratings,pages).ConfigureAwait(false))return null;
