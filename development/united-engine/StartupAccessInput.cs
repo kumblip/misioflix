@@ -42,6 +42,80 @@ internal static class StartupAccessInput
             Empty("AccessSchedules")&&Empty("BlockedMediaFolders")&&Empty("ExcludedFolders");
     }
 
+    // D.3b.3a: folder-only restriction, explicitly listed native folders.
+    // Age/tag/time/other restrictions remain on the existing source route.
+    // Unknown or malformed fields must not be interpreted as permission.
+    internal static HashSet<string>? RestrictedFolders(JsonElement user,Guid profile)
+    {
+        var policy=Get(user,"Policy");
+        bool Empty(string key)=>Get(policy,key).ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ||
+            Get(policy,key).ValueKind==JsonValueKind.Array&&Get(policy,key).GetArrayLength()==0;
+        if(!Id(user,"Id",profile)||Get(policy,"IsAdministrator").ValueKind!=JsonValueKind.False||
+            Get(policy,"IsDisabled").ValueKind!=JsonValueKind.False||
+            Get(policy,"EnableMediaPlayback").ValueKind!=JsonValueKind.True||
+            Get(policy,"EnableAllFolders").ValueKind!=JsonValueKind.False||
+            Get(policy,"MaxParentalRating").ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)||
+            !Empty("BlockedTags")||!Empty("AllowedTags")||!Empty("BlockUnratedItems")||
+            !Empty("AccessSchedules")||!Empty("BlockedMediaFolders")||!Empty("ExcludedFolders"))return null;
+        var folders=Get(policy,"EnabledFolders");
+        if(folders.ValueKind!=JsonValueKind.Array||folders.GetArrayLength() is <1 or >1024)return null;
+        var allowed=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var f in folders.EnumerateArray())
+            if(f.ValueKind!=JsonValueKind.String||!Guid.TryParse(f.GetString(),out var id)||id==Guid.Empty||
+                !allowed.Add(id.ToString("N")))return null;
+        return allowed;
+    }
+
+    // Only explicit native, non-anime movie reads for the first restricted
+    // mode. No collection counts, series/season aggregates, arbitrary view
+    // keys or pagination metadata derived from unseen rows. This shape gate
+    // does NOT grant access: the host must verify ALL folder edges and IDs live.
+    internal static bool RestrictedMovieRows(IReadOnlyList<ReadProjectionRow> rows,
+        IReadOnlyList<ReadProjectionRow>? closure,IReadOnlySet<string> allowedFolders,string? key)
+    {
+        if(key is not null||rows.Count is <1 or >EngineStore.SliceRowLimit||closure is null||
+            !rows.SequenceEqual(closure)||rows.Select(r=>r.Id).Distinct().Count()!=rows.Count)return false;
+        foreach(var row in rows)
+        {
+            using var doc=JsonDocument.Parse(row.Json);var r=doc.RootElement;
+            if(!Id(r,"id",row.Id)||Text(r,"type")!="Movie"||Text(r,"nativeType")!="Movie"||
+                !NoAnime(r)||!NoAggregate(r)||!EmptyText(Get(r,"parent_series_id"))||
+                !EmptyArray(Get(r,"collection_ids"),false)||!EmptyArray(Get(r,"member_ids"),true))return false;
+            var libs=Get(r,"library_ids");var shelves=Get(r,"shelf_ids");
+            if(!Known(libs,allowedFolders,true)||!Known(shelves,libs.EnumerateArray().Select(x=>x.GetString()!),false))return false;
+            var card=Get(r,"card");
+            // PageVerificationHeader independently checks server identity.
+            if(card.ValueKind!=JsonValueKind.Object||!Id(card,"id",row.Id)||HasBadge(card))return false;
+            if(Text(card,"type")!="Movie"||!NoAnime(card)||!NoAggregate(card))return false;
+            var variants=Get(r,"cardVariants");
+            if(variants.ValueKind!=JsonValueKind.Undefined&&
+                (variants.ValueKind!=JsonValueKind.Object||variants.EnumerateObject().Any()))return false;
+            var facts=Get(r,"facts");
+            if(facts.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
+                (facts.ValueKind!=JsonValueKind.Object||!Id(facts,"id",row.Id)||Text(facts,"type")!="Movie"||
+                !NoAnime(facts)||!NoAggregate(facts)||!EmptyText(Get(facts,"parent_series_id"))||
+                !Known(Get(facts,"library_ids"),libs.EnumerateArray().Select(x=>x.GetString()!),false)))return false;
+            var history=Get(r,"history");
+            if(history.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
+                (history.ValueKind!=JsonValueKind.Object||!Id(history,"id",row.Id)||Text(history,"type")!="Movie"||!NoAnime(history)))return false;
+            var watch=Get(r,"watch");
+            if(watch.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
+                (watch.ValueKind!=JsonValueKind.Object||!NoAnime(watch)))return false;
+            var local=Get(r,"localWatch");
+            if(local.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
+                (local.ValueKind!=JsonValueKind.Object||!OptionalId(local,"id",row.Id)||
+                !OptionalId(local,"rootId",row.Id)||!EmptyText(Get(local,"nextItem"))&&!Id(local,"nextItem",row.Id)))return false;
+        }
+        return true;
+        static bool AbsentOrZero(JsonElement v)=>v.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null||
+            v.ValueKind==JsonValueKind.Number&&v.TryGetInt32(out int n)&&n==0;
+        static bool NoAnime(JsonElement e)=>Get(e,"anime").ValueKind is (JsonValueKind.Undefined or JsonValueKind.False)&&
+            EmptyText(Get(e,"anime_source"))&&AbsentOrZero(Get(e,"malId"))&&AbsentOrZero(Get(e,"mal_id"))&&
+            EmptyText(Get(e,"malSeriesId"))&&AbsentOrZero(Get(e,"malSeasonNumber"));
+        static bool NoAggregate(JsonElement e)=>new[]{"seasons","episodes","season_count","episode_count","season_number","collectionCount",
+            "memberCollectionCount"}.All(k=>AbsentOrZero(Get(e,k)))&&EmptyText(Get(e,"memberCollectionName"));
+    }
+
     // Only IDs present in the saved library list may appear in the bounded
     // payload. The live verifier separately compares this list with the
     // authenticated user's current views. No physical membership bypass.

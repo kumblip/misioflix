@@ -79,7 +79,7 @@ public sealed partial class MisioFlixCatalogService
         }
         return allowed;
     }
-    private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null,long? diagnostic=null,bool allowUnrestrictedEngineUser=false,bool verifyEngineRelations=false)
+    private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null,long? diagnostic=null,bool allowUnrestrictedEngineUser=false,bool verifyEngineRelations=false,bool allowRestrictedEngineMovies=false)
     {
         var phase="unitedStartupPolicy";var phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         void Next(string next){observe?.Invoke(phase,System.Diagnostics.Stopwatch.GetElapsedTime(phaseStarted).TotalMilliseconds);phase=next;phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();}
@@ -98,13 +98,16 @@ public sealed partial class MisioFlixCatalogService
             // The engine-only opt-in is a separate live access decision, never
             // a claim that the saved policy or source freshness was proven.
             // Legacy callers retain the original policy-evidence requirement.
-            bool engineUser=false;
+            bool engineUser=false,engineRestricted=false;
 #if UNITED_ENGINE_DEVELOPMENT
             engineUser=allowUnrestrictedEngineUser&&authenticatedUser is { } currentUser&&
                 global::MisioFlix.United.Development.StartupAccessInput.EligibleUnrestrictedUser(currentUser,scope.Profile);
+            engineRestricted=allowRestrictedEngineMovies&&authenticatedUser is { } restrictedUser&&
+                global::MisioFlix.United.Development.StartupAccessInput.RestrictedFolders(restrictedUser,scope.Profile) is not null;
 #endif
-            if(!policy.Value.Unrestricted||(oldPolicy!=policy.Value.Hash&&!policy.Value.Administrator&&!engineUser))return false;
-            if(allowUnrestrictedEngineUser&&!engineUser||verifyEngineRelations&&!engineUser)return false;
+            if(!engineRestricted&&(!policy.Value.Unrestricted||(oldPolicy!=policy.Value.Hash&&!policy.Value.Administrator&&!engineUser)))return false;
+            if(allowUnrestrictedEngineUser&&!engineUser||allowRestrictedEngineMovies&&!engineRestricted||
+                verifyEngineRelations&&!engineUser&&!engineRestricted)return false;
             using var h=JsonDocument.Parse(baseline.HeaderJson);var header=h.RootElement;
             var account=Get(header,"malAccount");if(!account.TryGetInt32(out var linked)||linked!=_mal.LinkedMalAccountId(uid))return false;
             var oldViews=Get(header,"libraries").Deserialize<HomeLibrary[]>();if(oldViews is null)return false;
@@ -134,10 +137,20 @@ public sealed partial class MisioFlixCatalogService
                 var local=Get(doc.RootElement,"localWatch");var next=Text(Get(local,"nextItem"));
                 if(next.Length!=0){if(!Guid.TryParse(next,out var nextId)||nextId==Guid.Empty)return false;references.Add(nextId);}
             }
+#if UNITED_ENGINE_DEVELOPMENT
+            if(engineRestricted)
+            {
+                // Defense in depth: no alternate caller can pass a full header
+                // or complex aggregate through the limited restricted path.
+                var allowed=global::MisioFlix.United.Development.StartupAccessInput.RestrictedFolders(authenticatedUser!.Value,scope.Profile);
+                var bounded=baseline.Entries.Select(x=>new global::MisioFlix.United.Development.ReadProjectionRow(Guid.Parse(x.Key),x.Value.Json)).ToArray();
+                if(allowed is null||!global::MisioFlix.United.Development.StartupAccessInput.RestrictedMovieRows(bounded,bounded,allowed,null))return false;
+            }
+#endif
             var resume=Get(header,"resume");var resumeRows=new List<(Guid Id,Guid Root,string Type)>();
             foreach(var key in new[]{"items","hidden"})
             {
-                var items=Get(resume,key);if(items.ValueKind!=JsonValueKind.Array)return false;
+                var items=Get(resume,key);if(items.ValueKind!=JsonValueKind.Array||engineRestricted&&items.GetArrayLength()!=0)return false;
                 foreach(var item in items.EnumerateArray())
                 {
                     if(!Guid.TryParse(Text(Get(item,"id")),out var id)||!Guid.TryParse(Text(Get(item,"catalog_id")),out var root)||!rows.ContainsKey(root))return false;
@@ -145,7 +158,7 @@ public sealed partial class MisioFlixCatalogService
                     references.Add(id);resumeRows.Add((id,root,type));
                 }
             }
-            var pending=Get(Get(header,"pendingMal"),"items");if(pending.ValueKind!=JsonValueKind.Array)return false;
+            var pending=Get(Get(header,"pendingMal"),"items");if(pending.ValueKind!=JsonValueKind.Array||engineRestricted&&pending.GetArrayLength()!=0)return false;
             foreach(var entry in pending.EnumerateArray())
                 if(!Guid.TryParse(Text(Get(entry,"id")),out var id)||!rows.ContainsKey(id)||!Guid.TryParse(Text(Get(entry,"scopeId")),out var target)||!rows.ContainsKey(target))return false;
             Next("unitedStartupIds");
@@ -170,16 +183,17 @@ public sealed partial class MisioFlixCatalogService
                 if(viewIds.Contains(lib)){if(!groups.TryGetValue(lib,out var group))groups[lib]=group=new();group.Add(id);}
             }
             var directStarted=System.Diagnostics.Stopwatch.GetTimestamp();
-            foreach(var (lib,ids) in groups.Where(x=>x.Value.Count>=128))
+            foreach(var (lib,ids) in groups.Where(x=>engineRestricted||x.Value.Count>=128))
             {
                 cancel.ThrowIfCancellationRequested();
                 // The hint may fail for a virtual or nested library; use the existing
                 // per-row physical/scoped verification in that case.
                 Dictionary<Guid,UnitedStartupItem>? found;
-                try{found=await ReadUnitedStartupIdsAsync(origin,auth,uid,ids,cancel,parent:lib,allowMissing:true).ConfigureAwait(false);}
+                try{found=await ReadUnitedStartupIdsAsync(origin,auth,uid,ids,cancel,parent:lib,allowMissing:!engineRestricted).ConfigureAwait(false);}
                 catch(HttpRequestException){found=null;}
-                if(found is null)continue;
+                if(found is null){if(engineRestricted)return false;continue;}
                 direct[lib]=found.Where(x=>live.TryGetValue(x.Key,out var row)&&row==x.Value).Select(x=>x.Key).ToHashSet();
+                if(engineRestricted&&!direct[lib].SetEquals(ids))return false;
             }
             observe?.Invoke("unitedStartupDirectScope",System.Diagnostics.Stopwatch.GetElapsedTime(directStarted).TotalMilliseconds);
             double localMs=0,physicalMs=0,collectionMs=0;int localCalls=0,physicalCalls=0,collectionCalls=0,directEdges=0,localSkipped=0;
@@ -198,6 +212,9 @@ public sealed partial class MisioFlixCatalogService
                 // Never reuse a negative or unverified group result as evidence.
                 var needsLocal=native=="Folder"||libraryIds.Count==0||libraryIds.Any(library=>
                     !Guid.TryParse(library,out var lib)||!direct.TryGetValue(lib,out var verified)||!verified.Contains(id));
+                // For restricted users a physical/global lookup is never
+                // evidence of an allowed library edge. No fallback here.
+                if(engineRestricted&&(needsLocal||type!="Movie"||native!="Movie"))return false;
                 BaseItem? local=null;
                 if(needsLocal)
                 {
@@ -278,6 +295,14 @@ public sealed partial class MisioFlixCatalogService
                     var count=PositiveInt(Get(Get(row,"card"),"collectionCount"));
                     if(count.HasValue&&await ReadCollectionCountAsync(origin,auth,uid,id,cancel).ConfigureAwait(false)!=count.Value)return false;
                 }
+            }
+            if(engineRestricted)
+            {
+                // A library permission change must invalidate the bounded read
+                // even if the cached revision itself did not change.
+                var finalViews=await GetHomeLibrariesAsync(origin,auth,uid,cancel).ConfigureAwait(false);
+                var finalSorted=finalViews.OrderBy(x=>x.id).ToArray();
+                if(!sortedLive.SequenceEqual(finalSorted))return false;
             }
             Next("unitedStartupFinalPolicy");
             var finalPolicy=await UnitedStartupPolicyAsync(origin,auth,scope.Profile,cancel).ConfigureAwait(false);

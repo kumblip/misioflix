@@ -90,9 +90,15 @@ public sealed partial class MisioFlixCatalogService
             if(typeof(T)==typeof(ProjectionViewPage)&&string.IsNullOrEmpty(key))return null;
             JsonElement me=default;
             var (origin,auth,uid)=await AuthenticatedUserAsync(caller,cancel,user=>me=user.Clone()).ConfigureAwait(false);
-            if(!Guid.TryParse(uid,out var profile)||profile==Guid.Empty||!StartupAccessInput.EligibleUnrestrictedUser(me,profile))return null;
-            var policy=UnitedStartupPolicy(me,profile);
-            if(policy is null||!policy.Value.Unrestricted)return null;
+            if(!Guid.TryParse(uid,out var profile)||profile==Guid.Empty)return null;
+            var policy=UnitedStartupPolicy(me,profile);if(policy is null)return null;
+            var restricted=StartupAccessInput.RestrictedFolders(me,profile);
+            if(policy.Value.Unrestricted)
+            {
+                if(!StartupAccessInput.EligibleUnrestrictedUser(me,profile))return null;
+                restricted=null;
+            }
+            else if(restricted is null||ids is null||key is not null)return null;
             using var info=await GetJsonAsync(origin,"System/Info/Public",auth,cancel).ConfigureAwait(false);
             if(!Guid.TryParse(Text(Get(info.RootElement,"Id")),out var server)||server==Guid.Empty)return null;
             var scope=new Scope(server,profile);var nativeScope=new UnitedCatalogScope(server,profile);
@@ -108,6 +114,7 @@ public sealed partial class MisioFlixCatalogService
             {
                 if(!Current()||actual!=scope||linked!=account)return false;
                 if(closure is null)return false;
+                if(restricted is not null&&!StartupAccessInput.RestrictedMovieRows(rows,closure,restricted,viewKey))return false;
                 var header=StartupAccessInput.PageVerificationHeader(actual,linked,context,rows,viewKey,closure);if(header is null)return false;
                 using var meta=JsonDocument.Parse(header);
                 async Task<bool> HeaderCurrent()
@@ -120,7 +127,8 @@ public sealed partial class MisioFlixCatalogService
                 if(!await HeaderCurrent().ConfigureAwait(false))return false;
                 var entries=closure.ToDictionary(row=>row.Id.ToString("N"),row=>new UnitedCatalogEntry(row.Id.ToString("N"),UnitedDigest(row.Json),row.Json),StringComparer.Ordinal);
                 if(!await VerifyUnitedStartupAccessAsync(caller,origin,auth,uid,nativeScope,new UnitedPatchBaseline(entries,header),
-                    null,ct,authenticatedUser:me,allowUnrestrictedEngineUser:true).ConfigureAwait(false))return false;
+                    null,ct,authenticatedUser:me,allowUnrestrictedEngineUser:restricted is null,
+                    verifyEngineRelations:true,allowRestrictedEngineMovies:restricted is not null).ConfigureAwait(false))return false;
                 // The saved shelf is not itself proof of a current native
                 // direct-child edge. Validate the requested library page live.
                 if(viewKey is not null&&viewKey.StartsWith("library:",StringComparison.Ordinal)&&viewKey!="library:collections"&&rows.Count!=0)

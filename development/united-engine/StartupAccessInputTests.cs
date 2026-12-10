@@ -185,5 +185,63 @@ internal static class StartupAccessInputTests
         seasonRow["parent_series_id"]=box.ToString("N");
         Check(Graph([Season()],[Season(),Root(),Box()]) is null,"nonseries season parent refused");
         Console.WriteLine("All C# bounded page access input tests passed.");
+        JsonElement Restricted(bool all=false,bool admin=false,bool disabled=false,bool playback=true,
+            int? rating=null,string[]? tags=null,string[]? allowedTags=null,string[]? schedule=null,
+            string[]? folders=null,string[]? blocked=null,string[]? unrated=null,string[]? excluded=null,Guid? user=null)
+            =>JsonSerializer.SerializeToElement(new{Id=user??scope.Profile,Policy=new{IsAdministrator=admin,
+                IsDisabled=disabled,EnableMediaPlayback=playback,EnableAllFolders=all,MaxParentalRating=rating,
+                EnabledFolders=folders??[library.ToString("D")],BlockedTags=tags??[],AllowedTags=allowedTags??[],
+                AccessSchedules=schedule??[],BlockedMediaFolders=blocked??[],BlockUnratedItems=unrated??[],ExcludedFolders=excluded??[]}});
+        var grants=StartupAccessInput.RestrictedFolders(Restricted(),scope.Profile);
+        Check(grants is not null&&grants.SetEquals([library.ToString("N")]),"folder-only restriction normalized");
+        Check(StartupAccessInput.RestrictedFolders(Restricted(all:true),scope.Profile) is null,"all-folders not restricted mode");
+        Check(StartupAccessInput.RestrictedFolders(Restricted(admin:true),scope.Profile) is null,"restricted admin declined");
+        Check(StartupAccessInput.RestrictedFolders(Restricted(disabled:true),scope.Profile) is null,"restricted disabled refused");
+        Check(StartupAccessInput.RestrictedFolders(Restricted(playback:false),scope.Profile) is null,"restricted playback denied");
+        Check(StartupAccessInput.RestrictedFolders(Restricted(rating:12),scope.Profile) is null,"rating restrictions deferred");
+        Check(StartupAccessInput.RestrictedFolders(Restricted(tags:["blocked"]),scope.Profile) is null,"blocked tags deferred");
+        Check(StartupAccessInput.RestrictedFolders(Restricted(allowedTags:["safe"]),scope.Profile) is null,"allowed tags deferred");
+        Check(StartupAccessInput.RestrictedFolders(Restricted(schedule:["night"]),scope.Profile) is null,"schedule deferred");
+        Check(StartupAccessInput.RestrictedFolders(Restricted(blocked:["folder"]),scope.Profile) is null,"blocked media folders deferred");
+        Check(StartupAccessInput.RestrictedFolders(Restricted(unrated:["Movie"]),scope.Profile) is null,"unrated policy deferred");
+        Check(StartupAccessInput.RestrictedFolders(Restricted(excluded:["folder"]),scope.Profile) is null,"excluded folders deferred");
+        Check(StartupAccessInput.RestrictedFolders(Restricted(folders:[]),scope.Profile) is null,"empty grant denied");
+        Check(StartupAccessInput.RestrictedFolders(Restricted(folders:["not-a-guid"]),scope.Profile) is null,"malformed grant denied");
+        Check(StartupAccessInput.RestrictedFolders(Restricted(folders:[library.ToString("N"),library.ToString("D")]),scope.Profile) is null,"duplicate grant denied");
+        Check(StartupAccessInput.RestrictedFolders(Restricted(user:foreign),scope.Profile) is null,"foreign restricted user denied");
+        var movie=Guid.NewGuid();
+        var movieRow=JsonSerializer.SerializeToNode(new{id=movie.ToString("N"),type="Movie",nativeType="Movie",anime=false,
+            library_ids=new[]{library.ToString("N")},shelf_ids=new[]{library.ToString("N")},collection_ids=Array.Empty<string>(),
+            card=new{id=movie.ToString("N"),type="Movie",anime=false,serverId=scope.S},
+            facts=new{id=movie.ToString("N"),type="Movie",anime=false,library_ids=new[]{library.ToString("N")}},
+            history=new{id=movie.ToString("N"),type="Movie",anime=false,libraryIds=new[]{library.ToString("N")}},
+            watch=new{anime=false},localWatch=new{id=movie.ToString("N"),rootId=movie.ToString("N")}})!.AsObject();
+        ReadProjectionRow Movie()=>new(movie,movieRow.ToJsonString());
+        bool RestrictedRead(string? key=null)=>StartupAccessInput.RestrictedMovieRows([Movie()],[Movie()],grants!,key);
+        Check(RestrictedRead(),"standalone native movie eligible");
+        Check(!RestrictedRead("library:"+library.ToString("N")),"restricted pagination deferred");
+        Check(!StartupAccessInput.RestrictedMovieRows([Movie()],[Movie(),Root()],grants!,null),"extra dependency refused");
+        movieRow["library_ids"]=JsonSerializer.SerializeToNode(new[]{foreign.ToString("N")});
+        Check(!RestrictedRead(),"movie in ungranted folder refused");
+        movieRow["library_ids"]=JsonSerializer.SerializeToNode(new[]{library.ToString("N")});
+        movieRow["facts"]!["library_ids"]=JsonSerializer.SerializeToNode(new[]{foreign.ToString("N")});
+        Check(!RestrictedRead(),"foreign facts membership refused");
+        movieRow["facts"]!["library_ids"]=JsonSerializer.SerializeToNode(new[]{library.ToString("N")});
+        movieRow["card"]!["episodes"]=5;
+        Check(!RestrictedRead(),"derived episode count refused");
+        movieRow["card"]!.AsObject().Remove("episodes");
+        movieRow["collection_ids"]=JsonSerializer.SerializeToNode(new[]{box.ToString("N")});
+        Check(!RestrictedRead(),"collection relation refused");
+        movieRow["collection_ids"]=new JsonArray();
+        movieRow["localWatch"]!["nextItem"]=foreign.ToString("N");
+        Check(!RestrictedRead(),"foreign native next item refused");
+        movieRow["localWatch"]!.AsObject().Remove("nextItem");
+        movieRow["anime"]=true;
+        Check(!RestrictedRead(),"anime aggregate deferred");
+        movieRow["anime"]=false;movieRow["nativeType"]="Folder";
+        Check(!RestrictedRead(),"folder surrogate deferred");
+        movieRow["nativeType"]="Movie";movieRow["type"]="Series";
+        Check(!RestrictedRead(),"series aggregate deferred");
+        Console.WriteLine("All C# restricted movie access input tests passed.");
     }
 }
