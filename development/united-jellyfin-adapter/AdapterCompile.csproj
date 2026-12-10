@@ -9,5 +9,6 @@
     <Compile Include="../united-engine/EngineSql.cs" Link="EngineSql.cs" />
     <Compile Include="../united-engine/EngineStore.cs" Link="EngineStore.cs" />
     <Compile Include="../united-engine/EventIngress.cs" Link="EventIngress.cs" />
+    <Compile Include="../united-engine/OwnedSources.cs" Link="OwnedSources.cs" />
   </ItemGroup>
 </Project>

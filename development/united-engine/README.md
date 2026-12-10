@@ -70,3 +70,12 @@ dotnet build development/united-jellyfin-adapter/AdapterCompile.csproj --configu
 ```
 
 Lokalnie 15 testów SQL, bez SDK .NET 10. C# przygotowany: ponowny A.2, nowe przypadki tożsamości źródła, wielu profili, konfliktu, równoległości, overflow, braku rodzica, restartu, błędu zapisu i błędu zapisu samej luki. Oczekiwane `All C# ingress tests passed.` i `All C# engine tests passed.`, a następnie udany build AdapterCompile. Kompilacja w CI nie zastąpi testu wywołań przez prawdziwy host Jellyfin. B.1 nie zamyka bramy B; nie rozpoczynać C.
+
+## B.2 – atomiczne źródła własne (prototyp)
+
+- B.1: GitHub Actions run 48604212845, commit daa52fab23feb46d93682b0592ed92e73fde70eb: sukces SQL, C# i kompilacji Jellyfin 12.4. Test hosta pozostaje otwarty.
+- B.2 obejmuje tylko istniejące rekordy watch-history, watchlist i home-preferences. Bez nowych tabel ani kopii źródeł. Schemat prototypu pozostaje 2.
+- WriteOwned używa jednej transakcji SQLite dla istniejącego source_records, dziennika i kursora head lub jawnej luki. Nie wolno wywołać go po starym WriteSource: docelowo zastępuje transakcję starego writera. Brak migracji, nieprawidłowy JSON i awaria zapisu blokują mutację. Wynik Offline/Faulted nie oznacza zapisanego źródła; Gap oznacza źródło zapisane z barierą. Przy niezmienionym JSON brak nowego zdarzenia.
+- Historia ma dokładny klucz root. Watchlista przechowuje pełny stan profilu; wyłącznie zaufany caller, po udowodnieniu kompletności zależności, może przekazać completeRoots. Sam adapter nie dowodzi kompletności różnicy JSON. Brak kompletnej listy, pusty/nieprawidłowy root lub przekroczenie limitu oznacza lukę profilu. Przy overflow zapis źródła i luki jest atomowy, nie powstaje częściowy batch. Preferencje na razie konserwatywnie oznaczają lukę profilu, bez udawania ID produkcji.
+- Dotyczy wyłącznie nowych zapisów przez jeden właścicielski writer po migracji. Brak hooków do produkcji, integracji z pamięcią RAM, rzeczywistej autoryzacji i odczytów źródeł. B.3 pozostają zewnętrzne źródła (NFO, MAL, granice czasu i konfiguracja), ich kompletność i mapowanie zależności; nie przechodzić jeszcze do producenta.
+- Testy C# tworzą syntetyczne source_records i source_migrations w osobnej bazie, sprawdzają brak zdarzeń dla identycznego JSON, izolację profili, wiele rootów, overflow, nieznany zakres, awarię journal INSERT, brak migracji, nieprawidłowy JSON i stan Offline.

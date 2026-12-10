@@ -94,6 +94,7 @@ try
     try{store.Initialize();throw new Exception("partial schema accepted");}catch(InvalidOperationException){}
     Check(Scalar("SELECT count(*) FROM sqlite_master WHERE name='united_dependency'")==0,"damaged schema not silently recreated");
     EventIngressTests.Run(directory);
+    OwnedSourceTests.Run(directory);
     Console.WriteLine("All C# engine tests passed.");
 }
 finally{Directory.Delete(directory,true);}

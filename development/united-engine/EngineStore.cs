@@ -32,7 +32,7 @@ internal sealed record Prepared(IReadOnlyList<Delta> Delta,IReadOnlyList<Checkpo
     IReadOnlyList<FingerprintEdit>? Fingerprints=null,IReadOnlyList<DependencyEdit>? Dependencies=null);
 
 /// <summary>Experimental durable coordination only; no Jellyfin callbacks, authorization or reader.</summary>
-internal sealed class EngineStore
+internal sealed partial class EngineStore
 {
     private readonly string _connectionString;
     private readonly int _pendingLimit;
