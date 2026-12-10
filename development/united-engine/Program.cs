@@ -108,6 +108,7 @@ try
     PendingCalculationTests.Run(directory);
     HeaderCompositionTests.Run(directory);
     ProjectionRowWriterTests.Run(directory);
+    StoredViewWriterTests.Run(directory);
     Console.WriteLine("All C# engine tests passed.");
 }
 finally{Directory.Delete(directory,true);}

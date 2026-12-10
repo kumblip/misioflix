@@ -1,4 +1,4 @@
-name: United — testy zapisu rekordów C.3.1
+name: United — testy zapisu widoków C.3.2a
 
 on:
   push:
@@ -27,7 +27,9 @@ jobs:
         run: python3 development/united-engine/test_mal_header_parity.py
       - name: Zgodność kodeka i schematu z produkcją
         run: python3 development/united-engine/test_row_writer_parity.py
-      - name: Kompilacja i testy C# United A.2–C.3.1
+      - name: Zgodność kodowania widoków z produkcją
+        run: python3 development/united-engine/test_view_writer_parity.py
+      - name: Kompilacja i testy C# United A.2–C.3.2a
         run: dotnet run --project development/united-engine/EngineTests.csproj --configuration Release
       - name: Kompilacja adaptera zdarzeń Jellyfin 12.4
         run: dotnet build development/united-jellyfin-adapter/AdapterCompile.csproj --configuration Release
