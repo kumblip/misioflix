@@ -101,6 +101,7 @@ try
     ExternalSignalTests.Run(directory);
     IncrementalPlanTests.Run(directory);
     FamilyCalculationTests.Run(directory);
+    FamilyViewTests.Run(directory);
     Console.WriteLine("All C# engine tests passed.");
 }
 finally{Directory.Delete(directory,true);}

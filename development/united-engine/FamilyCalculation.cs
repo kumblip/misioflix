@@ -11,7 +11,8 @@ internal sealed record FamilyProjection(Scope Scope,Guid Root,IReadOnlyList<Json
 internal delegate FamilyProjection? ReadFamily(Scope scope,Guid root,CancellationToken cancel);
 internal sealed record ProjectedRow(Guid Id,Guid Root,string Json,string Hash);
 internal sealed record FamilyRowPatch(IncrementalPlan Plan,IReadOnlyList<ProjectedRow> Upserts,
-    IReadOnlyList<Guid> Removed,IReadOnlyList<Delta> Delta,int PreviousCount,int CurrentCount);
+    IReadOnlyList<Guid> Removed,IReadOnlyList<Delta> Delta,int PreviousCount,int CurrentCount,
+    IReadOnlyList<ProjectedRow> PreviousRows,IReadOnlyList<ProjectedRow> CurrentRows);
 internal sealed record CalculationResult(PlanStatus Status,FamilyRowPatch? Patch=null);
 
 internal sealed partial class EngineStore
@@ -177,7 +178,8 @@ internal sealed partial class EngineStore
             }
             cancel.ThrowIfCancellationRequested();
             return new(PlanStatus.Ready,new(plan,upserts.AsReadOnly(),removals.AsReadOnly(),
-                Array.AsReadOnly(delta),old.Count,current.Count));
+                Array.AsReadOnly(delta),old.Count,current.Count,
+                Array.AsReadOnly(old.Values.Select(x=>x.Row).ToArray()),Array.AsReadOnly(current.Values.Select(x=>x.Row).ToArray())));
         }
         catch(PlanCoverageException)
         {
