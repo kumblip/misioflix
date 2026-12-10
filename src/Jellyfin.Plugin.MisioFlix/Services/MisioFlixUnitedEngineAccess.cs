@@ -71,5 +71,82 @@ public sealed partial class MisioFlixCatalogService
             InvalidOperationException or ArgumentException or IOException)
         {cancel.ThrowIfCancellationRequested();return null;}
     }
+    // Separate bounded reads; no route, no client-provided profile, no full
+    // startup/resume read. Both share the same live policy and scope checks.
+    internal Task<ProjectionSlice?> ReadUnitedEngineSliceAsync(HttpRequest caller,IReadOnlyList<Guid> ids,
+        string? revision,CancellationToken cancel)
+        =>ReadUnitedEnginePageAsync<ProjectionSlice>(caller,revision,null,ids,0,0,cancel);
+
+    internal Task<ProjectionViewPage?> ReadUnitedEngineViewAsync(HttpRequest caller,string key,int offset,int limit,
+        string? revision,CancellationToken cancel)
+        =>ReadUnitedEnginePageAsync<ProjectionViewPage>(caller,revision,key,null,offset,limit,cancel);
+
+    private async Task<T?> ReadUnitedEnginePageAsync<T>(HttpRequest caller,string? revision,string? key,
+        IReadOnlyList<Guid>? ids,int offset,int limit,CancellationToken cancel) where T:class
+    {
+        try
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(typeof(T)==typeof(ProjectionViewPage)&&string.IsNullOrEmpty(key))return null;
+            JsonElement me=default;
+            var (origin,auth,uid)=await AuthenticatedUserAsync(caller,cancel,user=>me=user.Clone()).ConfigureAwait(false);
+            if(!Guid.TryParse(uid,out var profile)||profile==Guid.Empty||!StartupAccessInput.EligibleUnrestrictedUser(me,profile))return null;
+            var policy=UnitedStartupPolicy(me,profile);
+            if(policy is null||!policy.Value.Unrestricted)return null;
+            using var info=await GetJsonAsync(origin,"System/Info/Public",auth,cancel).ConfigureAwait(false);
+            if(!Guid.TryParse(Text(Get(info.RootElement,"Id")),out var server)||server==Guid.Empty)return null;
+            var scope=new Scope(server,profile);var nativeScope=new UnitedCatalogScope(server,profile);
+            var clock=UnitedSourceClock.Current(profile);var ticket=UnitedSourceClock.Ticket(profile);
+            var account=_mal.LinkedMalAccountId(uid);var loopback=Plugin.Instance?.Configuration.JellyfinLoopbackUrl;
+            bool Current()=>clock.Active&&Plugin.Instance?.Configuration.Enabled==true&&
+                Plugin.Instance?.Configuration.JellyfinLoopbackUrl==loopback&&caller.Headers.Authorization.ToString()==auth&&
+                UnitedSourceClock.Current(profile)==clock&&UnitedSourceClock.Ticket(profile)==ticket&&_mal.LinkedMalAccountId(uid)==account;
+            if(!Current())return null;
+            var store=new EngineStore(Path.Combine(Path.GetDirectoryName(_homePreferencesPath)!,
+                "united-database-v1",UnitedCatalogStore.DatabaseName));
+            async Task<bool> Verify(Scope actual,int linked,string? context,IReadOnlyList<ReadProjectionRow> rows,string? viewKey,CancellationToken ct)
+            {
+                if(!Current()||actual!=scope||linked!=account)return false;
+                var header=StartupAccessInput.PageVerificationHeader(actual,linked,context,rows,viewKey);if(header is null)return false;
+                using var meta=JsonDocument.Parse(header);
+                async Task<bool> HeaderCurrent()
+                {
+                    if(!Current()||!JsonElement.DeepEquals(Get(meta.RootElement,"carouselRules"),ReadUnitedCarouselRules(profile)))return false;
+                    var connection=await _mal.ReadLocalConnectionAsync(uid,ct).ConfigureAwait(false);
+                    var live=JsonSerializer.SerializeToElement(new{connected=connection.Connected,username=connection.Username,malUserId=connection.MalUserId});
+                    return Current()&&JsonElement.DeepEquals(Get(meta.RootElement,"malConnection"),live);
+                }
+                if(!await HeaderCurrent().ConfigureAwait(false))return false;
+                var entries=rows.ToDictionary(row=>row.Id.ToString("N"),row=>new UnitedCatalogEntry(row.Id.ToString("N"),UnitedDigest(row.Json),row.Json),StringComparer.Ordinal);
+                if(!await VerifyUnitedStartupAccessAsync(caller,origin,auth,uid,nativeScope,new UnitedPatchBaseline(entries,header),
+                    null,ct,authenticatedUser:me,allowUnrestrictedEngineUser:true).ConfigureAwait(false))return false;
+                // The saved shelf is not itself proof of a current native
+                // direct-child edge. Validate the requested library page live.
+                if(viewKey is not null&&viewKey.StartsWith("library:",StringComparison.Ordinal)&&rows.Count!=0)
+                {
+                    var allowed=await ReadUnitedStartupIdsAsync(origin,auth,uid,rows.Select(r=>r.Id),ct,parent:Guid.ParseExact(viewKey[8..],"N")).ConfigureAwait(false);
+                    if(allowed is null)return false;
+                }
+                if(!await HeaderCurrent().ConfigureAwait(false))return false;
+                var last=await UnitedStartupPolicyAsync(origin,auth,profile,ct).ConfigureAwait(false);
+                return last==policy&&Current();
+            }
+            object? result;
+            if(ids is not null)
+                result=await store.ReadAuthorizedSliceAsync(new SliceAuthorization(scope,
+                    (p,ct)=>Verify(p.Scope,p.MalAccount,p.AccessContext,p.Rows,null,ct),Current,true),
+                    ids,revision,()=>DateTimeOffset.UtcNow,cancel).ConfigureAwait(false);
+            else if(key is not null)
+                result=await store.ReadAuthorizedViewPageAsync(new ViewAuthorization(scope,
+                    (p,ct)=>Verify(p.Scope,p.MalAccount,p.AccessContext,p.Rows,p.Key,ct),Current,true),
+                    key,offset,limit,revision,()=>DateTimeOffset.UtcNow,cancel).ConfigureAwait(false);
+            else return null;
+            cancel.ThrowIfCancellationRequested();
+            return Current()?result as T:null;
+        }
+        catch(Exception ex) when(ex is HttpRequestException or UnauthorizedAccessException or JsonException or
+            InvalidOperationException or ArgumentException or IOException)
+        {cancel.ThrowIfCancellationRequested();return null;}
+    }
 }
 #endif

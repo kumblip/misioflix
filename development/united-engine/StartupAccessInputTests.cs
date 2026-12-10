@@ -86,5 +86,52 @@ internal static class StartupAccessInputTests
         meta["libraries"]=JsonSerializer.SerializeToNode(new[]{new{id=library.ToString("N")},new{id=library.ToString("N")}});
         Check(!StartupAccessInput.VisibleLibraryReferences(Bounded()),"duplicate library refused");
         Console.WriteLine("All C# startup access input tests passed.");
+        var genre="genre:[[\"action\"],false,true,[],[]]";
+        var custom="custom:"+Guid.NewGuid().ToString("N");
+        var pageMeta=JsonNode.Parse(metadata)!.AsObject();
+        pageMeta["libraries"]=JsonSerializer.SerializeToNode(new[]{new{id=library.ToString("N"),category="series"}});
+        pageMeta["legacyLibraries"]=new JsonArray();
+        pageMeta["carouselRules"]=JsonSerializer.SerializeToNode(new{genreOrder=new[]{genre},genreLanguages=new Dictionary<string,string[]>{{genre,["pl_audio"]}},
+            customCarousels=new[]{new{key=custom,libraries=new[]{library.ToString("N")}}}});
+        var pageRow=JsonNode.Parse(media)!.AsObject();
+        pageRow["library_ids"]=JsonSerializer.SerializeToNode(new[]{library.ToString("N")});
+        pageRow["shelf_ids"]=JsonSerializer.SerializeToNode(new[]{library.ToString("N")});
+        string libraryKey="library:"+library.ToString("N");
+        string? Page(string? key=null,bool empty=false)=>StartupAccessInput.PageVerificationHeader(scope,123,pageMeta.ToJsonString(),
+            empty?[]:[new(root,pageRow.ToJsonString())],key);
+        Check(Page() is not null,"bounded explicit roots accepted");
+        Check(Page(libraryKey) is not null,"known library page accepted");
+        Check(Page(libraryKey,true) is not null,"known empty library page accepted");
+        Check(Page("library:"+foreign.ToString("N"),true) is null,"foreign empty library refused");
+        Check(Page("library:collections",true) is null,"global collection view not yet supported");
+        Check(Page(genre) is not null&&Page("genre-lang:"+genre) is not null,"saved genre and language views accepted");
+        Check(Page(custom,true) is not null,"saved empty custom view accepted");
+        Check(Page("custom:"+foreign.ToString("N"),true) is null,"unknown custom view refused even empty");
+        Check(Page("genre:[[\"unknown\"],false,true,[],[]]",true) is null,"unknown genre refused even empty");
+        pageMeta["legacyLibraries"]=JsonSerializer.SerializeToNode(new[]{library.ToString("N")});
+        Check(Page(libraryKey,true) is null,"legacy library refused");
+        pageMeta["legacyLibraries"]=new JsonArray();
+        pageRow["shelf_ids"]=new JsonArray();
+        Check(Page(libraryKey) is null,"missing requested shelf edge refused");
+        pageRow["shelf_ids"]=JsonSerializer.SerializeToNode(new[]{foreign.ToString("N")});
+        Check(Page() is null,"foreign shelf edge refused");
+        pageRow["shelf_ids"]=JsonSerializer.SerializeToNode(new[]{library.ToString("N")});
+        pageRow["collection_ids"]=JsonSerializer.SerializeToNode(new[]{foreign.ToString("N")});
+        Check(Page() is null,"collection dependency refused");
+        pageRow["collection_ids"]=new JsonArray();
+        pageRow["card"]!["memberCollectionCount"]=1;
+        Check(Page() is null,"collection badge refused");
+        pageRow["card"]!["memberCollectionCount"]=0;
+        pageRow["card"]!["id"]=foreign.ToString("N");
+        Check(Page() is null,"foreign card identity refused");
+        pageRow["card"]!.AsObject().Remove("id");
+        pageRow["type"]="Season";
+        Check(Page() is null,"season requires separate parent closure");
+        pageRow["type"]="Series";
+        pageMeta["malAccount"]=456;
+        Check(Page() is null,"foreign account context refused");
+        pageMeta["malAccount"]=123;pageMeta["profile"]=foreign.ToString("N");
+        Check(Page() is null,"foreign scope context refused");
+        Console.WriteLine("All C# bounded page access input tests passed.");
     }
 }

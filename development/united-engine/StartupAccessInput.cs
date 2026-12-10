@@ -115,6 +115,125 @@ internal static class StartupAccessInput
         result["pendingMal"]=JsonSerializer.SerializeToNode(new{items=Array.Empty<object>()});
         return result.ToJsonString();
     }
+    // D.3b.2a: bounded roots, native library and configured genre/custom views.
+    // Collection badges/edges and seasons need an additional verified closure;
+    // decline the complete page rather than leaking or silently dropping rows.
+    internal static string? PageVerificationHeader(Scope scope,int account,string? context,
+        IReadOnlyList<ReadProjectionRow> rows,string? key)
+    {
+        if(context is null||rows.Count>EngineStore.SliceRowLimit||account<0)return null;
+        using var doc=JsonDocument.Parse(context);var h=doc.RootElement;
+        if(!Id(h,"server",scope.Server)||!Id(h,"profile",scope.Profile)||
+            Get(h,"malAccount").ValueKind!=JsonValueKind.Number||
+            !Get(h,"malAccount").TryGetInt32(out int linked)||linked!=account||
+            Get(h,"languageRevision").ValueKind!=JsonValueKind.String||
+            Get(h,"malConnection").ValueKind!=JsonValueKind.Object||
+            Get(h,"carouselRules").ValueKind!=JsonValueKind.Object)return null;
+        var libs=Get(h,"libraries");if(libs.ValueKind!=JsonValueKind.Array)return null;
+        var visible=new Dictionary<string,string>(StringComparer.Ordinal);
+        foreach(var lib in libs.EnumerateArray())
+        {
+            var id=Text(lib,"id");var cat=Text(lib,"category");
+            if(!CanonicalGuid(id)||string.IsNullOrEmpty(cat)||!visible.TryAdd(id!,cat!))return null;
+        }
+        var legacy=Get(h,"legacyLibraries");
+        if(!Known(legacy,visible.Keys,false))return null;
+        var rules=Get(h,"carouselRules");string? library=null;
+        if(key is not null)
+        {
+            if(key.StartsWith("library:",StringComparison.Ordinal))
+            {
+                library=key[8..];
+                if(!visible.TryGetValue(library,out var cat)||cat=="collections"||
+                    legacy.EnumerateArray().Any(x=>x.GetString()==library))return null;
+            }
+            else if(!ConfiguredView(key,rules,visible.Keys))return null;
+        }
+        var ids=new HashSet<Guid>();
+        foreach(var row in rows)
+        {
+            if(row.Id==Guid.Empty||!ids.Add(row.Id))return null;
+            using var media=JsonDocument.Parse(row.Json);var r=media.RootElement;
+            var type=Text(r,"type");var native=Text(r,"nativeType");
+            if(!Id(r,"id",row.Id)||type is not ("Movie" or "Series")||
+                native!=type&&native!="Folder"||key is not null&&library is null&&native=="Folder")return null;
+            var memberships=Get(r,"library_ids");var shelves=Get(r,"shelf_ids");
+            if(!Known(memberships,visible.Keys,true)||
+                !Known(shelves,memberships.EnumerateArray().Select(x=>x.GetString()!),false))return null;
+            if(library is not null&&(!shelves.EnumerateArray().Any(x=>x.GetString()==library)||
+                (visible[library]=="movies"&&type!="Movie")||(visible[library]=="series"&&type!="Series")))return null;
+            if(!EmptyArray(Get(r,"collection_ids"),false)||!EmptyArray(Get(r,"member_ids"),true)||
+                !EmptyText(Get(r,"parent_series_id")))return null;
+            var card=Get(r,"card");if(!SafeCard(card,row.Id,scope.Server))return null;
+            var variants=Get(r,"cardVariants");
+            if(variants.ValueKind!=JsonValueKind.Undefined&&(variants.ValueKind!=JsonValueKind.Object||
+                variants.EnumerateObject().Any(x=>x.Name is not ("anime" or "movies")||!SafeCard(x.Value,row.Id,scope.Server))))return null;
+            var history=Get(r,"history");
+            if(history.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
+                (history.ValueKind!=JsonValueKind.Object||!OptionalId(history,"id",row.Id)||
+                !Known(Get(history,"library_ids"),memberships.EnumerateArray().Select(x=>x.GetString()!),false)))return null;
+            var facts=Get(r,"facts");
+            if(facts.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
+                (facts.ValueKind!=JsonValueKind.Object||!OptionalId(facts,"id",row.Id)||!EmptyText(Get(facts,"parent_series_id"))))return null;
+        }
+        // Only a private verification baseline, NOT a response. Resume is
+        // unrelated to this request; never forward its data or claim coverage.
+        var result=JsonNode.Parse(context)!.AsObject();
+        result.Remove("resumeItems");result.Remove("resumeHasMore");
+        result["resume"]=JsonSerializer.SerializeToNode(new{items=Array.Empty<object>(),hidden=Array.Empty<object>()});
+        result["pendingMal"]=JsonSerializer.SerializeToNode(new{items=Array.Empty<object>()});
+        return result.ToJsonString();
+    }
+    private static bool CanonicalGuid(string? id)=>id is {Length:32}&&Guid.TryParseExact(id,"N",out var g)&&g!=Guid.Empty&&g.ToString("N")==id;
+    private static bool EmptyArray(JsonElement v,bool optional)=>optional&&v.ValueKind==JsonValueKind.Undefined||
+        v.ValueKind==JsonValueKind.Array&&v.GetArrayLength()==0;
+    private static bool EmptyText(JsonElement v)=>v.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null||
+        v.ValueKind==JsonValueKind.String&&string.IsNullOrEmpty(v.GetString());
+    private static bool OptionalId(JsonElement e,string key,Guid id)=>Get(e,key).ValueKind is JsonValueKind.Undefined or JsonValueKind.Null||Id(e,key,id);
+    private static bool SafeCard(JsonElement c,Guid id,Guid server)=>!HasBadge(c)&&OptionalId(c,"id",id)&&OptionalId(c,"serverId",server);
+    private static bool Known(JsonElement values,IEnumerable<string> allowed,bool requireOne)
+    {
+        if(values.ValueKind!=JsonValueKind.Array||requireOne&&values.GetArrayLength()==0)return false;
+        var visible=allowed.ToHashSet(StringComparer.Ordinal);var seen=new HashSet<string>(StringComparer.Ordinal);
+        return values.EnumerateArray().All(v=>v.ValueKind==JsonValueKind.String&&v.GetString() is string id&&visible.Contains(id)&&seen.Add(id));
+    }
+    private static bool ConfiguredView(string key,JsonElement rules,IEnumerable<string> libraries)
+    {
+        if(key.StartsWith("custom:",StringComparison.Ordinal)&&CanonicalGuid(key[7..]))
+        {
+            var defs=Get(rules,"customCarousels");if(defs.ValueKind!=JsonValueKind.Array)return false;
+            var matches=defs.EnumerateArray().Where(d=>Text(d,"key")==key).ToArray();
+            if(matches.Length!=1)return false;
+            var filter=Get(matches[0],"libraries");
+            return filter.ValueKind==JsonValueKind.Undefined||Known(filter,libraries,false);
+        }
+        bool language=key.StartsWith("genre-lang:",StringComparison.Ordinal);
+        var genre=language?key[11..]:key;
+        if(!genre.StartsWith("genre:",StringComparison.Ordinal))return false;
+        var order=Get(rules,"genreOrder");
+        if(order.ValueKind!=JsonValueKind.Array)return false;
+        var options=order.EnumerateArray().Where(x=>x.ValueKind==JsonValueKind.String).Select(x=>x.GetString()!).ToList();
+        if(order.GetArrayLength()==0)
+        {
+            var genres=Get(rules,"genres");if(genres.ValueKind!=JsonValueKind.Array)return false;
+            options.AddRange(genres.EnumerateArray().Where(x=>x.ValueKind==JsonValueKind.String).Select(x=>
+                global::Jellyfin.Plugin.MisioFlix.Services.UnitedCarouselText.SingleGenreKey(
+                    global::Jellyfin.Plugin.MisioFlix.Services.UnitedCarouselText.Normalize(x.GetString()!))));
+        }
+        using var parsed=JsonDocument.Parse(genre[6..]);var a=parsed.RootElement;
+        if(a.ValueKind!=JsonValueKind.Array||a.GetArrayLength()!=5||a[0].ValueKind!=JsonValueKind.Array||
+            a[0].GetArrayLength() is <1 or >64||a[0].EnumerateArray().Any(x=>x.ValueKind!=JsonValueKind.String)||
+            a[1].ValueKind is not (JsonValueKind.True or JsonValueKind.False)||a[2].ValueKind is not (JsonValueKind.True or JsonValueKind.False)||
+            !Known(a[3],libraries,false)||!Known(a[4],libraries,false))return false;
+        // Exact saved canonical key only. Noncanonical older preferences fall
+        // back rather than accepting an arbitrary client-authored predicate.
+        if(!options.Contains(genre,StringComparer.Ordinal))return false;
+        if(!language)return true;
+        var tracks=Get(Get(rules,"genreLanguages"),genre);
+        return tracks.ValueKind==JsonValueKind.Array&&tracks.GetArrayLength() is >0 and <4&&
+            tracks.EnumerateArray().All(x=>x.ValueKind==JsonValueKind.String&&x.GetString() is ("pl_audio" or "other_audio" or "pl_subtitles" or "other_subtitles" or "en_subtitles"));
+    }
+
     private static bool HasBadge(JsonElement card)
     {
         if(card.ValueKind!=JsonValueKind.Object)return true;

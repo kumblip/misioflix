@@ -6,7 +6,12 @@ namespace MisioFlix.United.Development;
 
 internal sealed record ReadProjectionRow(Guid Id,string Json);
 internal sealed record ProjectionSlice(Scope Scope,string Revision,int MalAccount,
-    IReadOnlyList<ReadProjectionRow> Rows,bool ReconciliationPending);
+    IReadOnlyList<ReadProjectionRow> Rows,bool ReconciliationPending)
+{
+    // Internal authorization input only; cleared before returning to host.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? AccessContext {get;init;}
+}
 
 // INTERNAL contract. Scope and callbacks MUST be constructed by a trusted
 // authenticated-request adapter, not from client-supplied profile IDs.
@@ -18,7 +23,7 @@ internal sealed record ProjectionSlice(Scope Scope,string Revision,int MalAccoun
 // same request, access ticket, account and configuration through publication.
 // A receipt is not a permission grant; the host must also guard wire publish.
 internal sealed record SliceAuthorization(Scope Scope,
-    Func<ProjectionSlice,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent);
+    Func<ProjectionSlice,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false);
 
 internal sealed partial class EngineStore
 {
@@ -128,7 +133,7 @@ CREATE TABLE IF NOT EXISTS united_read_anchor(
         try
         {
             if(!authorization.StillCurrent())return null;
-            SliceStamp stamp;ProjectionSlice candidate;
+            SliceStamp stamp;ProjectionSlice candidate;string? contextHash=null;
             var at=clock();
             using(var db=OpenSliceRead())
             using(var tx=db.BeginTransaction(deferred:true))
@@ -138,6 +143,13 @@ CREATE TABLE IF NOT EXISTS united_read_anchor(
                 stamp=captured;
                 var rows=ReadSliceRows(db,tx,scope,ids,cancel);if(rows is null)return null;
                 candidate=new(scope,stamp.Anchor.Revision,stamp.Anchor.MalAccount,rows,SlicePending(stamp,at));
+                if(authorization.RequireAccessContext)
+                {
+                    var context=ReadStartupPayload(db,tx,scope,stamp.Anchor.Revision);
+                    if(context is null)return null;
+                    contextHash=context.Value.Hash;
+                    candidate=candidate with {AccessContext=context.Value.Payload};
+                }
             }
             // No SQLite transaction, lock, network/source reconciliation or
             // writer is held across asynchronous authorization.
@@ -145,11 +157,12 @@ CREATE TABLE IF NOT EXISTS united_read_anchor(
             cancel.ThrowIfCancellationRequested();
             using(var db=OpenSliceRead())
             using(var tx=db.BeginTransaction(deferred:true))
-                if(ReadSliceStamp(db,tx,scope)!=stamp)return null;
+                if(ReadSliceStamp(db,tx,scope)!=stamp||authorization.RequireAccessContext&&
+                    ReadStartupPayload(db,tx,scope,stamp.Anchor.Revision)?.Hash!=contextHash)return null;
             var latest=clock();
             if(latest<at||!authorization.StillCurrent())return null;
             cancel.ThrowIfCancellationRequested();
-            return candidate with {ReconciliationPending=SlicePending(stamp,latest)};
+            return candidate with {AccessContext=null,ReconciliationPending=SlicePending(stamp,latest)};
         }
         catch(Exception ex) when(ex is SqliteException or IOException or UnauthorizedAccessException or
             System.Net.Http.HttpRequestException or JsonException or InvalidDataException or ArgumentException or

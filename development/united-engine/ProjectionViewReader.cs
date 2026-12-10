@@ -7,12 +7,17 @@ namespace MisioFlix.United.Development;
 // Membership order is canonical ID order, not the final UI ranking.
 // Do not expose an unauthenticated total or list of remaining members.
 internal sealed record ProjectionViewPage(Scope Scope,string Revision,int MalAccount,string Key,int Offset,
-    IReadOnlyList<ReadProjectionRow> Rows,int? NextOffset,bool ReconciliationPending);
+    IReadOnlyList<ReadProjectionRow> Rows,int? NextOffset,bool ReconciliationPending)
+{
+    // Internal authorization input only; cleared before returning to host.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? AccessContext {get;init;}
+}
 // Trusted host adapter must verify the view itself (including empty pages),
 // every returned row and sensitive reference, and the same request/account/
 // policy through publication. No global or ID-only permission check.
 internal sealed record ViewAuthorization(Scope Scope,
-    Func<ProjectionViewPage,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent);
+    Func<ProjectionViewPage,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false);
 
 internal sealed partial class EngineStore
 {
@@ -166,7 +171,7 @@ CREATE TABLE IF NOT EXISTS united_view_id_block(
         try
         {
             if(!authorization.StillCurrent())return null;
-            var at=clock();SliceStamp slice;ViewReadStamp view;ProjectionViewPage candidate;
+            var at=clock();SliceStamp slice;ViewReadStamp view;ProjectionViewPage candidate;string? contextHash=null;
             using(var db=OpenSliceRead())
             using(var tx=db.BeginTransaction(deferred:true))
             {
@@ -178,16 +183,24 @@ CREATE TABLE IF NOT EXISTS united_view_id_block(
                 var rows=ReadSliceRows(db,tx,scope,ids,cancel);if(rows is null)return null;
                 candidate=new(scope,slice.Anchor.Revision,slice.Anchor.MalAccount,key,offset,rows,
                     rows.Count==limit?offset+rows.Count:null,SlicePending(slice,at));
+                if(authorization.RequireAccessContext)
+                {
+                    var context=ReadStartupPayload(db,tx,scope,slice.Anchor.Revision);
+                    if(context is null)return null;
+                    contextHash=context.Value.Hash;
+                    candidate=candidate with {AccessContext=context.Value.Payload};
+                }
             }
             // Even a known empty page is authorized; missing is not empty.
             if(!await authorization.VerifyAsync(candidate,cancel).ConfigureAwait(false))return null;
             cancel.ThrowIfCancellationRequested();
             using(var db=OpenSliceRead())
             using(var tx=db.BeginTransaction(deferred:true))
-                if(ReadSliceStamp(db,tx,scope)!=slice||ReadViewStamp(db,tx,scope,slice)!=view)return null;
+                if(ReadSliceStamp(db,tx,scope)!=slice||ReadViewStamp(db,tx,scope,slice)!=view||
+                    authorization.RequireAccessContext&&ReadStartupPayload(db,tx,scope,slice.Anchor.Revision)?.Hash!=contextHash)return null;
             var latest=clock();if(latest<at||!authorization.StillCurrent())return null;
             cancel.ThrowIfCancellationRequested();
-            return candidate with {ReconciliationPending=SlicePending(slice,latest)};
+            return candidate with {AccessContext=null,ReconciliationPending=SlicePending(slice,latest)};
         }
         catch(Exception ex) when(ex is SqliteException or IOException or UnauthorizedAccessException or
             System.Net.Http.HttpRequestException or JsonException or InvalidDataException or ArgumentException or

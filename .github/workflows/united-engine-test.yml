@@ -1,4 +1,4 @@
-name: United — autoryzacja zwykłych użytkowników D.3b.1
+name: United — autoryzacja ograniczonych odczytów D.3b.2a
 
 on:
   push:
@@ -31,7 +31,7 @@ jobs:
         run: python3 development/united-engine/test_view_writer_parity.py
       - name: Zgodność pełnej projekcji z produkcją
         run: python3 development/united-engine/test_full_projection_parity.py
-      - name: Kompilacja i testy C# United A.2–D.3b.1
+      - name: Kompilacja i testy C# United A.2–D.3b.2a
         run: dotnet run --project development/united-engine/EngineTests.csproj --configuration Release
       - name: Kompilacja adaptera zdarzeń Jellyfin 12.4
         run: dotnet build development/united-jellyfin-adapter/AdapterCompile.csproj --configuration Release
