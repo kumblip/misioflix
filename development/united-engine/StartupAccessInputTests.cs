@@ -248,6 +248,7 @@ internal static class StartupAccessInputTests
         Console.WriteLine("All C# restricted movie access input tests passed.");
         var familyGrants=new HashSet<string>{library.ToString("N"),foreign.ToString("N")};
         pageRow["card"]!["type"]="Series";
+        pageRow["history"]!["type"]="Series";
         boxRow["card"]!["type"]="BoxSet";
         seasonRow["parent_series_id"]=root.ToString("N");
         bool Family(ReadProjectionRow[] requested,ReadProjectionRow[] closure,string? key=null)

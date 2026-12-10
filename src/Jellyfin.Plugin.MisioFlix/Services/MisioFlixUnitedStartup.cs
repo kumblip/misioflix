@@ -249,8 +249,7 @@ public sealed partial class MisioFlixCatalogService
                     if(!global::MisioFlix.United.Development.StartupAccessInput.RestrictedFamilyRows(bounded,bounded,allowed,null)||
                         global::MisioFlix.United.Development.StartupAccessInput.PageVerificationHeader(
                             new global::MisioFlix.United.Development.Scope(scope.Server,scope.Profile),linked,baseline.HeaderJson,bounded,null,bounded) is null)return false;
-                    if(!await VerifyRestrictedUnitedFamiliesAsync(origin,auth,uid,rows,allowed,cancel).ConfigureAwait(false))return false;
-                }
+                 }
                 else if(!global::MisioFlix.United.Development.StartupAccessInput.RestrictedMovieRows(bounded,bounded,allowed,null))return false;
             }
 #endif
@@ -271,6 +270,15 @@ public sealed partial class MisioFlixCatalogService
             Next("unitedStartupIds");
             var live=await ReadUnitedStartupIdsAsync(origin,auth,uid,references,cancel).ConfigureAwait(false);
             if(live is null)return false;
+#if UNITED_ENGINE_DEVELOPMENT
+            if(engineFamily)
+            {
+                // Check identities first, then inspect the local family inventory.
+                if(rows.Any(x=>Text(Get(x.Value,"nativeType"))!=live[x.Key].Type))return false;
+                var allowed=global::MisioFlix.United.Development.StartupAccessInput.RestrictedFolders(authenticatedUser!.Value,scope.Profile);
+                if(allowed is null||!await VerifyRestrictedUnitedFamiliesAsync(origin,auth,uid,rows,allowed,cancel).ConfigureAwait(false))return false;
+            }
+#endif
             foreach(var entry in resumeRows)if(!live.TryGetValue(entry.Id,out var now)||now.Type!=entry.Type||now.Root!=entry.Root)return false;
             Next("unitedStartupRelations");
             var scoped=new Dictionary<Guid,HashSet<Guid>>();
