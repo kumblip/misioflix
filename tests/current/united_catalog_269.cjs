@@ -877,9 +877,21 @@ test('E.4c.2c.2 committed shelf refresh retains depth and discards a superseded 
  vm.runInNewContext(source.slice(start,end),ctx);
  const items=Array.from({length:40},(_,i)=>({id:id(9900+i)}));
  const row={mode:'latest',offset:12,section:{isConnected:true},rail:{reconcile:()=>new Map()},scroll:{}};
- const first=ctx.refreshCommittedShelf(row,1);requests[0].resolve({items:items.slice(0,10),nextStartIndex:10,hasMore:true});await Promise.resolve();
+ const first=ctx.refreshCommittedShelf(row,1);requests[0].resolve({items:items.slice(0,10),nextStartIndex:10,hasMore:true});await new Promise(setImmediate);
  assert.equal(requests[1].offset,10);requests[1].resolve({items:items.slice(10,35),nextStartIndex:35,hasMore:true});await first;
  assert.equal(row.offset,12);assert.equal(published[0].items.length,12);assert.equal(row.hasMore,true);
  const stale=ctx.refreshCommittedShelf(row,1);revision++;requests[2].resolve({items:items.slice(0,10),nextStartIndex:10,hasMore:true});await stale;
  assert.equal(published.length,1);assert.equal(row.unitedShelfPending,true);assert.equal(row.busy,false);assert.equal(flushed,2);
+});
+
+test('E.4c.2c.2 same revision reauthorization invalidates an outstanding shelf read',()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  function shelfReadStamp('),end=source.indexOf('  function queueCommittedShelfRefresh(',start);
+ let access=1,ready=true;const store={ready:()=>ready,viewRevision:()=>'same',stats:()=>({authorizationEpoch:access})},u={store,dirty:false};
+ const ctx={unitedRuntime:()=>u};vm.runInNewContext(source.slice(start,end),ctx);
+ const row={},stamp=ctx.shelfReadStamp(row);assert.equal(ctx.shelfReadCurrent(row,stamp),true);
+ ready=false;assert.equal(ctx.shelfReadCurrent(row,stamp),false);
+ ready=true;access++;assert.equal(ctx.shelfReadCurrent(row,stamp),false);
+ assert.equal(ctx.shelfReadCurrent(row,ctx.shelfReadStamp(row)),true);
 });

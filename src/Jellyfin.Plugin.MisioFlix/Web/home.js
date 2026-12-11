@@ -622,7 +622,7 @@
     force=force||state.store.ready();
     const job=(verifyAccess?state.store.revalidate(fullCheck):dirty?state.store.afterMutation(fullCheck):force?state.store.sync(false,fullCheck):state.store.open()).then(()=>{
       if(state!==unitedState||state.identity!==registryIdentity()||serial!==state.serial)throw Error('Zmieniono sesję Jellyfin');
-      state.dirty=!!(state.latestSignal&&signalAhead(state.latestSignal.revision,state.sourceRevision));state.retryAt=0;state.failures=0;scheduleUnitedIdle(state);scheduleUnitedRefresh(state);if(state.pendingIds?.size||state.pendingHeader)queueUnitedViewUpdate(state,{changed:[],removed:[],headerChanged:false,kind:"local",domains:[]});
+      state.dirty=!!(state.latestSignal&&signalAhead(state.latestSignal.revision,state.sourceRevision));state.retryAt=0;state.failures=0;scheduleUnitedIdle(state);scheduleUnitedRefresh(state);if(state.pendingIds?.size||state.pendingHeader||state.pendingPanels?.size||[...rows.values()].some(row=>row.unitedShelfPending))queueUnitedViewUpdate(state,{changed:[],removed:[],headerChanged:false,kind:"local",domains:[],panels:[]});
       return true;
     }).catch(error=>{
       if(state!==unitedState||state.identity!==registryIdentity()||serial!==state.serial||/^HTTP (401|403)$/.test(error.message))throw error;
@@ -2618,13 +2618,14 @@
   // per-row invalidation, not a timer that silently skips a busy row.
   function shelfReadStamp(row){
     const u=typeof unitedRuntime==='function'?unitedRuntime():null;
-    return {serial:row.unitedShelfSerial||0,store:u?.store.ready()?u.store:null,revision:u?.store.ready()?u.store.viewRevision():null};
+    const store=u?.store.ready()?u.store:null;
+    return {serial:row.unitedShelfSerial||0,store,revision:store?.viewRevision(),access:store?.stats?.().authorizationEpoch};
   }
   function shelfReadCurrent(row,stamp){
     if((row.unitedShelfSerial||0)!==stamp.serial)return false;
     if(!stamp.store)return true;
     const u=typeof unitedRuntime==='function'?unitedRuntime():null;
-    return u?.store===stamp.store&&u.store.ready()&&!u.dirty&&u.store.viewRevision()===stamp.revision;
+    return u?.store===stamp.store&&u.store.ready()&&!u.dirty&&u.store.viewRevision()===stamp.revision&&u.store.stats?.().authorizationEpoch===stamp.access;
   }
   function queueCommittedShelfRefresh(row,serial){
     row.unitedShelfSerial=(row.unitedShelfSerial||0)+1;
@@ -2672,7 +2673,7 @@
       }while(more&&items.length<depth&&offset<40000);
       if(!current()){row.unitedShelfPending=true;return;}
       row.finishOrder=copy.finishOrder;row.historyRows=copy.historyRows;row.filteredOrder=copy.filteredOrder;row.filteredOrderMode=copy.filteredOrderMode;
-      row.offset=offset;row.hasMore=more;
+      row.offset=offset;row.hasMore=more;row.unitedShelfFailed=false;
       const data={items,nextStartIndex:offset,hasMore:more};
       rememberInitialShelf(row,data,mode,0);
       if(!row.rail?.reconcile(items,mode)){
@@ -2685,7 +2686,7 @@
     }catch(error){
       if(!current()){row.unitedShelfPending=true;return;}
       if(/^HTTP (401|403)$/.test(error.message)){row.rail?.clear();row.scroll.replaceChildren(own('p','mf-home-empty','Biblioteka niedostępna.'));row.hasMore=false;}
-      else {row.unitedShelfFailed=true;}
+      else {row.unitedShelfFailed=true;const msg=own('p','mf-home-empty','Nie udało się odświeżyć biblioteki. '),retry=own('button','mf-home-button','Spróbuj ponownie');retry.type='button';retry.addEventListener('click',()=>{msg.remove();queueCommittedShelfRefresh(row,serial);});msg.appendChild(retry);row.scroll.appendChild(msg);}
     }finally{
       row.busy=false;setShelfSortBusy(row,false);flushCommittedShelfRefresh(row,serial);
     }
@@ -5069,11 +5070,13 @@
     const alive=()=>activeSearch===state&&searchModal===overlay&&isCurrent(serial)&&overlay.isConnected;
     async function next(){
       if(!alive()||loading||finished||listingUpdating)return;
-      const run=listingGeneration;loading=true;more.disabled=true;delete more.dataset.mfFeedRetry;
+      const run=listingGeneration,u=typeof unitedRuntime==='function'?unitedRuntime():null,revision=u?.store.ready()?u.store.viewRevision():null;
+      const current=()=>alive()&&run===listingGeneration&&(!revision||u.store.ready()&&!u.dirty&&u.store.viewRevision()===revision);
+      loading=true;more.disabled=true;delete more.dataset.mfFeedRetry;
       status.textContent='Wczytywanie kolejnych pozycji…';
       try{
         if(!orderReady){
-          const loaded=await row.loadOrdered();if(!alive()||run!==listingGeneration)return;
+          const loaded=await row.loadOrdered();if(!current())return;
           for(const item of loaded)ordered.push(item);orderReady=true;
         }
         // Large library/proposal popouts share the bounded virtual window.
@@ -5097,8 +5100,8 @@
           const ids=ordered.slice(offset,offset+24).map(x=>compactId(x.id));
           if(!ids.length)break;
           const start=offset;attempts++;
-          const list=await listingCards(ids,alive);
-          if(!alive()||run!==listingGeneration)return;
+          const list=await listingCards(ids,current);
+          if(!current())return;
           offset=start+ids.length;
           for(const item of (Array.isArray(list)?list:[])){
             const card=renderListingCard(item);
@@ -5106,7 +5109,7 @@
             grid.appendChild(card);listingEntries.push({key:compactId(item.id),item,node:card});added++;
           }
         }
-        if(!alive()||run!==listingGeneration)return;
+        if(!current())return;
         if(recentMode)globalThis.window?.MisioFlixPaintSearchHistory?.();
         const displayed=grid.querySelectorAll('.mf-home-card').length;
         status.textContent=displayed?
@@ -5116,7 +5119,7 @@
         if(finished)observer?.disconnect();
         more.textContent='Wczytaj kolejne';
       }catch(e){
-        if(!alive()||run!==listingGeneration)return;
+        if(!current())return;
         status.textContent='Nie udało się pobrać kolejnych pozycji.';
         more.hidden=false;more.textContent='Spróbuj ponownie';more.dataset.mfFeedRetry='1';
       }finally{
@@ -5138,11 +5141,12 @@
       }else if(sourceKey){const source=recommendationRows.get(sourceKey);if(source?.mode===listingMode)updated=authorizedProposalOrder(source,source.matching)??(!source.needsLoad||!['recent','finish'].includes(listingMode)?source.ordered:null);else if(!source&&recommendationInitialized)updated=[];}
       if(updated&&listingMode==='random'){const byId=new Map(updated.map(x=>[compactId(x.id),x]));const retained=[];for(const x of ordered){const id=compactId(x.id);if(byId.has(id)){retained.push(byId.get(id));byId.delete(id);}}updated=retained.concat([...byId.values()]);}
       if(!alive()||updateJob!==listingUpdateJob||!u.store.ready()||u.dirty||u.store.viewRevision()!==revision)return;
-      const visibleAffected=ordered.some(x=>change.ids.has(compactId(x.id)));if(!visibleAffected&&!change.headerChanged&&orderReady&&(!updated||updated.length===ordered.length&&updated.every((x,i)=>compactId(x.id)===compactId(ordered[i].id)))){pendingListingChange=null;return;}
+      const visibleAffected=ordered.some(x=>change.ids.has(compactId(x.id)));if(!visibleAffected&&!change.headerChanged&&orderReady&&!loading&&(!updated||updated.length===ordered.length&&updated.every((x,i)=>compactId(x.id)===compactId(ordered[i].id)))){pendingListingChange=null;return;}
       const previousOffset=offset,position=scroller.scrollTop;
       listingGeneration++;loading=false;more.disabled=false;
+      const previousOrder=ordered;
       ordered=(updated||ordered).map(x=>u.store.get(compactId(x.id))).filter(Boolean);
-      if(virtual){const anchor=virtual.remember();virtual.invalidate?.(change.headerChanged?new Set(ordered.map(x=>compactId(x.id))):change.ids);virtual.reset(ordered,anchor,true,true);pendingListingChange=null;return;}
+      if(virtual){const anchor=virtual.remember();virtual.invalidate?.(change.headerChanged?new Set([...previousOrder,...ordered].map(x=>compactId(x.id))):change.ids);virtual.reset(ordered,anchor,true,true);pendingListingChange=null;return;}
       offset=0;finished=false;orderReady=true;
       const count=Math.min(previousOffset||24,ordered.length);
       const entries=ordered.slice(0,count).map(row=>u.views.card(row.id,libraryId)).filter(Boolean).map(item=>({key:compactId(item.id),item}));
