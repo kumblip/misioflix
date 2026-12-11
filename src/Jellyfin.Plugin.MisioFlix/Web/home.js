@@ -5116,6 +5116,7 @@
   // Candidate arrays are immutable snapshots. Keep only the main candidate
   // lookup; smaller per-rail pools use their own short-lived maps.
   let indexedCandidatePool=null,indexedCandidateMap=null;
+  let proposalGenreBaseline=null,proposalPredicateMemo=null;
   function selectMaterializedMembers(pool,ids,residual){
     let positions;
     if(pool===recommendationCandidates){
@@ -5135,9 +5136,16 @@
       const serverIds=u.store.materialized?.(opts.serverKey,opts.definition||null);
       if(Array.isArray(serverIds))return selectMaterializedMembers(pool,serverIds,opts.residual);
     }
-    if(opts.volatile)return pool.filter(predicate);
+    // Materialized server membership always wins. Only memoize local predicates
+    // whose complete cross-row dependencies are explicitly declared.
+    let read=predicate;
+    if(opts.memoDependency&&window.MisioFlixUnitedViews?.createProposalPredicateMemo){
+      proposalPredicateMemo??=window.MisioFlixUnitedViews.createProposalPredicateMemo();
+      read=proposalPredicateMemo.predicate(key,signature,pool.length,predicate,opts.memoDependency,u.store,epoch,u.store.stats().authorizationEpoch);
+    }
+    if(opts.volatile)return pool.filter(read);
     const candidates=new Map(pool.map(row=>[compactId(row.id),row]));
-    const ids=u.store.view('carousel:'+window.MisioFlixUnited.sha256(key),{filter:row=>candidates.has(row.id)&&predicate(candidates.get(row.id)),version:signature,persistent:true,rowLocal:!!opts.rowLocal});
+    const ids=u.store.view('carousel:'+window.MisioFlixUnited.sha256(key),{filter:row=>candidates.has(row.id)&&read(candidates.get(row.id)),version:signature,persistent:true,rowLocal:!!opts.rowLocal});
     const accepted=new Set(ids);return pool.filter(row=>accepted.has(compactId(row.id)));
   }
   function paintRecommendationSets(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.paintRecommendationSets');try{
@@ -5163,14 +5171,15 @@
     }
     // Evaluate all personal filters once, not once per configured preset.
     const isAnime=item=>globalThis.MisioFlixCatalogRules.isAnime(item,recommendationAnimeIds);
-    const globalRules=JSON.stringify([recommendationIncludeAnime,recommendationAudioMode,recommendationSubtitlesMode,recommendationWatchMode]);
+    const animeRoles=typeof recommendationAnimeIds==='undefined'?[]:[...recommendationAnimeIds].sort();
+    const globalRules=JSON.stringify([recommendationIncludeAnime,recommendationAudioMode,recommendationSubtitlesMode,recommendationWatchMode,animeRoles]);
     const eligible=new Set(indexedCarouselMembers('eligible',recommendationCandidates,item=>{
       if(!recommendationIncludeAnime&&isAnime(item))return false;
       if(!recommendationHasRequestedAudio(item))return false;
       if(!recommendationHasRequestedSubtitles(item))return false;
       if(!recommendationHasRequestedWatchStatus(item))return false;
       return true;
-    },globalRules,{rowLocal:recommendationWatchMode==='all',volatile:recommendationWatchMode!=='all'}));
+    },globalRules,{rowLocal:recommendationWatchMode==='all',volatile:recommendationWatchMode!=='all',memoDependency:item=>recommendationWatchMode==='all'?null:recommendationWatchSnapshot?.get(compactId(item.id))}));
     const customPresets=recommendationPresets.filter(p=>p.definition);
     const needsPending=customPresets.some(p=>p.definition.pending==='yes');
     const facts=customPresets.length&&carouselFactsCache?.serial===epoch&&carouselFactsCache?.token===currentToken()&&Date.now()-carouselFactsCache.at<=60000?carouselFactsCache.data:null;
@@ -5217,14 +5226,14 @@
           const genres=recommendationGenresById.get(compactId(item.id));
           if(!genres)return false;
           return globalThis.MisioFlixCatalogRules.genresMatch(genres,preset.matchAll?{and:selected}:{or:selected});
-        },JSON.stringify([selected,preset.matchAll,preset.allLibraries,preset.libraryIds,preset.excludedLibraryIds]),{serverKey:genrePinKey(preset)});
+        },JSON.stringify([selected,preset.matchAll,preset.allLibraries,preset.libraryIds,preset.excludedLibraryIds,animeRoles]),{serverKey:genrePinKey(preset),memoDependency:item=>recommendationGenresById.get(compactId(item.id))});
       }
       // Any explicit global language selection replaces the entire saved
       // language filter. Only when BOTH controls are default is saved OR used.
       const inherited=useCarouselLanguages&&preset.languageSelection?.length!==4?(preset.languageSelection||[]):[];
       const savedLanguages=activeUnited?.store.ready()?activeUnited.store.header().carouselRules?.genreLanguages?.[genrePinKey(preset)]:null;
       const sameLanguages=inherited.length&&Array.isArray(savedLanguages)&&JSON.stringify([...savedLanguages].sort())===JSON.stringify([...inherited].sort());
-      const matching=indexedCarouselMembers("genre-final:"+genrePinKey(preset),preset.candidatePool,item=>eligible.has(item)&&(!inherited.length||inherited.some(key=>proposalTrackMatches(item,key))),JSON.stringify([globalRules,selected,preset.matchAll,preset.allLibraries,preset.libraryIds,preset.excludedLibraryIds,inherited]),{volatile:recommendationWatchMode!=='all',serverKey:sameLanguages?'genre-lang:'+genrePinKey(preset):!inherited.length?genrePinKey(preset):null,residual:item=>eligible.has(item)});
+      const matching=indexedCarouselMembers("genre-final:"+genrePinKey(preset),preset.candidatePool,item=>eligible.has(item)&&(!inherited.length||inherited.some(key=>proposalTrackMatches(item,key))),JSON.stringify([globalRules,selected,preset.matchAll,preset.allLibraries,preset.libraryIds,preset.excludedLibraryIds,inherited]),{volatile:recommendationWatchMode!=='all',serverKey:sameLanguages?'genre-lang:'+genrePinKey(preset):!inherited.length?genrePinKey(preset):null,residual:item=>eligible.has(item),memoDependency:item=>eligible.has(item)});
       if(!matching.length)continue;
       const heading=preset.genres.join(preset.matchAll?' + ':' / ');
       const id=preset.personalRowId||'proposal-'+index;
@@ -5622,7 +5631,7 @@
     }catch(e){
       if(!alive())return;
       clearPartialProposalNodes(unitedState);
-      recommendationInitialized=false;recommendationCandidates=[];indexedCandidatePool=null;indexedCandidateMap=null;recommendationPresets=[];
+      recommendationInitialized=false;recommendationCandidates=[];indexedCandidatePool=null;indexedCandidateMap=null;proposalGenreBaseline=null;proposalPredicateMemo?.clear();recommendationPresets=[];
       recommendationCatalogReady=false;syncPinButtons();
       area.replaceChildren(own('p','mf-home-empty','Nie udało się pobrać propozycji. Użyj przycisku 🎞️ Karuzele, aby spróbować jeszcze raz.'));
     }
@@ -5631,6 +5640,22 @@
   function applyRecommendationCatalog(data){
       const all=Array.isArray(data?.items)?data.items:[];
       recommendationAnimeIds=new Set(librariesCache.filter(lib=>lib.category==='anime').map(lib=>compactId(lib.id)));
+      const build=globalThis.window?.MisioFlixUnitedViews?.proposalGenreIndex;
+      if(build){
+        const u=typeof unitedRuntime==='function'?unitedRuntime():null,authorized=u?.store.ready()&&!u.dirty;
+        const access=authorized?u.store.stats().authorizationEpoch:null,b=proposalGenreBaseline;
+        const prior=authorized&&b?.store===u.store&&b.epoch===epoch&&b.access===access&&b.index.candidates===recommendationCandidates?b.index:null;
+        const index=build(all,recommendationIsAnime,normalized,prior);
+        proposalGenreBaseline=authorized?{store:u.store,epoch,access,index}:null;
+        recommendationCandidates=index.candidates;recommendationSeasonGenres=index.seasonGenres;
+        recommendationGenresById=index.genresById;recommendationGenreOptions=index.options;
+        defaultRecommendationPresets=[...index.options].filter(([key])=>index.pools.has(key)).sort((a,b)=>a[1].localeCompare(b[1],'pl')).map(([key,name])=>{
+          const preset={genres:[name],normalizedGenres:[key],matchAll:false,allLibraries:true,libraryIds:[],excludedLibraryIds:[],candidatePool:index.pools.get(key)};
+          preset.personalRowId='custom:'+genrePinKey(preset);return preset;
+        });
+        recommendationCatalogReady=true;applyPersonalGenres();syncPinButtons();paintRecommendationSets();return;
+      }
+      proposalGenreBaseline=null;
       recommendationSeasonGenres=new Map();
       for(const item of all){
         if(item?.type!=='Season'||!validId(item.parent_series_id)||!recommendationIsAnime(item))continue;
@@ -6585,7 +6610,7 @@
       recommendationObserver?.disconnect();recommendationObserver=null;
       libraryObserver?.disconnect();libraryObserver=null;libraryChoices=[];libraryChoicesReady=false;libraryFilterIndex=null;
       recommendationInitialized=false;for(const r of recommendationRows.values())r.rail?.clear();recommendationRows.clear();
-      recommendationCandidates=[];indexedCandidatePool=null;indexedCandidateMap=null;recommendationPresets=[];recommendationSeasonGenres.clear();resetRecommendationWatchStatuses();
+      recommendationCandidates=[];indexedCandidatePool=null;indexedCandidateMap=null;proposalGenreBaseline=null;proposalPredicateMemo?.clear();recommendationPresets=[];recommendationSeasonGenres.clear();resetRecommendationWatchStatuses();
       recommendationGenresById.clear();recommendationAnimeIds.clear();clearRecommendationCardCache();
       homeRoot.remove();shareDiscardedPosters(homeRoot);homeRoot=null;homeHost=null;
       librariesReadyPromise=null;homePreferencesPromise=null;homePreferencesReady=false;homePreferencesBusy=false;
@@ -6626,7 +6651,7 @@
       closeLegend();closeGenrePicker();
       owner=token;epoch++;historyIndexCache=null;watchlistCache=null;carouselFactsCache=null;clearFinishFacts();watchlistShelf=null;
       closeSearch();recommendationObserver?.disconnect();recommendationObserver=null;for(const r of recommendationRows.values())r.rail?.clear();recommendationRows.clear();recommendationInitialized=false;
-      recommendationCandidates=[];indexedCandidatePool=null;indexedCandidateMap=null;recommendationPresets=[];recommendationSeasonGenres.clear();resetRecommendationWatchStatuses();
+      recommendationCandidates=[];indexedCandidatePool=null;indexedCandidateMap=null;proposalGenreBaseline=null;proposalPredicateMemo?.clear();recommendationPresets=[];recommendationSeasonGenres.clear();resetRecommendationWatchStatuses();
       recommendationGenresById.clear();recommendationAnimeIds.clear();clearRecommendationCardCache();
       homeRoot?.remove();homeRoot=null;homeHost=null;discoveryRefs=null;collectionsPage=null;collectionsLoad.requestId++;for(const r of rows.values())r.rail?.clear();rows.clear();resumeData={items:[],hidden:[]};librariesCache=[];
     }

@@ -380,5 +380,78 @@
     }
     return {next,removed:[...before.values()]};
   }
-  return Object.freeze({create,supports,required,reconcileRailEntries,partialShelf,partialProposalPlans,partialProposal,partialProposalRankKey,partialRankedProposal,partialPrefixRequest,partialFilteredPrefix,seededProposalOrder,adoptSeededProposalOrder,adoptProposalOrder});
+  // The canonical rows remain owned by United. Reuse normalized genre sets and
+  // untouched single-genre pools across generations; season inputs include the
+  // old AND new parent through comparison of the complete authorized input.
+  function proposalGenreIndex(items,isAnime,normalize,prior=null){
+    const seasonGenres=new Map(),candidates=[];
+    for(const row of items){
+      if(row?.type==='Season'&&guid(id(row.parent_series_id))&&isAnime(row)){
+        const key=id(row.parent_series_id),names=seasonGenres.get(key)||[];
+        if(Array.isArray(row.genres))names.push(...row.genres);
+        seasonGenres.set(key,names);
+      }
+      if(guid(id(row?.id))&&['Movie','Series'].includes(row.type))candidates.push(row);
+    }
+    const same=(a,b)=>a===b||a.length===b.length&&a.every((x,i)=>x===b[i]);
+    const sources=new Map(),genresById=new Map(),changed=new Set();
+    let stable=!!prior&&prior.candidates.length===candidates.length;
+    for(let i=0;i<candidates.length;i++){
+      const row=candidates[i],key=id(row.id),own=Array.isArray(row.genres)?row.genres:[],
+        inherited=seasonGenres.get(key)||[],anime=isAnime(row),old=prior?.sources.get(key);
+      const equal=!!old&&old.anime===anime&&old.row.type===row.type&&same(old.own,own)&&same(old.inherited,inherited);
+      if(!equal||id(prior?.candidates[i]?.id)!==key)stable=false;
+      const genres=equal?prior.genresById.get(key):new Set([...own,...(anime&&row.type==='Series'?inherited:[])].map(normalize));
+      genresById.set(key,genres);sources.set(key,{row,own,inherited,anime});
+      if(old?.row!==row)changed.add(key);
+    }
+    if(stable){
+      const pools=new Map(prior.pools),dirty=new Set();
+      for(const key of changed)for(const genre of genresById.get(key))if(pools.has(genre))dirty.add(genre);
+      for(const genre of dirty)pools.set(genre,pools.get(genre).map(row=>sources.get(id(row.id)).row));
+      return {candidates,seasonGenres,genresById,sources,options:prior.options,pools,stable:true,updatedPools:dirty.size};
+    }
+    // Structural changes can alter vocabulary, label precedence and ordering.
+    // Rebuild these inexpensive lists, while unrelated roots keep their sets.
+    const options=new Map(),pools=new Map();
+    for(const row of candidates){
+      const key=id(row.id),s=sources.get(key);
+      for(const name of [...s.own,...s.inherited]){
+        if(typeof name!=='string'||!name.trim())continue;
+        const genre=normalize(name);if(genre&&!options.has(genre))options.set(genre,name.trim());
+      }
+      for(const genre of genresById.get(key)){
+        if(!genre||!options.has(genre))continue;
+        if(!pools.has(genre))pools.set(genre,[]);pools.get(genre).push(row);
+      }
+    }
+    // Even on structural edits, reuse an exactly identical pool.
+    if(prior)for(const [genre,pool] of pools){const old=prior.pools.get(genre);if(old&&same(old,pool))pools.set(genre,old);}
+    return {candidates,seasonGenres,genresById,sources,options,pools,stable:false,updatedPools:[...pools].filter(([g,p])=>prior?.pools.get(g)!==p).length};
+  }
+  // Bounded weak memo of boolean predicate results, not another catalog or
+  // persisted view. Cache size is an optimization budget, never a rail limit.
+  // A fresh dependency (e.g. inherited genre set or watch status) invalidates
+  // even a byte-identical root. Only immutable canonical rows are eligible.
+  function createProposalPredicateMemo(maxViews=128,maxEntries=120000){
+    const entries=new Map();let weight=0,scope=null,epoch=null,authorization=null;
+    function clear(){entries.clear();weight=0;scope=null;epoch=null;authorization=null;}
+    function predicate(key,signature,size,read,dependency,owner,serial,access){
+      if(scope!==owner||epoch!==serial||authorization!==access){clear();scope=owner;epoch=serial;authorization=access;}
+      let entry=entries.get(key);
+      if(entry){entries.delete(key);weight-=entry.size;}
+      if(size>maxEntries||maxViews<1)return read;
+      if(!entry||entry.signature!==signature)entry={signature,values:new WeakMap(),size};
+      entry.size=size;entries.set(key,entry);weight+=size;
+      while(entries.size>maxViews||weight>maxEntries){const k=entries.keys().next().value;weight-=entries.get(k).size;entries.delete(k);}
+      return row=>{
+        if(!row||!Object.isFrozen(row))return read(row);
+        const dep=dependency(row),old=entry.values.get(row);
+        if(old&&Object.is(old.dep,dep))return old.result;
+        const result=!!read(row);entry.values.set(row,{dep,result});return result;
+      };
+    }
+    return {predicate,clear,stats:()=>({views:entries.size,weight})};
+  }
+  return Object.freeze({create,supports,required,reconcileRailEntries,proposalGenreIndex,createProposalPredicateMemo,partialShelf,partialProposalPlans,partialProposal,partialProposalRankKey,partialRankedProposal,partialPrefixRequest,partialFilteredPrefix,seededProposalOrder,adoptSeededProposalOrder,adoptProposalOrder});
 });
