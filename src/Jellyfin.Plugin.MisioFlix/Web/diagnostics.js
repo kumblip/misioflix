@@ -107,7 +107,7 @@
     const w=Number(bounds?.width),h=Number(bounds?.height),density=Number(dpr);
     if(!(w>0&&h>0&&Number.isFinite(w)&&Number.isFinite(h)&&density>0&&Number.isFinite(density)))return 480;
     const required=Math.ceil(Math.max(h,w*1.5)*density);
-    return [240,320,480,640,960,1440,1920].find(size=>size>=required)||1920;
+    return [240,320,480,640,720,800,960,1200,1440,1920].find(size=>size>=required)||1920;
   }
   function posterAreaClip(win,area,viewport=null,verticalScroller=null,bounds=null){
     if(!area?.isConnected||win.document?.hidden)return null;
@@ -142,13 +142,13 @@
   // Delay source assignment, not card creation. IntersectionObserver accounts
   // for both horizontal shelf clipping and vertical scrolling. Weak metadata
   // survives temporary detachment without retaining discarded card DOM.
-  function createVisiblePosterLoader(win,{allowSpeculation=()=>true}={}){
+  function createVisiblePosterLoader(win,{allowSpeculation=()=>true,onReuse=()=>{}}={}){
     if(typeof win.IntersectionObserver!=='function'||typeof win.MutationObserver!=='function'||!win.document?.documentElement)return null;
     const doc=win.document,root=doc.documentElement,selector='[data-mf-poster-pending]';
     const pending=new WeakMap(),observed=new Set(),areas=new Set(),rails=new Set(),railState=new WeakMap(),verticalState=new WeakMap(),speculative=new Map();let frame=0,stopped=false,motion=null,lastInput=-Infinity,armed=false;
     const clock=()=>win.performance?.now?.()??Date.now();
     const inputEvents=['wheel','touchmove','pointerdown','keydown'];
-    const stats={visible:0,speculative:0,promoted:0,horizontal:0,vertical:0,railScans:0,geometryReads:0,settledWakeups:0,ignoredSettled:0,visibleWaits:0,capacityWakeups:0};
+    const stats={visible:0,speculative:0,reused:0,promoted:0,horizontal:0,vertical:0,railScans:0,geometryReads:0,settledWakeups:0,ignoredSettled:0,visibleWaits:0,capacityWakeups:0};
     const scrollPosition=node=>node===doc?(win.scrollY??doc.scrollingElement?.scrollTop??0):(node?.scrollTop||0);
     function rememberVertical(node,reset=false){if(node&&(reset||!verticalState.has(node)))verticalState.set(node,{top:scrollPosition(node),at:null});}
     rememberVertical(doc);
@@ -171,7 +171,13 @@
         img.addEventListener('load',done,{once:true});img.addEventListener('error',done,{once:true});stats.speculative++;stats[motion?.axis==='y'?'vertical':'horizontal']++;
         // Keep the existing observation until the image enters view or settles.
       }else{unwatch(img);stats.visible++;}
-      img.loading='eager';task.assign(bounds);return true;
+      img.loading='eager';const actual=task.assign(bounds);
+      // A detached, already complete cached node can replace the placeholder.
+      // It must not occupy a network slot or leave a stale startup cohort.
+      if(actual&&actual!==img&&actual.nodeType===1&&actual.complete&&actual.naturalWidth&&root.contains(actual)){
+        release(img);unwatch(img);stats.reused++;onReuse(img,actual);onSettled({target:img});
+      }
+      return true;
     }
     const io=new win.IntersectionObserver(entries=>{
       for(const entry of entries){
@@ -393,7 +399,8 @@
     }
     win.document.addEventListener('load',event,true);win.document.addEventListener('error',event,true);
     for(const name of interactions)win.addEventListener(name,stop,true);
-    return {note(area,kind){if(stopped||!valid()||!area)return;areas.set(area,kind);queue();},stop};
+    return {note(area,kind){if(stopped||!valid()||!area)return;areas.set(area,kind);queue();},
+      replaced(previous,actual){if(stopped||!valid())return;for(const card of cohort?.cards||[])if(card.img===previous)card.img=actual;queue();},stop};
   }
   function createBrowserSampler(win,{valid=()=>true,onLimit=()=>{},capacity=720,interval=5000,onSample=()=>{}}={}) {
     const perf=win.performance, doc=win.document;
@@ -636,7 +643,7 @@ if (typeof window !== 'undefined' && window.MisioFlixDiagnostics && !window.Misi
       library(event,offset,returned,appended){if(owner){guard();sampler.library(event,offset,returned,appended);}},
       mark(label){guard();sampler.mark(label);},
       united(event,counts){if(owner){guard();sampler.united(event,counts);}},
-      homeStartup(mount){if(!owner)return null;guard();if(!sampler.isActive())return null;const gen=sampler.generation(),valid=()=>sampler.isActive()&&sampler.generation()===gen&&scope()===owner;const layout=window.MisioFlixDiagnostics.createHomeStartupProbe(window,mount,(event,counts)=>this.united(event,counts),valid);const posters=window.MisioFlixDiagnostics.createPosterStartupProbe(window,layout.mark,valid);return {mark:layout.mark,note(area,kind){layout.note(area,kind);posters.note(area,kind);},stop(){layout.stop();posters.stop();}};},
+      homeStartup(mount){if(!owner)return null;guard();if(!sampler.isActive())return null;const gen=sampler.generation(),valid=()=>sampler.isActive()&&sampler.generation()===gen&&scope()===owner;const layout=window.MisioFlixDiagnostics.createHomeStartupProbe(window,mount,(event,counts)=>this.united(event,counts),valid);const posters=window.MisioFlixDiagnostics.createPosterStartupProbe(window,layout.mark,valid);return {mark:layout.mark,note(area,kind){layout.note(area,kind);posters.note(area,kind);},posterReplaced(previous,actual){posters.replaced(previous,actual);},stop(){layout.stop();posters.stop();}};},
       pause(){guard();if(scope()===owner)pause();},
       resume(){guard();if(owner&&!sampler.isActive())this.setEnabled(true);},
       export(){guard();if(owner&&scope()===owner)download(this.snapshot(),'MisioFlix-browser-diagnostics.json');},

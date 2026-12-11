@@ -28,7 +28,7 @@ function sizedPoster(height){
  const header=Buffer.from(ihdr);header.writeUInt32BE(width);header.writeUInt32BE(height,4);
  const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',header),chunk('IDAT',zlib.deflateSync(data)),chunk('IEND',Buffer.alloc(0))]);variants.set(height,png);return png;
 }
-for(const size of [240,320,640,960,1440,1920])sizedPoster(size);
+for(const size of [240,320,640,720,800,960,1200,1440,1920])sizedPoster(size);
 let requests=[];
 const server=http.createServer((req,res)=>{
  if(req.url==='/'||req.url==='/reference'){res.writeHead(200,{'Content-Type':'text/html'});return res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}.rail{display:flex;width:min(640px,100vw);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;height:240px}.mf-home-card{flex:0 0 160px;height:240px}.mf-home-cover{width:160px;height:240px}.lower{margin-top:1100px}</style><script src="/diagnostics.js"></script><div id="rail" class="rail"></div><div id="lower" class="rail lower"></div>'.replace('/diagnostics.js',req.url==='/reference'?'/reference.js':'/diagnostics.js'));}
@@ -207,10 +207,10 @@ const server=http.createServer((req,res)=>{
    console.log('MF_POSTER_STRESS '+JSON.stringify({count,mode,start,initialRequests,jump,end,requests:requests.length-before,posterBytes:poster.length,startHeapBytes:startHeap.usedSize,endHeapBytes:endHeap.usedSize}));
    await context.close();
   }
-  for(const device of [{name:'desktop-small',w:160,h:240,dpr:1,wanted:240},{name:'desktop-default',w:172,h:258,dpr:1,wanted:320},{name:'phone-retina',w:160,h:240,dpr:2,wanted:480},{name:'phone-dpr3',w:160,h:240,dpr:3,wanted:960},{name:'landscape',w:320,h:180,dpr:1,wanted:480}]){
-   for(const mode of ['fixed','adaptive']){
+  for(const device of [{name:'desktop-small',w:160,h:240,dpr:1,wanted:240},{name:'desktop-default',w:172,h:258,dpr:1,wanted:320},{name:'phone-retina',w:160,h:240,dpr:2,wanted:480},{name:'phone-dpr3',w:160,h:240,dpr:3,wanted:720,previous:960},{name:'phone-dpr3-medium',w:172,h:258,dpr:3,wanted:800,previous:960},{name:'phone-dpr4',w:160,h:240,dpr:4,wanted:960,previous:960},{name:'landscape',w:320,h:180,dpr:1,wanted:480}]){
+   for(const mode of (reference?['fixed','previous','adaptive']:['fixed','adaptive'])){
     const context=await browser.newContext({viewport:{width:800,height:600},deviceScaleFactor:device.dpr});
-    const page=await context.newPage(),origin='http://127.0.0.1:'+server.address().port;await page.goto(origin);
+    const page=await context.newPage(),origin='http://127.0.0.1:'+server.address().port;await page.goto(origin+(mode==='previous'?'/reference':'/'));
     const before=requests.length;
     const result=await page.evaluate(async({device,mode})=>{
      const D=window.MisioFlixDiagnostics,rail=document.querySelector('#rail');document.querySelector('#lower').remove();
@@ -219,7 +219,7 @@ const server=http.createServer((req,res)=>{
      for(let i=0;i<5;i++){
       const card=document.createElement('article');card.className='mf-home-card';card.style.cssText='flex:0 0 '+device.w+'px;height:'+device.h+'px';
       const img=document.createElement('img');img.className='mf-home-cover';img.style.width=device.w+'px';img.style.height=device.h+'px';
-      gate.defer(img,bounds=>{const size=mode==='adaptive'?D.primaryPosterHeight(bounds,devicePixelRatio):480;sizes.push(size);img.src='/sized/'+size+'/'+device.name+'/'+mode+'/'+i;});
+      gate.defer(img,bounds=>{const size=mode==='fixed'?480:D.primaryPosterHeight(bounds,devicePixelRatio);sizes.push(size);img.src='/sized/'+size+'/'+device.name+'/'+mode+'/'+i;});
       card.append(img);rail.append(card);
      }
      gate.note(rail);const deadline=performance.now()+8000;
@@ -229,7 +229,7 @@ const server=http.createServer((req,res)=>{
      const result={sizes,seconds,visible:shown.length,loaded:shown.filter(i=>i.naturalWidth>0).length,decodedBytes:shown.reduce((n,i)=>n+i.naturalWidth*i.naturalHeight*4,0),transferBytes:resources.reduce((n,e)=>n+e.transferSize,0),encodedBytes:resources.reduce((n,e)=>n+e.encodedBodySize,0)};
      gate.stop();return result;
     },{device,mode});
-    assert.equal(result.visible,2);assert.equal(result.loaded,2);assert.equal(requests.length-before,2);assert.deepEqual(result.sizes,[mode==='adaptive'?device.wanted:480,mode==='adaptive'?device.wanted:480]);
+    assert.equal(result.visible,2);assert.equal(result.loaded,2);assert.equal(requests.length-before,2);const expected=mode==='fixed'?480:mode==='previous'?(device.previous??device.wanted):device.wanted;assert.deepEqual(result.sizes,[expected,expected]);
     console.log('MF_POSTER_SIZE '+JSON.stringify({device:device.name,mode,dpr:device.dpr,...result,requests:requests.length-before}));
     await context.close();
    }

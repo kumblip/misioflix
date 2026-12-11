@@ -2,13 +2,13 @@
 // Exercise actual shared asset cache independently from mocked transport.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const src=fs.readFileSync(path.resolve(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
-const from=src.indexOf('  // Shared primary-image pool'),to=src.indexOf('  function ensureHomeCollectionPreviewObserver(){',from);
+const from=src.indexOf('  function imageFor('),to=src.indexOf('  function ensureHomeCollectionPreviewObserver(){',from);
 assert(from>=0&&to>from);
 function fixture(memory){
  let now=1000,identity='server:user:token',token='token',next=0;
  const timers=new Map();
- const ctx={navigator:{deviceMemory:memory},document:{hidden:false},owner:'token',registryIdentity:()=>identity,currentToken:()=>token,Date:{now:()=>now},setTimeout:(fn,ms)=>{timers.set(++next,{fn,at:now+ms});return next;},clearTimeout:id=>timers.delete(id)};
- vm.createContext(ctx);vm.runInContext(src.slice(from,to)+'\nthis.api={trackPoster,offerSharedPoster,takeSharedPoster,sharedPosterStats,clearSharedPosters};',ctx);
+ const ctx={validId:id=>typeof id==='string'&&id.length===32,compactId:id=>id.replace(/-/g,''),navigator:{deviceMemory:memory},document:{hidden:false},owner:'token',registryIdentity:()=>identity,currentToken:()=>token,Date:{now:()=>now},setTimeout:(fn,ms)=>{timers.set(++next,{fn,at:now+ms});return next;},clearTimeout:id=>timers.delete(id)};
+ vm.createContext(ctx);vm.runInContext(src.slice(from,to)+'\nthis.api={trackPoster,offerSharedPoster,takeSharedPoster,takeAdequateSharedPoster,adequateSharedPosterUrl,imageFor,posterVariantHeight,sharedPosterStats,clearSharedPosters};',ctx);
  const api=ctx.api;
  function advance(ms){now+=ms;for(const [id,t] of timers)if(t.at<=now){timers.delete(id);t.fn();}}
  return {api,ctx,advance,identity:v=>identity=v,token:v=>token=v};
@@ -32,3 +32,17 @@ for(const memory of [undefined,2]){
  ctx.document.hidden=false;token('new');assert.equal(api.takeSharedPoster(url),null);
 }
 console.log('PASS 252: shared image URL, transfer, account/epoch isolation, TTL, count and pixel budget, bad images and visibility');
+
+{
+ const {api,identity}=fixture(4),item={id:'a'.repeat(32),hasPrimary:true};
+ const add=(size)=>{const u=api.imageFor(item,size),p=image(u,Math.round(size*2/3),size);api.trackPoster(p,u);api.offerSharedPoster(p);return p;};
+ const small=add(320),medium=add(720),large=add(960);
+ assert.equal(api.posterVariantHeight(item,api.imageFor(item,720)),720);
+ assert.equal(api.posterVariantHeight(item,'/Items/'+item.id+'/Images/Primary?maxHeight=721&quality=84'),0);
+ assert.equal(api.takeAdequateSharedPoster(item,640),medium,'smallest adequate variant, actual node');
+ assert.equal(api.takeAdequateSharedPoster(item,480),large,'larger ready variant avoids smaller download');
+ assert.equal(api.takeAdequateSharedPoster(item,480),null,'never accept undersized image');
+ assert.equal(api.takeAdequateSharedPoster(item,240),small);
+ add(720);identity('server:other:token');assert.equal(api.takeAdequateSharedPoster(item,480),null,'scope change');
+}
+console.log('PASS F.2c.3b: actual adequate cached node, smallest adequate variant, no undersized or cross-scope reuse');

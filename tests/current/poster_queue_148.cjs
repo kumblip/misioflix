@@ -9,11 +9,15 @@ const ctx={compactId:id=>id.replace(/-/g,''),validId:id=>typeof id==='string'&&i
 vm.createContext(ctx);vm.runInContext(src.slice(start,end),ctx);
 const id='a'.repeat(32);
 assert.equal(ctx.imageFor({id,hasPrimary:true}),`/Items/${id}/Images/Primary?maxHeight=480&quality=84`);
-for(const height of [240,320,480,640,960,1440,1920])assert.equal(ctx.imageFor({id,hasPrimary:true},height),`/Items/${id}/Images/Primary?maxHeight=${height}&quality=84`);
+for(const height of [240,320,480,640,720,800,960,1200,1440,1920])assert.equal(ctx.imageFor({id,hasPrimary:true},height),`/Items/${id}/Images/Primary?maxHeight=${height}&quality=84`);
 assert.equal(ctx.imageFor({id,hasPrimary:true},481),ctx.imageFor({id,hasPrimary:true}));
 assert.equal(ctx.imageFor({id,hasPrimary:false},240),'');
 assert(src.includes('trackPoster(img,assignedUrl,onError)'));
-assert(src.includes('measuredPosterUrl(item,bounds)'));
+assert(src.includes('measuredPosterHeight(bounds)'));
+assert(src.includes('takeAdequateSharedPoster(item,height)'));
+assert(src.includes('libraryPosterHeight()'));
+assert(src.includes('used+bytes>POSTER_BUFFER_BYTES'));
+assert(!src.includes('preparedImage||(!preview?takeSharedPoster(imgUrl):null)'));
 assert(src.includes("img.src='/Items/'+encodeURIComponent(id)+'/Images/Primary?maxHeight=480&quality=82'"));
 assert(src.includes('img.src=assignedUrl;'));
 assert(src.includes("img.loading='lazy';img.decoding='async';img.alt='';img.src=image;"));

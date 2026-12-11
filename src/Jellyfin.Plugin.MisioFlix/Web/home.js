@@ -1045,24 +1045,31 @@
     return true;
   }
   function imageFor(item,height=480){
-    const size=[240,320,480,640,960,1440,1920].includes(height)?height:480;
+    const size=[240,320,480,640,720,800,960,1200,1440,1920].includes(height)?height:480;
     return validId(item?.id) && item?.hasPrimary
       ? `/Items/${compactId(item.id)}/Images/Primary?maxHeight=${size}&quality=84`
       : '';
   }
-  function measuredPosterUrl(item,bounds){
-    const height=globalThis.window?.MisioFlixDiagnostics?.primaryPosterHeight?.(bounds,globalThis.window?.devicePixelRatio)??480;
-    const target=imageFor(item,height);
-    if(!target||!sharedPosters.size||!sharedPosterIdentity())return target;
+  function measuredPosterHeight(bounds){
+    return globalThis.window?.MisioFlixDiagnostics?.primaryPosterHeight?.(bounds,globalThis.window?.devicePixelRatio)??480;
+  }
+  function posterVariantHeight(item,url){
+    if(!url)return 0;
+    for(const size of [240,320,480,640,720,800,960,1200,1440,1920])if(imageFor(item,size)===url)return size;
+    return 0;
+  }
+  function adequateSharedPosterUrl(item,height){
+    if(!sharedPosters.size||!sharedPosterIdentity())return '';
     pruneSharedPosters();
-    // Prefer a ready, adequate variant already in the identity-bound pool.
-    // Reusing its exact URL preserves browser cache keys without substituting
-    // a DOM node that startup/visibility observers are already tracking.
-    for(const size of [240,320,480,640,960,1440,1920]){
+    for(const size of [240,320,480,640,720,800,960,1200,1440,1920]){
       if(size<height)continue;
-      const url=imageFor(item,size);if(sharedPosters.has(url))return url;
+      const url=imageFor(item,size);if(url&&sharedPosters.has(url))return url;
     }
-    return target;
+    return '';
+  }
+  function takeAdequateSharedPoster(item,height){
+    const url=adequateSharedPosterUrl(item,height);
+    return url?takeSharedPoster(url):null;
   }
   // Shared primary-image pool across all five card surfaces. The current
   // authorised DTO must still be obtained by the destination's normal path.
@@ -1221,7 +1228,7 @@
   function deferPrimaryPoster(img,assign){
     const identity=registryIdentity();
     if(!identity||owner!==currentToken())return false;
-    visiblePosterLoader??=window.MisioFlixDiagnostics?.createVisiblePosterLoader?.(window,{allowSpeculation:()=>adaptiveDelay()<=0&&!recommendationCardInFlight.size&&![...rows.values(),...recommendationRows.values()].some(row=>row.busy)});
+    visiblePosterLoader??=window.MisioFlixDiagnostics?.createVisiblePosterLoader?.(window,{allowSpeculation:()=>adaptiveDelay()<=0&&!recommendationCardInFlight.size&&![...rows.values(),...recommendationRows.values()].some(row=>row.busy),onReuse:(previous,actual)=>startupProbe?.posterReplaced?.(previous,actual)});
     if(!visiblePosterLoader)return false;
     visiblePosterLoader.defer(img,assign,()=>identity===registryIdentity()&&owner===currentToken());
     return true;
@@ -1234,8 +1241,12 @@
     link.setAttribute('aria-label',`Szczegóły: ${item.title || 'Pozycja'}`);
     const imgUrl=preview?item.previewImage:imageFor(item);
     if(imgUrl){
-      const ready=preparedImage||(!preview?takeSharedPoster(imgUrl):null);
-      const img=ready||own('img','mf-home-cover');
+      // A completed warmed image goes through the same measured-variant
+      // check as other shared assets. An already in-flight library image was
+      // sized against its current grid; transferring it does not restart it.
+      if(!preview&&preparedImage?.complete)offerSharedPoster(preparedImage);
+      const ready=!preview&&preparedImage&&!preparedImage.complete?preparedImage:null;
+      let img=ready||own('img','mf-home-cover');
       let assignedUrl=ready?.getAttribute('src')||imgUrl;
       img.setAttribute('alt','');
       img.setAttribute('loading','lazy');
@@ -1249,7 +1260,17 @@
       if(ready){img.fetchPriority='auto';if(!preview)trackPoster(img,assignedUrl,onError);}
       else{
         const assign=bounds=>{
-          assignedUrl=!preview&&bounds?measuredPosterUrl(item,bounds):imgUrl;
+          const height=!preview?measuredPosterHeight(bounds):480;
+          const cached=!preview?takeAdequateSharedPoster(item,height):null;
+          if(cached){
+            const previous=img;previous.removeEventListener('error',onError);
+            cached.alt='';cached.loading=previous.loading;cached.decoding='async';
+            cached.fetchPriority=previous.fetchPriority==='high'?'high':'auto';
+            assignedUrl=cached.getAttribute('src');img=cached;
+            img.addEventListener('error',onError,{once:true});trackPoster(img,assignedUrl,onError);
+            previous.replaceWith(img);return img;
+          }
+          assignedUrl=!preview?imageFor(item,height):imgUrl;
           if(!preview)trackPoster(img,assignedUrl,onError);
           img.src=assignedUrl;
           // Diagnostics are optional for the standalone poster renderer.
@@ -6530,7 +6551,7 @@
     const POOL_LIMIT=navigator.deviceMemory>0&&navigator.deviceMemory<=4?24:48,POOL_AGE=20000;
     const recycled=new Map();let recycleTimer=0,reuseCount=0;
     // Separate bounded poster-only buffer; uses exactly the renderer URL.
-    const POSTER_LIMIT=POOL_LIMIT===24?6:12,POSTER_AGE=20000;
+    const POSTER_LIMIT=POOL_LIMIT===24?6:12,POSTER_AGE=20000,POSTER_BUFFER_BYTES=(POOL_LIMIT===24?6:12)*1024*1024;
     const posters=new Map(),posterFailures=new Set();let posterTimer=0,posterExpiry=0,posterReuse=0,posterStarted=0,posterLatency=0,posterBlockedUntil=0;
     const posterConnection=navigator.connection;
     const recycleEvents=['misioflix-appearance-changed','misioflix-local-watch-changed','misioflix-mal-cache-changed','misioflix-personal-rating-changed','misioflix-language-index-revision','misioflix-language-index-observed'];
@@ -6578,8 +6599,11 @@
       else raf=requestAnimationFrame(()=>read()?.());
     }
     function scroll(){scrollAt=Date.now();queue();}
+    function libraryPosterHeight(){return layout?measuredPosterHeight({width:layout.width,height:layout.width*1.5}):480;}
+    function bufferPosterBytes(p){return p.img.complete&&p.img.naturalWidth&&p.img.naturalHeight?p.img.naturalWidth*p.img.naturalHeight*4:p.bytes;}
+    function bufferedPosterBytes(){return [...posters.values()].reduce((sum,p)=>sum+bufferPosterBytes(p),0);}
     function posterStats(){
-      for(const [key,value] of Object.entries({mfOwnPosterWarm:posters.size,mfOwnPosterStarted:posterStarted,mfOwnPosterReuse:posterReuse})){
+      for(const [key,value] of Object.entries({mfOwnPosterWarm:posters.size,mfOwnPosterStarted:posterStarted,mfOwnPosterReuse:posterReuse,mfOwnPosterEstimatedBytes:bufferedPosterBytes()})){
         if(grid.dataset[key]!==String(value))grid.dataset[key]=String(value);
       }
     }
@@ -6587,13 +6611,18 @@
     function clearPosters(share=false){clearTimeout(posterTimer);clearTimeout(posterExpiry);posterTimer=posterExpiry=0;for(const id of posters.keys())dropPoster(id,share);posterFailures.clear();posterStats();}
     function prunePosters(){
       clearTimeout(posterExpiry);posterExpiry=0;const now=Date.now();
-      for(const [id,p] of posters)if(now-p.at>=POSTER_AGE||cached.get(id)?.dto!==p.dto)dropPoster(id);
+      const height=libraryPosterHeight();
+      for(const [id,p] of posters)if(now-p.at>=POSTER_AGE||cached.get(id)?.dto!==p.dto||p.height<height)dropPoster(id,true);
+      while(bufferedPosterBytes()>POSTER_BUFFER_BYTES&&posters.size){
+        const completed=[...posters].find(([,p])=>p.img.complete);if(!completed)break;
+        dropPoster(completed[0],true);
+      }
       if(posters.size)posterExpiry=setTimeout(prunePosters,Math.max(1,POSTER_AGE-(now-Math.min(...[...posters.values()].map(p=>p.at)))));
       posterStats();
     }
     function takePoster(id,dto){
       const p=posters.get(id);if(!p)return null;
-      if(p.dto!==dto||Date.now()-p.at>=POSTER_AGE||p.img.complete&&!p.img.naturalWidth){dropPoster(id);posterStats();return null;}
+      if(p.dto!==dto||Date.now()-p.at>=POSTER_AGE||p.height<libraryPosterHeight()||p.img.getAttribute('src')!==p.url||p.img.complete&&!p.img.naturalWidth){dropPoster(id,true);posterStats();return null;}
       posters.delete(id);clearTimeout(p.timeout);p.img.onload=p.img.onerror=null;posterReuse++;posterStats();return p.img;
     }
     function posterConstrained(){return navigator.connection?.saveData===true||latency>600||Date.now()<posterBlockedUntil;}
@@ -6627,13 +6656,16 @@
       const wanted=candidates.slice(0,POSTER_LIMIT),keep=new Set(wanted.map(x=>x.id));
       for(const id of posters.keys())if(!keep.has(id))dropPoster(id);
       let active=[...posters.values()].filter(p=>!p.img.complete).length;
+      const height=libraryPosterHeight(),bytes=Math.ceil(height*2/3)*height*4;
+      let used=bufferedPosterBytes();
       for(const {id,dto} of wanted){
-        if(active>=2||posters.size>=POSTER_LIMIT)break;
-        if(posters.has(id)||posterFailures.has(id)||hasSharedPoster(imageFor(dto)))continue;
+        if(active>=2||posters.size>=POSTER_LIMIT||used+bytes>POSTER_BUFFER_BYTES)break;
+        if(posters.has(id)||posterFailures.has(id)||adequateSharedPosterUrl(dto,height))continue;
+        const url=imageFor(dto,height);if(!url)continue;
         const img=own('img','mf-home-cover');img.alt='';img.loading='eager';img.decoding='async';img.fetchPriority='low';
-        const p={img,dto,at:Date.now(),timeout:0};posters.set(id,p);posterStarted++;active++;
+        const p={img,dto,url,height,bytes,at:Date.now(),timeout:0};posters.set(id,p);posterStarted++;active++;used+=bytes;
         const done=(ok)=>{if(posters.get(id)!==p)return;clearTimeout(p.timeout);img.onload=img.onerror=null;const elapsed=Date.now()-p.at;posterLatency=posterLatency?posterLatency*.75+elapsed*.25:elapsed;if(posterLatency>1200)posterBlockedUntil=Date.now()+15000;if(!ok){dropPoster(id);posterFailures.add(id);while(posterFailures.size>24)posterFailures.delete(posterFailures.values().next().value);}prunePosters();schedulePosters();};
-        img.onload=()=>done(true);img.onerror=()=>done(false);p.timeout=setTimeout(()=>done(false),10000);trackPoster(img,imageFor(dto));img.src=imageFor(dto);adaptiveMetrics.posterSrcAssignments++;
+        img.onload=()=>done(true);img.onerror=()=>done(false);p.timeout=setTimeout(()=>done(false),10000);trackPoster(img,url);img.src=url;adaptiveMetrics.posterSrcAssignments++;
       }
       prunePosters();
     }

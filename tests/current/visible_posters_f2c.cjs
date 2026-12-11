@@ -101,7 +101,7 @@ console.log('PASS F.2c.2d: baseline-only passive scroll, no speculative load lis
 console.log('PASS F.2c.2e: targeted completion wakeups, no speculative frames on unrelated loads');
 
 {
- for(const [w,h,dpr,wanted] of [[120,180,1,240],[160,240,1,240],[172,258,1,320],[160,240,2,480],[160,240,3,960],[240,360,2,960],[320,180,1,480],[320,180,2,960],[400,600,3,1920],[0,0,1,480],[160,240,0,480]])assert.equal(primaryPosterHeight({width:w,height:h},dpr),wanted);
+ for(const [w,h,dpr,wanted] of [[120,180,1,240],[160,240,1,240],[172,258,1,320],[160,240,2,480],[160,240,3,720],[172,258,3,800],[160,240,4,960],[240,360,2,720],[320,180,1,480],[320,180,2,960],[400,600,3,1920],[0,0,1,480],[160,240,0,480]])assert.equal(primaryPosterHeight({width:w,height:h},dpr),wanted);
  assert.equal(primaryPosterHeight(null,2),480);assert.equal(primaryPosterHeight({width:Infinity,height:240},2),480);
  const loader=createVisiblePosterLoader(win),node=img(),bounds={width:160,height:240};let received;
  connected.add(node);loader.defer(node,b=>received=b);
@@ -110,3 +110,14 @@ console.log('PASS F.2c.2e: targeted completion wakeups, no speculative frames on
  loader.stop();
 }
 console.log('PASS F.2c.3a: DPR, landscape safety, canonical sizes, full unclipped bounds, fallback');
+
+{
+ const old=img(),actual={...img(),complete:true,naturalWidth:480};connected.add(old);
+ let reuse=0;
+ const l=createVisiblePosterLoader(win,{onReuse:(a,b)=>{assert.equal(a,old);assert.equal(b,actual);reuse++;}});
+ l.defer(old,()=>{connected.delete(old);connected.add(actual);return actual;});
+ callback([entry(old)]);
+ assert.equal(reuse,1);assert.equal(l.stats().reused,1);assert.equal(l.stats().active,0);
+ l.stop();
+}
+console.log('PASS F.2c.3b: reused node reports readiness without a speculative slot');
