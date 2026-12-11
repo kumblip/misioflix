@@ -38,7 +38,6 @@ public sealed partial class MisioFlixCatalogService
                 if(!StartupAccessInput.EligibleUnrestrictedUser(me,profile))return null;
             }
             else if(restricted is null)return null;
-            if(latestPreview&&restricted is not null)return null;
             using var info=await GetJsonAsync(origin,"System/Info/Public",auth,cancel).ConfigureAwait(false);
             if(!Guid.TryParse(Text(Get(info.RootElement,"Id")),out var server)||server==Guid.Empty)return null;
             var scope=new UnitedCatalogScope(server,profile);
@@ -129,6 +128,7 @@ public sealed partial class MisioFlixCatalogService
                 restricted=null;
             }
             else if(restricted is null)return null;
+            if(latestPreview&&restricted is not null)return null;
             using var info=await GetJsonAsync(origin,"System/Info/Public",auth,cancel).ConfigureAwait(false);
             if(!Guid.TryParse(Text(Get(info.RootElement,"Id")),out var server)||server==Guid.Empty)return null;
             var scope=new Scope(server,profile);var nativeScope=new UnitedCatalogScope(server,profile);
