@@ -375,7 +375,7 @@
     if(!unitedSessionAlive(state)||state.expired||typeof notice?.revision!=='string'||typeof notice.accessRevision!=='string'||notice.revision.length>128||notice.accessRevision.length>96)return;
     state.streamConnected=true;
     if(!signalAhead(notice.revision,state.sourceRevision))return;
-    state.latestSignal=notice;state.dirty=true;window.dispatchEvent(new CustomEvent('misioflix-united-invalidated'));
+    stopUnitedPartial(state);state.latestSignal=notice;state.dirty=true;window.dispatchEvent(new CustomEvent('misioflix-united-invalidated'));
     // Structural/ACL notifications suspend the existing UI even while hidden.
     // A cached revision is never an authorization lease.
     if(state.accessRevision&&notice.accessRevision!==state.accessRevision){state.verifyNext=true;state.dirty=true;blockUnitedPresentation(true);if(state.pending)void state.store.revalidate().catch(()=>{});}
@@ -398,26 +398,64 @@
     }catch{/* No legacy catalogue fallback from a disconnected notification stream. */}
     finally{if(state.stream===control){state.stream=null;state.streamConnected=false;if(unitedSessionAlive(state)&&!state.expired&&!control.signal.aborted)state.streamRetry=setTimeout(()=>{state.streamRetry=0;void startUnitedStream(state);},30000);}}
   }
+  // Experimental, per-tab opt-in. No production activation or migration.
+  function unitedPartialEnabled(){try{return sessionStorage.getItem('mf-united-partial-preview-v1')==='1';}catch{return false;}}
+  function stopUnitedPartial(state,repaint=false){
+    if(!state?.partial)return;
+    state.partial.invalidate();state.partial=null;state.partialStart=null;
+    for(const row of rows.values())if(row.partialPreview){
+      row.partialPreview=false;row.loaded=false;row.offset=0;row.hasMore=false;
+      row.rail?.clear();row.scroll.replaceChildren(own('p','mf-home-empty','Ładowanie…'));
+      if(repaint&&row.section.isConnected&&!row.busy)queueMicrotask(()=>{if(unitedSessionAlive(state)&&state.store.ready()&&!state.dirty&&!row.loaded&&!row.busy&&row.section.isConnected)void loadShelf(row,row.mode,true);});
+    }
+  }
+  function partialCurrent(state){return !!state?.partial&&unitedSessionAlive(state)&&!state.expired&&!state.dirty&&!state.verifyNext&&!state.store.ready()&&!document.hidden;}
+  async function partialStartup(state){
+    if(!partialCurrent(state))return null;
+    if(!state.partialStart){
+      const reader=state.partial;
+      state.partialStart=reader.startup().then(p=>partialCurrent(state)&&state.partial===reader&&!p.reconciliationPending?p:null).catch(error=>{
+        if(/^HTTP (401|403)$/.test(error.message))throw error;
+        return null;
+      });
+    }
+    const p=await state.partialStart;return partialCurrent(state)?p:null;
+  }
+  async function partialInitialShelf(state,row,mode,reset){
+    if(!partialCurrent(state)||!reset||row.loaded||row.filtered||mode!=='latest')return null;
+    const startup=await partialStartup(state);if(!startup||!partialCurrent(state))return null;
+    const reader=state.partial,scope=row.lib.id;
+    try{
+      const p=await reader.view('library:'+scope,startup.revision);
+      if(!partialCurrent(state)||state.partial!==reader)return null;
+      return window.MisioFlixUnitedViews.partialShelf(startup,p,scope,SHELF_LIMIT)||null;
+    }catch(error){if(/^HTTP (401|403)$/.test(error.message))throw error;return null;}
+  }
   function unitedRuntime(){
     if(typeof window==='undefined'||!window.MisioFlixUnited||!window.MisioFlixUnitedViews||window.MisioFlixColdResetInProgress)return null;
     const identity=registryIdentity();if(!identity||owner!==currentToken())return null;
     if(unitedState?.identity===identity)return unitedState;
-    if(unitedState){stopUnitedStream(unitedState);clearTimeout(unitedState.idleTimer);clearTimeout(unitedState.timer);clearTimeout(unitedState.mutationTimer);unitedState.mutationReject?.(Error('Zmieniono sesję Jellyfin'));unitedState.serial++;unitedState.store.invalidateAccess();}
+    if(unitedState){stopUnitedPartial(unitedState);stopUnitedStream(unitedState);clearTimeout(unitedState.idleTimer);clearTimeout(unitedState.timer);clearTimeout(unitedState.mutationTimer);unitedState.mutationReject?.(Error('Zmieniono sesję Jellyfin'));unitedState.serial++;unitedState.store.invalidateAccess();}
     const state={identity,store:null,views:null,last:0,dirty:false,reconciliationPending:false,pending:null,timer:0,mutationTimer:0,serial:0,malGeneration:null,unsupported:false,retryAt:0,failures:0,mutationReads:new Map(),confirmedActions:new WeakMap(),verifyNext:false,malApplied:null,lastActivity:Date.now(),idleTimer:0,expired:false,sourceRevision:null,accessRevision:null,latestSignal:null,stream:null,streamConnected:false,streamRetry:0,signalTimer:0};
+    const getSession=()=>{const current=registryIdentity();if(current!==identity||owner!==currentToken())return null;const [server,profile,session]=JSON.parse(current);return {server,profile,session};};
+    const storage=window.MisioFlixUnited.indexedDBStorage();
     const store=window.MisioFlixUnited.create({
-      getSession:()=>{const current=registryIdentity();if(current!==identity||owner!==currentToken())return null;const [server,profile,session]=JSON.parse(current);return {server,profile,session};},
-      transport:(body,{signal})=>requestUnshared('/catalog/united/sync','POST',body,120000,signal),
-      storage:window.MisioFlixUnited.indexedDBStorage(),requireCoverage:window.MisioFlixUnitedViews.required
+      getSession,transport:(body,{signal})=>requestUnshared('/catalog/united/sync','POST',body,120000,signal),
+      storage,requireCoverage:window.MisioFlixUnitedViews.required
     });
+    if(unitedPartialEnabled()&&window.MisioFlixUnited.createPartialReader)
+      state.partial=window.MisioFlixUnited.createPartialReader({getSession,storage,
+        transport:(body,{signal})=>requestUnshared('/catalog/united/partial','POST',body,15000,signal)});
     state.store=store;state.views=window.MisioFlixUnitedViews.create(store);unitedState=state;scheduleUnitedIdle(state);
     store.subscribe(event=>{if(unitedState!==state||identity!==registryIdentity())return;
-      if(event.kind==='clear'||event.kind==='suspended'){blockUnitedPresentation(true);return;}
+      if(event.kind==='clear'||event.kind==='suspended'){stopUnitedPartial(state);blockUnitedPresentation(true);return;}
       if(event.kind!=='local'){
         state.reconciliationPending=event.reconciliationPending===true;
         state.last=Date.now();if(typeof event.sourceRevision==='string'&&typeof event.accessRevision==='string'){state.sourceRevision=event.sourceRevision;state.accessRevision=event.accessRevision;
           if(state.latestSignal&&!signalAhead(state.latestSignal.revision,state.sourceRevision))state.latestSignal=null;}
         state.dirty=!!(state.latestSignal&&signalAhead(state.latestSignal.revision,state.sourceRevision));
       }
+      stopUnitedPartial(state,true);
       blockUnitedPresentation(!!(state.latestSignal&&state.accessRevision&&state.latestSignal.accessRevision!==state.accessRevision));
       // Do not feed stale MAL data from an earlier request into a new account.
       unitedApplying=true;
@@ -459,7 +497,7 @@
       return state.pending;
     }
     if(state.mutationPromise){if(verifyAccess){state.verifyNext=true;blockUnitedPresentation(true);}if(fullCheck)state.mutationFullCheck=true;return state.mutationPromise;}
-    verifyAccess=verifyAccess||state.verifyNext;state.verifyNext=false;
+    verifyAccess=verifyAccess||state.verifyNext;state.verifyNext=false;if(verifyAccess)stopUnitedPartial(state);
     if(!force&&state.retryAt>Date.now()){if(state.store.ready()&&!state.dirty)return true;throw Error('United chwilowo niedostępny');}
     if(state.store.ready()&&!state.dirty&&!force&&Date.now()-state.last<UNITED_REFRESH_MS)return true;
     state.malGeneration=window.MisioFlixStartupMalGeneration?.();
@@ -495,7 +533,7 @@
   }
   function markUnitedDirty(){
     if(unitedApplying)return;
-    const state=unitedRuntime();if(!state||state.expired||!state.store.ready()&&!state.pending)return;
+    const state=unitedRuntime();if(state)stopUnitedPartial(state);if(!state||state.expired||!state.store.ready()&&!state.pending)return;
     state.dirty=true;
     // Supersede any response started before a confirmed mutation. Retain the
     // old generation only as a delta baseline, not as the next read result.
@@ -547,7 +585,7 @@
     return {domains:['resume','watch'],rows,header:{...h,resume:{items,hidden}}};
   });}
   function invalidateUnitedAccess(revoke=false){
-    const state=unitedState;if(!state)return;stopUnitedStream(state);clearTimeout(state.idleTimer);clearTimeout(state.timer);clearTimeout(state.mutationTimer);state.mutationReject?.(Error('Zmieniono sesję Jellyfin'));state.mutationReject=null;state.mutationPromise=null;state.mutationTimer=0;state.mutationFullCheck=false;state.mutationReads?.clear();state.confirmedActions=new WeakMap();state.verifyNext=false;state.malApplied=null;state.serial++;state.store.invalidateAccess();state.pending=null;state.dirty=false;state.reconciliationPending=false;state.sourceRevision=null;state.accessRevision=null;state.latestSignal=null;state.idleTimer=0;state.expired=false;
+    const state=unitedState;if(!state)return;stopUnitedPartial(state);stopUnitedStream(state);clearTimeout(state.idleTimer);clearTimeout(state.timer);clearTimeout(state.mutationTimer);state.mutationReject?.(Error('Zmieniono sesję Jellyfin'));state.mutationReject=null;state.mutationPromise=null;state.mutationTimer=0;state.mutationFullCheck=false;state.mutationReads?.clear();state.confirmedActions=new WeakMap();state.verifyNext=false;state.malApplied=null;state.serial++;state.store.invalidateAccess();state.pending=null;state.dirty=false;state.reconciliationPending=false;state.sourceRevision=null;state.accessRevision=null;state.latestSignal=null;state.idleTimer=0;state.expired=false;
     blockUnitedPresentation(false);
     if(revoke){if(activeSearch)closeSearch();if(ownPage)ownPage.deny('Zmieniono uprawnienia. Otwórz bibliotekę ponownie.');if(homeRoot?.isConnected)unmountHome();}
   }
@@ -2263,7 +2301,7 @@
     return row;
   }
   function acceptShelfResponse(row,data,mode,start){
-    if(typeof rememberInitialShelf==='function'&&!row.restoringInitialShelf)rememberInitialShelf(row,data,mode,start);
+    if(typeof rememberInitialShelf==='function'&&!row.restoringInitialShelf&&!row.partialPreview)rememberInitialShelf(row,data,mode,start);
     row.loaded=true;if(row.section.style)row.section.style.minHeight="";row.rail?.clear();row.scroll.replaceChildren();
     const list=Array.isArray(data?.items)?data.items:[];
     if(mode==='recent')list.forEach(item=>{const card=historyCard(item);row.rail?.record(card,item,mode);row.scroll.appendChild(card);});
@@ -2290,6 +2328,9 @@
       }
     }
     if(!selected.length)return;
+    // Each experimental first page can complete independently. The normal
+    // batching path remains untouched when the preview is not enabled.
+    if(partialCurrent(unitedState)){for(const row of selected)void loadShelf(row,'latest',true);return;}
     const filtered=selected.filter(row=>row.filtered);
     for(const row of filtered)void loadShelf(row,'latest',true);
     selected=selected.filter(row=>!row.filtered);
@@ -2367,7 +2408,12 @@
     }
     setShelfSortBusy(row,true);
     try{
-      const data=await fetchShelfData(row,mode,start,reset,serial);if(!data)return;
+      const u=unitedState;let data=await partialInitialShelf(u,row,mode,reset);
+      if(data&&partialCurrent(u)&&isCurrent(serial)&&row.section.isConnected){
+        row.partialPreview=true;acceptShelfResponse(row,{...data,hasMore:false},mode,start);return;
+      }
+      if(row.partialPreview)row.partialPreview=false;
+      data=await fetchShelfData(row,mode,start,reset,serial);if(!data)return;
       if(!isCurrent(serial)||!row.section.isConnected)return;
       const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('carouselRender');
       if(reset)acceptShelfResponse(row,data,mode,start);
@@ -5516,7 +5562,7 @@
     if(previous&&u?.store.ready()&&!u.dirty&&accessMatchesRegistry({libraries:u.store.header().libraries},previous.rows))return previous.rows;
     if(registryPending?.identity===identity)return registryPending.promise;
     const pending={identity,promise:null};
-    pending.promise=request('/home/libraries').then(raw=>{
+    pending.promise=(async()=>{const startup=await partialStartup(u);return startup?.metadata.libraries??await request('/home/libraries');})().then(raw=>{
       const list=libraryRegistryRows(raw);
       if(identity!==registryIdentity()||owner!==currentToken()||registryPending!==pending)throw Error('Zmieniono sesję Jellyfin');
       const old=ownRegistryCurrent(),signature=JSON.stringify(list);
@@ -6268,6 +6314,7 @@
   }finally{mfPerfEnd243?.();}}
   function unmountHome(){
     if(homeRoot)rememberHomeView();
+    stopUnitedPartial(unitedState);
     homePositionPending=null;if(homePositionFrame)cancelAnimationFrame(homePositionFrame);homePositionFrame=0;
     retainUnitedHomeOrder(true);retainedShelfAccess=null;
     if(startupWatchlist?.cache&&watchlistCache===startupWatchlist.cache&&(!watchlistCache.ids||watchlistCache.promise))watchlistCache=null;
@@ -6387,7 +6434,7 @@
   // A user may have rated/watched items in another tab; never keep that
   // personalized state after the document has been in the background.
   document.addEventListener('visibilitychange',()=>{
-    if(document.hidden){unitedWasHidden=true;return;}
+    if(document.hidden){stopUnitedPartial(unitedState);unitedWasHidden=true;return;}
     if(!document.hidden){
       const u=typeof unitedRuntime==='function'?unitedRuntime():null;
       if(u&&!u.unsupported){if(!unitedWasHidden)return;unitedWasHidden=false;touchUnitedActivity();if(!u.store.ready()&&!u.pending){void ensureUnited(u,true).catch(()=>{});return;}

@@ -728,6 +728,78 @@ public sealed class MisioFlixController : ControllerBase
         catch(OperationCanceledException) when(cancel.IsCancellationRequested){}
     }
 
+#if UNITED_ENGINE_DEVELOPMENT
+    // Deliberately test-build only. No untrusted profile or server argument.
+    // 409 is the same result for a missing, oversized or unprovable slice.
+    public sealed record UnitedPartialRequest(string Kind,string? Revision,string[]? Ids,string? Key);
+    [HttpPost("api/catalog/united/partial")]
+    [Authorize]
+    [RequestSizeLimit(32000)]
+    public async Task<IActionResult> UnitedPartial([FromBody] UnitedPartialRequest input,CancellationToken cancel)
+    {
+        Response.Headers.CacheControl="private, no-store";
+        if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
+        if(input.Revision is { } revision&&(revision.Length!=64||revision.Any(c=>!(c is >= '0' and <= '9' or >= 'a' and <= 'f'))))return BadRequest();
+        Func<bool>? guard=null;
+        void Capture(Func<bool> current)=>guard=current;
+        object? payload=null;
+        try
+        {
+            if(input.Kind=="startup"&&input.Ids is null&&input.Key is null)
+            {
+                var p=await _catalog.ReadUnitedEngineStartupAsync(Request,input.Revision,cancel,Capture).ConfigureAwait(false);
+                if(p is not null)payload=new{kind="startup",server=p.Scope.Server.ToString("N"),profile=p.Scope.Profile.ToString("N"),
+                    revision=p.Revision,malAccount=p.MalAccount,metadataJson=p.MetadataJson,resumeDeferred=p.ResumeDeferred,
+                    reconciliationPending=p.ReconciliationPending,rows=p.ResumeRows.Select(r=>new{id=r.Id.ToString("N"),json=r.Json}).ToArray()};
+            }
+            else if(input.Kind=="slice"&&input.Key is null&&input.Ids is {Length:>=1 and <=128})
+            {
+                var ids=new List<Guid>();
+                foreach(var id in input.Ids){if(!Guid.TryParseExact(id,"N",out var parsed)||parsed==Guid.Empty||ids.Contains(parsed))return BadRequest();ids.Add(parsed);}
+                var p=await _catalog.ReadUnitedEngineSliceAsync(Request,ids,input.Revision,cancel,Capture).ConfigureAwait(false);
+                if(p is not null)payload=new{kind="slice",server=p.Scope.Server.ToString("N"),profile=p.Scope.Profile.ToString("N"),
+                    revision=p.Revision,malAccount=p.MalAccount,reconciliationPending=p.ReconciliationPending,
+                    rows=p.Rows.Select(r=>new{id=r.Id.ToString("N"),json=r.Json}).ToArray()};
+            }
+            else if(input.Kind=="view"&&input.Ids is null&&input.Key is {Length:>0 and <=20064} key&&input.Revision is not null)
+            {
+                // Canonical ID order is not UI ranking. Only a complete
+                // bounded view is suitable for the existing latest sorter.
+                var p=await _catalog.ReadUnitedEngineViewAsync(Request,key,0,128,input.Revision,cancel,Capture,wholeView:true).ConfigureAwait(false);
+                if(p is not null&&p.NextOffset is null&&!p.ReconciliationPending)
+                    payload=new{kind="view",server=p.Scope.Server.ToString("N"),profile=p.Scope.Profile.ToString("N"),
+                        revision=p.Revision,malAccount=p.MalAccount,key=p.Key,offset=p.Offset,nextOffset=p.NextOffset,
+                        reconciliationPending=p.ReconciliationPending,rows=p.Rows.Select(r=>new{id=r.Id.ToString("N"),json=r.Json}).ToArray()};
+            }
+            else return BadRequest();
+            cancel.ThrowIfCancellationRequested();
+            return payload is not null&&guard is not null&&guard()?new UnitedPartialResult(payload,guard):Conflict();
+        }
+        catch(UnauthorizedAccessException){return Forbid();}
+        catch(Exception ex) when(ex is IOException or InvalidOperationException or JsonException or HttpRequestException){return Conflict();}
+    }
+
+    // Recheck the same authenticated request/source/access ticket after
+    // serialization and immediately before writing. If invalidated after
+    // headers start, abort instead of writing a stale payload.
+    private sealed class UnitedPartialResult(object payload,Func<bool> guard):IActionResult
+    {
+        public async Task ExecuteResultAsync(ActionContext context)
+        {
+            var http=context.HttpContext;var response=http.Response;var cancel=http.RequestAborted;
+            if(!guard()){response.StatusCode=409;return;}
+            var bytes=JsonSerializer.SerializeToUtf8Bytes(payload);
+            if(!guard()){response.StatusCode=409;return;}
+            response.ContentType="application/json; charset=utf-8";
+            response.Headers.CacheControl="private, no-store";
+            response.ContentLength=bytes.Length;
+            await response.StartAsync(cancel).ConfigureAwait(false);
+            if(!guard()){http.Abort();return;}
+            await response.Body.WriteAsync(bytes,cancel).ConfigureAwait(false);
+        }
+    }
+#endif
+
     public sealed record UnitedSyncRequest(int SchemaVersion,string? Revision,bool Fresh=false,bool FullCheck=false,bool CompactHeader=false,bool HeaderDelta=false,bool Startup=false);
     [HttpPost("api/catalog/united/sync")]
     [Authorize]

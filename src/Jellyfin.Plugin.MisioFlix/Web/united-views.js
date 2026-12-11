@@ -93,5 +93,27 @@
     function decorations(ids){return ids.map(x=>store.get(id(x))?.localWatch).filter(Boolean);}
     return {read,catalog,card,flags,decorations,watchlist,compatible,legacy,legacyRead,store};
   }
-  return Object.freeze({create,supports,required});
+  // A COMPLETE bounded view only. Reuse the production shelf adapter,
+  // not canonical ID order masquerading as newest. Never supply coverage
+  // or make a partial store available to other consumers.
+  function partialShelf(startup,page,scope,limit=10){
+    if(startup?.kind!=='startup'||page?.kind!=='view'||startup.revision!==page.revision||
+      startup.server!==page.server||startup.profile!==page.profile||startup.malAccount!==page.malAccount||
+      startup.reconciliationPending||page.reconciliationPending||page.key!=='library:'+scope||
+      page.offset!==0||page.nextOffset!==null||!Array.isArray(page.rows)||page.rows.length>128||
+      !Number.isInteger(limit)||limit<1||limit>25||!startup.metadata)return undefined;
+    const h=startup.metadata,byId=new Map(page.rows.map(r=>[r.id,r]));
+    if(byId.size!==page.rows.length)return undefined;
+    const store={header:()=>h,revision:()=>page.revision,get:id=>byId.get(id),
+      view:(_key,{filter,compare})=>page.rows.filter(filter).slice().sort(compare).map(r=>r.id),
+      page:(ids,offset,count)=>ids.slice(offset,offset+count).map(id=>byId.get(id))};
+    const adapter=create(store);
+    if(!adapter.compatible(scope))return undefined;
+    // The full adapter filters out incompatible cards; do not silently
+    // present a smaller view if the returned row set does not match.
+    if(page.rows.some(r=>!adapter.card(r.id,scope)||scope!=='collections'&&!r.shelf_ids?.includes(scope)))return undefined;
+    return adapter.read(scope==='collections'?'/home/collections?limit='+limit:
+      '/home/shelf?libraryId='+encodeURIComponent(scope)+'&limit='+limit);
+  }
+  return Object.freeze({create,supports,required,partialShelf});
 });

@@ -236,3 +236,35 @@ test('E.2 partial reader refuses incorrect scope, revision, IDs, denied access a
  let task=slow.slice([I]),reject=assert.rejects(task,/superseded/);while(!release)await new Promise(r=>setImmediate(r));slow.invalidate();release(proof);await reject;
  release=null;task=slow.slice([I]);reject=assert.rejects(task,/superseded/);while(!release)await new Promise(r=>setImmediate(r));session={...session,profile:B};release(proof);await reject;
 });
+
+
+test('E.3 complete partial view is pinned to startup and uses existing latest ordering',async()=>{
+ const V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js'),I=id(1000),J=id(1001);
+ const r=[{...rows(2)[0],id:I,library_ids:[M],shelf_ids:[M],date_added:'2025-01-01',card:{id:I,type:'Movie',anime:false,title:'Old'}},
+  {...rows(2)[0],id:J,library_ids:[M],shelf_ids:[M],date_added:'2026-01-01',card:{id:J,type:'Movie',anime:false,title:'New'}}];
+ const a=snapshot(header(),r),{coverage,...meta}=header(),key='library:'+M;
+ const scope={server:S,profile:A,revision:a.revision,malAccount:42,reconciliationPending:false};
+ let response={kind:'view',...scope,key,offset:0,nextOffset:null,rows:[...a.entries.values()]},calls=[];
+ const reader=U.createPartialReader({getSession:()=>({server:S,profile:A,session:'A'}),transport:async req=>{calls.push(req);return response;}});
+ const startup={kind:'startup',...scope,metadata:meta};
+ const p=await reader.view(key,a.revision),shelf=V.partialShelf(startup,p,M,1);
+ assert.equal(shelf.items[0].id,J);assert.equal(shelf.hasMore,true);assert.equal(calls[0].key,key);
+ assert.equal(V.partialShelf({...startup,malAccount:9},p,M),undefined);
+ assert.equal(V.partialShelf({...startup,revision:'f'.repeat(64)},p,M),undefined);
+ assert.equal(V.partialShelf(startup,p,L),undefined);
+ response={...response,nextOffset:2};await assert.rejects(reader.view(key,a.revision),/Incomplete/);
+ response={...response,nextOffset:null,reconciliationPending:true};await assert.rejects(reader.view(key,a.revision),/Incomplete/);
+ response={...response,reconciliationPending:false,rows:[]};assert.deepEqual(V.partialShelf(startup,await reader.view(key,a.revision),M).items,[]);
+});
+test('E.3 independent view requests neither wait for nor publish a full projection',async()=>{
+ const a=snapshot(header(),rows(2)),scope={server:S,profile:A,revision:a.revision,malAccount:42,reconciliationPending:false};
+ const pending=new Map(),reader=U.createPartialReader({getSession:()=>({server:S,profile:A,session:'A'}),
+  transport:req=>new Promise(resolve=>pending.set(req.key,resolve))});
+ const first=reader.view('library:'+L,a.revision),second=reader.view('library:'+M,a.revision);
+ while(pending.size!==2)await new Promise(r=>setImmediate(r));
+ pending.get('library:'+M)({kind:'view',...scope,key:'library:'+M,offset:0,nextOffset:null,rows:[]});
+ assert.equal((await second).key,'library:'+M);
+ const rejected=assert.rejects(first,/superseded/);reader.invalidate();
+ pending.get('library:'+L)({kind:'view',...scope,key:'library:'+L,offset:0,nextOffset:null,rows:[]});
+ await rejected;
+});

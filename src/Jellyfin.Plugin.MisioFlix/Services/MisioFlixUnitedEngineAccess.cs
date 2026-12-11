@@ -17,7 +17,7 @@ public sealed partial class MisioFlixCatalogService
     // no initialization or writes to the existing store. The host must keep
     // the old authorized route for null and guard actual HTTP publication.
     internal async Task<ProjectionStartup?> ReadUnitedEngineStartupAsync(HttpRequest caller,
-        string? revision,CancellationToken cancel)
+        string? revision,CancellationToken cancel,Action<Func<bool>>? captureGuard=null)
     {
         try
         {
@@ -85,7 +85,8 @@ public sealed partial class MisioFlixCatalogService
             var result=await store.ReadAuthorizedStartupAsync(new StartupAuthorization(new Scope(server,profile),Verify,Current,MetadataOnly:restricted is not null),
                 revision,()=>DateTimeOffset.UtcNow,cancel).ConfigureAwait(false);
             cancel.ThrowIfCancellationRequested();
-            return Current()?result:null;
+            if(result is null||!Current())return null;
+            captureGuard?.Invoke(Current);return result;
         }
         catch(Exception ex) when(ex is HttpRequestException or UnauthorizedAccessException or JsonException or
             InvalidOperationException or ArgumentException or IOException)
@@ -94,15 +95,15 @@ public sealed partial class MisioFlixCatalogService
     // Separate bounded reads; no route, no client-provided profile, no full
     // startup/resume read. Both share the same live policy and scope checks.
     internal Task<ProjectionSlice?> ReadUnitedEngineSliceAsync(HttpRequest caller,IReadOnlyList<Guid> ids,
-        string? revision,CancellationToken cancel)
-        =>ReadUnitedEnginePageAsync<ProjectionSlice>(caller,revision,null,ids,0,0,cancel);
+        string? revision,CancellationToken cancel,Action<Func<bool>>? captureGuard=null)
+        =>ReadUnitedEnginePageAsync<ProjectionSlice>(caller,revision,null,ids,0,0,cancel,captureGuard,false);
 
     internal Task<ProjectionViewPage?> ReadUnitedEngineViewAsync(HttpRequest caller,string key,int offset,int limit,
-        string? revision,CancellationToken cancel)
-        =>ReadUnitedEnginePageAsync<ProjectionViewPage>(caller,revision,key,null,offset,limit,cancel);
+        string? revision,CancellationToken cancel,Action<Func<bool>>? captureGuard=null,bool wholeView=false)
+        =>ReadUnitedEnginePageAsync<ProjectionViewPage>(caller,revision,key,null,offset,limit,cancel,captureGuard,wholeView);
 
     private async Task<T?> ReadUnitedEnginePageAsync<T>(HttpRequest caller,string? revision,string? key,
-        IReadOnlyList<Guid>? ids,int offset,int limit,CancellationToken cancel) where T:class
+        IReadOnlyList<Guid>? ids,int offset,int limit,CancellationToken cancel,Action<Func<bool>>? captureGuard,bool wholeView) where T:class
     {
         try
         {
@@ -192,13 +193,14 @@ public sealed partial class MisioFlixCatalogService
                     ids,revision,()=>DateTimeOffset.UtcNow,cancel).ConfigureAwait(false);
             else if(key is not null)
                 result=await store.ReadAuthorizedViewPageAsync(new ViewAuthorization(scope,
-                    (p,ct)=>Verify(p.Scope,p.MalAccount,p.AccessContext,p.Rows,p.AccessRows,p.Key,p.ReconciliationPending,ct,p.AccessViewRows),Current,true,true,RequireWholeView:restricted is not null),
+                    (p,ct)=>Verify(p.Scope,p.MalAccount,p.AccessContext,p.Rows,p.AccessRows,p.Key,p.ReconciliationPending,ct,p.AccessViewRows),Current,true,true,RequireWholeView:restricted is not null||wholeView),
                     key,offset,limit,revision,()=>DateTimeOffset.UtcNow,cancel).ConfigureAwait(false);
             else return null;
             cancel.ThrowIfCancellationRequested();
             if((restrictedFamily||content is not null)&&result is ProjectionSlice {ReconciliationPending:true})return null;
             if(restricted is not null&&result is ProjectionViewPage {ReconciliationPending:true})return null;
-            return Current()?result as T:null;
+            if(result is not T typed||!Current())return null;
+            captureGuard?.Invoke(Current);return typed;
         }
         catch(Exception ex) when(ex is HttpRequestException or UnauthorizedAccessException or JsonException or
             InvalidOperationException or ArgumentException or IOException)
