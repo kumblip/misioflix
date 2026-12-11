@@ -96,10 +96,14 @@
   }
 
   async function navigateToCurrentSeason(button) {
+    const initialApi=api(),initialAuth=authHeader(initialApi),initialUser=compact(initialApi?.getCurrentUserId?.()),initialRoute=window.location.hash;
+    const current=()=>api()===initialApi&&authHeader(api())===initialAuth&&compact(api()?.getCurrentUserId?.())===initialUser&&window.location.hash===initialRoute;
     try {
       const episodeId = await currentEpisode();
+      if(!current())return;
       if (!episodeId || !activeVideo()) { nativeFallback(button); return; }
       const seasonId = await seasonOfCurrentEpisode(episodeId);
+      if(!current())return;
       if (!seasonId || !activeVideo()) { nativeFallback(button); return; }
       const route = detailRoute(seasonId);
       // The button does not have an href: React owns its original onClick.
@@ -115,7 +119,7 @@
 
     } catch (error) {
       console.warn('[MisioFlix Player Back] Unable to resolve current season:', error?.message || error);
-      nativeFallback(button);
+      if(current())nativeFallback(button);
     } finally {
       busy = false;
     }

@@ -1023,3 +1023,18 @@ test('E.5b.2 watchlist restoration counts matching authorized entries and correc
  assert.ok(restored.items.some(x=>x.id===ids[60]));assert.equal(restored.offset,100);
  const empty=ctx.watchlistRestorePlan(ids,'Season',null,read,match);assert.equal(empty.items.length,0);assert.equal(empty.offset,100);
 });
+
+test('E.5b.2 collection prefix restores current scope and loaded depth without old DTOs',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  function applyCollectionPrefix('),end=source.indexOf('  function refreshCollectionView(',start);
+ const a=source.indexOf('  function listingRestoreDepth('),b=source.indexOf('  function restoreListingPosition(',a);
+ const keys=Array.from({length:80},(_,i)=>id(12600+i)),current=[keys[79],...keys.slice(0,79).filter(x=>x!==keys[20])];
+ let painted=null,restored=null,reads=0;
+ const ctx={window:{MisioFlixUnitedViews:V},compactId:x=>x,reconcileListingCards:(_grid,_before,entries)=>{painted=Array.from(entries);return entries;},makeCard(){},restoreListingPosition:(_s,_e,p)=>restored=p,collectionScrollOwner:()=>({}),own:()=>({})};
+ vm.runInNewContext(source.slice(a,b)+source.slice(start,end),ctx);
+ const u={store:{ready:()=>true},dirty:false,views:{collectionIds:()=>current,card(id,scope){assert.equal(scope,'collections');reads++;return {id,type:'BoxSet'};}}};
+ const page={grid:{},entries:[],feed:{},retry:{},summary:{}},state={},hint={depth:48,position:{anchor:V.captureViewAnchor(keys,35,0)}};
+ assert.equal(ctx.applyCollectionPrefix(page,state,u,hint),true);assert.equal(state.offset,59);assert.equal(state.hasMore,true);assert.equal(reads,59);assert.equal(painted[0].key,keys[79]);assert.ok(!painted.some(e=>e.key===keys[20]));assert.equal(restored,hint.position);
+ u.dirty=true;assert.equal(ctx.applyCollectionPrefix(page,state,u,hint),false);assert.equal(reads,59);
+});

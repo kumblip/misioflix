@@ -25,6 +25,7 @@ jobs:
           node --check src/Jellyfin.Plugin.MisioFlix/Web/home.js
           node --check src/Jellyfin.Plugin.MisioFlix/Web/united-views.js
           node --test tests/current/united_catalog_269.cjs tests/current/united_database_271.cjs
+          node tests/current/player_back_087.cjs
       - name: Wersja SDK
         run: dotnet --info
       - name: Testy SQLite

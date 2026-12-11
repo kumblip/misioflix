@@ -45,13 +45,18 @@
         return {items,genres,languageRevision:header().languageRevision};
       });
     }
+    function shelfOrder(scope,mode,shuffle=false){
+      const view=lib(scope),collection=scope==='collections'||view?.category==='collections';
+      const filter=r=>(scope==='collections'?r.type==='BoxSet':r.shelf_ids?.includes(scope)&&(collection?r.type==='BoxSet':root(r)))&&!!card(r.id,scope);
+      return store.view('shelf:'+scope+':'+mode,{filter,compare:(a,b)=>String(b.date_added||'').localeCompare(String(a.date_added||'')),random:mode==='random',shuffle,persistent:true,rowLocal:true,version:'shelf-v1',candidateIds:store.materialized?.('library:'+scope)??null});
+    }
+    function collectionIds(){return shelfOrder('collections','latest');}
     function shelf(scope,mode='latest',start=0,limit=10,shuffle=false){
       if(scope!=='collections'&&!lib(scope))return {libraryId:scope,libraryName:'',mode,startIndex:start,items:[],hasMore:false,nextStartIndex:start};
       if(!compatible(scope))return undefined;
-      const view=lib(scope),collection=scope==='collections'||view?.category==='collections';
+      const view=lib(scope);
       if(!['latest','random'].includes(mode)||!Number.isInteger(start)||start<0||!Number.isInteger(limit)||limit<1||limit>25)return undefined;
-      const filter=r=>(scope==='collections'?r.type==='BoxSet':r.shelf_ids?.includes(scope)&&(collection?r.type==='BoxSet':root(r)))&&!!card(r.id,scope);
-      const ordered=store.view('shelf:'+scope+':'+mode,{filter,compare:(a,b)=>String(b.date_added||'').localeCompare(String(a.date_added||'')),random:mode==='random',shuffle,persistent:true,rowLocal:true,version:'shelf-v1',candidateIds:store.materialized?.('library:'+scope)??null});
+      const ordered=shelfOrder(scope,mode,shuffle);
       const from=mode==='random'?0:start,items=store.page(ordered,from,mode==='random'?5:limit).map(r=>card(r.id,scope)).filter(Boolean);
       return {libraryId:scope,libraryName:view?.name||'Kolekcje',mode,startIndex:start,items,hasMore:mode!=='random'&&from+limit<ordered.length,nextStartIndex:from+items.length};
     }
@@ -91,7 +96,7 @@
     }
     function flags(ids){const items=ids.map(x=>store.get(id(x))?.flags).filter(Boolean);return {items,revision:header().languageRevision};}
     function decorations(ids){return ids.map(x=>store.get(id(x))?.localWatch).filter(Boolean);}
-    return {read,catalog,card,flags,decorations,watchlist,compatible,legacy,legacyRead,store};
+    return {read,catalog,card,flags,decorations,watchlist,compatible,legacy,legacyRead,store,collectionIds};
   }
   // A COMPLETE bounded view only. Reuse the production shelf adapter,
   // not canonical ID order masquerading as newest. Never supply coverage

@@ -752,6 +752,7 @@
         for(const row of rows.values())if((row.loaded||row.busy||row.unitedShelfPending)&&(row.unitedShelfPending||headerChanged||libraries.has(row.lib.id)||row.retainedShelf?.data.items.some(x=>affected.has(compactId(x.id)))))queueCommittedShelfRefresh(row,epoch);
         if(watchChanged&&recommendationWatchMode==='all')scheduleWatchWarmup(epoch);
         if(panels.has('watchlist'))void paintWatchlistShelf(true);if(panels.has('resume'))void loadResume(epoch);
+        if(typeof refreshCollectionView==='function'&&(headerChanged||affected.size))refreshCollectionView(state,affected,headerChanged);
       }
       if(ownPage?.identity===state.identity)ownPage.applyUnitedGeneration?.(affected,watchChanged);
       if(activeSearch?.applyUnitedGeneration)void Promise.resolve(activeSearch.applyUnitedGeneration(affected,headerChanged)).catch(()=>{});else if(activeSearch?.reload)activeSearch.reload?.(false,false);
@@ -2479,7 +2480,7 @@
   }finally{mfPerfEnd243?.();}}
   function watchlistRestorePlan(ids,filter,hint,read,match){
     const candidates=[];
-    for(let i=0;i<ids.length;i++){const item=read(ids[i]);if(item&&match(item,filter))candidates.push({item,end:i+1});}
+    for(let i=0;i<ids.length;i++){const item=read(ids[i]);if(item&&match(item,filter)){candidates.push({item,end:i+1});if(!hint&&candidates.length===24)return {items:candidates.map(x=>x.item),offset:i+1};}}
     const depth=hint?listingRestoreDepth(hint,candidates.map(x=>compactId(x.item.id)),24):Math.min(24,candidates.length);
     return {items:candidates.slice(0,depth).map(x=>x.item),offset:depth>=candidates.length?ids.length:candidates[depth-1].end};
   }
@@ -2504,8 +2505,9 @@
         const loaded=await loadWatchlist(force);if(!alive()||j!==job)return;
         const u=typeof unitedRuntime==='function'?unitedRuntime():null;
         if(u?.store.ready()&&!u.dirty){
-          const plan=watchlistRestorePlan(loaded,filter,hint,id=>u.views.card(id),watchlistMatches);
-          ids=loaded;offset=plan.offset;rendered=plan.items.length;
+          ids=normalizeWatchlistIds(u.views.read('/home/watchlist'));
+          const plan=watchlistRestorePlan(ids,filter,hint,id=>u.views.card(id),watchlistMatches);
+          offset=plan.offset;rendered=plan.items.length;
           entries=reconcileListingCards(grid,entries,plan.items.map(item=>({key:compactId(item.id),item})),item=>addWatchlistRemove(makeCard(item),item),{ids:new Set(),headerChanged:false});
           more.hidden=offset>=ids.length;status.textContent=filter==='all'?'Na liście: '+ids.length:rendered?'Wyświetlono: '+rendered:'Brak produkcji w tej kategorii.';
           if(hint)restoreListingPosition(main,entries,hint.position);saved=null;
@@ -3396,7 +3398,7 @@
   }
   function advanceListingReturn(from,to){
     if(!retainedListing)return;
-    const proof={related:relatedListingDetail(retainedListing,to),playerSeason:listingPlayerSeason?.identity===registryIdentity()&&listingPlayerSeason.from===from&&listingPlayerSeason.to===to&&Date.now()-listingPlayerSeason.at<5000?listingPlayerSeason.id:null};
+    const proof={related:relatedListingDetail(retainedListing,to),playerSeason:listingPlayerSeason&&listingPlayerSeason.identity===registryIdentity()&&listingPlayerSeason.from===from&&listingPlayerSeason.to===to&&Date.now()-listingPlayerSeason.at<5000?listingPlayerSeason.id:null};
     listingPlayerSeason=null;clearTimeout(listingPlaybackTimer);
     retainedListing=window.MisioFlixUnitedViews?.listingReturnPhase(retainedListing,from,to,registryIdentity(),proof)||null;
     listingReturnJob++;
@@ -4734,6 +4736,34 @@
     engine.addEventListener('click',()=>{if(!setOwnLibrariesEnabled(!ownLibrariesEnabled())){window.alert('Nie można zapisać ustawienia tej przeglądarki.');return;}paintFolderButtons();reconcileOwnMenuLinks();if(homeRoot?.isConnected)void loadLibraries(epoch);});box.appendChild(engine);
     schedulePendingMalCount();
   }
+  let retainedCollections=null;
+  function collectionScrollOwner(){
+    const v=homeViewport(),isWindow=v.node===window;
+    return {get scrollTop(){return isWindow?window.scrollY:v.node.scrollTop;},set scrollTop(y){if(isWindow)window.scrollTo(0,y);else v.node.scrollTop=y;},getBoundingClientRect:()=>({top:v.top}),clientTop:0};
+  }
+  function rememberCollectionsView(){
+    if(!homeRoot?.isConnected||!homeRoot.classList.contains('mf-collections-page-active')||!collectionsLoad.loaded||!registryIdentity()||owner!==currentToken())return;
+    retainedCollections={identity:registryIdentity(),depth:collectionsLoad.offset,position:listingPosition(collectionScrollOwner(),collectionsPage.entries)};
+  }
+  function applyCollectionPrefix(page,state,u,hint,change=null){
+    if(!u?.store.ready()||u.dirty||!u.views.collectionIds)return false;
+    const ids=u.views.collectionIds(),depth=listingRestoreDepth(hint,ids,24);
+    const entries=ids.slice(0,depth).map(id=>u.views.card(id,'collections')).filter(Boolean).map(item=>({key:compactId(item.id),item}));
+    page.entries=reconcileListingCards(page.grid,page.entries,entries,makeCard,change);
+    state.offset=depth;state.hasMore=depth<ids.length;state.loaded=true;
+    page.feed.hidden=!state.hasMore;page.feed.textContent='Przewiń niżej, aby wczytać kolejne kolekcje…';page.retry.hidden=true;
+    page.summary.textContent=depth?'Pobrano '+depth+' kolekcji':'Brak kolekcji';
+    if(!entries.length)page.grid.appendChild(own('p','mf-home-empty','Nie znaleziono kolekcji.'));
+    if(hint?.position)restoreListingPosition(collectionScrollOwner(),page.entries,hint.position);
+    return true;
+  }
+  function refreshCollectionView(u,ids,headerChanged){
+    const page=collectionsPage,state=collectionsLoad;
+    if(!collectionsRoute()||!page?.section.isConnected||!state.loaded||!u?.store.ready()||u.dirty)return;
+    const hint={depth:state.offset,position:listingPosition(collectionScrollOwner(),page.entries)};
+    state.requestId++;state.busy=false;
+    applyCollectionPrefix(page,state,u,hint,{ids,headerChanged});
+  }
   function createCollectionsPage(){
     const section=own('section','mf-collections-page');
     section.setAttribute('aria-label','Wszystkie kolekcje');
@@ -4751,7 +4781,7 @@
     retry.type='button';retry.hidden=true;
     retry.addEventListener('click',()=>{retry.hidden=true;void loadCollectionsPage(false);});
     append(section,header,grid,feed,retry);
-    return {section,grid,feed,retry,summary,observer:null};
+    return {section,grid,feed,retry,summary,observer:null,entries:[]};
   }
   function scheduleCollectionsAutoLoad(){
     if(!collectionsPage?.section.isConnected||!collectionsRoute()||
@@ -4776,11 +4806,12 @@
   async function loadCollectionsPage(reset=false){
     if(!collectionsPage || !collectionsRoute() || !homeRoot?.isConnected || collectionsLoad.busy)return;
     if(!reset && (!collectionsLoad.hasMore || collectionsLoad.loaded===false && collectionsLoad.offset>0))return;
-    const serial=epoch;
-    const id=++collectionsLoad.requestId;
-    collectionsLoad.busy=true;
+    const serial=epoch,page=collectionsPage,state=collectionsLoad;
+    const id=++state.requestId;
+    state.busy=true;
+    const current=()=>isCurrent(serial)&&collectionsPage===page&&collectionsLoad===state&&id===state.requestId&&page.section.isConnected&&collectionsRoute();
     const start=reset?0:collectionsLoad.offset;
-    if(reset){collectionsLoad.offset=0;collectionsLoad.hasMore=true;collectionsPage.grid.replaceChildren(own('p','mf-home-empty','Ładowanie kolekcji…'));}
+    if(reset){collectionsLoad.offset=0;collectionsLoad.hasMore=true;page.entries=[];collectionsPage.grid.replaceChildren(own('p','mf-home-empty','Ładowanie kolekcji…'));}
     collectionsPage.retry.hidden=true;
     collectionsPage.feed.hidden=false;
     collectionsPage.feed.textContent='Wczytywanie kolejnych kolekcji…';
@@ -4788,10 +4819,12 @@
       // The server caps one authorized request at 24 items; paginate instead
       // of fetching the entire database or relying on a separate BoxSet view.
       const data=await request('/home/collections?mode=latest&startIndex='+start+'&limit=24');
-      if(!isCurrent(serial)||id!==collectionsLoad.requestId||!collectionsPage?.section.isConnected)return;
+      if(!current())return;
+      const hint=reset&&retainedCollections?.identity===registryIdentity()?retainedCollections:null,u=typeof unitedRuntime==='function'?unitedRuntime():null;
+      if(hint&&applyCollectionPrefix(page,state,u,hint)){retainedCollections=null;return;}
       const items=Array.isArray(data.items)?data.items.filter(item=>item.type==='BoxSet'):[];
       if(reset || start===0)collectionsPage.grid.replaceChildren();
-      for(const item of items)collectionsPage.grid.appendChild(makeCard(item));
+      for(const item of items){const node=makeCard(item);collectionsPage.grid.appendChild(node);page.entries.push({key:compactId(item.id),item,node});}
       collectionsLoad.offset=start+items.length;
       collectionsLoad.hasMore=Boolean(data.hasMore)&&items.length>0;
       collectionsLoad.loaded=true;
@@ -4800,21 +4833,21 @@
       collectionsPage.summary.textContent=items.length||start ? 'Pobrano '+collectionsLoad.offset+' kolekcji' : 'Brak kolekcji';
       if(!collectionsPage.grid.childElementCount)collectionsPage.grid.appendChild(own('p','mf-home-empty','Nie znaleziono kolekcji.'));
     }catch{
-      if(isCurrent(serial)&&collectionsPage?.section.isConnected){
+      if(current()){
         if(reset)collectionsPage.grid.replaceChildren(own('p','mf-home-empty','Nie udało się pobrać kolekcji.'));
         collectionsPage.feed.hidden=true;
         collectionsPage.retry.hidden=false;
       }
     }finally{
-      collectionsLoad.busy=false;
-      if(collectionsPage?.section.isConnected && collectionsLoad.hasMore)
-        scheduleCollectionsAutoLoad();
+      if(collectionsPage===page&&collectionsLoad===state&&id===state.requestId){state.busy=false;if(page.section.isConnected&&state.hasMore)scheduleCollectionsAutoLoad();}
     }
   }
   function syncCollectionsPage(){
     if(!homeRoot?.isConnected || !collectionsPage)return;
-    const isList=collectionsRoute();
+    const isList=collectionsRoute(),wasList=homeRoot.classList.contains('mf-collections-page-active');
+    if(wasList&&!isList)rememberCollectionsView();
     homeRoot.classList.toggle('mf-collections-page-active',isList);
+    if(isList&&!wasList&&collectionsLoad.loaded){const u=typeof unitedRuntime==='function'?unitedRuntime():null,hint=retainedCollections?.identity===registryIdentity()?retainedCollections:null;if(hint&&applyCollectionPrefix(collectionsPage,collectionsLoad,u,hint))retainedCollections=null;}
     if(isList&&genrePicker)closeGenrePicker();
     if(isList && !collectionsLoad.loaded && !collectionsLoad.busy)void loadCollectionsPage(true);
   }
@@ -5848,7 +5881,7 @@
   const HOME_SHELF_BYTES=8*1024*1024; // bounded retained loaded pages; no navigation/idle eviction
   const retainedShelves=new Map();let retainedShelfBytes=0;
   function dropRetainedShelf(id){const old=retainedShelves.get(id);if(old){retainedShelfBytes-=old.bytes;retainedShelves.delete(id);}}
-  function clearRetainedHome(preserveListing=false){stopHomePositionRestore();if(!preserveListing){retainedListing=null;listingPlayerSeason=null;clearTimeout(listingPlaybackTimer);listingReturnJob++;}retainedOrder=null;retainedView=null;retainedShelfAccess=null;retainedShelves.clear();retainedShelfBytes=0;}
+  function clearRetainedHome(preserveListing=false){stopHomePositionRestore();if(!preserveListing){retainedListing=null;retainedCollections=null;listingPlayerSeason=null;clearTimeout(listingPlaybackTimer);listingReturnJob++;}retainedOrder=null;retainedView=null;retainedShelfAccess=null;retainedShelves.clear();retainedShelfBytes=0;}
   function trimRetainedHome(){
     const identity=registryIdentity(),scope=catalogFullKey('proposals');
     for(const [id,entry] of retainedShelves)if(entry.identity!==identity||entry.scope!==scope)dropRetainedShelf(id);
@@ -7030,7 +7063,7 @@
       resumeData={items:[],hidden:[]};nativePlayUntil=0;
       homeRoot.appendChild(resumeShelf());
       homeRoot.appendChild(makeWatchlistShelf());
-      const savedView=homeViewSaved();homePositionPending=savedView?.position?{serial,position:savedView.position}:null;
+      const savedView=homeViewSaved();homePositionPending=!collectionsRoute()&&savedView?.position?{serial,position:savedView.position}:null;
       recommendationIncludeAnime=savedView?.anime??true;
       recommendationAudioMode=savedView?.audio||'default';
       recommendationSubtitlesMode=savedView?.subtitles||'default';
@@ -7076,7 +7109,7 @@
     }finally{mounting=false;}
   }finally{mfPerfEnd243?.();}}
   function unmountHome(){
-    if(homeRoot)rememberHomeView();
+    if(homeRoot?.classList.contains('mf-collections-page-active'))rememberCollectionsView();else if(homeRoot)rememberHomeView();
     stopUnitedPartial(unitedState);
     stopHomePositionRestore();
     retainUnitedHomeOrder(true);retainedShelfAccess=null;
