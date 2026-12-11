@@ -12,6 +12,7 @@ internal static class ProjectionViewTests
         var a=new Scope(Guid.NewGuid(),Guid.NewGuid());var b=new Scope(a.Server,Guid.NewGuid());
         var root=Guid.NewGuid();var season=Guid.NewGuid();var movie=Guid.NewGuid();var box=Guid.NewGuid();var lib=Guid.NewGuid();var collectionLib=Guid.NewGuid();var source=Guid.NewGuid();
         var key="custom:"+Guid.NewGuid().ToString("N");var emptyKey="custom:"+Guid.NewGuid().ToString("N");
+        var genre=global::Jellyfin.Plugin.MisioFlix.Services.UnitedCarouselText.SingleGenreKey("fantasy");
         var now=new DateTimeOffset(2026,1,1,0,0,0,TimeSpan.Zero);
         var cps=Enum.GetValues<Domain>().Select(d=>new Checkpoint(d,new string('a',64))).ToArray();
         void Check(bool yes,string label){if(!yes)throw new Exception("View read: "+label);Console.WriteLine("PASS view read: "+label);}
@@ -29,7 +30,7 @@ internal static class ProjectionViewTests
         string Rev(Scope s)=>Scalar("SELECT revision FROM profiles WHERE "+ScopeWhere(s));
         string Count(Scope s)=>Scalar("SELECT row_count FROM profiles WHERE "+ScopeWhere(s));
         JsonElement Row(Guid id,string type,string title,Guid library,Guid[] boxes,Guid[] members)=>JsonSerializer.SerializeToElement(new{
-            id=id.ToString("N"),type,title,parent_series_id=type=="Season"?root.ToString("N"):null,
+            id=id.ToString("N"),type,title,genres=new[]{"Fantasy"},pl_audio=true,parent_series_id=type=="Season"?root.ToString("N"):null,
             library_ids=new[]{library.ToString("N")},shelf_ids=new[]{library.ToString("N")},
             collection_ids=boxes.Select(x=>x.ToString("N")).ToArray(),member_ids=type=="BoxSet"?members.Select(x=>x.ToString("N")).ToArray():null,
             date_added=id==movie?"2026-01-01T00:00:00Z":id==root?"2025-01-01T00:00:00Z":"2024-01-01T00:00:00Z",
@@ -54,7 +55,8 @@ internal static class ProjectionViewTests
             languageRevision="fixture",coverage=new[]{"media","cards","collections","search","watch","history","finish","flags","mal","watchlist","resume","localWatchSummary"},
             libraries=new[]{new{id=lib.ToString("N"),name="Media",category="movies"},new{id=collectionLib.ToString("N"),name="Collections",category="collections"}},
             legacyLibraries=Array.Empty<string>(),
-            carouselRules=new{customCarousels=new object[]{new{key,status="started",ranges=new{days=new[]{2,3}}},new{key=emptyKey,status="completed"}}},
+            carouselRules=new{genreOrder=new[]{genre},genres=new[]{"Fantasy"},genreLanguages=new Dictionary<string,string[]>{{genre,new[]{"pl_audio"}}},
+                customCarousels=new object[]{new{key,status="started",ranges=new{days=new[]{2,3}}},new{key=emptyKey,status="completed"}}},
             malAccount=1001,malConnection=new{connected=true,malUserId=1001,username="fixture"},mal=Archive(progress),
             resume=new{items=Array.Empty<object>(),hidden=Array.Empty<object>()},
             pendingMal=new{items=Array.Empty<object>(),count=0,unknown=1,connected=true}});
@@ -64,7 +66,11 @@ internal static class ProjectionViewTests
         store.Initialize();Sql(ProductionRowFixture.DatabaseDdl);
         store.Register(a);store.Register(b);
         Check(store.ReconcileShared(CaptureFull(a.Shared))==CommitResult.Committed,"shared setup");
-        var extra=Enumerable.Range(0,1000).Select(i=>Media(Guid.NewGuid(),"Movie","Unrelated "+i,[])).ToArray();
+        var extra=Enumerable.Range(0,1000).Select(i=>{
+            var n=JsonNode.Parse(Media(Guid.NewGuid(),"Movie","Unrelated "+i,[]).GetRawText())!.AsObject();
+            n["date_added"]=new DateTimeOffset(2025,2,1,0,0,0,TimeSpan.Zero).AddMinutes(i).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+            return JsonSerializer.SerializeToElement(n);
+        }).ToArray();
         var all=rows.Concat(extra).ToArray();
         var built=store.ReconcileProfile(Observe(a,all),()=>now);
         Check(built.Status==CommitResult.Committed&&Count(a)=="1004","prepared 1004 rows");
@@ -97,6 +103,11 @@ internal static class ProjectionViewTests
         Check(Scalar("SELECT length(ids) FROM united_view_latest WHERE "+ScopeWhere(a)+" AND view_key='"+library+"'")=="800","rank cache stores only 25 IDs");
         Check(Read(rankedAuth,library,0,10) is null&&Read(rankedAuth,library,1,10,revision) is null&&
             Read(rankedAuth,library,0,26,revision) is null&&Read(rankedAuth,key,0,10,revision) is null,"ranked preview request bounds");
+        Check(Read(rankedAuth,genre,0,10,revision) is {Rows.Count:10,NextOffset:null} proposal&&
+            proposal.Rows.Select(r=>r.Id).SequenceEqual(rankExpected),"large genre ranked prefix");
+        Check(Read(rankedAuth,"genre-lang:"+genre,0,10,revision) is {Rows.Count:10} language&&
+            language.Rows.Select(r=>r.Id).SequenceEqual(rankExpected),"large genre saved language prefix");
+        Check(Read(rankedAuth with {RequireWholeView=true},genre,0,10,revision) is null,"restricted proposal prefix refused");
         Check(Read(rankedAuth with {RequireWholeView=true},library,0,10,revision) is null,"rank mode cannot replace restricted whole view");
         Check(Read(rankedAuth with {VerifyAsync=(p,c)=>Task.FromResult(false)},library,0,10,revision) is null,"rank preview requires authorization");
         Check(Read(rankedAuth,library,0,10,revision,now.AddDays(2)) is null,"expired rank preview refused");

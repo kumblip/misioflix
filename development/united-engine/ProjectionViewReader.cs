@@ -139,6 +139,20 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
         var categories=new Dictionary<string,string>(StringComparer.Ordinal){{"library:collections","collections"}};
         foreach(var lib in CGet(full,"libraries").EnumerateArray())
             categories["library:"+CText(lib,"id")]=CText(lib,"category");
+        // Proposals already have canonical, sealed membership. Their UI
+        // latest sort has an input-order tie-break, unlike library shelves.
+        // Do not accelerate ambiguous date ties or volatile predicates.
+        var rules=CGet(full,"carouselRules");
+        foreach(var key in views.Keys)
+            if(key.StartsWith("genre:",StringComparison.Ordinal)||key.StartsWith("genre-lang:genre:",StringComparison.Ordinal))
+                categories[key]="proposal";
+        if(CGet(rules,"customCarousels").ValueKind==JsonValueKind.Array)
+            foreach(var d in CGet(rules,"customCarousels").EnumerateArray())
+            {
+                var key=CText(d,"key");
+                if(key.StartsWith("custom:",StringComparison.Ordinal)&&CText(d,"pending")!="yes"&&!CTemporal(d)&&!CTrue(d,"hidden"))
+                    categories[key]="proposal";
+            }
         // Clear obsolete or unsupported accelerators, not the primary view
         // index. The whole update is in the projection seal transaction.
         Run(db,tx,"DELETE FROM united_view_latest WHERE server=$s AND profile=$p",Args(scope));
@@ -149,14 +163,27 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
             var members=CarouselMembers(doc.RootElement,ids);
             if(members is null||members.Distinct(StringComparer.Ordinal).Count()!=members.Length||
                members.Any(id=>!facts.ContainsKey(id)))throw new InvalidDataException("Invalid ranked membership");
+            // Proposal membership already applies the same saved rules.
+            // If a member cannot be represented, refuse rather than drop it.
+            if(category=="proposal"&&members.Any(id=>!facts[id].Card||facts[id].Type is not ("Movie" or "Series")))continue;
             var eligible=members.Where(id=>{
                 var f=facts[id];
-                return f.Card&&(category=="collections"?f.Type=="BoxSet":
+                return f.Card&&(category=="proposal"?true:category=="collections"?f.Type=="BoxSet":
                     (f.Type is "Movie" or "Series")&&(category=="anime"?f.Anime:f.Movies));
             }).ToArray();
             if(eligible.Any(id=>facts[id].Date is null))continue;
-            var packed=string.Concat(eligible.OrderByDescending(id=>facts[id].Date,StringComparer.Ordinal)
-                .ThenBy(id=>id,StringComparer.Ordinal).Take(LatestPreviewLimit));
+            var ordered=eligible.OrderByDescending(id=>facts[id].Date,StringComparer.Ordinal)
+                .ThenBy(id=>id,StringComparer.Ordinal).Take(LatestPreviewLimit+1).ToArray();
+            if(category=="proposal")
+            {
+                // Use the narrow YYYY-MM-DD or fixed whole-second UTC
+                // formats only. Mixed formats/fractions may not follow JS
+                // localeCompare exactly. Decline ties including the boundary.
+                if(eligible.Any(id=>facts[id].Date is not {Length:10 or 20})||
+                    eligible.Select(id=>facts[id].Date!.Length).Distinct().Count()>1||
+                    ordered.Select(id=>facts[id].Date).Distinct(StringComparer.Ordinal).Count()!=ordered.Length)continue;
+            }
+            var packed=string.Concat(ordered.Take(LatestPreviewLimit));
             var receipt=LatestReceipt(scope,header.Revision,key,packed,ViewReceipt(scope,manifest,key,json));
             Run(db,tx,"INSERT INTO united_view_latest(server,profile,view_key,revision,ids,receipt) VALUES($s,$p,$key,$r,$ids,$hash)",
                 Args(scope,("$key",key),("$r",header.Revision),("$ids",packed),("$hash",receipt)));
@@ -256,7 +283,9 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
            offset>FullProjectionCodec.MaxRows||limit is <1 or >SliceRowLimit||
            offset>0&&expectedRevision is null||
            authorization.LatestPreview&&(authorization.RequireWholeView||offset!=0||limit>LatestPreviewLimit||
-               expectedRevision is null||!key.StartsWith("library:",StringComparison.Ordinal)))return null;
+               expectedRevision is null||!(key.StartsWith("library:",StringComparison.Ordinal)||
+               key.StartsWith("genre:",StringComparison.Ordinal)||key.StartsWith("genre-lang:genre:",StringComparison.Ordinal)||
+               key.StartsWith("custom:",StringComparison.Ordinal))))return null;
         try
         {
             if(!authorization.StillCurrent())return null;

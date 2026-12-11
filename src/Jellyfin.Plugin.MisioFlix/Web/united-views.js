@@ -236,6 +236,27 @@
     }
     return {items:ordered.slice(0,limit).map(r=>r.card),order:random.map(r=>r.id),hasMore:false};
   }
+  // A latest prefix has no random pool, total or continuation. Use only a
+  // server-materialized predicate when there is no additional residual.
+  function partialProposalRankKey(plan,filters){
+    if(plan?.mode!=='latest'||!['genre','custom'].includes(plan.kind)||filters?.anime!==true||filters.watch!=='all'||
+       !['default','all'].includes(filters.audio)||!['default','all'].includes(filters.subtitles))return null;
+    const saved=plan.kind==='genre'&&filters.audio==='default'&&filters.subtitles==='default'&&plan.savedTracks?.length;
+    return saved?'genre-lang:'+plan.key:plan.key;
+  }
+  function partialRankedProposal(startup,page,plan,filters,rules){
+    const key=partialProposalRankKey(plan,filters);
+    if(!key||page?.kind!=='latest'||page.key!==key||startup?.kind!=='startup'||
+       page.revision!==startup.revision||page.server!==startup.server||page.profile!==startup.profile||
+       page.malAccount!==startup.malAccount||page.reconciliationPending||startup.reconciliationPending||
+       page.offset!==0||page.nextOffset!==null||!Array.isArray(page.rows)||page.rows.length>10)return undefined;
+    // Reuse ordinary shape/filter/order validation, with the original
+    // logical key. Reject the entire prefix if any residual removes a row.
+    const result=partialProposal(startup,{...page,key:plan.key,kind:'view'},plan,filters,rules,(_k,p)=>p);
+    if(!result||result.items.length!==page.rows.length||
+       !result.items.every((r,i)=>r.id===page.rows[i].id))return undefined;
+    return {items:result.items,hasMore:false};
+  }
   // Handoff is allowed only on exact pool equality; never resurrect a removed
   // ID or replace a new full pool with the smaller preview.
   function adoptProposalOrder(pool,ids){
@@ -244,5 +265,5 @@
     if(byId.size!==pool.length||ids.some(k=>!byId.has(k)))return null;
     return ids.map(k=>byId.get(k));
   }
-  return Object.freeze({create,supports,required,partialShelf,partialProposalPlans,partialProposal,adoptProposalOrder});
+  return Object.freeze({create,supports,required,partialShelf,partialProposalPlans,partialProposal,partialProposalRankKey,partialRankedProposal,adoptProposalOrder});
 });

@@ -396,3 +396,51 @@ test('E.3c production sorted rule seal does not override personal rail layout or
  const s={...start,metadata:{...start.metadata,carouselRules:{...ruleSeal,genreLanguages:{[f.key]:allTracks}}}};
  assert.deepEqual(proposalV.partialProposalPlans(s,{...f.prefs,genreLanguages:{}})[0].savedTracks,[]);
 });
+
+
+test('E.3c.2 queue handles all twelve rails, refills immediately and reprioritizes at dispatch',async()=>{
+ const q=U.createPreviewQueue(3),started=[],finish=new Map(),priorities=Array.from({length:12},(_,i)=>i);
+ let active=0,peak=0;
+ const jobs=priorities.map((_,i)=>q.enqueue(()=>new Promise(resolve=>{started.push(i);peak=Math.max(peak,++active);finish.set(i,()=>{active--;resolve(i)});}),()=>priorities[i]));
+ const tick=()=>new Promise(r=>setImmediate(r));await tick();
+ assert.deepEqual(started,[0,1,2]);assert.equal(q.stats().waiting,9);
+ priorities[11]=-1;finish.get(1)();await tick();
+ assert.deepEqual(started,[0,1,2,11]);assert.equal(peak,3);
+ while(finish.size<12||active){
+  for(const [i,done] of [...finish]){finish.delete(i);done();}
+  await tick();
+  if(q.stats().active===0&&q.stats().waiting===0)break;
+ }
+ assert.deepEqual(await Promise.all(jobs),Array.from({length:12},(_,i)=>i));
+ assert.equal(new Set(started).size,12);assert.equal(peak,3);
+});
+test('E.3c.2 failed or cancelled preview does not stall other rails; close settles waiting',async()=>{
+ const q=U.createPreviewQueue(1);let release,ran=0;
+ const first=q.enqueue(()=>new Promise((_,reject)=>release=reject));
+ const rejected=assert.rejects(first,/fail/);
+ const second=q.enqueue(()=>++ran,()=>1,()=>false);
+ const third=q.enqueue(()=>++ran,()=>2);
+ await new Promise(r=>setImmediate(r));release(Error('fail'));await rejected;
+ assert.equal(await second,null);assert.equal(await third,1);
+ let done;const running=q.enqueue(()=>new Promise(r=>done=r)),waiting=q.enqueue(()=>++ran);
+ await new Promise(r=>setImmediate(r));q.close();
+ assert.equal(await waiting,null);assert.equal(await q.enqueue(()=>++ran),null);
+ done('stale');assert.equal(await running,null);assert.equal(ran,1);
+});
+test('E.3c.2 large proposal latest requires no residual and never publishes a full random pool',()=>{
+ const f=proposalFixture(),plan={...f.plans[0],mode:'latest'},filters={...f.filters,audio:'all'};
+ const key=proposalV.partialProposalRankKey(plan,filters);
+ assert.equal(key,f.key);assert.equal(proposalV.partialProposalRankKey(plan,f.filters),'genre-lang:'+f.key);
+ assert.equal(proposalV.partialProposalRankKey({...plan,mode:'random'},filters),null);
+ for(const filter of [{...filters,anime:false},{...filters,audio:'pl'},{...filters,watch:'started'}])
+  assert.equal(proposalV.partialProposalRankKey(plan,filter),null);
+ const page={...f.page,kind:'latest',rows:f.r.slice().reverse()};
+ const r=proposalV.partialRankedProposal(f.startup,page,plan,filters,proposalRules);
+ assert.deepEqual(r.items.map(x=>x.id),f.r.slice().reverse().map(x=>x.id));
+ assert.equal(r.hasMore,false);assert.equal(r.order,undefined);
+ assert.equal(proposalV.partialRankedProposal(f.startup,{...page,rows:f.r},plan,filters,proposalRules),undefined);
+ assert.equal(proposalV.partialRankedProposal(f.startup,{...page,key:'genre-lang:'+f.key},plan,filters,proposalRules),undefined);
+ const saved={...page,key:'genre-lang:'+f.key,rows:[f.r[1],f.r[0]]};
+ assert.equal(proposalV.partialRankedProposal(f.startup,saved,plan,f.filters,proposalRules).items.length,2);
+ assert.equal(proposalV.partialRankedProposal(f.startup,{...saved,rows:[f.r[2],f.r[1]]},plan,f.filters,proposalRules),undefined);
+});

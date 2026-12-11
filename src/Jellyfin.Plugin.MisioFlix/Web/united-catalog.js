@@ -381,6 +381,44 @@
   // (including optional row hashes) to this request. A disk revision or
   // local hash alone is never permission. No HTTP route or home.js switch
   // yet; this contract is intentionally distinct from full sync packets.
+  // A shared, work-conserving queue. Concurrency is not a shelf count.
+  // Re-evaluate priority at dispatch, not at enqueue, so scrolling can
+  // promote a waiting shelf. Closing settles waiting promises immediately.
+  function createPreviewQueue(limit=3){
+    need(Number.isInteger(limit)&&limit>=1&&limit<=8,'Invalid United preview concurrency');
+    const waiting=[];let active=0,closed=false,scheduled=false,sequence=0;
+    function schedule(){
+      if(closed||scheduled)return;scheduled=true;
+      queueMicrotask(()=>{scheduled=false;pump();});
+    }
+    function pump(){
+      if(closed)return;
+      while(active<limit&&waiting.length){
+        for(let i=waiting.length-1;i>=0;i--){
+          let valid=false;try{valid=waiting[i].valid();}catch{}
+          if(!valid)waiting.splice(i,1)[0].resolve(null);
+        }
+        if(!waiting.length)return;
+        let best=0,bestPriority=Infinity;
+        for(let i=0;i<waiting.length;i++){
+          let value=Infinity;try{const p=waiting[i].priority();if(Number.isFinite(p))value=p;}catch{}
+          if(value<bestPriority){best=i;bestPriority=value;}
+        }
+        const task=waiting.splice(best,1)[0];active++;
+        Promise.resolve().then(()=>closed||!task.valid()?null:task.run())
+          .then(value=>task.resolve(closed?null:value),error=>closed?task.resolve(null):task.reject(error))
+          .finally(()=>{active--;schedule();});
+      }
+    }
+    return Object.freeze({
+      enqueue:(run,priority=()=>0,valid=()=>true)=>new Promise((resolve,reject)=>{
+        if(closed){resolve(null);return;}
+        waiting.push({run,priority,valid,resolve,reject,sequence:sequence++});schedule();
+      }),
+      close:()=>{closed=true;for(const task of waiting.splice(0))task.resolve(null);},
+      stats:()=>({active,waiting:waiting.length,closed,limit})
+    });
+  }
   function createPartialReader({getSession,transport,storage=null,onError=()=>{}}){
     need(typeof getSession==='function'&&typeof transport==='function','Missing United partial adapter');
     let epoch=0;const controllers=new Set();
@@ -666,5 +704,5 @@
       reset:async()=>{bind();const disk=scope?diskKey(scope):null;clear('reset');await writes;persistedRevision=null;persistenceError=null;if(storage&&disk)await storage.remove(disk);}
     });
   }
-  return Object.freeze({create,createPartialReader,indexedDBStorage,sha256,digest,manifest,decode,SCHEMA,MAX_ROWS,MAX_BYTES,diskCodec:Object.freeze({splitDiskObject,joinDiskObject,splitDiskHeader,joinDiskHeader,patchHeader})});
+  return Object.freeze({create,createPartialReader,createPreviewQueue,indexedDBStorage,sha256,digest,manifest,decode,SCHEMA,MAX_ROWS,MAX_BYTES,diskCodec:Object.freeze({splitDiskObject,joinDiskObject,splitDiskHeader,joinDiskHeader,patchHeader})});
 });

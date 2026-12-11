@@ -411,6 +411,7 @@
   function stopUnitedPartial(state,repaint=false,suspend=false){
     if(!state)return;
     const wasPartial=!!state.partial;
+    state.partialQueue?.close();state.partialQueue=null;
     if(wasPartial){state.partial.invalidate();state.partial=null;state.partialStart=null;}
     clearTimeout(state.partialTimer);state.partialTimer=0;
     let hadPreview=clearPartialProposalNodes(state,repaint&&!state.dirty&&state.store.ready());
@@ -443,13 +444,20 @@
     }
     const p=await state.partialStart;return partialCurrent(state)?p:null;
   }
+  function partialPriority(section){
+    if(!section?.isConnected||!section.getClientRects().length)return Number.MAX_SAFE_INTEGER;
+    const rect=section.getBoundingClientRect(),height=window.innerHeight||document.documentElement.clientHeight||0;
+    // Visible first, then the closest off-screen rail (including prefetch).
+    return rect.bottom>0&&rect.top<height?Math.max(0,rect.top)/Math.max(1,height):
+      1+Math.max(0,rect.top-height,-rect.bottom);
+  }
   async function partialInitialShelf(state,row,mode,reset){
     if(!partialCurrent(state)||!reset||row.loaded||row.filtered||mode!=='latest')return null;
     const startup=await partialStartup(state);if(!startup||!partialCurrent(state))return null;
-    // Limit parallel previews; extra consumers join the ordinary full sync.
-    if((state.partialInFlight||0)>=3)return null;
-    const reader=state.partial,scope=row.lib.id;
-    state.partialInFlight=(state.partialInFlight||0)+1;
+    const reader=state.partial,scope=row.lib.id,queue=state.partialQueue;
+    if(!queue)return null;
+    const current=()=>partialCurrent(state)&&state.partial===reader&&row.section.isConnected&&!row.filtered&&row.mode===mode;
+    return queue.enqueue(async()=>{
     try{
       let p;
       try{p=await reader.latest('library:'+scope,startup.revision);}
@@ -462,8 +470,8 @@
       }
       if(!partialCurrent(state)||state.partial!==reader)return null;
       return window.MisioFlixUnitedViews.partialShelf(startup,p,scope,SHELF_LIMIT)||null;
-    }catch(error){if(/^HTTP (401|403)$/.test(error.message))throw error;return null;}
-    finally{state.partialInFlight--;}
+    }catch(error){if(/^HTTP (401|403)$/.test(error.message)){stopUnitedPartial(state,false,true);throw error;}return null;}
+    },()=>partialPriority(row.section),current);
   }
   // Temporary preview sections never enter recommendationRows, retained
   // cards, search pools or the full catalogue. Normal render owns controls.
@@ -477,40 +485,53 @@
       filters.anime===recommendationIncludeAnime&&filters.audio===recommendationAudioMode&&
       filters.subtitles===recommendationSubtitlesMode&&filters.watch===recommendationWatchMode;
     const adapter=window.MisioFlixUnitedViews,rules=window.MisioFlixCatalogRules;
-    // Keep the shared three-request cap. No scan or serial wait on the
-    // full sync. Later shelves still load through the regular observer.
-    const slots=Math.max(0,3-(state.partialInFlight||0));
-    const plans=adapter.partialProposalPlans(startup,prefs,homeViewSaved()?.rails||new Map()).slice(0,slots);
-    if(!plans.length)return;
+    const queue=state.partialQueue,plans=adapter.partialProposalPlans(startup,prefs,homeViewSaved()?.rails||new Map());
+    if(!queue||!plans.length)return;
     state.partialProposalNodes=new Map();
     state.partialProposalOrders={revision:startup.revision,orders:new Map()};
-    const rank=new Map(plans.map((p,i)=>[p.key,i]));
-    await Promise.allSettled(plans.map(async plan=>{
-      if(!current())return;
-      state.partialInFlight=(state.partialInFlight||0)+1;
+    // Reserve all eligible headings in the actual personal order. This also
+    // supplies real geometry for dispatch-time viewport priority.
+    const placeholders=plans.map(plan=>{
+      const section=own('section','mf-home-shelf mf-home-genre-shelf');
+      section.dataset.mfPartialProposal=plan.key;
+      section.setAttribute('aria-label',plan.label+' — podgląd');
+      const top=own('div','mf-home-shelf-heading mf-home-standard-heading');
+      top.appendChild(own('h2','',plan.label));
+      const scroll=nativeItemsContainer('mf-home-shelf-scroll');scroll.setAttribute('aria-label','Propozycje: '+plan.label);
+      scroll.appendChild(own('p','mf-home-empty','Ładowanie…'));
+      section.style.minHeight='180px';append(section,top,scroll);
+      state.partialProposalNodes.set(plan.key,section);area.appendChild(section);
+      return {plan,section,scroll};
+    });
+    await Promise.allSettled(placeholders.map(({plan,section,scroll})=>queue.enqueue(async()=>{
+      let result;
       try{
-        const page=await reader.view(plan.key,startup.revision);
-        if(!current())return;
-        const result=adapter.partialProposal(startup,page,plan,filters,rules,retainedRecommendationPool,SHELF_LIMIT);
-        if(!result?.items.length||!current())return;
-        const section=own('section','mf-home-shelf mf-home-genre-shelf');
-        section.dataset.mfPartialProposal=plan.key;
-        section.setAttribute('aria-label',plan.label+' — podgląd');
-        const top=own('div','mf-home-shelf-heading mf-home-standard-heading');
-        const heading=own('h2','',plan.label);top.appendChild(heading);
-        const scroll=nativeItemsContainer('mf-home-shelf-scroll');scroll.setAttribute('aria-label','Propozycje: '+plan.label);
+        const rankedKey=adapter.partialProposalRankKey(plan,filters);
+        if(rankedKey){
+          try{
+            const prefix=await reader.latest(rankedKey,startup.revision);
+            if(!current())return null;
+            result=adapter.partialRankedProposal(startup,prefix,plan,filters,rules);
+          }catch(error){if(/^HTTP (401|403)$/.test(error.message))throw error;}
+        }
+        if(!result&&current()){
+          const page=await reader.view(plan.key,startup.revision);
+          if(!current())return null;
+          result=adapter.partialProposal(startup,page,plan,filters,rules,retainedRecommendationPool,SHELF_LIMIT);
+        }
+        if(!result?.items.length||!current())return null;
+        scroll.replaceChildren();
         for(const item of result.items){const card=makeCard(item);card.classList.add('mf-home-genre-card');scroll.appendChild(card);}
-        append(section,top,scroll);
-        if(!current())return;
-        state.partialProposalOrders.orders.set(plan.key,result.order);
-        state.partialProposalNodes.set(plan.key,section);
-        const next=[...area.children].find(n=>rank.has(n.dataset.mfPartialProposal)&&rank.get(n.dataset.mfPartialProposal)>rank.get(plan.key));
-        area.insertBefore(section,next||null);
+        section.style.minHeight='';
+        if(result.order)state.partialProposalOrders.orders.set(plan.key,result.order);
+        return true;
       }catch(error){
         if(/^HTTP (401|403)$/.test(error.message))stopUnitedPartial(state,false,true);
-        // Missing/large/unprovable view: normal sync remains the only source.
-      }finally{state.partialInFlight--;}
-    }));
+        return null;
+      }
+    },()=>partialPriority(section),()=>current()&&section.isConnected).then(shown=>{
+      if(!shown){section.remove();if(state.partialProposalNodes?.get(plan.key)===section)state.partialProposalNodes.delete(plan.key);}
+    }))));
   }
   function unitedRuntime(){
     if(typeof window==='undefined'||!window.MisioFlixUnited||!window.MisioFlixUnitedViews||window.MisioFlixColdResetInProgress)return null;
@@ -525,6 +546,7 @@
       storage,requireCoverage:window.MisioFlixUnitedViews.required
     });
     if(unitedPartialEnabled()&&window.MisioFlixUnited.createPartialReader){
+      state.partialQueue=window.MisioFlixUnited.createPreviewQueue(3);
       state.partial=window.MisioFlixUnited.createPartialReader({getSession,storage,
         transport:(body,{signal})=>requestUnshared('/catalog/united/partial','POST',body,15000,signal)});
       // A preview is not an access lease. Do not retain it indefinitely if
