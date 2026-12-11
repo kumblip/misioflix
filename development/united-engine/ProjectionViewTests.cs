@@ -100,11 +100,6 @@ internal static class ProjectionViewTests
         Check(Read(rankedAuth with {RequireWholeView=true},library,0,10,revision) is null,"rank mode cannot replace restricted whole view");
         Check(Read(rankedAuth with {VerifyAsync=(p,c)=>Task.FromResult(false)},library,0,10,revision) is null,"rank preview requires authorization");
         Check(Read(rankedAuth,library,0,10,revision,now.AddDays(2)) is null,"expired rank preview refused");
-        Sql("UPDATE united_view_latest SET receipt='bad' WHERE "+ScopeWhere(a)+" AND view_key='"+library+"'");
-        Check(Read(rankedAuth,library,0,10,revision) is null&&Read(auth,library) is not null,"rank corruption does not damage ordinary view");
-        Check(store.ReconcileProfile(Observe(a,all),()=>now).Status==CommitResult.Committed,"repair ranked cache");
-        Check(Read(rankedAuth with {VerifyAsync=(p,c)=>{Sql("UPDATE united_view_latest SET ids='' WHERE "+ScopeWhere(a)+" AND view_key='"+library+"'");return Task.FromResult(true);}},library,0,10,revision) is null,"rank mutation during authorization refused");
-        Check(store.ReconcileProfile(Observe(a,all),()=>now).Status==CommitResult.Committed,"repair rank after race");
         var second=Read(auth,library,16,16,revision);
         Check(second is not null&&second.Rows.Select(r=>r.Id).SequenceEqual(expected.Skip(16).Take(16))&&second.NextOffset==32,"second page pinned to revision");
         var crossing=Read(auth,library,250,32,revision);
@@ -152,6 +147,11 @@ internal static class ProjectionViewTests
         Check(sibling is not null&&sibling.Rows.Any(r=>r.Id==foreignId)&&sibling.Rows.Count==3&&
             !page!.Rows.Any(r=>r.Id==foreignId),"same view key isolated by profile");
         Check(store.GetState(a)==aState&&store.GetState(b)==bState,"reads leave states unchanged");
+        Sql("UPDATE united_view_latest SET receipt='bad' WHERE "+ScopeWhere(a)+" AND view_key='"+library+"'");
+        Check(Read(rankedAuth,library,0,10,revision) is null&&Read(auth,library) is not null,"rank corruption does not damage ordinary view");
+        Check(store.ReconcileProfile(Observe(a,all),()=>now).Status==CommitResult.Committed,"repair ranked cache");
+        Check(Read(rankedAuth with {VerifyAsync=(p,c)=>{Sql("UPDATE united_view_latest SET ids='' WHERE "+ScopeWhere(a)+" AND view_key='"+library+"'");return Task.FromResult(true);}},library,0,10,revision) is null,"rank mutation during authorization refused");
+        Check(store.ReconcileProfile(Observe(a,all),()=>now).Status==CommitResult.Committed,"repair rank after race");
         // Break an unused block. First page must not load it. Later page
         // requiring the block must fail closed.
         Sql("UPDATE united_view_id_block SET block_hash='bad' WHERE "+ScopeWhere(a)+" AND block_no=3");
