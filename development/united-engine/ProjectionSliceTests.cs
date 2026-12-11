@@ -102,6 +102,17 @@ internal static class ProjectionSliceTests
         Check(Read(malAuth,[movie],revision) is null&&Read(malAuth,[root],revision) is {MalFrames:{Count:1}},"corrupt receipt is isolated");
         Sql("UPDATE united_mal_frame_read SET receipt='"+malReceipt+"' WHERE "+ScopeWhere(a)+" AND mal_id=101");
         Check(Read(malAuth,[movie],revision) is {MalFrames:{Count:1}}&&store.GetState(a)==aState&&store.GetState(b)==bState,"receipt reads do not write");
+        string stateHash=Scalar("SELECT stamp_hash FROM united_mal_frame_state WHERE "+ScopeWhere(a));
+        Sql("UPDATE united_mal_frame_state SET stamp_hash='bad' WHERE "+ScopeWhere(a));
+        Check(Read(malAuth,[movie],revision) is null&&Read(auth,[movie],revision) is not null,"invalid MAL state stamp denies only MAL path");
+        Sql("UPDATE united_mal_frame_state SET stamp_hash='"+stateHash+"' WHERE "+ScopeWhere(a));
+        var entry=Scalar("SELECT entry_json FROM profile_mal_entries WHERE "+ScopeWhere(a)+" AND mal_id='101'");
+        Sql("UPDATE profile_mal_entries SET entry_json=json_set(entry_json,'$.status','completed') WHERE "+ScopeWhere(a)+" AND mal_id='101'");
+        Check(Read(malAuth,[movie],revision) is null&&Read(malAuth,[root],revision) is {MalFrames:{Count:1}},"stale status receipt cannot contradict current projected archive");
+        Sql("UPDATE profile_mal_entries SET entry_json='"+entry.Replace("'","''")+"' WHERE "+ScopeWhere(a)+" AND mal_id='101'");
+        Sql("INSERT INTO profile_mal_entries(server,profile,mal_id,entry_json,version_json) SELECT server,profile,'202',json_set(entry_json,'$.mal_id',202),version_json FROM profile_mal_entries WHERE "+ScopeWhere(a)+" AND mal_id='101'");
+        Check(Read(malAuth,[root],revision) is null&&Read(malAuth,[movie],revision) is {MalFrames:{Count:1}},"stale absence receipt cannot hide new archive entry");
+        Sql("DELETE FROM profile_mal_entries WHERE "+ScopeWhere(a)+" AND mal_id='202'");
         var originalContextHash=Scalar("SELECT payload_hash FROM united_startup_read WHERE "+ScopeWhere(a));
         var scopedAuth=auth with {RequireAccessContext=true,VerifyAsync=(p,c)=>Task.FromResult(p.AccessContext is not null&&p.AccessContext.Contains("carouselRules"))};
         Check(Read(scopedAuth,[root],revision) is {AccessContext:null},"private bounded context verified and stripped");

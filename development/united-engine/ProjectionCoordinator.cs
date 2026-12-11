@@ -47,11 +47,29 @@ internal sealed partial class EngineStore
     }
     // Only the transaction coordinator may provide this bounded change set.
     // Full reconciliation never reuses ranks from a previous projection.
-    private sealed record RankDelta(string Revision,JsonElement Previous,IReadOnlySet<string> Rows,IReadOnlySet<string> Views,bool UniverseChanged);
-    private static RankDelta RankChanges(string revision,JsonElement previous,FamilyRowPatch rows,StoredViewPatch views)
-        =>new(revision,previous,rows.Upserts.Select(r=>r.Id.ToString("N")).Concat(rows.Removed.Select(id=>id.ToString("N"))).ToHashSet(StringComparer.Ordinal),
+    private sealed record RankDelta(string Revision,JsonElement Previous,IReadOnlySet<string> Rows,IReadOnlySet<string> Views,bool UniverseChanged,IReadOnlySet<int> MalIds);
+    private static RankDelta RankChanges(string revision,JsonElement previous,FamilyRowPatch rows,StoredViewPatch views,
+        IReadOnlyList<int> changedMalIds)
+    {
+        // ApplyFamilyRows and ApplyCoreHeader verify the exact row/archive
+        // delta in this transaction. Derive mapping changes from those
+        // bounded row sets, never infer them from an event's label.
+        var old=rows.PreviousRows.ToDictionary(x=>x.Id);
+        var mal=changedMalIds.ToHashSet();
+        foreach(var row in rows.Upserts)
+        {
+            int? before=old.TryGetValue(row.Id,out var prior)?MappedMalId(prior.Json):null;
+            int? after=MappedMalId(row.Json);
+            if(before==after)continue;
+            if(before is int b)mal.Add(b);
+            if(after is int a)mal.Add(a);
+        }
+        foreach(var id in rows.Removed)
+            if(MappedMalId(old[id].Json) is int prior)mal.Add(prior);
+        return new(revision,previous,rows.Upserts.Select(r=>r.Id.ToString("N")).Concat(rows.Removed.Select(id=>id.ToString("N"))).ToHashSet(StringComparer.Ordinal),
             views.ChangedKeys.ToHashSet(StringComparer.Ordinal),rows.Removed.Count!=0||
-            rows.Upserts.Any(r=>!rows.PreviousRows.Any(o=>o.Id==r.Id)));
+            rows.Upserts.Any(r=>!old.ContainsKey(r.Id)),mal);
+    }
     private static void SealProjection(SqliteConnection db,SqliteTransaction tx,Batch batch,HeaderWriteResult header,
         Checkpoint[] checkpoints,Dictionary<Guid,int> unknown,RankDelta? rankDelta=null)
     {
@@ -72,7 +90,7 @@ internal sealed partial class EngineStore
             Args(scope,("$r",header.Revision),("$json",json),("$hash",hash)));
         PutReadAnchor(db,tx,scope,state,header,hash);
         PutViewReadIndex(db,tx,scope,header,rankDelta);
-        PutStartupRead(db,tx,scope,header);
+        PutStartupRead(db,tx,scope,header,rankDelta);
     }
 
     // Only structural consistency of the committed evidence. A caller still
@@ -175,7 +193,7 @@ internal sealed partial class EngineStore
             priorRevision=baseline.Revision;
             var stored=ApplyStoredViews(db,tx,membership,CText(previous,"carouselIndexHash"),cancel);
             var count=ApplyFamilyRows(db,tx,rows,cancel);
-            rankDelta=RankChanges(baseline.Revision,previous,rows,stored);
+            rankDelta=RankChanges(baseline.Revision,previous,rows,stored,draft.ChangedMalIds);
             written=ApplyCoreHeader(db,tx,baseline,draft,stored,count,membership,now,cancel,mixedTemporal);
             if(written.NextCheck!=expectedNext||(written.Revision!=priorRevision)!=(deltas.Length!=0))
                 throw new InvalidDataException("Revision delta mismatch");

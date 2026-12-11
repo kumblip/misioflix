@@ -39,7 +39,7 @@ internal static class ProjectionCoordinatorTests
             id=id.ToString("N"),type,title,parent_series_id=type=="Season"?root.ToString("N"):null,
             library_ids=libraries.Select(x=>x.ToString("N")).ToArray(),shelf_ids=libraries.Take(1).Select(x=>x.ToString("N")).ToArray(),
             collection_ids=Array.Empty<string>(),card=new{title,progress,anime=false},facts=new{title,watch_status="started",last_played=id==untouched?"2026-01-01T00:00:00Z":null},
-            history=new{count=progress},cardVariants=new{anime=new{title,progress}},extraField="private"});
+            history=new{count=progress},cardVariants=new{anime=new{title,progress}},watch=new{anime=true,malId=id==untouched?2:1},extraField="private"});
         var oldRoot=Row(root,"Series","Old",10,[lib,secondLib]);
         var oldSeason=Row(season,"Season","Season",5,[lib]);
         var newRoot=Row(root,"Series","New",20,[secondLib,lib]);
@@ -187,11 +187,11 @@ internal static class ProjectionCoordinatorTests
         var rows2=store.CalculateFamilyRows(plan2,(s,id,c)=>new(a,root,[newRoot,newSeason]),(s,id,c)=>new(a,root,[newRoot,newSeason])).Patch!;
         var cps2=cps.Select(c=>c.Domain==Domain.NativeUser?c with {Fingerprint=new string('b',64)}:c).ToArray();
         // No-op must not even rewrite the derived rank tables.
-        foreach(var table in new[]{"united_view_latest","united_view_history_rank"})
+        foreach(var table in new[]{"united_view_latest","united_view_history_rank","united_mal_frame_read","united_mal_frame_state"})
             foreach(var op in new[]{"INSERT","UPDATE","DELETE"})
                 Sql("CREATE TRIGGER forbid_noop_"+table+"_"+op+" BEFORE "+op+" ON "+table+" BEGIN SELECT RAISE(ABORT,'no-op rank write'); END;");
         var result2=store.CommitProjection(new(draft2,rows2,true,cps2,[],[]),prior,()=>now);
-        foreach(var table in new[]{"united_view_latest","united_view_history_rank"})
+        foreach(var table in new[]{"united_view_latest","united_view_history_rank","united_mal_frame_read","united_mal_frame_state"})
             foreach(var op in new[]{"INSERT","UPDATE","DELETE"})Sql("DROP TRIGGER forbid_noop_"+table+"_"+op);
         Check(result2.Status==CommitResult.Committed,"no-op preserves every rank without writes");
         Check(result2.Status==CommitResult.Committed&&result2.Header!.Revision==written.Revision&&store.GetState(a).Generation==batch2.Base.Generation&&store.GetState(a).Cursor==batch2.Base.Head,"no-op advances cursor but not content generation");
@@ -199,6 +199,11 @@ internal static class ProjectionCoordinatorTests
         // Time-only path after a genuine sealed source update.
         string View(string key)=>Scalar(a,"SELECT members_json FROM profile_carousel_views WHERE server=$s AND profile=$p AND view_key='"+key+"'");
         var afterNoop=store.ReadProjectionSeal(a)!;
+        string MalReceipt(int id)=>Scalar(a,"SELECT receipt FROM united_mal_frame_read WHERE server=$s AND profile=$p AND mal_id="+id);
+        var receipt1=MalReceipt(1);var receipt2=MalReceipt(2);
+        Check(receipt1.Length==64&&receipt2.Length==64,"two scoped MAL receipts exist");
+        foreach(var op in new[]{"INSERT","UPDATE","DELETE"})
+            Sql("CREATE TRIGGER forbid_timed_mal_frame_"+op+" BEFORE "+op+" ON united_mal_frame_read BEGIN SELECT RAISE(ABORT,'time MAL receipt write'); END;");
         var timedBase=store.GetState(a);
         Check(store.AppendCarouselDue(a,timedBase,Ms(2),now.AddDays(2))==IngressResult.Recorded,"time signal on sealed profile");
         var timeBatch=store.Capture(a)!;using var timeHeader=JsonDocument.Parse(result2.Header!.FullHeader);
@@ -250,6 +255,9 @@ internal static class ProjectionCoordinatorTests
         Check(timed2.Status==CommitResult.Committed&&timed2.Header!.NextCheck==Ms(6)&&View(timedKey)!="[]"&&reads==1,"time membership enters and next deadline advances");
         Check(timed2.Header!.Revision==Revision(timed2.Header.FullHeader,newRoot,newSeason,otherRow)&&Mal(a,2)==otherMal&&Rev(b)==bRev&&store.GetState(b)==b0,"exact timed revision and isolation");
         Check(store.ReadProjectionSeal(a)?.Revision==timed2.Header.Revision,"timed seal binds new revision");
+        Check(MalReceipt(1)==receipt1&&MalReceipt(2)==receipt2&&Scalar(a,"SELECT revision FROM united_mal_frame_state WHERE server=$s AND profile=$p")==timed2.Header!.Revision,
+            "time-only revision advances MAL stamp without writing any status");
+        foreach(var op in new[]{"INSERT","UPDATE","DELETE"})Sql("DROP TRIGGER forbid_timed_mal_frame_"+op);
         // Shared metadata backlog consumes only receipt roots, preserving the
         // old profile until the exact per-profile transaction succeeds.
         var rebaseBefore=store.GetState(a);var rebaseSeal=store.ReadProjectionSeal(a)!;
@@ -267,6 +275,7 @@ internal static class ProjectionCoordinatorTests
         var renamed=JsonNode.Parse(newRoot.GetRawText())!.AsObject();
         renamed["title"]="Shared title update";
         renamed["date_added"]="2026-02-01";
+        renamed["watch"]!["malId"]=3;
         renamed["card"]!["title"]="Shared title update";
         renamed["facts"]!["title"]="Shared title update";
         renamed["cardVariants"]!["anime"]!["title"]="Shared title update";
@@ -307,7 +316,13 @@ internal static class ProjectionCoordinatorTests
         Sql("CREATE TABLE rank_rebuild_audit(view_key TEXT NOT NULL);");
         Sql("CREATE TRIGGER audit_rank_insert AFTER INSERT ON united_view_latest BEGIN INSERT INTO rank_rebuild_audit VALUES(NEW.view_key); END;");
         Sql("CREATE TRIGGER protect_other_rank BEFORE DELETE ON united_view_latest WHEN OLD.view_key='"+libraryKey+"' BEGIN SELECT RAISE(ABORT,'unrelated rank delete'); END;");
+        Sql("CREATE TRIGGER protect_other_mal_frame BEFORE UPDATE ON united_mal_frame_read WHEN OLD.mal_id=2 BEGIN SELECT RAISE(ABORT,'unrelated MAL receipt'); END;");
+        Sql("CREATE TRIGGER protect_other_mal_delete BEFORE DELETE ON united_mal_frame_read WHEN OLD.mal_id=2 BEGIN SELECT RAISE(ABORT,'unrelated MAL receipt'); END;");
         var rebased=store.CommitSharedRebase(rb,sharedBefore,()=>now.AddDays(4));
+        Check(MalReceipt(1)==receipt1&&MalReceipt(2)==receipt2&&MalReceipt(3).Length==64&&
+            Scalar(a,"SELECT status FROM united_mal_frame_read WHERE server=$s AND profile=$p AND mal_id=3")=="absent",
+            "remapping adds exact absent receipt and retains shared old ID");
+        Sql("DROP TRIGGER protect_other_mal_frame; DROP TRIGGER protect_other_mal_delete;");
         Check(Scalar(a,"SELECT COUNT(*) FROM rank_rebuild_audit WHERE view_key='"+changedLibraryKey+"'")=="1"&&
             Scalar(a,"SELECT COUNT(*) FROM rank_rebuild_audit WHERE view_key='"+libraryKey+"'")=="0"&&
             RankFor(libraryKey)==untouchedRank&&RankFor(changedLibraryKey)==root.ToString("N"),"changed row with stable membership rebuilds only affected rank");
@@ -457,6 +472,7 @@ internal static class ProjectionCoordinatorTests
         Check(store.CommitSharedRebase(rb with {Complete=false},removalHeader.RootElement,()=>now.AddDays(8)).Status==CommitResult.Ineligible&&Read(a,root)!="","incomplete authorization observation cannot remove family");
         var removedShared=store.CommitSharedRebase(rb,removalHeader.RootElement,()=>now.AddDays(8));
         Check(removedShared.Status==CommitResult.Committed&&Read(a,root)==""&&Read(a,added)==""&&Read(b,root)!=""&&Read(a,untouched)==Canon(otherRow),"explicit complete absence removes only scoped family");
+        Check(MalReceipt(1)==""&&MalReceipt(3)==""&&MalReceipt(2)==receipt2,"last mapped production removal deletes only unused MAL receipts");
         Sql("UPDATE profile_validation SET evidence_hash='corrupted' WHERE profile='"+a.P+"'");
         Check(store.ReadProjectionSeal(a) is null,"corrupted evidence refused");
         Console.WriteLine("All C# projection coordinator tests passed.");
