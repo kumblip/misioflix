@@ -158,7 +158,7 @@
     let io=null,mo=null,timer=0,frame=0,revision=0,stopped=false,changing=false,waitingBudget=false;
     const events=['resize','orientationchange','misioflix-appearance-changed'];
     const stats={scans:0,started:0,completed:0,failedOrSkipped:0,peak:0};
-    function unwatch(link){if(observed.delete(link))io?.unobserve(link);shown.delete(link);controllers.get(link)?.abort();}
+    function unwatch(link){if(observed.delete(link))io?.unobserve(link);shown.delete(link);if(controllers.has(link)){attempted.delete(link);controllers.get(link).abort();}}
     function watch(link){if(io&&root.contains(link)&&tasks.has(link)&&!observed.has(link)){observed.add(link);io.observe(link);}}
     function visit(node,fn){if(node.nodeType!==1)return;if(tasks.has(node))fn(node);for(const link of node.querySelectorAll(selector))if(tasks.has(link))fn(link);}
     function schedule(){if(!stopped&&!changing&&!doc.hidden&&!frame)frame=win.requestAnimationFrame(drain);}
@@ -242,7 +242,7 @@
       const done=speculative.get(img);if(!done)return;
       if(!img.complete){
         img.removeAttribute?.('src');stats.cancelled++;
-        if(rearm&&done.task.valid()){pending.set(img,done.task);img.dataset.mfPosterPending='1';}
+        if(rearm&&done.task.valid()){img.fetchPriority='auto';pending.set(img,done.task);img.dataset.mfPosterPending='1';}
       }
       release(img);
       if(rearm&&pending.has(img))watch(img);
@@ -256,7 +256,7 @@
       if(ahead){
         img.fetchPriority='low';
         const done=()=>{release(img);};done.lease=lease;done.task=task;speculative.set(img,done);
-        done.timer=win.setTimeout?.(()=>{if(done.promoted&&root.contains(img)&&task.valid())release(img);else cancelSpeculation(img);},15000);
+        done.timer=win.setTimeout?.(()=>{if(done.promoted&&root.contains(img)&&task.valid()&&posterAreaClip(win,img))release(img);else cancelSpeculation(img);},15000);
         img.addEventListener('load',done,{once:true});img.addEventListener('error',done,{once:true});stats.speculative++;stats[motion?.axis==='y'?'vertical':'horizontal']++;
         // Keep the existing observation until the image enters view or settles.
       }else{unwatch(img);stats.visible++;}

@@ -1168,7 +1168,7 @@
     if(!validId(uid)||!activeToken||!link?.isConnected||
        link.dataset.mfCollectionPreviewId!==id||key!==collectionPreviewKey(id))return;
     const u=typeof unitedRuntime==='function'?unitedRuntime():null;
-    if(u&&!u.unsupported){try{if(!(u.store.ready()&&!u.dirty))await ensureUnited(u);}catch{return;}if(uid!==currentUserId()||activeToken!==currentToken()||u.identity!==registryIdentity())return;if(u.store.ready()){const collection=u.store.get(id);if(collection?.type==='BoxSet'){const ids=(collection.member_ids||[]).filter(key=>u.store.get(key)?.has_image).slice(0,4);if(link.isConnected)paintHomeCollectionPreview(link,ids);}return;}if(!u.unsupported)return;}
+    if(u&&!u.unsupported){try{if(!(u.store.ready()&&!u.dirty))await ensureUnited(u);}catch{return;}if(uid!==currentUserId()||activeToken!==currentToken()||key!==collectionPreviewKey(id)||u.identity!==registryIdentity())return;if(u.store.ready()){const collection=u.store.get(id);if(collection?.type==='BoxSet'){const ids=(collection.member_ids||[]).filter(key=>u.store.get(key)?.has_image).slice(0,4);if(link.isConnected)paintHomeCollectionPreview(link,ids);}return;}if(!u.unsupported)return;}
     const cached=homeCollectionPreviewCache.get(key);
     if(cached && cached.expires>Date.now()){
       if(Array.isArray(cached.ids))paintHomeCollectionPreview(link,cached.ids);
@@ -6665,7 +6665,7 @@
       const p=posters.get(id);if(!p)return null;
       if(p.dto!==dto||Date.now()-p.at>=POSTER_AGE||posterVariantHeight(dto,p.url)!==p.height||p.img.getAttribute('src')!==p.url||p.img.complete&&!p.img.naturalWidth){dropPoster(id);posterStats();return null;}
       if(p.height<libraryPosterHeight()){dropPoster(id,true);posterStats();return null;}
-      posters.delete(id);clearTimeout(p.timeout);p.img.onload=p.img.onerror=null;if(p.img.complete)p.release?.();else p.leaseTimeout=setTimeout(()=>{if(!p.img.isConnected&&!p.img.complete)p.img.removeAttribute('src');p.release?.();},15000);posterReuse++;posterStats();return p.img;
+      posters.delete(id);clearTimeout(p.timeout);p.img.onload=p.img.onerror=null;if(p.img.complete)p.release?.();else p.leaseTimeout=setTimeout(()=>{if(!p.img.complete){if(p.img.isConnected)p.img.fetchPriority='auto';else p.img.removeAttribute('src');}p.release?.();},15000);posterReuse++;posterStats();return p.img;
     }
     function posterConstrained(){return navigator.connection?.saveData===true||latency>600||Date.now()<posterBlockedUntil;}
     function onPosterConnection(){if(posterConstrained())clearPosters();else schedulePosters();}

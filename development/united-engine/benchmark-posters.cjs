@@ -387,5 +387,41 @@ const server=http.createServer((req,res)=>{
    assert.ok(result.blocked);assert.ok(result.initial.includes('maxHeight=240'));assert.ok(result.after.includes('maxHeight=480'));assert.equal(result.remaining.active,1);assert.equal(result.final.active,0);assert.equal(result.final.peak,2);
    console.log('MF_POSTER_BUDGET '+JSON.stringify(result));await context.close();
   }
+  // Real production mosaic construction, independent per-cell resize, and
+  // cancellation of the unfinished larger images on removal.
+  {
+   const context=await browser.newContext({viewport:{width:800,height:600},deviceScaleFactor:1});
+   const page=await context.newPage(),origin='http://127.0.0.1:'+server.address().port;await page.goto(origin);
+   await page.addStyleTag({content:'.fixture-mosaic{position:relative;width:160px;height:240px}.mf-home-collection-preview{position:absolute;inset:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr))}.mf-home-mosaic-cell{display:block;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden}.mf-home-mosaic-cell img{display:block;width:100%;height:100%;object-fit:cover}'});
+   await page.addScriptTag({url:origin+'/poster-renderer.js'});
+   // Hold every 480px response long enough to inspect cancellation while the
+   // original pixels are still mounted. Abort the intercepted requests on close.
+   const held=[];
+   await page.route('**/Items/**/Images/Primary?maxHeight=480&quality=84',route=>{held.push(route);});
+   const result=await page.evaluate(async()=>{
+    const api=window.__mfRenderer;document.querySelector('#lower').remove();
+    const host=document.createElement('div');host.className='fixture-mosaic';document.body.append(host);
+    const wait=async(fn,label)=>{const end=performance.now()+8000;while(!fn()){if(performance.now()>end)throw Error(label+' '+JSON.stringify(api.upgrades()));await new Promise(r=>setTimeout(r,10));}};
+    const imgs=()=>[...host.querySelectorAll('img')];
+    const heights=()=>imgs().map(i=>Number(new URL(i.src).searchParams.get('maxHeight')));
+    api.paintHomeCollectionPreview(host,['1','2','3','4'].map(x=>x.repeat(32)));
+    await wait(()=>imgs().length===4&&imgs().every(i=>i.naturalWidth),'initial mosaic');
+    const initial=heights(),old=imgs(),before=api.metrics.posterSrcAssignments;
+    host.style.width='320px';host.style.height='480px';window.dispatchEvent(new Event('misioflix-appearance-changed'));
+    await wait(()=>api.upgrades().completed===4&&api.budget().stats().active===0,'four cell upgrades');
+    const enlarged=heights(),oldReplaced=imgs().every((img,i)=>img!==old[i]),upgradeCount=api.metrics.posterSrcAssignments-before;
+    host.style.width='640px';host.style.height='960px';window.dispatchEvent(new Event('misioflix-appearance-changed'));
+    // Only the two upper cells are needed to prove the shared budget is full.
+    await wait(()=>api.budget().stats().active===2,'two held upgrades');
+    const preserved=heights().every(x=>x===240);
+    const start=performance.now();host.remove();
+    await wait(()=>api.budget().stats().active===0,'detached upgrades release slots');
+    const cancelSeconds=(performance.now()-start)/1000,stats=api.upgrades(),budget=api.budget().stats();
+    api.stop();return {initial,enlarged,oldReplaced,upgradeCount,preserved,cancelSeconds,stats,budget};
+   });
+   for(const route of held)await route.abort().catch(()=>{});
+   assert.deepEqual(result.initial,[120,120,120,120]);assert.deepEqual(result.enlarged,[240,240,240,240]);assert.ok(result.oldReplaced&&result.preserved);assert.equal(result.upgradeCount,4);assert.equal(result.budget.active,0);assert.equal(result.budget.peak,2);assert.equal(result.stats.failedOrSkipped,2);
+   console.log('MF_POSTER_MOSAIC_UPGRADE '+JSON.stringify(result));await context.close();
+  }
  }finally{await browser.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});
