@@ -67,7 +67,7 @@ console.log('PASS F.2c.2a: frame coalescing, read/write ordering, clipped geomet
  for(let i=0;i<30;i++)docListeners.get('load')({target:img()});assert.equal(frames.size,0,'unrelated loads never wake speculation');assert.equal(l.stats().ignoredSettled,30);
  loaded.complete=true;docListeners.get('load')({target:loaded});flush();assert.deepEqual(order,[next,next2]);assert.equal(l.stats().settledWakeups,1);assert.equal(next.fetchPriority,'low');assert.equal(l.stats().active,2);
  callback([entry(next)]);assert.equal(next.fetchPriority,'auto');assert.equal(l.stats().promoted,1);
- next.finish();next2.finish();assert.equal(l.stats().active,0);
+ next.finish();connected.delete(next2);mutation([{addedNodes:[],removedNodes:[next2]}]);assert.equal(l.stats().active,0);assert.equal(l.stats().cancelled,1);assert.equal(next2.dataset.mfPosterPending,'1');
  now+=100;left=35;listeners.get('scroll')({target:area});flush();assert.deepEqual(order,[next,next2,behind]);
  l.stop();assert.equal(listeners.size,0);
 }
@@ -101,7 +101,7 @@ console.log('PASS F.2c.2d: baseline-only passive scroll, no speculative load lis
 console.log('PASS F.2c.2e: targeted completion wakeups, no speculative frames on unrelated loads');
 
 {
- for(const [w,h,dpr,wanted] of [[120,180,1,240],[160,240,1,240],[172,258,1,320],[160,240,2,480],[160,240,3,720],[172,258,3,800],[160,240,4,960],[240,360,2,720],[320,180,1,480],[320,180,2,960],[400,600,3,1920],[0,0,1,480],[160,240,0,480]])assert.equal(primaryPosterHeight({width:w,height:h},dpr),wanted);
+ for(const [w,h,dpr,wanted] of [[37,54,1,120],[37,54,2,120],[37,54,3,240],[50,72,2,160],[80,120,1,120],[120,180,1,240],[160,240,1,240],[172,258,1,320],[160,240,2,480],[160,240,3,720],[172,258,3,800],[160,240,4,960],[240,360,2,720],[320,180,1,480],[320,180,2,960],[400,600,3,1920],[0,0,1,480],[160,240,0,480]])assert.equal(primaryPosterHeight({width:w,height:h},dpr),wanted);
  assert.equal(primaryPosterHeight(null,2),480);assert.equal(primaryPosterHeight({width:Infinity,height:240},2),480);
  const loader=createVisiblePosterLoader(win),node=img(),bounds={width:160,height:240};let received;
  connected.add(node);loader.defer(node,b=>received=b);

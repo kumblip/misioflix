@@ -1045,7 +1045,7 @@
     return true;
   }
   function imageFor(item,height=480){
-    const size=[240,320,480,640,720,800,960,1200,1440,1920].includes(height)?height:480;
+    const size=[120,160,240,320,480,640,720,800,960,1200,1440,1920].includes(height)?height:480;
     return validId(item?.id) && item?.hasPrimary
       ? `/Items/${compactId(item.id)}/Images/Primary?maxHeight=${size}&quality=84`
       : '';
@@ -1055,13 +1055,13 @@
   }
   function posterVariantHeight(item,url){
     if(!url)return 0;
-    for(const size of [240,320,480,640,720,800,960,1200,1440,1920])if(imageFor(item,size)===url)return size;
+    for(const size of [120,160,240,320,480,640,720,800,960,1200,1440,1920])if(imageFor(item,size)===url)return size;
     return 0;
   }
   function adequateSharedPosterUrl(item,height){
     if(!sharedPosters.size||!sharedPosterIdentity())return '';
     pruneSharedPosters();
-    for(const size of [240,320,480,640,720,800,960,1200,1440,1920]){
+    for(const size of [120,160,240,320,480,640,720,800,960,1200,1440,1920]){
       if(size<height)continue;
       const url=imageFor(item,size);if(url&&sharedPosters.has(url))return url;
     }
@@ -1208,12 +1208,14 @@
     const grid=own('div','mf-home-collection-preview');
     grid.setAttribute('aria-hidden','true');
     for(const id of ids){
-      mountPrimaryPoster(grid,{id,hasPrimary:true},{className:'',upgrade:false,speculate:false,onFailure:()=>{
+      const cell=own('span','mf-home-mosaic-cell');grid.appendChild(cell);
+      if(!mountPrimaryPoster(cell,{id,hasPrimary:true},{className:'',speculate:false,onFailure:()=>{
+        cell.remove();
         if(!grid.childElementCount){
           grid.remove();link.classList.remove('mf-home-has-preview');
           link.classList.add('mf-home-no-cover');
         }else grid.dataset.count=String(grid.childElementCount);
-      }});
+      }}))cell.remove();
     }
     if(!grid.childElementCount)return;
     grid.dataset.count=String(grid.childElementCount);
@@ -1287,7 +1289,7 @@
               const old=posterVariantHeight(item,img.getAttribute('src')),height=measuredPosterHeight(bounds);
               return old&&height>old?height:0;
             },
-            async run(height,stillValid){
+            async run(height,stillValid,signal){
               if(!stillValid())return false;
               const previous=img,cached=takeAdequateSharedPoster(item,height),next=cached||own('img',className);
               const url=cached?cached.getAttribute('src'):imageFor(item,height);
@@ -1295,9 +1297,11 @@
               if(!cached){
                 trackPoster(next,url);
                 const loaded=await new Promise(resolve=>{
-                  let timer=0;const done=ok=>{clearTimeout(timer);next.onload=next.onerror=null;resolve(ok);};
+                  let timer=0,settled=false;const done=ok=>{if(settled)return;settled=true;clearTimeout(timer);signal?.removeEventListener('abort',cancel);next.onload=next.onerror=null;resolve(ok);};
+                  const cancel=()=>{next.removeAttribute('src');done(false);};
                   next.onload=()=>done(true);next.onerror=()=>done(false);
-                  timer=setTimeout(()=>{done(false);next.removeAttribute('src');},15000);
+                  timer=setTimeout(cancel,15000);signal?.addEventListener('abort',cancel,{once:true});
+                  if(signal?.aborted){cancel();return;}
                   next.src=url;if(typeof adaptiveMetrics!=='undefined')adaptiveMetrics.posterSrcAssignments++;
                 });
                 if(!loaded)return false;
@@ -3880,7 +3884,7 @@
   }
   function suggestSearch(state){
     const q=normalized(state.input.value);
-    state.suggestions.replaceChildren();
+    const discarded=[...state.suggestions.children];state.suggestions.replaceChildren();for(const node of discarded)shareDiscardedPosters(node);
     if(q.length<2){state.suggestions.hidden=true;return;}
     const titles=state.matches.filter(item=>titleMatches(item,q)).slice(0,18);
     for(const item of titles){
@@ -3889,15 +3893,7 @@
       link.href=nativeDetails(item.id,item.serverId);
       link.setAttribute('aria-label',`Otwórz w Jellyfin: ${item.title}`);
       const cover=own('span','mf-home-suggestion-cover');
-      if(tile.hasPrimary){
-        const url=imageFor(tile);
-        if(url){
-          const img=own('img','');
-          img.alt='';img.loading='lazy';img.decoding='async';
-          img.src=url.replace('maxHeight=480','maxHeight=120');
-          cover.appendChild(img);
-        }
-      }
+      if(tile.hasPrimary)mountPrimaryPoster(cover,tile,{className:'',speculate:false});
       const content=own('span','mf-home-suggestion-content');
       content.appendChild(own('span','mf-home-suggestion-title',item.title||'Bez tytułu'));
       const facts=own('span','mf-home-suggestion-facts');

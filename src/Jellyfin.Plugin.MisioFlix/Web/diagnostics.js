@@ -107,7 +107,7 @@
     const w=Number(bounds?.width),h=Number(bounds?.height),density=Number(dpr);
     if(!(w>0&&h>0&&Number.isFinite(w)&&Number.isFinite(h)&&density>0&&Number.isFinite(density)))return 480;
     const required=Math.ceil(Math.max(h,w*1.5)*density);
-    return [240,320,480,640,720,800,960,1200,1440,1920].find(size=>size>=required)||1920;
+    return [120,160,240,320,480,640,720,800,960,1200,1440,1920].find(size=>size>=required)||1920;
   }
   function posterAreaClip(win,area,viewport=null,verticalScroller=null,bounds=null){
     if(!area?.isConnected||win.document?.hidden)return null;
@@ -154,11 +154,11 @@
   function createPosterUpgradeLoader(win,{allowUpgrade=()=>true,budget=createPosterBudget()}={}){
     if(typeof win.IntersectionObserver!=='function'||typeof win.MutationObserver!=='function'||!win.document?.documentElement)return null;
     const doc=win.document,root=doc.documentElement,selector='[data-mf-poster-upgrade]';
-    const tasks=new WeakMap(),observed=new Set(),shown=new Set(),active=new Map(),attempted=new WeakMap();
+    const tasks=new WeakMap(),observed=new Set(),shown=new Set(),active=new Map(),controllers=new Map(),attempted=new WeakMap();
     let io=null,mo=null,timer=0,frame=0,revision=0,stopped=false,changing=false,waitingBudget=false;
     const events=['resize','orientationchange','misioflix-appearance-changed'];
     const stats={scans:0,started:0,completed:0,failedOrSkipped:0,peak:0};
-    function unwatch(link){if(observed.delete(link))io?.unobserve(link);shown.delete(link);}
+    function unwatch(link){if(observed.delete(link))io?.unobserve(link);shown.delete(link);controllers.get(link)?.abort();}
     function watch(link){if(io&&root.contains(link)&&tasks.has(link)&&!observed.has(link)){observed.add(link);io.observe(link);}}
     function visit(node,fn){if(node.nodeType!==1)return;if(tasks.has(node))fn(node);for(const link of node.querySelectorAll(selector))if(tasks.has(link))fn(link);}
     function schedule(){if(!stopped&&!changing&&!doc.hidden&&!frame)frame=win.requestAnimationFrame(drain);}
@@ -184,10 +184,10 @@
       for(const {link,task,height} of selected){
         if(active.size>=2)break;
         const lease=budget.acquire();if(!lease){waitingBudget=true;break;}
-        attempted.set(link,{revision,height});active.set(link,task);
+        attempted.set(link,{revision,height});active.set(link,task);const controller=new AbortController();controllers.set(link,controller);
         stats.started++;stats.peak=Math.max(stats.peak,active.size);
-        const valid=()=>{if(stopped||doc.hidden||active.get(link)!==task||tasks.get(link)!==task||changing)return false;const required=requirement(link,task);return required>0&&required<=height;};
-        Promise.resolve().then(()=>task.run(height,valid)).then(ok=>{if(ok)stats.completed++;else stats.failedOrSkipped++;},()=>{stats.failedOrSkipped++;}).finally(()=>{active.delete(link);lease();schedule();});
+        const valid=()=>{if(stopped||controller.signal.aborted||doc.hidden||active.get(link)!==task||tasks.get(link)!==task||changing)return false;const required=requirement(link,task);return required>0&&required<=height;};
+        Promise.resolve().then(()=>task.run(height,valid,controller.signal)).then(ok=>{if(ok)stats.completed++;else stats.failedOrSkipped++;},()=>{stats.failedOrSkipped++;}).finally(()=>{controllers.delete(link);active.delete(link);lease();schedule();});
       }
     }
     function refresh(){
@@ -211,13 +211,13 @@
     }
     function changed(){if(stopped)return;revision++;changing=true;if(timer)win.clearTimeout(timer);if(frame)win.cancelAnimationFrame(frame);frame=0;timer=win.setTimeout(refresh,220);}
     function settled(e){const link=e.target?.closest?.(selector);if(link&&shown.has(link))schedule();}
-    function visibility(){if(doc.hidden){if(frame)win.cancelAnimationFrame(frame);frame=0;}else if(io||changing)changed();}
+    function visibility(){if(doc.hidden){for(const c of controllers.values())c.abort();if(frame)win.cancelAnimationFrame(frame);frame=0;}else if(io||changing)changed();}
     const unsubscribe=budget.subscribe(()=>{if(waitingBudget){waitingBudget=false;schedule();}});
     for(const name of events)win.addEventListener(name,changed,{passive:true});
     win.navigator?.connection?.addEventListener?.('change',schedule);
     doc.addEventListener('visibilitychange',visibility);
     return {register(link,task){if(stopped)return;tasks.set(link,task);link.dataset.mfPosterUpgrade='1';watch(link);},stats:()=>({...stats,active:active.size,armed:!!io,observed:observed.size}),stop(){
-      stopped=true;unsubscribe();if(timer)win.clearTimeout(timer);if(frame)win.cancelAnimationFrame(frame);io?.disconnect();mo?.disconnect();observed.clear();shown.clear();
+      stopped=true;unsubscribe();for(const c of controllers.values())c.abort();if(timer)win.clearTimeout(timer);if(frame)win.cancelAnimationFrame(frame);io?.disconnect();mo?.disconnect();observed.clear();shown.clear();
       for(const name of events)win.removeEventListener(name,changed);doc.removeEventListener('load',settled,true);doc.removeEventListener('visibilitychange',visibility);win.navigator?.connection?.removeEventListener?.('change',schedule);
     }};
   }
@@ -227,7 +227,7 @@
     const pending=new WeakMap(),observed=new Set(),areas=new Set(),rails=new Set(),railState=new WeakMap(),verticalState=new WeakMap(),speculative=new Map();let frame=0,stopped=false,motion=null,lastInput=-Infinity,armed=false;
     const clock=()=>win.performance?.now?.()??Date.now();
     const inputEvents=['wheel','touchmove','pointerdown','keydown'];
-    const stats={visible:0,speculative:0,reused:0,promoted:0,horizontal:0,vertical:0,railScans:0,geometryReads:0,settledWakeups:0,ignoredSettled:0,visibleWaits:0,capacityWakeups:0};
+    const stats={visible:0,speculative:0,reused:0,promoted:0,horizontal:0,vertical:0,railScans:0,geometryReads:0,settledWakeups:0,ignoredSettled:0,visibleWaits:0,capacityWakeups:0,cancelled:0};
     const scrollPosition=node=>node===doc?(win.scrollY??doc.scrollingElement?.scrollTop??0):(node?.scrollTop||0);
     function rememberVertical(node,reset=false){if(node&&(reset||!verticalState.has(node)))verticalState.set(node,{top:scrollPosition(node),at:null});}
     rememberVertical(doc);
@@ -236,7 +236,16 @@
     function visit(node,fn){if(node.nodeType!==1)return;if(pending.has(node))fn(node);for(const img of node.querySelectorAll(selector))if(pending.has(img))fn(img);}
     function release(img){
       const done=speculative.get(img);if(!done)return;
-      speculative.delete(img);img.removeEventListener('load',done);img.removeEventListener('error',done);unwatch(img);done.lease();
+      speculative.delete(img);if(done.timer)win.clearTimeout?.(done.timer);img.removeEventListener('load',done);img.removeEventListener('error',done);unwatch(img);done.lease();
+    }
+    function cancelSpeculation(img,rearm=true){
+      const done=speculative.get(img);if(!done)return;
+      if(!img.complete){
+        img.removeAttribute?.('src');stats.cancelled++;
+        if(rearm&&done.task.valid()){pending.set(img,done.task);img.dataset.mfPosterPending='1';}
+      }
+      release(img);
+      if(rearm&&pending.has(img))watch(img);
     }
     function admit(img,ahead=false,bounds=null){
       const task=pending.get(img);
@@ -246,11 +255,13 @@
       pending.delete(img);delete img.dataset.mfPosterPending;
       if(ahead){
         img.fetchPriority='low';
-        const done=()=>{release(img);};done.lease=lease;speculative.set(img,done);
+        const done=()=>{release(img);};done.lease=lease;done.task=task;speculative.set(img,done);
+        done.timer=win.setTimeout?.(()=>{if(done.promoted&&root.contains(img)&&task.valid())release(img);else cancelSpeculation(img);},15000);
         img.addEventListener('load',done,{once:true});img.addEventListener('error',done,{once:true});stats.speculative++;stats[motion?.axis==='y'?'vertical':'horizontal']++;
         // Keep the existing observation until the image enters view or settles.
       }else{unwatch(img);stats.visible++;}
-      img.loading='eager';const actual=task.assign(bounds);
+      img.loading='eager';let actual;
+      try{actual=task.assign(bounds);}catch(error){release(img);throw error;}
       // A detached, already complete cached node can replace the placeholder.
       // It must not occupy a network slot or leave a stale startup cohort.
       if(actual&&actual!==img&&actual.nodeType===1&&actual.complete&&actual.naturalWidth&&root.contains(actual)){
@@ -263,7 +274,7 @@
         const img=entry.target;
         if(!root.contains(img)){unwatch(img);continue;}
         if(!entry.isIntersecting||entry.intersectionRect.width<=0||entry.intersectionRect.height<=0)continue;
-        if(speculative.has(img)){img.fetchPriority='auto';stats.promoted++;unwatch(img);continue;}
+        if(speculative.has(img)){img.fetchPriority='auto';speculative.get(img).promoted=true;stats.promoted++;unwatch(img);continue;}
         if(!pending.has(img)){unwatch(img);continue;}
         admit(img,false,entry.boundingClientRect);
       }
@@ -275,7 +286,7 @@
       if(removed){
         for(const rail of rails)if(!root.contains(rail))rails.delete(rail);
         if(motion&&motion.area!==doc&&!motion.area.isConnected)motion=null;
-        for(const img of speculative.keys())if(!root.contains(img))unwatch(img);
+        for(const img of speculative.keys())if(!root.contains(img))cancelSpeculation(img);
       }
     });
     mo.observe(root,{childList:true,subtree:true});
@@ -417,11 +428,11 @@
       if(!railState.has(area))railState.set(area,{left:area.scrollLeft||0,at:clock()});
       rails.add(area);areas.add(area);schedule();
     }
-    function resume(){motion=null;lastInput=-Infinity;if(armed){armed=false;doc.removeEventListener('load',onSettled,true);doc.removeEventListener('error',onSettled,true);}if(!doc.hidden)for(const img of observed){io.unobserve(img);io.observe(img);}}
+    function resume(){motion=null;lastInput=-Infinity;if(doc.hidden)for(const [img,job] of speculative)if(!job.promoted||!root.contains(img))cancelSpeculation(img);if(armed){armed=false;doc.removeEventListener('load',onSettled,true);doc.removeEventListener('error',onSettled,true);}if(!doc.hidden)for(const img of observed){io.unobserve(img);io.observe(img);}}
     doc.addEventListener('visibilitychange',resume);
     return {note,stats:()=>({...stats,active:speculative.size,armed,rails:rails.size}),defer(img,assign,valid=()=>true,speculate=true){if(stopped)return;pending.set(img,{assign,valid,speculate});img.dataset.mfPosterPending='1';watch(img);},stop(){
       stopped=true;unsubscribe();motion=null;if(frame)win.cancelAnimationFrame(frame);frame=0;areas.clear();rails.clear();mo.disconnect();
-      for(const img of speculative.keys())release(img);io.disconnect();observed.clear();doc.removeEventListener('visibilitychange',resume);
+      for(const img of speculative.keys())cancelSpeculation(img,false);io.disconnect();observed.clear();doc.removeEventListener('visibilitychange',resume);
       for(const name of inputEvents)win.removeEventListener?.(name,onInput,true);
       win.removeEventListener?.('scroll',onScroll,true);doc.removeEventListener('load',onSettled,true);doc.removeEventListener('error',onSettled,true);
     }};

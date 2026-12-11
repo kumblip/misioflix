@@ -6,7 +6,7 @@ const source=fs.readFileSync(path.resolve(__dirname,'../../src/Jellyfin.Plugin.M
 const homeSource=fs.readFileSync(path.resolve(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
 const poolStart=homeSource.indexOf('  function imageFor('),poolEnd=homeSource.indexOf('  function ensureHomeCollectionPreviewObserver(){',poolStart),rendererStart=homeSource.indexOf('  let visiblePosterLoader;'),rendererEnd=homeSource.indexOf('    const stats=[];',rendererStart);
 assert.ok(poolStart>=0&&poolEnd>poolStart&&rendererStart>poolEnd&&rendererEnd>rendererStart);
-const rendererFixture=`(()=>{const owner='token',currentToken=()=>owner,registryIdentity=()=> 'server:user:'+owner,validId=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id),compactId=id=>id.replace(/-/g,''),own=(tag,cls)=>{const n=document.createElement(tag);n.className=cls;return n;},set=(n,k,v)=>{n.setAttribute(k,v);return n;},nativeDetails=()=> '#',queueHomeCollectionPreview=()=>{},adaptiveDelay=()=>0,recommendationCardInFlight=new Map(),rows=new Map(),recommendationRows=new Map(),adaptiveMetrics={posterSrcAssignments:0};let startupProbe=null;\n${homeSource.slice(poolStart,poolEnd)}\n${homeSource.slice(rendererStart,rendererEnd)}\nreturn link;}\nwindow.__mfRenderer={imageFor,makePoster,trackPoster,offerSharedPoster,sharedPosterStats,stats:()=>visiblePosterLoader?.stats(),note:r=>visiblePosterLoader?.note(r),stop:()=>{visiblePosterLoader?.stop();posterUpgradeLoader?.stop();},upgrades:()=>posterUpgradeLoader?.stats(),budget:()=>getPosterBudget(),mountPrimaryPoster,shareDiscardedPosters,metrics:adaptiveMetrics,probe:p=>startupProbe={posterReplaced:p.replaced}};})();`;
+const rendererFixture=`(()=>{const owner='token',currentToken=()=>owner,registryIdentity=()=> 'server:user:'+owner,validId=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id),compactId=id=>id.replace(/-/g,''),own=(tag,cls)=>{const n=document.createElement(tag);n.className=cls;return n;},set=(n,k,v)=>{n.setAttribute(k,v);return n;},nativeDetails=()=> '#',queueHomeCollectionPreview=()=>{},adaptiveDelay=()=>0,recommendationCardInFlight=new Map(),rows=new Map(),recommendationRows=new Map(),adaptiveMetrics={posterSrcAssignments:0};let startupProbe=null;\n${homeSource.slice(poolStart,poolEnd)}\n${homeSource.slice(homeSource.indexOf('  function paintHomeCollectionPreview('),rendererStart)}\n${homeSource.slice(rendererStart,rendererEnd)}\nreturn link;}\nwindow.__mfRenderer={imageFor,makePoster,trackPoster,offerSharedPoster,sharedPosterStats,stats:()=>visiblePosterLoader?.stats(),note:r=>visiblePosterLoader?.note(r),stop:()=>{visiblePosterLoader?.stop();posterUpgradeLoader?.stop();},upgrades:()=>posterUpgradeLoader?.stats(),budget:()=>getPosterBudget(),mountPrimaryPoster,paintHomeCollectionPreview,shareDiscardedPosters,metrics:adaptiveMetrics,probe:p=>startupProbe={posterReplaced:p.replaced}};})();`;
 const reference=process.env.MF_POSTER_REFERENCE?fs.readFileSync(process.env.MF_POSTER_REFERENCE,'utf8'):null;
 const samples=Math.max(1,Number(process.env.MF_POSTER_SAMPLES)||3);
 // Deterministic RGB PNG with a gradient and textured bands, no external asset.
@@ -32,7 +32,7 @@ function sizedPoster(height){
  const header=Buffer.from(ihdr);header.writeUInt32BE(width);header.writeUInt32BE(height,4);
  const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',header),chunk('IDAT',zlib.deflateSync(data)),chunk('IEND',Buffer.alloc(0))]);variants.set(height,png);return png;
 }
-for(const size of [240,320,640,720,800,960,1200,1440,1920])sizedPoster(size);
+for(const size of [120,160,240,320,640,720,800,960,1200,1440,1920])sizedPoster(size);
 let requests=[];
 const server=http.createServer((req,res)=>{
  if(req.url==='/'||req.url==='/reference'){res.writeHead(200,{'Content-Type':'text/html'});return res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}.rail{display:flex;width:min(640px,100vw);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;height:240px}.mf-home-card{flex:0 0 160px;height:240px}.mf-home-cover{width:160px;height:240px}.lower{margin-top:1100px}</style><script src="/diagnostics.js"></script><div id="rail" class="rail"></div><div id="lower" class="rail lower"></div>'.replace('/diagnostics.js',req.url==='/reference'?'/reference.js':'/diagnostics.js'));}
@@ -213,7 +213,7 @@ const server=http.createServer((req,res)=>{
    console.log('MF_POSTER_STRESS '+JSON.stringify({count,mode,start,initialRequests,jump,end,requests:requests.length-before,posterBytes:poster.length,startHeapBytes:startHeap.usedSize,endHeapBytes:endHeap.usedSize}));
    await context.close();
   }
-  for(const device of [{name:'desktop-small',w:160,h:240,dpr:1,wanted:240},{name:'desktop-default',w:172,h:258,dpr:1,wanted:320},{name:'phone-retina',w:160,h:240,dpr:2,wanted:480},{name:'phone-dpr3',w:160,h:240,dpr:3,wanted:720,previous:720},{name:'phone-dpr3-medium',w:172,h:258,dpr:3,wanted:800,previous:800},{name:'phone-dpr4',w:160,h:240,dpr:4,wanted:960,previous:960},{name:'landscape',w:320,h:180,dpr:1,wanted:480}]){
+  for(const device of [{name:'thumbnail',w:37,h:54,dpr:1,wanted:120,previous:240},{name:'resume-dpr2',w:50,h:72,dpr:2,wanted:160,previous:240},{name:'mosaic-cell',w:80,h:120,dpr:1,wanted:120,previous:240},{name:'desktop-small',w:160,h:240,dpr:1,wanted:240},{name:'desktop-default',w:172,h:258,dpr:1,wanted:320},{name:'phone-retina',w:160,h:240,dpr:2,wanted:480},{name:'phone-dpr3',w:160,h:240,dpr:3,wanted:720,previous:720},{name:'phone-dpr3-medium',w:172,h:258,dpr:3,wanted:800,previous:800},{name:'phone-dpr4',w:160,h:240,dpr:4,wanted:960,previous:960},{name:'landscape',w:320,h:180,dpr:1,wanted:480}]){
    for(const mode of (reference?['fixed','previous','adaptive']:['fixed','adaptive'])){
     const context=await browser.newContext({viewport:{width:800,height:600},deviceScaleFactor:device.dpr});
     const page=await context.newPage(),origin='http://127.0.0.1:'+server.address().port;await page.goto(origin+(mode==='previous'?'/reference':'/'));
@@ -357,7 +357,7 @@ const server=http.createServer((req,res)=>{
    });
    assert.equal(result.resumeClass,'');assert.equal(result.infoClass,'mf-home-card-info-poster');assert.equal(result.infoAlt,'Plakat testowy');
    assert.equal(result.reused,2);assert.equal(result.offscreenAssigned,0);assert.equal(result.assignBefore,1);assert.equal(result.assignments,5);assert.equal(requests.length-before,5);
-   assert.ok(result.mosaicSizes.every(u=>u.includes('maxHeight=240&quality=84')));
+   assert.ok(result.mosaicSizes.every(u=>u.includes('maxHeight=120&quality=84')));
    console.log('MF_POSTER_SURFACES '+JSON.stringify(result));await context.close();
   }
   // The actual upgrade controller waits on slots occupied by any other
