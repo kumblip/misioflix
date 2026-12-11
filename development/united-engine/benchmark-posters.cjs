@@ -101,8 +101,7 @@ const server=http.createServer((req,res)=>{
        return {prepared,loaded:!!first.naturalWidth,seconds:(performance.now()-t)/1000,before,stats};
       });
       assert.ok(verticalAhead.loaded,'vertical reveal loads first poster');
-      if(mode==='gated'){assert.ok(verticalAhead.prepared,'next rail prepared');assert.ok(verticalAhead.before<=2,'bounded vertical budget');}
-      else assert.equal(verticalAhead.prepared,false,'reference has no vertical preparation');
+      assert.ok(verticalAhead.prepared,'next rail prepared');assert.ok(verticalAhead.before<=2,'bounded vertical budget');
      }
      scrolling=await page.evaluate(async count=>{
       const rail=document.querySelector('#rail'),lower=document.querySelector('#lower');
@@ -123,6 +122,56 @@ const server=http.createServer((req,res)=>{
   for(const device of ['desktop','mobile-viewport'])for(const mode of ['reference','gated'])for(const label of [mode,'cached']){
    const rows=summaries.filter(x=>x.device===device&&x.mode===mode&&x.label===label);if(!rows.length)continue;
    const times=rows.map(x=>x.seconds).sort((a,b)=>a-b);console.log('MF_POSTER_SUMMARY '+JSON.stringify({device,mode,label,n:times.length,median:times[Math.floor(times.length/2)],min:times[0],max:times.at(-1),requests:rows.map(x=>x.requests),ahead:rows.map(x=>x.ahead).filter(Boolean),verticalAhead:rows.map(x=>x.verticalAhead).filter(Boolean)}));
+  }
+  // Scale test on a real nested scrolling surface. Jump/reverse without
+  // input first; then use trusted wheel and verify the shared in-flight cap.
+  for(const count of [12,24,48])for(const mode of (reference?['reference','gated']:['gated'])){
+   const context=await browser.newContext({viewport:{width:800,height:600}});
+   const page=await context.newPage(),origin='http://127.0.0.1:'+server.address().port;
+   await page.goto(origin+(mode==='reference'?'/reference':'/'));
+   const before=requests.length;
+   const start=await page.evaluate(async({count,mode})=>{
+    Object.defineProperty(navigator,'connection',{configurable:true,value:{effectiveType:'4g',downlink:10,rtt:50,saveData:false}});
+    document.body.replaceChildren();
+    const surface=document.createElement('main');surface.id='surface';surface.style.cssText='height:600px;overflow:auto;';document.body.append(surface);
+    const D=window.MisioFlixDiagnostics,gate=D.createVisiblePosterLoader(window),t=performance.now();window.__mfBenchGate=gate;
+    const rails=[];
+    for(let i=0;i<count;i++){
+     const rail=document.createElement('div');rail.className='rail';rail.style.marginBottom='160px';rails.push(rail);surface.append(rail);
+     for(let j=0;j<10;j++){const card=document.createElement('article');card.className='mf-home-card';const img=document.createElement('img');img.className='mf-home-cover';img.loading='lazy';img.decoding='async';gate.defer(img,()=>{img.src='/poster/stress/'+mode+'/'+count+'/'+i+'/'+j;});card.append(img);rail.append(card);}
+     gate.note(rail);
+    }
+    const mounted=(performance.now()-t)/1000;
+    const wait=async()=>{const deadline=performance.now()+8000;while(performance.now()<deadline){const imgs=rails.flatMap(r=>D.visiblePosterCards(window,r).map(x=>x.img)).filter(Boolean);if(imgs.length&&imgs.every(i=>i.complete&&i.naturalWidth))return imgs.length;await new Promise(r=>setTimeout(r,10));}throw Error('visible posters did not settle');};
+    window.__mfStress={surface,rails,wait};
+    const visible=await wait(),settled=(performance.now()-t)/1000;
+    const initialAssigned=document.querySelectorAll('img[src]').length;
+    return {mounted,settled,visible,initialAssigned,stats:gate.stats?.(),heap:performance.memory?.usedJSHeapSize??null};
+   },{count,mode});
+   const initialRequests=requests.length-before;
+   assert.equal(start.initialAssigned,start.visible,'stress initial sources equal visible posters');
+   assert.equal(initialRequests,start.visible,'stress initial requests equal visible posters');
+   assert.equal(start.stats.speculative,0);
+   if(mode==='gated')assert.equal(start.stats.armed,false);
+   const jump=await page.evaluate(async()=>{
+    const {surface,rails,wait}=window.__mfStress,gate=window.__mfBenchGate;
+    surface.scrollTop=(rails.length-2)*400;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));await wait();
+    surface.scrollTop=0;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));await wait();
+    return gate.stats?.();
+   });
+   assert.equal(jump.speculative,0,'programmatic jump/reversal cannot speculate');
+   await page.mouse.move(80,300);await page.mouse.wheel(0,80);await page.waitForTimeout(150);
+   await page.mouse.wheel(0,-80);await page.waitForTimeout(150);
+   const end=await page.evaluate(async()=>{
+    const {surface,rails,wait}=window.__mfStress,gate=window.__mfBenchGate;
+    await wait();const stats=gate.stats?.(),assigned=document.querySelectorAll('img[src]').length;
+    const heap=performance.memory?.usedJSHeapSize??null;
+    gate.stop();return {stats,assigned,heap,top:surface.scrollTop};
+   });
+   assert.ok(end.stats.active<=2,'shared speculative cap');
+   if(mode==='gated')assert.equal(end.stats.armed,true);
+   console.log('MF_POSTER_STRESS '+JSON.stringify({count,mode,start,initialRequests,jump,end,requests:requests.length-before,posterBytes:poster.length}));
+   await context.close();
   }
  }finally{await browser.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -60,7 +60,7 @@ console.log('PASS F.2c.2a: frame coalescing, read/write ordering, clipped geomet
  for(const n of [next,next2,behind])l.defer(n,()=>order.push(n));
  const flush=()=>{const f=[...frames.values()];frames.clear();f.forEach(fn=>fn());};
  l.note(area);flush();assert.equal(order.length,0);
- now+=100;left=10;listeners.get('scroll')({target:area});flush();assert.equal(order.length,0,'no input');
+ now+=100;left=10;assert(!listeners.has('scroll'));assert(!docListeners.has('load'));flush();assert.equal(order.length,0,'no input');
  listeners.get('wheel')({isTrusted:true});now+=100;left=20;win3.navigator.connection.saveData=true;listeners.get('scroll')({target:area});flush();assert.equal(order.length,0);
  win3.navigator.connection.saveData=false;now+=100;left=30;allowed=false;listeners.get('scroll')({target:area});flush();assert.equal(order.length,0);
  allowed=true;now+=100;left=40;loaded.complete=false;listeners.get('scroll')({target:area});flush();assert.equal(order.length,0);
@@ -87,10 +87,12 @@ console.log('PASS F.2c.2b: user motion, network/CPU holds, visible-first, two ah
  for(const r of [top,next,last])l.note(r);
  const flush=()=>{const f=[...frames.values()];frames.clear();f.forEach(fn=>fn());};
  flush();assert.equal(order.length,0);
- now+=100;y=20;listeners.get('scroll')({target:doc4});flush();assert.equal(order.length,0,'restoration does not speculate');
+ now+=100;y=20;assert(!listeners.has('scroll'));flush();assert.equal(order.length,0,'restoration does not speculate');
  listeners.get('wheel')({isTrusted:true});now+=100;y=40;first.complete=false;listeners.get('scroll')({target:doc4});flush();assert.equal(order.length,0,'visible poster blocks vertical speculation');
  first.complete=true;now+=100;y=50;listeners.get('scroll')({target:doc4});flush();assert.deepEqual(order,[a,b]);assert.equal(l.stats().vertical,2);assert.equal(l.stats().active,2);
  now+=100;y=60;listeners.get('scroll')({target:doc4});flush();assert.equal(order.length,2,'shared budget');
  a.finish();b.finish();l.stop();assert.equal(listeners.size,0);
 }
 console.log('PASS F.2c.2c: vertical direction, no restoration speculation, visible-first, clipped upcoming rail, shared budget');
+
+console.log('PASS F.2c.2d: no speculative scroll/load listeners or ancestor tracking before trusted interaction');

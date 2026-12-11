@@ -135,13 +135,12 @@
   function createVisiblePosterLoader(win,{allowSpeculation=()=>true}={}){
     if(typeof win.IntersectionObserver!=='function'||typeof win.MutationObserver!=='function'||!win.document?.documentElement)return null;
     const doc=win.document,root=doc.documentElement,selector='[data-mf-poster-pending]';
-    const pending=new WeakMap(),observed=new Set(),areas=new Set(),rails=new Set(),railState=new WeakMap(),verticalState=new WeakMap(),speculative=new Map();let frame=0,stopped=false,motion=null,lastInput=-Infinity;
+    const pending=new WeakMap(),observed=new Set(),areas=new Set(),rails=new Set(),railState=new WeakMap(),verticalState=new WeakMap(),speculative=new Map();let frame=0,stopped=false,motion=null,lastInput=-Infinity,armed=false;
     const clock=()=>win.performance?.now?.()??Date.now();
     const inputEvents=['wheel','touchmove','pointerdown','keydown'];
-    const stats={visible:0,speculative:0,promoted:0,horizontal:0,vertical:0};
+    const stats={visible:0,speculative:0,promoted:0,horizontal:0,vertical:0,railScans:0,geometryReads:0};
     const scrollPosition=node=>node===doc?(win.scrollY??doc.scrollingElement?.scrollTop??0):(node?.scrollTop||0);
     function rememberVertical(node){if(node&&!verticalState.has(node))verticalState.set(node,{top:scrollPosition(node),at:clock()});}
-    rememberVertical(doc);
     function unwatch(img){if(observed.delete(img))io.unobserve(img);}
     function watch(img){if(pending.has(img)&&root.contains(img)&&!observed.has(img)){observed.add(img);io.observe(img);}}
     function visit(node,fn){if(node.nodeType!==1)return;if(pending.has(node))fn(node);for(const img of node.querySelectorAll(selector))if(pending.has(img))fn(img);}
@@ -173,11 +172,14 @@
       }
     },{root:null,rootMargin:'0px',threshold:[0,0.00001]});
     const mo=new win.MutationObserver(records=>{
-      for(const record of records)for(const node of record.removedNodes)visit(node,img=>{if(!root.contains(img))unwatch(img);});
+      let removed=false;
+      for(const record of records)for(const node of record.removedNodes){if(node.nodeType!==1)continue;removed=true;visit(node,img=>{if(!root.contains(img))unwatch(img);});}
       for(const record of records)for(const node of record.addedNodes)visit(node,watch);
-      for(const rail of rails)if(!root.contains(rail))rails.delete(rail);
-      if(motion&&motion.area!==doc&&!motion.area.isConnected)motion=null;
-      for(const img of speculative.keys())if(!root.contains(img))unwatch(img);
+      if(removed){
+        for(const rail of rails)if(!root.contains(rail))rails.delete(rail);
+        if(motion&&motion.area!==doc&&!motion.area.isConnected)motion=null;
+        for(const img of speculative.keys())if(!root.contains(img))unwatch(img);
+      }
     });
     mo.observe(root,{childList:true,subtree:true});
     // The existing home rail lifecycle knows when its cards have been
@@ -189,7 +191,20 @@
       return !c?.saveData&&!['slow-2g','2g','3g'].includes(c?.effectiveType)&&!(c?.rtt>300)&&!(c?.downlink>0&&c.downlink<2)&&allowSpeculation();
     }
     function onInput(e){
-      if(e.isTrusted===false)return;lastInput=clock();rememberVertical(doc);
+      if(e.isTrusted===false||stopped||doc.hidden)return;
+      lastInput=clock();
+      if(!armed){
+        armed=true;
+        // Restore offsets may have changed without user input. Establish a
+        // fresh baseline before enabling any speculative scroll/load work.
+        for(const rail of rails)railState.set(rail,{left:rail.scrollLeft||0,at:lastInput});
+        verticalState.set(doc,{top:scrollPosition(doc),at:lastInput});
+        win.addEventListener?.('scroll',onScroll,{capture:true,passive:true});
+        doc.addEventListener('load',onSettled,true);doc.addEventListener('error',onSettled,true);
+      }
+      // Only register vertical ancestors of the actual interaction, not of
+      // every rail during first paint. Existing baselines preserve velocity.
+      rememberVertical(doc);
       for(let n=e.target;n&&n!==doc;n=n.parentElement)rememberVertical(n);
     }
     function onScroll(e){
@@ -208,7 +223,7 @@
       motion=null;const height=area===doc?win.innerHeight:area.clientHeight;
       const speed=Math.abs(dy)/Math.max(16,dt>0&&dt<250?dt:100);
       if(doc.hidden||now-lastInput>1200||!networkAllows()||!height||Math.abs(dy)>height*.6||speed>1.6)return;
-      if(![...rails].some(r=>area===doc||area.contains?.(r)))return;
+      if(!rails.size)return;
       motion={area,axis:'y',dir:Math.sign(dy),speed,at:now,remaining:2};schedule();
     }
     function onSettled(e){
@@ -220,10 +235,10 @@
     function verticalCandidates(m,distance){
       const area=m.area,viewport=area===doc?{left:0,top:0,right:win.innerWidth,bottom:win.innerHeight}:posterAreaClip(win,area);
       if(!viewport)return [];
-      const near=[],visible=[];
+      const near=[],visible=[];stats.railScans++;
       for(const rail of rails){
         if(!root.contains(rail)||area!==doc&&!area.contains?.(rail))continue;
-        const r=rail.getBoundingClientRect();
+        stats.geometryReads++;const r=rail.getBoundingClientRect();
         if(r.width<=0||r.height<=0||r.right<=viewport.left||r.left>=viewport.right)continue;
         if(r.bottom>viewport.top&&r.top<viewport.bottom){visible.push(rail);continue;}
         const gap=m.dir>0?r.top-viewport.bottom:viewport.top-r.bottom;
@@ -265,8 +280,6 @@
       return candidates.sort((a,b)=>a.gap-b.gap).slice(0,Math.min(m.remaining,2-speculative.size)).map(x=>x.img);
     }
     for(const name of inputEvents)win.addEventListener?.(name,onInput,{capture:true,passive:true});
-    win.addEventListener?.('scroll',onScroll,{capture:true,passive:true});
-    doc.addEventListener('load',onSettled,true);doc.addEventListener('error',onSettled,true);
     function flush(){
       frame=0;
       const batch=[...areas];areas.clear();
@@ -288,14 +301,12 @@
     }
     function note(area){
       if(stopped||doc.hidden||!area?.isConnected||typeof win.requestAnimationFrame!=='function')return;
-      if(!railState.has(area))railState.set(area,{left:area.scrollLeft||0,at:clock()});
-      rails.add(area);rememberVertical(doc);
-      for(let n=area.parentElement;n&&n!==doc;n=n.parentElement)rememberVertical(n);
-      areas.add(area);schedule();
+      if(armed&&!railState.has(area))railState.set(area,{left:area.scrollLeft||0,at:clock()});
+      rails.add(area);areas.add(area);schedule();
     }
-    function resume(){motion=null;lastInput=-Infinity;verticalState.set(doc,{top:scrollPosition(doc),at:clock()});if(!doc.hidden)for(const img of observed){io.unobserve(img);io.observe(img);}}
+    function resume(){motion=null;lastInput=-Infinity;if(armed){armed=false;win.removeEventListener?.('scroll',onScroll,true);doc.removeEventListener('load',onSettled,true);doc.removeEventListener('error',onSettled,true);}if(!doc.hidden)for(const img of observed){io.unobserve(img);io.observe(img);}}
     doc.addEventListener('visibilitychange',resume);
-    return {note,stats:()=>({...stats,active:speculative.size}),defer(img,assign,valid=()=>true){if(stopped)return;pending.set(img,{assign,valid});img.dataset.mfPosterPending='1';watch(img);},stop(){
+    return {note,stats:()=>({...stats,active:speculative.size,armed,rails:rails.size}),defer(img,assign,valid=()=>true){if(stopped)return;pending.set(img,{assign,valid});img.dataset.mfPosterPending='1';watch(img);},stop(){
       stopped=true;motion=null;if(frame)win.cancelAnimationFrame(frame);frame=0;areas.clear();rails.clear();mo.disconnect();
       for(const img of speculative.keys())release(img);io.disconnect();observed.clear();doc.removeEventListener('visibilitychange',resume);
       for(const name of inputEvents)win.removeEventListener?.(name,onInput,true);
