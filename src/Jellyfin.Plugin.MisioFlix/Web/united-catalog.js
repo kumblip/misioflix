@@ -570,10 +570,10 @@
       const different=(a,b)=>a!==b&&JSON.stringify(a)!==JSON.stringify(b);
       const oldHeader=headerOverlay||previous?.header,h=next.header;
       const affectedIds=new Set(ids);
-      if(!oldHeader||different(oldHeader.resume,h.resume)||different(oldHeader.libraries,h.libraries)||
+      if(!oldHeader||oldHeader.malAccount!==h.malAccount||different(oldHeader.resume,h.resume)||different(oldHeader.libraries,h.libraries)||
         different(oldHeader.legacyLibraries,h.legacyLibraries)||oldHeader.languageRevision!==h.languageRevision||
         different(oldHeader.malConnection,h.malConnection)||different(oldHeader.mal,h.mal))panels.add('resume');
-      if(!oldHeader||different(oldHeader.libraries,h.libraries)||different(oldHeader.legacyLibraries,h.legacyLibraries)||
+      if(!oldHeader||oldHeader.malAccount!==h.malAccount||different(oldHeader.libraries,h.libraries)||different(oldHeader.legacyLibraries,h.legacyLibraries)||
         oldHeader.languageRevision!==h.languageRevision||different(oldHeader.malConnection,h.malConnection)||
         different(oldHeader.mal,h.mal))panels.add('watchlist');
       for(const header of [oldHeader,h]){

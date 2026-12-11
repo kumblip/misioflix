@@ -588,3 +588,67 @@ test('E.4c.1 short rail patches actual DOM identities without replacing unaffect
  assert.equal(result.get(b.id).node,nb);assert.equal(scroll.scrollLeft,123);
  rail.reconcile([b,c],'latest');assert.equal(scroll.children[0],nb);assert.equal(created,4);
 });
+
+
+test('E.4c.1 committed impact targets resume and watchlist independently; account change invalidates both',async()=>{
+ const r=rows(4),h={...header(),resume:{items:[{catalog_id:r[0].id,id:r[0].id}],hidden:[{catalog_id:r[2].id,id:r[2].id}]}};
+ r[1].plannedAt='2026-01-01T00:00:00Z';
+ let prior=null,current=snapshot(h,r),event;
+ const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),transport:async req=>packet(current,req.revision===prior?.revision?prior:null)});
+ await u.open();u.subscribe(e=>event=e);
+ const change=async(header,rows,expected)=>{prior=current;current=snapshot(header,rows);await u.sync();assert.deepEqual(new Set(event.panels),new Set(expected));};
+ let changed=r.map((x,i)=>i===3?{...x,title:'Unrelated'}:x);
+ await change(h,changed,[]);
+ changed=changed.map((x,i)=>i===0?{...x,rating:1}:x);await change(h,changed,['resume']);
+ changed=changed.map((x,i)=>i===1?{...x,rating:1}:x);await change(h,changed,['watchlist']);
+ changed=changed.map((x,i)=>i===2?{...x,rating:1}:x);await change(h,changed,['resume']);
+ changed=changed.map((x,i)=>i===1?{...x,plannedAt:null}:x);await change(h,changed,['watchlist']);
+ const updated={...h,resume:{...h.resume,items:[]}};await change(updated,changed,['resume']);
+ await change({...updated,malAccount:43},changed,['resume','watchlist']);
+});
+test('E.4c.1 virtual rail keeps mounted nodes and moves the scroll anchor after insertion',()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  function shelfWindow(row){'),end=source.indexOf('  function connectShelfNavigation(',start);
+ let created=0,clears=0;
+ function node(item=null){
+  if(item)created++;
+  return {item,style:{},parentNode:null,offsetHeight:150,classList:{contains:k=>!!item&&k==='mf-home-card',add(){}},
+   setAttribute(){},contains(){return false},getBoundingClientRect:()=>({width:90}),
+   get nextSibling(){return this.parentNode?.children[this.parentNode.children.indexOf(this)+1]||null},
+   remove(){if(this.parentNode){this.parentNode.children.splice(this.parentNode.children.indexOf(this),1);this.parentNode=null;}}};
+ }
+ const scroll={children:[],dataset:{},isConnected:true,clientWidth:500,scrollLeft:0,addEventListener(){},
+  appendChild(n){this.insertBefore(n,null)},insertBefore(n,before){if(n===before)return;if(n.parentNode)n.remove();const at=before?this.children.indexOf(before):this.children.length;assert.ok(at>=0);this.children.splice(at,0,n);n.parentNode=this;},
+  replaceChildren(){clears++;for(const n of [...this.children])n.remove();}};
+ const ctx={window:{MisioFlixUnitedViews:require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js'),addEventListener(){},removeEventListener(){}},
+  compactId:x=>x,makeCard:node,historyCard:node,own:()=>node(),clearTimeout,cancelAnimationFrame(){},requestAnimationFrame:()=>1,
+  ResizeObserver:class{observe(){}unobserve(){}disconnect(){}},navigator:{},document:{activeElement:null,hidden:false},
+  getComputedStyle:()=>({columnGap:'10px',marginLeft:'0',marginRight:'0',marginTop:'0',marginBottom:'0',flexDirection:'row',flexWrap:'nowrap',direction:'ltr'}),
+  adaptiveDelay:()=>0,adaptiveMetrics:{},shareDiscardedPosters(){}};
+ vm.runInNewContext(source.slice(start,end),ctx);
+ const row={scroll,mode:'latest'},rail=ctx.shelfWindow(row);
+ const pool=Array.from({length:110},(_,i)=>({id:id(7000+i),title:'Title '+i}));
+ rail.hydrate(pool,'latest');scroll.scrollLeft=900;rail.sync();
+ const anchor=scroll.children.find(n=>n.item===pool[9]),changedNode=scroll.children.find(n=>n.item===pool[12]);
+ assert.ok(anchor&&changedNode);const before=created;
+ const inserted={id:id(9000),title:'New'};
+ const next=[inserted,...pool.map((x,i)=>i===12?{...x,title:'Changed'}:x)].filter(x=>x!==pool[109]);
+ const result=rail.reconcile(next,'latest');
+ assert.equal(result.size,110);assert.equal(result.get(pool[9].id).node,anchor);
+ assert.equal(changedNode.parentNode,null);assert.notEqual(result.get(pool[12].id).node,changedNode);
+ assert.equal(result.has(pool[109].id),false);assert.equal(scroll.scrollLeft,1000);assert.equal(clears,1);
+ assert.ok(created-before<8);assert.equal(scroll.dataset.mfVirtualRailTotal,'110');
+});
+test('E.4c.1 stale resume response cannot replace a newer result',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  let resumeReadJob=0;'),end=source.indexOf('  // Search stays outside',start);
+ const requests=[],painted=[];
+ const ctx={request:()=>new Promise(resolve=>requests.push(resolve)),isCurrent:()=>true,resumeData:null,paintResume:()=>painted.push(ctx.resumeData)};
+ vm.runInNewContext(source.slice(start,end),ctx);
+ const old=ctx.loadResume(1),next=ctx.loadResume(1);
+ requests[1]({items:['new'],hidden:[]});await next;
+ requests[0]({items:['old'],hidden:[]});await old;
+ assert.equal(painted.length,1);assert.deepEqual(painted[0].items,['new']);
+});

@@ -2718,14 +2718,16 @@
     controls.setAttribute('aria-pressed',String(showHiddenResume));
     area.scrollLeft=oldOffset;
   }
+  let resumeReadJob=0;
   async function loadResume(serial){
+    const job=++resumeReadJob;
     try{
       const data=await request('/home/resume');
-      if(!isCurrent(serial))return;
+      if(!isCurrent(serial)||job!==resumeReadJob)return;
       resumeData={items:Array.isArray(data.items)?data.items:[],hidden:Array.isArray(data.hidden)?data.hidden:[]};
       paintResume();
     }catch(e){
-      if(!isCurrent(serial))return;
+      if(!isCurrent(serial)||job!==resumeReadJob)return;
       homeRoot.querySelector('.mf-home-resume-items')?.replaceChildren(own('p','mf-home-empty','Nie udało się załadować oglądanych pozycji.'));
     }
   }
@@ -5521,7 +5523,7 @@
         const changed=entry.unitedRevision?entry.unitedRevision!==unified?.store.viewRevision()||JSON.stringify(data.items.map(x=>x.id))!==JSON.stringify(entry.data.items.map(x=>x.id))||data.hasMore!==entry.data.hasMore||data.nextStartIndex!==entry.data.nextStartIndex:JSON.stringify(data)!==JSON.stringify(entry.data);rememberInitialShelf(row,data,row.mode,0);
         if(!changed)return;
         row.offset=start;row.hasMore=more;
-        if(!revision||!row.rail?.reconcile(items,row.mode)){row.syncScroll=row.scroll.scrollLeft;row.rail?.hydrate(items,row.mode);}
+        if(!revision||row.filtered||!['latest','random'].includes(row.mode)||!row.rail?.reconcile(items,row.mode)){row.syncScroll=row.scroll.scrollLeft;row.rail?.hydrate(items,row.mode);}
         syncShelfSort(row);
         if(!items.length)row.scroll.appendChild(own('p','mf-home-empty','Brak pozycji w tej bibliotece.'));
       }catch(error){if(isCurrent(serial)&&row.section.isConnected&&/^HTTP (401|403)$/.test(error.message)){dropRetainedShelf(entry.key);row.rail.clear();row.scroll.replaceChildren(own('p','mf-home-empty','Biblioteka niedostępna.'));row.hasMore=false;}}
