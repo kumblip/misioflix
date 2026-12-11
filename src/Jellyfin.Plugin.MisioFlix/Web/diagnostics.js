@@ -138,14 +138,14 @@
     return {note(area){if(stopped||!valid()||!area)return;pending.add(area);if(!frame)frame=win.requestAnimationFrame(check);},stop};
   }
   function createPosterStartupProbe(win,mark,valid=()=>true){
-    const areas=new Map(),failed=new WeakSet();let frame=0,stopped=false,cohort=null,first=false,settled=false;
+    const areas=new Map(),failed=new WeakSet(),failedCards=new WeakSet();let frame=0,stopped=false,cohort=null,first=false,settled=false;
     const interactions=['wheel','touchstart','pointerdown','keydown'];
     function stop(){if(stopped)return;stopped=true;if(frame)win.cancelAnimationFrame(frame);areas.clear();cohort=null;
       win.document.removeEventListener('load',event,true);win.document.removeEventListener('error',event,true);
       for(const name of interactions)win.removeEventListener(name,stop,true);win.clearTimeout(timer);}
     const timer=win.setTimeout(stop,15000);
     function queue(){if(!stopped&&!frame)frame=win.requestAnimationFrame(check);}
-    function event(e){if(stopped||e.target?.tagName!=='IMG')return;if(e.type==='error')failed.add(e.target);
+    function event(e){if(stopped||e.target?.tagName!=='IMG')return;if(e.type==='error'){failed.add(e.target);const card=e.target.closest?.('.mf-home-card,.mf-home-resume-card');if(card)failedCards.add(card);}
       if(cohort?.cards.some(c=>c.img===e.target)||[...areas.keys()].some(a=>a.contains(e.target)))queue();}
     function check(){
       frame=0;if(stopped||!valid()){stop();return;}if(win.document.hidden)return;
@@ -165,7 +165,7 @@
         // may remove the img, but the original card must still belong here.
         if(cards.some(c=>!c.node.isConnected||!area.contains(c.node))){cohort=null;queue();return;}
         let loaded=0,missing=0,errors=0;
-        for(const {img} of cards){if(!img)missing++;else if(failed.has(img)||img.complete&&!img.naturalWidth)errors++;else if(img.complete&&img.naturalWidth>0)loaded++;}
+        for(const {node,img} of cards){if(!img){if(failedCards.has(node))errors++;else missing++;}else if(failed.has(img)||img.complete&&!img.naturalWidth)errors++;else if(img.complete&&img.naturalWidth>0)loaded++;}
         if(loaded+missing+errors===cards.length){
           settled=true;const counts={railKind:2,posters:cards.length,loaded,missing,errors};
           mark('home-poster-rail-settled',counts);

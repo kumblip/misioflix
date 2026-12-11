@@ -40,7 +40,7 @@ function simulatedIDB(){
    get:k=>{reads.point.push([name,clone(k)]);if(name==='shared')reads.sharedGet++;return t.queue(()=>clone(data.get(keyOf(k))?.value));},
    getAll:(q,count)=>{reads.all.push(name);return t.queue(()=>{const list=[...data.values()].filter(x=>q===undefined||matches(x.key,q)).sort((a,b)=>keyOf(a.key)<keyOf(b.key)?-1:keyOf(a.key)>keyOf(b.key)?1:0).slice(0,count);if(name==='shared')reads.bulkShared.push(list.map(x=>x.key));return list.map(x=>clone(x.value));});},
    getAllKeys:api.noBulk?undefined:(q,count)=>{reads.keyRanges.push([name,q,count]);return t.queue(()=>[...data.values()].filter(x=>q===undefined||matches(x.key,q)).sort((a,b)=>keyOf(a.key)<keyOf(b.key)?-1:keyOf(a.key)>keyOf(b.key)?1:0).slice(0,count).map(x=>clone(x.key)));},
-   put:v=>{if(t.fail===name)throw Error('fixture write failed: '+name);return t.queue(()=>{const k=key(v);data.set(keyOf(k),{key:k,value:clone(v)});t.operations.push(['put',name,clone(k)]);return k;});},
+   put:v=>{if(t.fail===name)throw Error('fixture write failed: '+name);return t.queue(()=>{if(api.failAfter?.name===name&&(api.failAfter.count--<=0))throw Error('fixture delayed write failed: '+name);const k=key(v);data.set(keyOf(k),{key:k,value:clone(v)});t.operations.push(['put',name,clone(k)]);return k;});},
    delete:q=>t.queue(()=>{for(const [k,v] of [...data])if(matches(v.key,q))data.delete(k);t.operations.push(['delete',name,clone(q)]);}),
    clear:()=>t.queue(()=>data.clear()),
    index:n=>{const path=schema.indexes.get(n);assert.ok(path);return {count:k=>{reads.count++;return t.queue(()=>[...data.values()].filter(x=>keyOf(x.value[path])===keyOf(k)).length);}};}
@@ -253,5 +253,21 @@ test('F.2a bulk shared reads preserve exact profile scope, bytes and sparse fall
   await assert.rejects(storage.read(key),/Missing United shared record/);
   shared.set(JSON.stringify(missing),saved);
   saved.value.json='{}';await assert.rejects(storage.read(key),/Missing United shared field/);
+ }finally{delete global.indexedDB;delete global.IDBKeyRange;}
+});
+
+test('F.2b.2 chunked empty full write rolls back all earlier chunks and revision on late failure',async()=>{
+ const f=simulatedIDB();global.indexedDB=f.api;global.IDBKeyRange=f.range;
+ try{
+  const name='mf-united-database-v1',storage=U.indexedDBStorage(),key=S+':'+A;
+  const all=Array.from({length:620},(_,i)=>row(1,id(40000+i))),s=snapshot(header(A),all);
+  f.api.failAfter={name:'shared',count:300};
+  await assert.rejects(storage.write(key,packet(s),2000000),/fixture delayed write failed|aborted/);
+  assert.equal(f.records(name,'rows').length,0);assert.equal(f.records(name,'shared').length,0);
+  assert.equal(await storage.readRevision(key),null);assert.equal(await storage.read(key),null);
+  delete f.api.failAfter;
+  await storage.write(key,packet(s),2000000);
+  assert.equal(await storage.readRevision(key),s.revision);assert.equal(f.records(name,'rows').length,620);assert.equal(f.records(name,'shared').length,620);
+  assert.deepEqual((await storage.read(key)).changed,[...s.entries.values()]);
  }finally{delete global.indexedDB;delete global.IDBKeyRange;}
 });

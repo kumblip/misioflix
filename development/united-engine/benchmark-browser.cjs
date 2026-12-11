@@ -37,7 +37,7 @@ async function run(n,pointMode=false,referencePath=null,insecure=false){
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://'+(insecure?'mf-bench.test':'127.0.0.1')+':'+server.address().port,dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-f1b-'));
  let context,page;
- const result={rows:n,sharedReadMode:referencePath?'F.2a-reference':pointMode?'point-fallback':'bulk',secureContext:!insecure,scenarios:{},memory:{},browser:null,storage:'production IndexedDB in persistent Chromium profile',transport:'loopback HTTP uncompressed synthetic packets'};
+ const result={rows:n,sharedReadMode:referencePath?'F.2b.1-reference':pointMode?'point-fallback':'bulk',secureContext:!insecure,scenarios:{},memory:{},browser:null,storage:'production IndexedDB in persistent Chromium profile',transport:'loopback HTTP uncompressed synthetic packets'};
  const errors=[];
  async function launch(){
   context=await chromium.launchPersistentContext(dir,{headless:true,viewport:{width:1280,height:800},args:['--enable-precise-memory-info','--no-proxy-server','--host-resolver-rules=MAP mf-bench.test 127.0.0.1']});
