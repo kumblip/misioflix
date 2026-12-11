@@ -105,7 +105,7 @@ async function run(n,pointMode=false,referencePath=null,insecure=false){
      const tasks=longTasks.filter(e=>e.start<ended&&e.start+e.duration>started);
      return {ms:Math.round((ended-started)*100)/100,longTasks:{count:tasks.length,maxMs:Math.round(Math.max(0,...tasks.map(e=>e.duration))*100)/100},phasesMs:Object.fromEntries(Object.entries(phases).map(([k,v])=>[k,Math.round(v*100)/100])),storageCalls:{...storageCalls},sharedReads:Object.fromEntries(Object.keys(sharedReads).map(k=>[k,sharedReads[k]-readBefore[k]])),rowPuts:rowPuts-putsBefore,cycleRowPuts:rowPuts-cycleStartPuts,cycleStorageCalls:{...cycleCalls},cycleElapsedMs:Math.round((performance.now()-cycleStart)*100)/100,persistenceMs:Object.fromEntries(Object.entries(persistence).map(([k,v])=>[k,Math.round(v*100)/100])),heapUsedMiB:performance.memory?Math.round(performance.memory.usedJSHeapSize/1048576*10)/10:null,stats:info};
     },
-    memory:()=>({heapUsedMiB:performance.memory?Math.round(performance.memory.usedJSHeapSize/1048576*10)/10:null,storageEstimate:navigator.storage.estimate()})
+    memory:()=>({heapUsedMiB:performance.memory?Math.round(performance.memory.usedJSHeapSize/1048576*10)/10:null,storageEstimate:typeof navigator.storage?.estimate==='function'?navigator.storage.estimate():null})
    };
   },{session,header,pointMode});
  }
