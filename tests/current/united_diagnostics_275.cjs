@@ -39,3 +39,5 @@ d.start();d.united('home-poster-rail-settled',{mount:9,elapsedMs:45,railKind:2,p
 assert.ok(d.snapshot().markers.some(m=>m.event==='united-home-poster-rail-settled'&&m.posters===4&&m.loaded===2&&m.missing===1&&m.errors===1));
 assert.ok(!JSON.stringify(d.snapshot().markers).includes('SECRET'));d.stop();
 console.log('PASS F.2b.2: poster marker counts and privacy');
+
+d.start();d.united('home-screen-settled',{mount:9,elapsedMs:100,rails:2,posters:8,loaded:7,missing:1,errors:0,pendingPosters:0,profile:'SECRET'});assert.ok(d.snapshot().markers.some(m=>m.event==='united-home-screen-settled'&&m.rails===2&&m.loaded===7));assert.ok(!JSON.stringify(d.snapshot().markers).includes('SECRET'));d.stop();console.log('PASS F.3a: screen milestone privacy and counts');

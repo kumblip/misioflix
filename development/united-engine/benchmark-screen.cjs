@@ -1,0 +1,109 @@
+"use strict";
+// Integrated synthetic first-screen benchmark: real production United
+// store/views/IDB and poster renderer, not the full home.js/Jellyfin runtime.
+const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),vm=require('node:vm');
+const {chromium}=require('playwright');
+const {fixture,snapshot,packet,header,session}=require('./benchmark-startup.cjs');
+const web=path.resolve(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web');
+const home=fs.readFileSync(path.join(web,'home.js'),'utf8'),posters=fs.readFileSync(path.join(__dirname,'benchmark-posters.cjs'),'utf8');
+const start=posters.indexOf('const rendererFixture='),end=posters.indexOf('const reference=',start);
+const poolStart=home.indexOf('  function imageFor('),poolEnd=home.indexOf('  function ensureHomeCollectionPreviewObserver(){',poolStart),rendererStart=home.indexOf('  let visiblePosterLoader;'),rendererEnd=home.indexOf('    const stats=[];',rendererStart);
+assert.ok(start>=0&&end>start&&poolStart>=0&&poolEnd>poolStart&&rendererEnd>rendererStart);
+const rendererFixture=vm.runInNewContext(posters.slice(start,end)+'\nrendererFixture',{homeSource:home,poolStart,poolEnd,rendererStart,rendererEnd});
+const pngStart=posters.indexOf("const zlib=require('node:zlib');"),pngEnd=posters.indexOf('for(const size of [120,160',pngStart);
+const sizedPoster=vm.runInNewContext(posters.slice(pngStart,pngEnd)+'\nsizedPoster',{require,Buffer});
+const images=new Map([120,160,240,320,480,640,720,800,960,1200,1440,1920].map(n=>[n,sizedPoster(n)]));
+const n=15000,data=fixture(n),full=snapshot(data),fullBody=JSON.stringify(packet(full)),unchangedBody=JSON.stringify(packet(full,full));
+const assets=['united-catalog.js','united-views.js','diagnostics.js'];
+const common={server:session.server,profile:session.profile,revision:full.revision,malAccount:42,reconciliationPending:false};
+const meta={schemaVersion:1,server:session.server,profile:session.profile,malAccount:42,languageRevision:'1',libraries:header.libraries};
+let traffic=[],serverDelay=0,deny=false;
+const send=(res,body,type='application/json',cache='no-store',status=200)=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':cache,'Content-Length':Buffer.byteLength(body)});res.end(body);};
+const html='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}.hero{height:40px}.mf-home-shelf-scroll{display:flex;width:100%;height:240px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;margin-bottom:44px}.mf-home-card{flex:0 0 160px;height:240px}.mf-home-poster{display:block;width:160px;height:240px;position:relative}.mf-home-cover{width:100%;height:100%;object-fit:cover}</style>'+assets.map(x=>'<script src="/'+x+'"></script>').join('')+'<script src="/renderer.js"></script><main id="root"></main>';
+const server=http.createServer(async(req,res)=>{
+ try{
+  const url=new URL(req.url,'http://fixture');
+  if(url.pathname==='/')return send(res,html,'text/html');
+  if(assets.includes(url.pathname.slice(1)))return send(res,fs.readFileSync(path.join(web,url.pathname.slice(1))),'text/javascript');
+  if(url.pathname==='/renderer.js')return send(res,rendererFixture,'text/javascript');
+  if(url.pathname==='/config'){traffic.push({kind:'config',bytes:0});return send(res,JSON.stringify({session,libraries:header.libraries}));}
+  if(url.pathname.startsWith('/Items/')){const size=Number(url.searchParams.get('maxHeight')),img=images.get(size);assert.ok(img);traffic.push({kind:'poster',bytes:img.length,id:url.pathname.split('/')[2]});setTimeout(()=>send(res,img,'image/png','public,max-age=3600'),80);return;}
+  if(req.method!=='POST'||!['/sync','/partial'].includes(url.pathname))return send(res,'{}','application/json','no-store',404);
+  let body='';for await(const chunk of req)body+=chunk;
+  const r=JSON.parse(body);
+  if(deny){traffic.push({kind:'denied',bytes:0});return send(res,'{}','application/json','no-store',403);}
+  let raw,kind;
+  if(url.pathname==='/sync'){kind=r.revision===full.revision?'unchanged':'full';raw=kind==='full'?fullBody:unchangedBody;}
+  else if(r.kind==='startup'){kind='startup';raw=JSON.stringify({kind,...common,rows:[],metadataJson:JSON.stringify(meta),resumeDeferred:true});}
+  else {kind='latest';const lib=r.key.slice('library:'.length);assert.ok(header.libraries.some(x=>x.id===lib));assert.equal(r.revision,full.revision);raw=JSON.stringify({kind,...common,key:r.key,offset:0,nextOffset:null,rows:data.filter(x=>x.library_ids.includes(lib)).slice(-10).reverse().map(x=>full.entries.get(x.id))});}
+  traffic.push({kind,bytes:Buffer.byteLength(raw)});setTimeout(()=>send(res,raw),kind==='full'?serverDelay:30);
+ }catch(e){console.error(e);send(res,'{}','application/json','no-store',500);}
+});
+async function launch(dir,device){const ctx=await chromium.launchPersistentContext(dir,{headless:true,viewport:device.viewport,deviceScaleFactor:device.dpr,args:['--no-proxy-server','--host-resolver-rules=MAP mf-screen.test 127.0.0.1']});const page=ctx.pages()[0]||await ctx.newPage();if(device.cpu){const cdp=await ctx.newCDPSession(page);await cdp.send('Emulation.setCPUThrottlingRate',{rate:device.cpu});await cdp.send('Network.enable');await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:40,downloadThroughput:5000000,uploadThroughput:1000000});}return {ctx,page};}
+async function run(page,origin,label,{warm=false,preview=true}={}){
+ const at=traffic.length;const errors=[];const listener=e=>errors.push(String(e));page.on('pageerror',listener);
+ if(!warm)await page.goto(origin,{waitUntil:'domcontentloaded'});
+ const result=await page.evaluate(async({warm,preview})=>{
+  const D=window.MisioFlixDiagnostics,U=window.MisioFlixUnited,V=window.MisioFlixUnitedViews,R=window.__mfRenderer,root=document.querySelector('#root');
+  const begin=warm?performance.now():0,marks={},events=[],longTasks=[];
+  const now=()=>Math.round((performance.now()-begin)*100)/100/1000;
+  const stamp=name=>{if(!(name in marks))marks[name]=now();};
+  const po=new PerformanceObserver(list=>longTasks.push(...list.getEntries().map(e=>({at:e.startTime,duration:e.duration}))));po.observe({type:'longtask',buffered:!warm});
+  const phases={};window.MisioFlixDiagnosticSession={start(name){const at=performance.now();return ()=>{phases[name]=(phases[name]||0)+(performance.now()-at)/1000;};},united(event){stamp('united-'+event);}};
+  stamp('scriptsReady');const cfg=await fetch('/config').then(r=>r.json());stamp('configReady');
+  const disk=U.indexedDBStorage({dbName:'mf-f3a-screen'}),transport=path=>async(req,{signal})=>{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(req),signal});if(!r.ok)throw Error('HTTP '+r.status);return r.json();};
+  const store=warm?window.__screenStore:U.create({getSession:()=>cfg.session,storage:disk,transport:transport('/sync'),requireCoverage:V.required});
+  window.__screenStore=store;const views=V.create(store);
+  const mark=(event,counts={})=>{events.push({event,seconds:now(),...counts});stamp(event);};
+  const layout=D.createHomeStartupProbe(window,1,mark),posters=D.createPosterStartupProbe(window,layout.mark),screen=D.createHomeScreenProbe(window,layout.mark);
+  R.probe({replaced:(a,b)=>{posters.replaced(a,b);screen.replaced();}});
+  if(warm){const discarded=[...root.children];root.replaceChildren();for(const node of discarded)R.shareDiscardedPosters(node);}else root.replaceChildren();
+  const hero=document.createElement('div');hero.className='hero';hero.textContent='Synthetic home';root.append(hero);
+  const rails=Array.from({length:12},(_,i)=>{const a=document.createElement('div');a.className='mf-home-shelf-scroll';root.append(a);return {area:a,lib:cfg.libraries[i%cfg.libraries.length]};});
+  screen.setRoot(root);stamp('shell');
+  const paint=(row,items,kind)=>{const old=[...row.area.children];row.area.replaceChildren();for(const node of old)R.shareDiscardedPosters(node);
+    for(const item of items){const card=document.createElement('article');card.className='mf-home-card';card.append(R.makePoster(item));row.area.append(card);}
+    layout.note(row.area,kind);posters.note(row.area,kind);screen.note(row.area,kind);R.note(row.area);
+  };
+  let committed=false,partialError=null,peak=0,active=0;
+  const reader=U.createPartialReader({getSession:()=>cfg.session,storage:disk,transport:transport('/partial')});
+  const queue=U.createPreviewQueue(3);
+  const opening=store.open().then(()=>{stamp('catalogReady');committed=true;});
+  const early=preview&&!warm?(async()=>{try{const startup=await reader.startup();stamp('partialAuthorized');await Promise.all(rails.slice(0,2).map((row,i)=>queue.enqueue(async()=>{active++;peak=Math.max(peak,active);try{const p=await reader.latest('library:'+row.lib.id,startup.revision);if(!committed){const shelf=V.partialShelf(startup,p,row.lib.id,10);if(shelf)paint(row,shelf.items,1);}}finally{active--; }},()=>i,()=>!committed)));}catch(e){partialError=String(e);}})():Promise.resolve();
+  await opening;
+  for(const row of rails){const shelf=views.read('/home/shelf?libraryId='+row.lib.id+'&limit=10');paint(row,shelf.items,2);}
+  stamp('committedRails');screen.tasksSettled();
+  await early;queue.close();reader.invalidate();
+  const deadline=performance.now()+40000;
+  while(!marks['home-screen-all-posters']&&!marks['home-screen-timeout']&&performance.now()<deadline)await new Promise(r=>setTimeout(r,20));
+  const settled=events.find(e=>e.event==='home-screen-settled');
+  const resource=performance.getEntriesByType('resource').filter(e=>e.startTime>=begin&&new URL(e.name).pathname.startsWith('/Items/'));
+  const result={marks,settled,peakPartial:peak,partialError,stats:store.stats(),longTasks:longTasks.filter(x=>x.at>=begin).map(x=>x.duration/1000),posterResources:resource.length,posterTransferBytes:resource.reduce((s,e)=>s+e.transferSize,0),secure:isSecureContext,viewport:{w:innerWidth,h:innerHeight,dpr:devicePixelRatio}};
+  screen.stop();layout.stop();posters.stop();po.disconnect();await store.flush();return result;
+ },{warm,preview});
+ page.off('pageerror',listener);assert.deepEqual(errors,[]);assert.ok(result.settled&&result.settled.loaded===result.settled.posters&&result.settled.rails===2,JSON.stringify(result));assert.ok(result.marks['home-screen-all-posters']>=result.marks.catalogReady);assert.ok(result.peakPartial<=3);assert.equal(result.partialError,null);
+ const reqs=traffic.slice(at);const summary={label,...result,requests:reqs.reduce((a,x)=>(a[x.kind]=(a[x.kind]||0)+1,a),{}),wireBytes:reqs.reduce((s,x)=>s+x.bytes,0)};
+ if(warm)assert.equal((summary.requests.full||0)+(summary.requests.unchanged||0),0);
+ else assert.equal((summary.requests.full||0)+(summary.requests.unchanged||0),1);
+ // Offscreen rails repeat the two fixture libraries; no unique images beyond
+ // the visible first two shelves may be fetched. Allow a preview then commit.
+ const allowed=new Set(header.libraries.flatMap(lib=>data.filter(r=>r.library_ids.includes(lib.id)).slice(-Math.ceil(result.viewport.w/160)).map(r=>r.id)));
+ assert.ok(reqs.filter(x=>x.kind==='poster').every(x=>allowed.has(x.id)),'unexpected offscreen poster request');
+ console.log('MF_SCREEN_BENCH '+JSON.stringify(summary));return summary;
+}
+(async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://mf-screen.test:'+server.address().port;
+ const desktop={viewport:{width:800,height:600},dpr:1},mobile={viewport:{width:320,height:600},dpr:2,cpu:4};
+ try{
+  for(const device of [desktop,mobile]){
+   const samples=device.cpu?1:3;
+   for(let i=0;i<samples;i++){
+    const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-f3a-'));let browser;
+    try{
+     serverDelay=0;browser=await launch(dir,device);await run(browser.page,origin,'cold');await run(browser.page,origin,'warm-ram',{warm:true});await browser.ctx.close();
+     browser=await launch(dir,device);await run(browser.page,origin,'indexeddb-restart');await browser.ctx.close();browser=null;
+    }finally{if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
+   }
+  }
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-f3a-slow-'));let browser;try{serverDelay=1000;browser=await launch(dir,desktop);await run(browser.page,origin,'synthetic-server-delay');}finally{if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
+ }finally{await new Promise(r=>server.close(r));}
+})().catch(e=>{console.error(e);process.exitCode=1;});

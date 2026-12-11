@@ -2679,7 +2679,7 @@
       ?data.nextStartIndex:start+list.length;
     row.hasMore=Boolean(data.hasMore)&&list.length>0;
     row.mode=mode;
-    if(list.length&&typeof noteStartupRail==='function')noteStartupRail(row.scroll,row.partialPreview?1:2);
+    if(typeof noteStartupRail==='function')noteStartupRail(row.scroll,row.partialPreview?1:2);
     syncShelfSort(row);if(row.syncScroll!==undefined&&!row.syncAnchor){row.scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}
     if(!row.scroll.childElementCount)
       row.scroll.appendChild(own('p','mf-home-empty',mode==='recent'?'Brak historii oglądania w tej karuzeli.':mode==='finish'?'Brak rozpoczętych seriali z potwierdzoną liczbą pozostałych odcinków.':'Brak pozycji w tej bibliotece.'));
@@ -5997,7 +5997,7 @@
     row.renderedCards=new Map(items.map(item=>[compactId(item.id),{item,node:null}]));
     row.rail.hydrate(items,row.mode,row.renderedCards);row.retainedRail=null;
     if(!items.length)row.scroll.appendChild(own('p','mf-home-empty','Brak pozycji dla aktualnych warunków.'));
-    if(items.length&&typeof noteStartupRail==='function')noteStartupRail(row.scroll,2);
+    if(typeof noteStartupRail==='function')noteStartupRail(row.scroll,2);
     restoreHomePositionSoon();return true;
   }
   function retainedRecommendationPool(key,pool,eligible=null){
@@ -6101,7 +6101,7 @@
           items.push(...data.items);const next=Number.isInteger(data.nextStartIndex)&&data.nextStartIndex>start?data.nextStartIndex:start+data.items.length;more=!!data.hasMore&&next>start&&!!data.items.length;start=next;
         }while(more&&items.length<entry.data.items.length&&start<30000);
         row.loaded=true;row.offset=start;row.hasMore=more;row.finishOrder=copy.finishOrder;row.filteredOrder=copy.filteredOrder;row.filteredOrderMode=copy.filteredOrderMode;row.historyRows=copy.historyRows;row.section.style.minHeight='';
-        rememberInitialShelf(row,{items,nextStartIndex:start,hasMore:more},row.mode,0);row.rail.hydrate(items,row.mode);if(items.length&&typeof noteStartupRail==='function')noteStartupRail(row.scroll,2);if(!items.length)row.scroll.appendChild(own('p','mf-home-empty','Brak pozycji w tej bibliotece.'));syncShelfSort(row);restoreHomePositionSoon();return true;
+        rememberInitialShelf(row,{items,nextStartIndex:start,hasMore:more},row.mode,0);row.rail.hydrate(items,row.mode);if(typeof noteStartupRail==='function')noteStartupRail(row.scroll,2);if(!items.length)row.scroll.appendChild(own('p','mf-home-empty','Brak pozycji w tej bibliotece.'));syncShelfSort(row);restoreHomePositionSoon();return true;
       }catch{return false;}
     }
     const grant=startRetainedShelfAccess(serial,[row])?.get(key);if(!grant||grant.covered.get(key)!==entry)return false;
@@ -7204,7 +7204,7 @@
       homeRoot.appendChild(genreArea);
       recommendationInitialized=false;for(const r of recommendationRows.values())r.rail?.clear();recommendationRows.clear();
       clearRecommendationCardCache();recommendationGenresById.clear();
-      host.prepend(homeRoot);startupProbe?.mark('home-shell');
+      host.prepend(homeRoot);startupProbe?.setRoot?.(homeRoot);startupProbe?.mark('home-shell');
       beginHomePositionRestore();observeCollectionsFeed();
       document.documentElement.classList.add('mf-home-custom-active');
       syncCollectionsPage();
