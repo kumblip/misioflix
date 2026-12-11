@@ -1505,7 +1505,7 @@
     function build(entry){const card=entry.mode==='recent'?historyCard(entry.item):makeCard(entry.item);if(row.isGenre)card.classList.add('mf-home-genre-card');entry.node=card;byNode.set(card,entry);return card;}
     function restoreAll(){
       const nodes=entries.map(e=>e.node||build(e)),end=Array.from(scroll.children).find(n=>n.classList.contains('mf-home-empty'));
-      clear();fallback=true;for(const n of nodes)scroll.insertBefore(n,end||null);
+      clear();fallback=true;for(const n of nodes)scroll.insertBefore(n,end||null);restoreShortAnchor();
     }
     function paint(){
       if(!active)return;if(!scroll.isConnected){clear();return;}
@@ -4774,6 +4774,7 @@
       closeGenrePicker();
       if(!showProposals&&typeof libraryChoicesReady!=='undefined'&&libraryChoicesReady){if(libraryFilters.watch!=='all'&&!libraryFilterIndex)renderLibraryRows();else renderLibraryRows(true);}
       if(showProposals&&!recommendationInitialized){const serial=epoch;void Promise.resolve(prepareRecommendations(serial));}
+      if(showProposals){for(const row of recommendationRows.values())if(row.syncAnchor)row.rail?.sync();}else{for(const row of rows.values())if(row.syncAnchor)row.rail?.sync();}
     }
     // Initial visual state agrees with the Home mount's visible sections.
     button.dataset.mfHomeMode='recommendations';
@@ -5615,7 +5616,8 @@
     // A few startup layout changes may shift the reserved anchor; observe
     // only during restoration, never fight the user's own navigation.
     if(typeof ResizeObserver==='function'){homePositionObserver=new ResizeObserver(()=>restoreHomePositionSoon());homePositionObserver.observe(homeRoot);}
-    homePositionTimer=setTimeout(()=>stopHomePositionRestore(),3000);
+    // Wait for the first usable layout, then bound its correction window.
+    homePositionTimer=setTimeout(()=>stopHomePositionRestore(),15000);
     restoreHomePositionSoon();
   }
   function restoreHomePositionSoon(){
@@ -5634,15 +5636,16 @@
       let anchor=sections.find(n=>n.dataset.mfPin===p.position.key);
       if(!anchor&&p.position.key&&!p.settled)return;
       if(!anchor&&p.position.neighbors){const resolved=window.MisioFlixUnitedViews?.resolveViewAnchor?.(p.position.neighbors,sections.map(n=>n.dataset.mfPin));if(resolved)anchor=sections[resolved.index];}
+      if(!p.applied){p.applied=true;clearTimeout(homePositionTimer);homePositionTimer=setTimeout(()=>stopHomePositionRestore(),3000);}
       if(anchor){const offset=p.position.offsets?.get(anchor.dataset.mfPin)??p.position.offset;const dy=anchor.getBoundingClientRect().top-v.top-offset;if(Math.abs(dy)>.5){if(v.node===window)window.scrollBy(0,dy);else v.node.scrollTop+=dy;}}
       else if(v.node===window)window.scrollTo(0,p.position.y);else v.node.scrollTop=p.position.y;
     });
   }
   function rememberHomeView(){
     if(!homeRoot?.isConnected||!registryIdentity()||homeViewIdentity!==registryIdentity()||owner!==currentToken())return;
-    const rails=new Map();let count=0;for(const row of [...rows.values(),...recommendationRows.values()]){const key=row.section?.dataset?.mfPin;if(!key)continue;
-      const saved={mode:row.mode,scroll:row.syncScroll??row.scroll?.scrollLeft??0,anchor:row.rail?.remember?.()||null,depth:row.offset||0};
-      if(row.isGenre&&row.renderedCards?.size&&count+row.renderedCards.size+(row.ordered?.length||0)<=30000){saved.ids=[...row.renderedCards.keys()];saved.order=row.ordered.map(x=>compactId(x.id));saved.offset=row.offset;count+=saved.ids.length+saved.order.length;}
+    const rails=new Map();for(const row of [...rows.values(),...recommendationRows.values()]){const key=row.section?.dataset?.mfPin;if(!key)continue;
+      const depth=row.isGenre&&row.busy?row.renderedCards?.size||0:row.offset||0;
+      const saved={mode:row.mode,scroll:row.syncScroll??row.scroll?.scrollLeft??0,anchor:row.rail?.remember?.()||null,depth};
       rails.set(key,saved);
     }
     retainedView={identity:registryIdentity(),scope:catalogFullKey('proposals'),mode:homeRoot.querySelector('.mf-home-content-mode-toggle')?.dataset.mfHomeMode||'recommendations',anime:recommendationIncludeAnime,audio:recommendationAudioMode,subtitles:recommendationSubtitlesMode,watch:recommendationWatchMode,libraryFilters:{...libraryFilters},rails,position:rememberHomePosition(),mutation:startupSyncMutation};
@@ -5670,7 +5673,7 @@
     if(!Array.isArray(expected))return false;
     const keys=expected.map(x=>compactId(x.id));
     const exact=window.MisioFlixUnitedViews.resolveViewAnchor(saved.anchor,keys);
-    const depth=Math.min(expected.length,Math.max(SHELF_LIMIT,saved.depth,exact?exact.index+1:0));
+    const depth=Math.min(expected.length,Math.max(SHELF_LIMIT,saved.depth,exact?exact.index+SHELF_LIMIT:0));
     const items=[];for(const id of keys.slice(0,depth)){const item=unified.views.card(id);if(!candidates.has(id)||!item)return false;items.push(item);}
     row.section.style.minHeight="";row.ordered=expected;row.offset=depth;row.hasMore=row.offset<row.ordered.length;row.needsLoad=false;row.section.hidden=false;
     row.renderedCards=new Map(items.map(item=>[compactId(item.id),{item,node:null}]));

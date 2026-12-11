@@ -916,7 +916,7 @@ test('E.5a restore proposal depth from current authorized rank, not retained mem
  const ctx={window:{MisioFlixUnitedViews:V},unitedRuntime:()=>u,homeViewSaved:()=>({mutation:999}),compactId:x=>x,authorizedProposalOrder:()=>current,SHELF_LIMIT:10,restoreHomePositionSoon(){}};
  vm.runInNewContext(source.slice(start,end),ctx);
  const row={retainedRail:{depth:12,mode:'recent',ids:old.slice(0,12),order:old,anchor:V.captureViewAnchor(old,9,.2)},mode:'recent',base:current,matching:current,section:{style:{}},rail:{hydrate(items){hydrated=Array.from(items)}}};
- assert.equal(ctx.restoreProposalPages(row),true);assert.equal(row.offset,12);assert.equal(row.hasMore,true);assert.equal(hydrated[0],pool[19]);assert.equal(hydrated.includes(pool[4]),false);assert.equal(row.ordered,current);
+ assert.equal(ctx.restoreProposalPages(row),true);assert.equal(row.offset,current.length);assert.equal(row.hasMore,false);assert.equal(hydrated[0],pool[19]);assert.equal(hydrated.includes(pool[4]),false);assert.equal(row.ordered,current);
  row.retainedRail={depth:12,mode:'recent'};dirty=true;assert.equal(ctx.restoreProposalPages(row),false);
 });
 test('E.5a short shelf captures card offset and restores same card after reorder',()=>{
@@ -932,4 +932,16 @@ test('E.5a short shelf captures card offset and restores same card after reorder
  const saved=rail.remember();assert.equal(saved.neighbors[0].key,pool[1].id);assert.equal(saved.fraction,.5);
  rail.reconcile([pool[0],pool[2],pool[1],...pool.slice(3)],'latest');assert.equal(scroll.scrollLeft,250);
  assert.equal(row.syncAnchor,undefined);
+});
+
+test('E.5a home view retains bounded anchor and committed depth without a second order array',()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  function rememberHomeView('),end=source.indexOf('  const HOME_SHELF_BYTES=',start);
+ const anchor={index:5,fraction:.4,neighbors:[{key:id(10300),delta:0}]};
+ const row={section:{dataset:{mfPin:'rail'}},mode:'latest',scroll:{scrollLeft:400},rail:{remember:()=>anchor},isGenre:true,busy:true,offset:35,renderedCards:new Map([[id(10300),{}]]),ordered:Array.from({length:500},(_,i)=>({id:id(10400+i)}))};
+ const ctx={homeRoot:{isConnected:true,querySelector:()=>null},registryIdentity:()=> 'A',homeViewIdentity:'A',owner:'token',currentToken:()=> 'token',catalogFullKey:()=> 'scope',recommendationRows:new Map([['rail',row]]),rows:new Map(),recommendationIncludeAnime:true,recommendationAudioMode:'default',recommendationSubtitlesMode:'default',recommendationWatchMode:'all',libraryFilters:{},rememberHomePosition:()=>null,startupSyncMutation:0,retainedView:null};
+ vm.runInNewContext(source.slice(start,end),ctx);ctx.rememberHomeView();
+ const saved=ctx.homeViewSaved().rails.get('rail');assert.equal(saved.depth,1);assert.equal(saved.anchor,anchor);assert.equal(saved.order,undefined);assert.equal(saved.ids,undefined);
+ const restored={section:{dataset:{mfPin:'rail'}}};assert.equal(ctx.restoreRailView(restored),true);assert.equal(restored.syncAnchor,anchor);
 });
