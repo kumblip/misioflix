@@ -67,6 +67,27 @@ CREATE TABLE IF NOT EXISTS source_records(domain TEXT NOT NULL, owner TEXT NOT N
         using var db=OpenSources();var json=Scalar(db,null,"SELECT json FROM source_records WHERE domain=$p0 AND owner=$p1 AND record_key=$p2",domain,owner,key) as string;
         return json is null?null:new(owner,key,json);
     }
+    // Test-build point reads only. Do not initialize/migrate or load the
+    // entire authoritative archive. Null means missing key; absent DB or
+    // migration marker means no proof at all.
+#if UNITED_ENGINE_DEVELOPMENT
+    internal Dictionary<string,string?>? ReadSourceRecordsBounded(string domain,string owner,IReadOnlyCollection<string> keys)
+    {
+        if(keys.Count is 0 or >129||keys.Distinct(StringComparer.Ordinal).Count()!=keys.Count||!File.Exists(DatabasePath))return null;
+        using var db=OpenDatabase(false);using var tx=db.BeginTransaction(deferred:true);
+        if(Scalar(db,tx,"SELECT 1 FROM source_migrations WHERE domain=$p0",domain) is null)return null;
+        var result=new Dictionary<string,string?>(StringComparer.Ordinal);long bytes=0;
+        foreach(var key in keys)
+        {
+            using var c=Command(db,tx,"SELECT length(CAST(json AS BLOB)),CASE WHEN length(CAST(json AS BLOB))<=65536 THEN json ELSE NULL END FROM source_records WHERE domain=$p0 AND owner=$p1 AND record_key=$p2",domain,owner,key);
+            using var r=c.ExecuteReader();
+            if(!r.Read()){result.Add(key,null);continue;}
+            if(r.IsDBNull(1)||(bytes+=r.GetInt64(0))>1024*1024)return null;
+            result.Add(key,r.GetString(1));
+        }
+        return result;
+    }
+#endif
     internal string[] SourceDomains(string prefix)
     {
         using var db=OpenSources();using var cmd=Command(db,null,"SELECT domain FROM source_migrations WHERE substr(domain,1,length($p0))=$p0",prefix);using var reader=cmd.ExecuteReader();var result=new List<string>();while(reader.Read())result.Add(reader.GetString(0));return result.ToArray();

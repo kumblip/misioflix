@@ -39,7 +39,13 @@ internal static class ProjectionSliceTests
             var n=JsonNode.Parse(Row(id,type,title,lib,boxes,[]).GetRawText())!.AsObject();n.Remove("member_ids");
             return JsonSerializer.SerializeToElement(n);
         }
-        var movieRow=Media(movie,"Movie","Movie",[box]);var rootRow=Media(root,"Series","Series",[]);var seasonRow=Media(season,"Season","Season",[]);
+        JsonElement Watch(JsonElement row,int id,string? local=null)
+        {
+            var n=JsonNode.Parse(row.GetRawText())!.AsObject();
+            n["watch"]=JsonSerializer.SerializeToNode(new{anime=true,malId=id,localState=local,resuming=false});
+            return JsonSerializer.SerializeToElement(n);
+        }
+        var movieRow=Watch(Media(movie,"Movie","Movie",[box]),101);var rootRow=Watch(Media(root,"Series","Series",[]),202);var seasonRow=Watch(Media(season,"Season","Season",[]),303,"started");
         var boxRow=Row(box,"BoxSet","Collection",collectionLib,[],[movie]);
         JsonElement[] rows=[movieRow,rootRow,seasonRow,boxRow];
         object Entry(int progress)=>new{mal_id=101,status="watching",score=7,episodes_watched=(int?)progress,times_rewatched=(int?)0,is_rewatching=(bool?)false};
@@ -84,6 +90,18 @@ internal static class ProjectionSliceTests
         Check(result is not null&&result.Revision==revision&&result.Rows.Select(r=>r.Id).SequenceEqual([season,movie])&&!result.ReconciliationPending&&checks==1&&guards==2,"ordered bounded batch, one live authorization, two guards");
         Check(result!.Rows[1].Json==FullProjectionCodec.Prepare(a,Header(a),rows,now,default).Entries[movie.ToString("N")].Json,"exact canonical row with relations");
         Check(store.GetState(a)==aState&&store.GetState(b)==bState,"read does not acknowledge, rebuild or mutate");
+        var malAuth=auth with {IncludeMalFrames=true};
+        Check(Read(malAuth,[movie,root,season],revision) is {MalFrames: {Count:2}} selected&&
+            selected.MalFrames[101]=="watching"&&selected.MalFrames[202]=="absent","bounded MAL status and complete archive absence, local state wins");
+        Check(Read(auth,[movie],revision) is {MalFrames:null},"ordinary slice omits MAL receipts");
+        Check(Read(malAuth with {VerifyAsync=(p,c)=>Task.FromResult(false)},[movie],revision) is null,"MAL receipt requires live authorization");
+        Check(Read(malAuth,[movie],new string('b',64)) is null,"MAL frame revision pinned");
+        string malReceipt=Scalar("SELECT receipt FROM united_mal_frame_read WHERE "+ScopeWhere(a)+" AND mal_id=101");
+        Check(Read(malAuth with {VerifyAsync=(p,c)=>{Sql("UPDATE united_mal_frame_read SET receipt='bad' WHERE "+ScopeWhere(a)+" AND mal_id=101");return Task.FromResult(true);}},[movie],revision) is null,
+            "MAL receipt mutation during authorization refused");
+        Check(Read(malAuth,[movie],revision) is null&&Read(malAuth,[root],revision) is {MalFrames:{Count:1}},"corrupt receipt is isolated");
+        Sql("UPDATE united_mal_frame_read SET receipt='"+malReceipt+"' WHERE "+ScopeWhere(a)+" AND mal_id=101");
+        Check(Read(malAuth,[movie],revision) is {MalFrames:{Count:1}}&&store.GetState(a)==aState&&store.GetState(b)==bState,"receipt reads do not write");
         var originalContextHash=Scalar("SELECT payload_hash FROM united_startup_read WHERE "+ScopeWhere(a));
         var scopedAuth=auth with {RequireAccessContext=true,VerifyAsync=(p,c)=>Task.FromResult(p.AccessContext is not null&&p.AccessContext.Contains("carouselRules"))};
         Check(Read(scopedAuth,[root],revision) is {AccessContext:null},"private bounded context verified and stripped");

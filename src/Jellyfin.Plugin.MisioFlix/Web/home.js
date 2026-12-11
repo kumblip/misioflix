@@ -515,15 +515,15 @@
             if(rank.kind==='random'){
               const random=globalThis.crypto?.getRandomValues?.(new Uint8Array(16));
               if(random){const seed=Array.from(random,b=>b.toString(16).padStart(2,'0')).join('');
-                prefix=await reader.random(rank.key,startup.revision,seed,rank.limit);}
-            }else if(rank.kind==='history')prefix=await reader.history(rank.key,startup.revision,rank.mode,rank.limit);
-            else prefix=await reader.latest(rank.key,startup.revision,rank.limit);
+                prefix=await reader.random(rank.key,startup.revision,seed,rank.limit,filters.watch!=='all');}
+            }else if(rank.kind==='history')prefix=await reader.history(rank.key,startup.revision,rank.mode,rank.limit,filters.watch!=='all');
+            else prefix=await reader.latest(rank.key,startup.revision,rank.limit,filters.watch!=='all');
             if(!current())return null;
             if(prefix)result=adapter.partialFilteredPrefix(startup,prefix,plan,filters,rules,window.MisioFlixUnited.sha256);
           }catch(error){if(/^HTTP (401|403)$/.test(error.message))throw error;}
         }
         if(!result&&current()){
-          const page=await reader.view(plan.key,startup.revision);
+          const page=await reader.view(plan.key,startup.revision,filters.watch!=='all');
           if(!current())return null;
           result=adapter.partialProposal(startup,page,plan,filters,rules,retainedRecommendationPool,SHELF_LIMIT);
         }

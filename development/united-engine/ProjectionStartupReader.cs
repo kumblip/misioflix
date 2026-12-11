@@ -30,6 +30,81 @@ CREATE TABLE IF NOT EXISTS united_startup_read(
     private static string StartupHash(Scope scope,string revision,string payload)=>
         ProjectionRowCodec.Hash(scope.S+"\n"+scope.P+"\n"+revision+"\n"+payload);
 
+    // A compact receipt for each mapped MAL identity, including a proven
+    // absence. No archive entry/score/history is copied. The full header
+    // was validated by the seal; receipts are an optional accelerator.
+    private const string MalFrameDdl="""
+CREATE TABLE IF NOT EXISTS united_mal_frame_read(
+ server TEXT NOT NULL, profile TEXT NOT NULL, mal_id INTEGER NOT NULL, revision TEXT NOT NULL,
+ account INTEGER NOT NULL, status TEXT NOT NULL, receipt TEXT NOT NULL,
+ PRIMARY KEY(server,profile,mal_id), FOREIGN KEY(server,profile) REFERENCES profiles(server,profile) ON DELETE CASCADE
+) WITHOUT ROWID;
+""";
+    private static bool KnownMalStatus(string s)=>s is "completed" or "watching" or "on_hold" or "dropped" or "plan_to_watch" or "absent";
+    private static string MalFrameHash(Scope scope,string revision,int account,int id,string status)
+        =>ProjectionRowCodec.Hash(scope.S+"\n"+scope.P+"\n"+revision+"\n"+account+"\n"+id+"\n"+status);
+    private static void PutMalFrameReceipts(SqliteConnection db,SqliteTransaction tx,Scope scope,HeaderWriteResult header,JsonElement full)
+    {
+        Run(db,tx,MalFrameDdl);
+        Run(db,tx,"DELETE FROM united_mal_frame_read WHERE server=$s AND profile=$p",Args(scope));
+        var archive=CGet(full,"mal");var entries=CGet(archive,"entries");var account=PendingInt(full,"malAccount");
+        if(account<=0||!CTrue(archive,"complete")||!CTrue(archive,"full")||PendingInt(archive,"account")!=account||
+            entries.ValueKind!=JsonValueKind.Object)return;
+        var mapped=new List<int>();
+        using(var c=Command(db,tx,"SELECT DISTINCT json_extract(personal_json,'$.watch.malId') FROM profile_items WHERE server=$s AND profile=$p AND json_type(personal_json,'$.watch.anime')='true' AND json_type(personal_json,'$.watch.malId')='integer' AND json_extract(personal_json,'$.watch.malId') BETWEEN 1 AND 2147483647",Args(scope)))
+        using(var r=c.ExecuteReader())while(r.Read())mapped.Add(r.GetInt32(0));
+        foreach(int id in mapped)
+        {
+            string key=id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string status;
+            if(!entries.TryGetProperty(key,out var entry))status="absent";
+            else
+            {
+                if(PendingInt(entry,"mal_id")!=id)continue;
+                status=CText(entry,"status");if(status=="absent")continue;
+            }
+            if(!KnownMalStatus(status))continue;
+            Run(db,tx,"INSERT INTO united_mal_frame_read(server,profile,mal_id,revision,account,status,receipt) VALUES($s,$p,$id,$r,$a,$status,$hash)",
+                Args(scope,("$id",id),("$r",header.Revision),("$a",account),("$status",status),("$hash",MalFrameHash(scope,header.Revision,account,id,status))));
+        }
+    }
+    // Only IDs derived from the exact selected rows, never arbitrary MAL IDs
+    // supplied by the caller. Local history takes precedence.
+    internal static HashSet<int>? MalFrameIds(IReadOnlyList<ReadProjectionRow> rows)
+    {
+        var ids=new HashSet<int>();
+        foreach(var row in rows)
+        {
+            using var doc=JsonDocument.Parse(row.Json);var watch=CGet(doc.RootElement,"watch");
+            if(!CTrue(watch,"anime")||CText(watch,"localState") is "unwatched" or "started" or "watched")continue;
+            var id=CGet(watch,"malId");
+            if(id.ValueKind!=JsonValueKind.Number||!id.TryGetInt32(out int n)||n<=0)return null;
+            ids.Add(n);
+        }
+        return ids;
+    }
+    private static IReadOnlyDictionary<int,string>? ReadMalFrames(SqliteConnection db,SqliteTransaction tx,Scope scope,SliceStamp stamp,IReadOnlyList<ReadProjectionRow> rows)
+    {
+        var ids=MalFrameIds(rows);if(ids is null)return null;
+        var result=new SortedDictionary<int,string>();
+        foreach(var id in ids)
+        {
+            if(stamp.Anchor.MalAccount<=0)return null;
+            using var c=Command(db,tx,"SELECT status,receipt FROM united_mal_frame_read WHERE server=$s AND profile=$p AND mal_id=$id AND revision=$r AND account=$a",
+                Args(scope,("$id",id),("$r",stamp.Anchor.Revision),("$a",stamp.Anchor.MalAccount)));
+            using var r=c.ExecuteReader();
+            if(!r.Read())return null;
+            var status=r.GetString(0);
+            if(!KnownMalStatus(status)||r.GetString(1)!=MalFrameHash(scope,stamp.Anchor.Revision,stamp.Anchor.MalAccount,id,status))return null;
+            result.Add(id,status);
+        }
+        return new System.Collections.ObjectModel.ReadOnlyDictionary<int,string>(result);
+    }
+    private static bool MalFramesCurrent(SqliteConnection db,SqliteTransaction tx,Scope scope,SliceStamp stamp,
+        IReadOnlyList<ReadProjectionRow> rows,IReadOnlyDictionary<int,string>? expected)
+        =>expected is not null&&ReadMalFrames(db,tx,scope,stamp,rows) is { } current&&
+            expected.Count==current.Count&&expected.All(x=>current.TryGetValue(x.Key,out var value)&&value==x.Value);
+
     // One bounded, derived startup metadata fragment per profile. No media,
     // MAL entries, full resume lists, pending report, hidden rows or view IDs.
     // The full header and authoritative sources remain the source of truth.
@@ -37,6 +112,7 @@ CREATE TABLE IF NOT EXISTS united_startup_read(
     {
         using var doc=JsonDocument.Parse(header.FullHeader);
         var source=doc.RootElement;
+        PutMalFrameReceipts(db,tx,scope,header,source);
         var small=new JsonObject();
         foreach(var field in new[]{"schemaVersion","server","profile","malAccount","languageRevision","malConnection",
             "libraries","legacyLibraries","carouselRules"})

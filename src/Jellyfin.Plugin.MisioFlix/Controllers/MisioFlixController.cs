@@ -731,7 +731,7 @@ public sealed class MisioFlixController : ControllerBase
 #if UNITED_ENGINE_DEVELOPMENT
     // Deliberately test-build only. No untrusted profile or server argument.
     // 409 is the same result for a missing, oversized or unprovable slice.
-    public sealed record UnitedPartialRequest(string Kind,string? Revision,string[]? Ids,string? Key,int? Limit=null,string? Seed=null,string? Mode=null);
+    public sealed record UnitedPartialRequest(string Kind,string? Revision,string[]? Ids,string? Key,int? Limit=null,string? Seed=null,string? Mode=null,bool IncludeMalFrames=false);
     [HttpPost("api/catalog/united/partial")]
     [Authorize]
     [RequestSizeLimit(32000)]
@@ -746,6 +746,7 @@ public sealed class MisioFlixController : ControllerBase
             input.Kind=="random"&&input.Seed is null||
             input.Kind=="history"&&input.Mode is not ("recent" or "finish" or "oldest-played" or "rewatches")||
             input.Kind!="history"&&input.Mode is not null)return BadRequest();
+        if(input.IncludeMalFrames&&(input.Kind=="startup"||input.Revision is null))return BadRequest();
         Func<bool>? guard=null;
         void Capture(Func<bool> current)=>guard=current;
         object? payload=null;
@@ -762,30 +763,30 @@ public sealed class MisioFlixController : ControllerBase
             {
                 var ids=new List<Guid>();
                 foreach(var id in input.Ids){if(!Guid.TryParseExact(id,"N",out var parsed)||parsed==Guid.Empty||ids.Contains(parsed))return BadRequest();ids.Add(parsed);}
-                var p=await _catalog.ReadUnitedEngineSliceAsync(Request,ids,input.Revision,cancel,Capture).ConfigureAwait(false);
+                var p=await _catalog.ReadUnitedEngineSliceAsync(Request,ids,input.Revision,cancel,Capture,includeMalFrames:input.IncludeMalFrames).ConfigureAwait(false);
                 if(p is not null)payload=new{kind="slice",server=p.Scope.Server.ToString("N"),profile=p.Scope.Profile.ToString("N"),
-                    revision=p.Revision,malAccount=p.MalAccount,reconciliationPending=p.ReconciliationPending,
+                    revision=p.Revision,malAccount=p.MalAccount,reconciliationPending=p.ReconciliationPending,malFrames=p.MalFrames,
                     rows=p.Rows.Select(r=>new{id=r.Id.ToString("N"),json=r.Json}).ToArray()};
             }
             else if(input.Kind is ("latest" or "random" or "history")&&input.Ids is null&&input.Key is {Length:>0 and <=20064} rankKey&&input.Revision is not null)
             {
                 int limit=input.Limit??10;
                 var p=await _catalog.ReadUnitedEngineViewAsync(Request,rankKey,0,limit,input.Revision,cancel,Capture,
-                    latestPreview:input.Kind=="latest",randomSeed:input.Seed,historyMode:input.Mode).ConfigureAwait(false);
+                    latestPreview:input.Kind=="latest",randomSeed:input.Seed,historyMode:input.Mode,includeMalFrames:input.IncludeMalFrames).ConfigureAwait(false);
                 if(p is not null&&p.NextOffset is null&&!p.ReconciliationPending)
                     payload=new{kind=input.Kind,server=p.Scope.Server.ToString("N"),profile=p.Scope.Profile.ToString("N"),
                         revision=p.Revision,malAccount=p.MalAccount,key=p.Key,offset=0,nextOffset=(int?)null,seed=input.Seed,mode=input.Mode,limit,
-                        reconciliationPending=false,rows=p.Rows.Select(r=>new{id=r.Id.ToString("N"),json=r.Json}).ToArray()};
+                        reconciliationPending=false,malFrames=p.MalFrames,rows=p.Rows.Select(r=>new{id=r.Id.ToString("N"),json=r.Json}).ToArray()};
             }
             else if(input.Kind=="view"&&input.Ids is null&&input.Key is {Length:>0 and <=20064} key&&input.Revision is not null)
             {
                 // Canonical ID order is not UI ranking. Only a complete
                 // bounded view is suitable for the existing latest sorter.
-                var p=await _catalog.ReadUnitedEngineViewAsync(Request,key,0,128,input.Revision,cancel,Capture,wholeView:true).ConfigureAwait(false);
+                var p=await _catalog.ReadUnitedEngineViewAsync(Request,key,0,128,input.Revision,cancel,Capture,wholeView:true,includeMalFrames:input.IncludeMalFrames).ConfigureAwait(false);
                 if(p is not null&&p.NextOffset is null&&!p.ReconciliationPending)
                     payload=new{kind="view",server=p.Scope.Server.ToString("N"),profile=p.Scope.Profile.ToString("N"),
                         revision=p.Revision,malAccount=p.MalAccount,key=p.Key,offset=p.Offset,nextOffset=p.NextOffset,
-                        reconciliationPending=p.ReconciliationPending,rows=p.Rows.Select(r=>new{id=r.Id.ToString("N"),json=r.Json}).ToArray()};
+                        reconciliationPending=p.ReconciliationPending,malFrames=p.MalFrames,rows=p.Rows.Select(r=>new{id=r.Id.ToString("N"),json=r.Json}).ToArray()};
             }
             else return BadRequest();
             cancel.ThrowIfCancellationRequested();

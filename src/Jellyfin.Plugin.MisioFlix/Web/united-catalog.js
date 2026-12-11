@@ -423,10 +423,11 @@
     need(typeof getSession==='function'&&typeof transport==='function','Missing United partial adapter');
     let epoch=0;const controllers=new Set();
     function invalidate(){epoch++;for(const c of controllers)c.abort();controllers.clear();}
-    async function read(kind,requested,expectedRevision,viewKey=null,rankLimit=10,seed=null,mode=null){
+    async function read(kind,requested,expectedRevision,viewKey=null,rankLimit=10,seed=null,mode=null,includeMalFrames=false){
       const session=getSession(),identity=sessionKey(session),gen=epoch;
       need(identity,'No authenticated United session');
       need(expectedRevision===null||hash(expectedRevision),'Invalid United partial revision');
+      need(typeof includeMalFrames==='boolean'&&(!includeMalFrames||kind!=='startup'&&hash(expectedRevision)),'Invalid United MAL frame request');
       if(kind==='slice')need(partialIds(requested)&&requested.length>0,'Invalid United partial IDs');
       if(['view','latest','random','history'].includes(kind))need(hash(expectedRevision)&&typeof viewKey==='string'&&viewKey.length>0&&viewKey.length<=20064,'Invalid United partial view');
       if(kind==='history')need(['recent','finish','oldest-played','rewatches'].includes(mode),'Invalid United history mode');
@@ -440,7 +441,7 @@
           const value=await storage.readRevision(diskKey(scope));if(hash(value))hint=value;
         }catch(e){if(current())onError(e);}
         need(current(),'United partial session superseded');
-        const reply=Promise.resolve().then(()=>transport({kind,revision:hint,ids,key:viewKey,...(rankLimit!==10?{limit:rankLimit}:{}),...(seed?{seed}:{}),...(mode?{mode}:{})},
+        const reply=Promise.resolve().then(()=>transport({kind,revision:hint,ids,key:viewKey,...(rankLimit!==10?{limit:rankLimit}:{}),...(seed?{seed}:{}),...(mode?{mode}:{}),...(includeMalFrames?{includeMalFrames:true}:{})},
           {signal:controller.signal,scope})).then(value=>({value}),error=>({failed:true,error}));
         // Local read overlaps the authenticated request; a failure here
         // does not prevent a complete live partial response.
@@ -497,14 +498,32 @@
           if(metadata)need(entry.row.library_ids.every(id=>metadata.libraries.some(l=>l.id===id)),'United partial inaccessible library');
           rows.push(entry.row);
         }
+        let malFrames=null;
+        if(includeMalFrames){
+          const ids=new Set();
+          for(const row of rows){
+            const w=row.watch;
+            if(w?.anime!==true||['unwatched','started','watched'].includes(w.localState))continue;
+            need(Number.isSafeInteger(w.malId)&&w.malId>0&&w.malId<=2147483647,'Invalid United MAL binding');
+            ids.add(String(w.malId));
+          }
+          need(!p.reconciliationPending&&plain(p.malFrames)&&Object.keys(p.malFrames).length===ids.size&&
+            (!ids.size||p.malAccount>0)&&Object.entries(p.malFrames).every(([k,s])=>ids.has(k)&&
+              ['completed','watching','on_hold','dropped','plan_to_watch','absent'].includes(s)),'Invalid United MAL frame receipt');
+          malFrames={...p.malFrames};
+        }else need(p.malFrames==null,'Unexpected United MAL frame receipt');
         need(current()&&!controller.signal.aborted,'United partial session superseded');
         // Not a full projection: no ready()/coverage or writes to full cache.
         return frozen({kind,server:scope.server,profile:scope.profile,revision:p.revision,malAccount:p.malAccount,
-          metadata,rows,...(['view','latest','random','history'].includes(kind)?{key:viewKey,offset:0,nextOffset:null}:{}),...(['latest','random','history'].includes(kind)?{limit:rankLimit,seed,mode}: {}),resumeDeferred:kind==='startup'?p.resumeDeferred:false,reconciliationPending:p.reconciliationPending});
+          metadata,rows,...(includeMalFrames?{malFrames}:{}),...(['view','latest','random','history'].includes(kind)?{key:viewKey,offset:0,nextOffset:null}:{}),...(['latest','random','history'].includes(kind)?{limit:rankLimit,seed,mode}: {}),resumeDeferred:kind==='startup'?p.resumeDeferred:false,reconciliationPending:p.reconciliationPending});
       }finally{controllers.delete(controller);}
     }
     return Object.freeze({startup:(revision=null)=>read('startup',null,revision),
-      slice:(ids,revision=null)=>read('slice',ids,revision),view:(key,revision)=>read('view',null,revision,key),latest:(key,revision,limit=10)=>read('latest',null,revision,key,limit),random:(key,revision,seed,limit=10)=>read('random',null,revision,key,limit,seed),history:(key,revision,mode,limit=10)=>read('history',null,revision,key,limit,null,mode),invalidate});
+      slice:(ids,revision=null,mal=false)=>read('slice',ids,revision,null,10,null,null,mal),
+      view:(key,revision,mal=false)=>read('view',null,revision,key,10,null,null,mal),
+      latest:(key,revision,limit=10,mal=false)=>read('latest',null,revision,key,limit,null,null,mal),
+      random:(key,revision,seed,limit=10,mal=false)=>read('random',null,revision,key,limit,seed,null,mal),
+      history:(key,revision,mode,limit=10,mal=false)=>read('history',null,revision,key,limit,null,mode,mal),invalidate});
   }
   function create({getSession,transport,storage=null,onError=()=>{},requireCoverage=[]}){
     need(typeof getSession==='function'&&typeof transport==='function','Missing United adapter');

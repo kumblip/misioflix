@@ -41,6 +41,7 @@ internal static class ProjectionViewTests
         JsonElement Media(Guid id,string type,string title,Guid[] boxes)
         {
             var n=JsonNode.Parse(Row(id,type,title,lib,boxes,[]).GetRawText())!.AsObject();n.Remove("member_ids");
+            if(id==movie)n["watch"]=JsonSerializer.SerializeToNode(new{anime=true,malId=101,resuming=true});
             return JsonSerializer.SerializeToElement(n);
         }
         var movieRow=Media(movie,"Movie","Movie",[box]);var rootRow=Media(root,"Series","Series",[]);var seasonRow=Media(season,"Season","Season",[]);
@@ -110,6 +111,9 @@ internal static class ProjectionViewTests
             proposal.Rows.Select(r=>r.Id).SequenceEqual(rankExpected),"large genre ranked prefix");
         Check(Read(rankedAuth,"genre-lang:"+genre,0,10,revision) is {Rows.Count:10} language&&
             language.Rows.Select(r=>r.Id).SequenceEqual(rankExpected),"large genre saved language prefix");
+        Check(Read(rankedAuth with {IncludeMalFrames=true},genre,0,10,revision) is {MalFrames:{Count:1}} malPage&&
+            malPage.MalFrames[101]=="watching","ranked proposal includes only selected MAL status");
+        Check(Read(rankedAuth,genre,0,10,revision) is {MalFrames:null},"ordinary rank omits MAL status");
         var recent=auth with {HistoryMode="recent"};
         var expectedRecent=all.Where(r=>r.GetProperty("history").ValueKind==JsonValueKind.Object&&r.GetProperty("history").GetProperty("lastPlayed").ValueKind==JsonValueKind.String)
             .OrderByDescending(r=>r.GetProperty("history").GetProperty("lastPlayed").GetString(),StringComparer.Ordinal)

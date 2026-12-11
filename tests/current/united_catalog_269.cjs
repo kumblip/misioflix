@@ -522,3 +522,34 @@ test('E.3c.3a history rank transport binds mode and limit, never accepts another
  response={...response,mode:'recent'};await assert.rejects(reader.history(f.key,f.a.revision,'finish'),/Incomplete/);
  await assert.rejects(reader.history(f.key,f.a.revision,'invalid'),/history mode/);
 });
+
+
+test('E.3c.3b authorized scoped MAL receipts preserve local precedence and mixed resume state',()=>{
+ const f=proposalFixture(),plan={...f.plans[0],mode:'random'},filters={...f.filters,audio:'all',watch:'completed'};
+ const r=f.r.map((row,i)=>({...row,watch:{anime:true,malId:101+i,resuming:i===0,localState:i===2?'watched':i===3?'started':null}}));
+ const page={...f.page,rows:r,malFrames:{101:'completed',102:'absent'}};
+ const read=(watch,p=page)=>proposalV.partialProposal(f.startup,p,plan,{...filters,watch},proposalRules,(_k,pool)=>pool);
+ assert.deepEqual(read('completed').items.map(x=>x.id),[r[0].id,r[2].id]);
+ assert.deepEqual(read('started').items.map(x=>x.id),[r[0].id,r[3].id]);
+ assert.deepEqual(read('unwatched').items.map(x=>x.id),[r[1].id]);
+ assert.equal(read('completed',{...page,malFrames:{101:'completed'}}),undefined);
+ assert.equal(read('completed',{...page,malFrames:{101:'unknown',102:'absent'}}),undefined);
+ assert.equal(read('completed',{...page,malAccount:0}),undefined);
+ assert.equal(read('completed',{...page,malFrames:null}),undefined);
+});
+test('E.3c.3b transport binds exact MAL receipt set to selected authorized rows and account',async()=>{
+ const f=proposalFixture(),r=f.r.map((row,i)=>({...row,watch:{anime:true,malId:101+i,localState:i===1?'watched':null,resuming:i===0}}));
+ const a=snapshot(header(),r);let request;
+ const base={...f.page,revision:a.revision,rows:[...a.entries.values()],malFrames:{101:'completed',103:'absent',104:'on_hold'}};
+ let response=base;
+ const reader=U.createPartialReader({getSession:()=>({server:S,profile:A,session:'A'}),transport:async req=>{request=req;return response}});
+ const p=await reader.view(f.key,a.revision,true);
+ assert.equal(request.includeMalFrames,true);assert.deepEqual(p.malFrames,base.malFrames);assert.ok(Object.isFrozen(p.malFrames));
+ for(const bad of [{...base,malFrames:{...base.malFrames,102:'watching'}},{...base,malFrames:{101:'completed'}},
+   {...base,malFrames:{...base.malFrames,104:'unknown'}},{...base,malAccount:0},{...base,profile:B}]){
+  response=bad;await assert.rejects(reader.view(f.key,a.revision,true),/Invalid/);
+ }
+ response=base;await assert.rejects(reader.view(f.key,a.revision),/Unexpected/);
+ response={...base,malFrames:null};assert.equal((await reader.view(f.key,a.revision)).malFrames,undefined);
+ await assert.rejects(reader.slice([r[0].id],null,true),/MAL frame request/);
+});

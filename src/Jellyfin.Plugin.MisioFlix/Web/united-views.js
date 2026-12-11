@@ -235,11 +235,21 @@
       if(!filters.anime&&rules.isAnime(row,animeIds))continue;
       if(!rules.languageMatches(row,'audio',filters.audio)||!rules.languageMatches(row,'subtitles',filters.subtitles))continue;
       if(filters.watch!=='all'){
-        // Same frame function as Home. Unknown or MAL-dependent status
-        // requires the full authenticated MAL frame, never guess from row.watch_status.
+        // Same frame as Home: local history first. Only the exact scoped
+        // server receipt can supply MAL-dependent state, including absence
+        // from a complete archive. No localStorage or full MAL hydration.
         const input=row.watch;
-        if(!input||typeof input!=='object'||input.anime===true&&!rules.localWatchState(input.localState))return undefined;
-        const status=rules.normalizeWatchStatus(rules.recommendationFrameStatus(row.id,input,null),{caseInsensitive:true});
+        if(!input||typeof input!=='object')return undefined;
+        let malFrame=null;
+        if(input.anime===true&&!rules.localWatchState(input.localState)){
+          const key=String(input.malId);
+          if(page.malAccount<=0||!Number.isSafeInteger(input.malId)||input.malId<=0||
+            !page.malFrames||!Object.hasOwn(page.malFrames,key))return undefined;
+          const state=page.malFrames[key]==='absent'?'unwatched':rules.malWatchState(page.malFrames[key]);
+          if(state==='unknown')return undefined;
+          malFrame=(_id,malId,resuming)=>rules.malFrameState(state,malId,resuming);
+        }
+        const status=rules.normalizeWatchStatus(rules.recommendationFrameStatus(row.id,input,malFrame),{caseInsensitive:true});
         if(!['unwatched','started','completed','mixed'].includes(status))return undefined;
         if(!rules.shelfWatchMatches(status,filters.watch))continue;
       }

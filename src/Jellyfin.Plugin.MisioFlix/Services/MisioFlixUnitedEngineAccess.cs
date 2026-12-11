@@ -95,15 +95,15 @@ public sealed partial class MisioFlixCatalogService
     // Separate bounded reads; no route, no client-provided profile, no full
     // startup/resume read. Both share the same live policy and scope checks.
     internal Task<ProjectionSlice?> ReadUnitedEngineSliceAsync(HttpRequest caller,IReadOnlyList<Guid> ids,
-        string? revision,CancellationToken cancel,Action<Func<bool>>? captureGuard=null)
-        =>ReadUnitedEnginePageAsync<ProjectionSlice>(caller,revision,null,ids,0,0,cancel,captureGuard,false,false,null,null);
+        string? revision,CancellationToken cancel,Action<Func<bool>>? captureGuard=null,bool includeMalFrames=false)
+        =>ReadUnitedEnginePageAsync<ProjectionSlice>(caller,revision,null,ids,0,0,cancel,captureGuard,false,false,null,null,includeMalFrames);
 
     internal Task<ProjectionViewPage?> ReadUnitedEngineViewAsync(HttpRequest caller,string key,int offset,int limit,
-        string? revision,CancellationToken cancel,Action<Func<bool>>? captureGuard=null,bool wholeView=false,bool latestPreview=false,string? randomSeed=null,string? historyMode=null)
-        =>ReadUnitedEnginePageAsync<ProjectionViewPage>(caller,revision,key,null,offset,limit,cancel,captureGuard,wholeView,latestPreview,randomSeed,historyMode);
+        string? revision,CancellationToken cancel,Action<Func<bool>>? captureGuard=null,bool wholeView=false,bool latestPreview=false,string? randomSeed=null,string? historyMode=null,bool includeMalFrames=false)
+        =>ReadUnitedEnginePageAsync<ProjectionViewPage>(caller,revision,key,null,offset,limit,cancel,captureGuard,wholeView,latestPreview,randomSeed,historyMode,includeMalFrames);
 
     private async Task<T?> ReadUnitedEnginePageAsync<T>(HttpRequest caller,string? revision,string? key,
-        IReadOnlyList<Guid>? ids,int offset,int limit,CancellationToken cancel,Action<Func<bool>>? captureGuard,bool wholeView,bool latestPreview,string? randomSeed,string? historyMode) where T:class
+        IReadOnlyList<Guid>? ids,int offset,int limit,CancellationToken cancel,Action<Func<bool>>? captureGuard,bool wholeView,bool latestPreview,string? randomSeed,string? historyMode,bool includeMalFrames) where T:class
     {
         try
         {
@@ -128,7 +128,7 @@ public sealed partial class MisioFlixCatalogService
                 restricted=null;
             }
             else if(restricted is null)return null;
-            if((latestPreview||randomSeed is not null||historyMode is not null)&&restricted is not null)return null;
+            if((latestPreview||randomSeed is not null||historyMode is not null||includeMalFrames)&&restricted is not null)return null;
             using var info=await GetJsonAsync(origin,"System/Info/Public",auth,cancel).ConfigureAwait(false);
             if(!Guid.TryParse(Text(Get(info.RootElement,"Id")),out var server)||server==Guid.Empty)return null;
             var scope=new Scope(server,profile);var nativeScope=new UnitedCatalogScope(server,profile);
@@ -141,6 +141,29 @@ public sealed partial class MisioFlixCatalogService
             var store=new EngineStore(Path.Combine(Path.GetDirectoryName(_homePreferencesPath)!,
                 "united-database-v1",UnitedCatalogStore.DatabaseName));
             bool restrictedFamily=false;
+            Func<bool>? malGuard=null;
+            bool PublishCurrent()=>Current()&&(!includeMalFrames||malGuard?.Invoke()==true)&&Current();
+            bool VerifyMalFrames(IReadOnlyList<ReadProjectionRow> rows,IReadOnlyDictionary<int,string>? frames)
+            {
+                if(!includeMalFrames)return true;
+                if(frames is null||!Current())return false;
+                var ids=EngineStore.MalFrameIds(rows);
+                if(ids is null||!ids.SetEquals(frames.Keys))return false;
+                // The selected native root was already live-authorized.
+                // Re-read the same independent NFO MAL binding as the
+                // normal recommendation watch frame, not a localStorage ID.
+                foreach(var row in rows)
+                {
+                    using var doc=JsonDocument.Parse(row.Json);var watch=Get(doc.RootElement,"watch");
+                    if(Get(watch,"anime").ValueKind!=JsonValueKind.True||Text(Get(watch,"localState")) is "unwatched" or "started" or "watched")continue;
+                    var type=Text(Get(doc.RootElement,"type"));var local=_library.GetItemById(row.Id);
+                    if(local is null||type is not ("Movie" or "Series")||Plugin.Instance?.Configuration.WebMalEnabled==false||
+                        AnimeSourceForItem(_library,local).Length==0||
+                        !Get(watch,"malId").TryGetInt32(out var id)||ReadNfo(local.Path,type,copyGenres:false)?.MalId!=id)return false;
+                }
+                malGuard=_mal.VerifyUnitedMalFrames(uid,account,frames);
+                return PublishCurrent();
+            }
             async Task<bool> Verify(Scope actual,int linked,string? context,IReadOnlyList<ReadProjectionRow> rows,IReadOnlyList<ReadProjectionRow>? closure,string? viewKey,bool pending,CancellationToken ct,IReadOnlyList<ReadProjectionRow>? whole=null)
             {
                 if(!Current()||actual!=scope||linked!=account)return false;
@@ -190,18 +213,20 @@ public sealed partial class MisioFlixCatalogService
             object? result;
             if(ids is not null)
                 result=await store.ReadAuthorizedSliceAsync(new SliceAuthorization(scope,
-                    (p,ct)=>Verify(p.Scope,p.MalAccount,p.AccessContext,p.Rows,p.AccessRows,null,p.ReconciliationPending,ct),Current,true,true),
+                    async(p,ct)=>await Verify(p.Scope,p.MalAccount,p.AccessContext,p.Rows,p.AccessRows,null,p.ReconciliationPending,ct).ConfigureAwait(false)&&
+                        VerifyMalFrames(p.Rows,p.MalFrames),Current,true,true,IncludeMalFrames:includeMalFrames),
                     ids,revision,()=>DateTimeOffset.UtcNow,cancel).ConfigureAwait(false);
             else if(key is not null)
                 result=await store.ReadAuthorizedViewPageAsync(new ViewAuthorization(scope,
-                    (p,ct)=>Verify(p.Scope,p.MalAccount,p.AccessContext,p.Rows,p.AccessRows,p.Key,p.ReconciliationPending,ct,p.AccessViewRows),Current,true,true,RequireWholeView:restricted is not null||wholeView,LatestPreview:latestPreview,RandomSeed:randomSeed,HistoryMode:historyMode),
+                    async(p,ct)=>await Verify(p.Scope,p.MalAccount,p.AccessContext,p.Rows,p.AccessRows,p.Key,p.ReconciliationPending,ct,p.AccessViewRows).ConfigureAwait(false)&&
+                        VerifyMalFrames(p.Rows,p.MalFrames),Current,true,true,RequireWholeView:restricted is not null||wholeView,LatestPreview:latestPreview,RandomSeed:randomSeed,HistoryMode:historyMode,IncludeMalFrames:includeMalFrames),
                     key,offset,limit,revision,()=>DateTimeOffset.UtcNow,cancel).ConfigureAwait(false);
             else return null;
             cancel.ThrowIfCancellationRequested();
             if((restrictedFamily||content is not null)&&result is ProjectionSlice {ReconciliationPending:true})return null;
             if(restricted is not null&&result is ProjectionViewPage {ReconciliationPending:true})return null;
-            if(result is not T typed||!Current())return null;
-            captureGuard?.Invoke(Current);return typed;
+            if(result is not T typed||!PublishCurrent())return null;
+            captureGuard?.Invoke(PublishCurrent);return typed;
         }
         catch(Exception ex) when(ex is HttpRequestException or UnauthorizedAccessException or JsonException or
             InvalidOperationException or ArgumentException or IOException)

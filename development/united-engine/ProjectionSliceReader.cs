@@ -8,6 +8,7 @@ internal sealed record ReadProjectionRow(Guid Id,string Json);
 internal sealed record ProjectionSlice(Scope Scope,string Revision,int MalAccount,
     IReadOnlyList<ReadProjectionRow> Rows,bool ReconciliationPending)
 {
+    internal IReadOnlyDictionary<int,string>? MalFrames {get;init;}
     // Internal authorization input only; cleared before returning to host.
     [System.Text.Json.Serialization.JsonIgnore]
     internal string? AccessContext {get;init;}
@@ -25,7 +26,7 @@ internal sealed record ProjectionSlice(Scope Scope,string Revision,int MalAccoun
 // same request, access ticket, account and configuration through publication.
 // A receipt is not a permission grant; the host must also guard wire publish.
 internal sealed record SliceAuthorization(Scope Scope,
-    Func<ProjectionSlice,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false,bool RequireAccessRelations=false);
+    Func<ProjectionSlice,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false,bool RequireAccessRelations=false,bool IncludeMalFrames=false);
 
 internal sealed partial class EngineStore
 {
@@ -181,6 +182,11 @@ CREATE TABLE IF NOT EXISTS united_read_anchor(
                 stamp=captured;
                 var rows=ReadSliceRows(db,tx,scope,ids,cancel);if(rows is null)return null;
                 candidate=new(scope,stamp.Anchor.Revision,stamp.Anchor.MalAccount,rows,SlicePending(stamp,at));
+                if(authorization.IncludeMalFrames)
+                {
+                    if(SlicePending(stamp,at)||ReadMalFrames(db,tx,scope,stamp,rows) is not { } frames)return null;
+                    candidate=candidate with {MalFrames=frames};
+                }
                 if(authorization.RequireAccessContext)
                 {
                     var context=ReadStartupPayload(db,tx,scope,stamp.Anchor.Revision);
@@ -203,9 +209,11 @@ CREATE TABLE IF NOT EXISTS united_read_anchor(
             using(var tx=db.BeginTransaction(deferred:true))
                 if(ReadSliceStamp(db,tx,scope)!=stamp||authorization.RequireAccessContext&&
                     ReadStartupPayload(db,tx,scope,stamp.Anchor.Revision)?.Hash!=contextHash||
-                    authorization.RequireAccessRelations&&!AccessClosureCurrent(db,tx,scope,candidate.AccessRows,cancel))return null;
+                    authorization.RequireAccessRelations&&!AccessClosureCurrent(db,tx,scope,candidate.AccessRows,cancel)||
+                    authorization.IncludeMalFrames&&(!MalFramesCurrent(db,tx,scope,stamp,candidate.Rows,candidate.MalFrames)||
+                        !AccessClosureCurrent(db,tx,scope,candidate.Rows,cancel)))return null;
             var latest=clock();
-            if(latest<at||!authorization.StillCurrent())return null;
+            if(latest<at||!authorization.StillCurrent()||authorization.IncludeMalFrames&&SlicePending(stamp,latest))return null;
             cancel.ThrowIfCancellationRequested();
             return candidate with {AccessContext=null,AccessRows=null,ReconciliationPending=SlicePending(stamp,latest)};
         }

@@ -9,6 +9,7 @@ namespace MisioFlix.United.Development;
 internal sealed record ProjectionViewPage(Scope Scope,string Revision,int MalAccount,string Key,int Offset,
     IReadOnlyList<ReadProjectionRow> Rows,int? NextOffset,bool ReconciliationPending)
 {
+    internal IReadOnlyDictionary<int,string>? MalFrames {get;init;}
     // Internal authorization input only; cleared before returning to host.
     [System.Text.Json.Serialization.JsonIgnore]
     internal string? AccessContext {get;init;}
@@ -21,7 +22,7 @@ internal sealed record ProjectionViewPage(Scope Scope,string Revision,int MalAcc
 // every returned row and sensitive reference, and the same request/account/
 // policy through publication. No global or ID-only permission check.
 internal sealed record ViewAuthorization(Scope Scope,
-    Func<ProjectionViewPage,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false,bool RequireAccessRelations=false,bool RequireWholeView=false,bool LatestPreview=false,string? RandomSeed=null,string? HistoryMode=null);
+    Func<ProjectionViewPage,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false,bool RequireAccessRelations=false,bool RequireWholeView=false,bool LatestPreview=false,string? RandomSeed=null,string? HistoryMode=null,bool IncludeMalFrames=false);
 
 internal sealed partial class EngineStore
 {
@@ -437,6 +438,11 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
                 }
                 candidate=new(scope,slice.Anchor.Revision,slice.Anchor.MalAccount,key,offset,rows,next,SlicePending(slice,at))
                     {AccessViewRows=wholeRows};
+                if(authorization.IncludeMalFrames)
+                {
+                    if(SlicePending(slice,at)||ReadMalFrames(db,tx,scope,slice,rows) is not { } frames)return null;
+                    candidate=candidate with {MalFrames=frames};
+                }
                 if(authorization.RequireAccessContext)
                 {
                     var context=ReadStartupPayload(db,tx,scope,slice.Anchor.Revision);
@@ -459,12 +465,14 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
                 if(ReadSliceStamp(db,tx,scope)!=slice||ReadViewStamp(db,tx,scope,slice)!=view||
                     authorization.RequireAccessContext&&ReadStartupPayload(db,tx,scope,slice.Anchor.Revision)?.Hash!=contextHash||
                     authorization.RequireAccessRelations&&!AccessClosureCurrent(db,tx,scope,candidate.AccessRows,cancel)||
+                    authorization.IncludeMalFrames&&(!MalFramesCurrent(db,tx,scope,slice,candidate.Rows,candidate.MalFrames)||
+                        !AccessClosureCurrent(db,tx,scope,candidate.Rows,cancel))||
                     ranked&&((random?ReadRandomPreview(db,tx,scope,slice,view,key,limit,authorization.RandomSeed!,cancel):
                         history?ReadHistoryRank(db,tx,scope,view,key,limit,authorization.HistoryMode!):ReadLatestPreview(db,tx,scope,view,key,limit)) is not { } latestIds||
                         !latestIds.SequenceEqual(rankedIds!)||!AccessClosureCurrent(db,tx,scope,candidate.Rows,cancel))||
                     authorization.RequireWholeView&&(!ReadViewIds(db,tx,scope,slice,view,key,0,SliceRowLimit+1,cancel).SequenceEqual(wholeIds!)||
                     !AccessClosureCurrent(db,tx,scope,candidate.AccessViewRows,cancel)))return null;
-            var latest=clock();if(latest<at||!authorization.StillCurrent()||ranked&&SlicePending(slice,latest))return null;
+            var latest=clock();if(latest<at||!authorization.StillCurrent()||(ranked||authorization.IncludeMalFrames)&&SlicePending(slice,latest))return null;
             cancel.ThrowIfCancellationRequested();
             return candidate with {AccessContext=null,AccessRows=null,AccessViewRows=null,ReconciliationPending=SlicePending(slice,latest)};
         }

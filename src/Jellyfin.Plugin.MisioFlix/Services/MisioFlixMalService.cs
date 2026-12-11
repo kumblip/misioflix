@@ -91,6 +91,41 @@ public sealed class MisioFlixMalService
         var user=UserId(userId);if(account<=0)return null;var domain=EnsureArchiveMigrated(user,account);
         return ArchiveDb.ReadSourceRecord(domain,user,"meta") is { } row?UnitedCatalogStore.ReadSourceValue<ArchiveMeta>(row).Revision:"absent";
     }
+#if UNITED_ENGINE_DEVELOPMENT
+    // Verify the exact selected status receipts against the CURRENT local
+    // account archive. No HTTP, cache hydration, migration or full read.
+    // The returned guard compares metadata at wire publication: all
+    // authoritative archive writes replace its revision in the same tx.
+    internal Func<bool>? VerifyUnitedMalFrames(string userId,int account,IReadOnlyDictionary<int,string> expected)
+    {
+        if(expected.Count==0)return ()=>LinkedMalAccountId(userId)==account;
+        if(account<=0||expected.Count>128||expected.Keys.Any(id=>id<=0)||LinkedMalAccountId(userId)!=account)return null;
+        var user=UserId(userId);var domain=ArchiveDomain(user,account);
+        var keys=expected.Keys.Select(id=>id.ToString(CultureInfo.InvariantCulture)).Append("meta").ToArray();
+        var rows=ArchiveDb.ReadSourceRecordsBounded(domain,user,keys);
+        if(rows is null||rows["meta"] is not { } raw)return null;
+        var meta=JsonSerializer.Deserialize<ArchiveMeta>(raw);
+        if(meta is null||meta.Account!=account||!meta.Complete||!Guid.TryParseExact(meta.Revision,"N",out var revision)||revision==Guid.Empty)return null;
+        foreach(var (id,status) in expected)
+        {
+            var json=rows[id.ToString(CultureInfo.InvariantCulture)];
+            if(json is null){if(status!="absent")return null;continue;}
+            using var doc=JsonDocument.Parse(json);var entry=doc.RootElement;
+            if(entry.ValueKind!=JsonValueKind.Object||!entry.TryGetProperty("node",out var node)||node.ValueKind!=JsonValueKind.Object||
+               !node.TryGetProperty("id",out var nodeId)||nodeId.ValueKind!=JsonValueKind.Number||!nodeId.TryGetInt32(out var actual)||actual!=id||
+               !entry.TryGetProperty("list_status",out var list)||list.ValueKind!=JsonValueKind.Object||
+               !list.TryGetProperty("status",out var state)||state.ValueKind!=JsonValueKind.String||
+               state.GetString()!=status||status=="absent")return null;
+        }
+        bool Current()
+        {
+            try{return LinkedMalAccountId(userId)==account&&ArchiveDb.ReadSourceRecordsBounded(domain,user,new[]{"meta"}) is { } latest&&
+                latest["meta"]==raw&&LinkedMalAccountId(userId)==account;}
+            catch(Exception ex) when(ex is IOException or InvalidOperationException or JsonException or Microsoft.Data.Sqlite.SqliteException or UnauthorizedAccessException){return false;}
+        }
+        return Current()?Current:null;
+    }
+#endif
     internal LocalArchive? ReadLocalArchive(string userId,int account)
     {
         var user=UserId(userId);if(account<=0)return null;var path=LocalArchivePath(user,account);
