@@ -142,6 +142,75 @@
   // Delay source assignment, not card creation. IntersectionObserver accounts
   // for both horizontal shelf clipping and vertical scrolling. Weak metadata
   // survives temporary detachment without retaining discarded card DOM.
+  // Resolution upgrades are dormant until an actual layout change. Keep the
+  // original image mounted, only admit visible upgrades, and bound new work.
+  function createPosterUpgradeLoader(win,{allowUpgrade=()=>true}={}){
+    if(typeof win.IntersectionObserver!=='function'||typeof win.MutationObserver!=='function'||!win.document?.documentElement)return null;
+    const doc=win.document,root=doc.documentElement,selector='[data-mf-poster-upgrade]';
+    const tasks=new WeakMap(),observed=new Set(),shown=new Set(),active=new Map(),attempted=new WeakMap();
+    let io=null,mo=null,timer=0,frame=0,revision=0,stopped=false,changing=false;
+    const events=['resize','orientationchange','misioflix-appearance-changed'];
+    const stats={scans:0,started:0,completed:0,failedOrSkipped:0,peak:0};
+    function unwatch(link){if(observed.delete(link))io?.unobserve(link);shown.delete(link);}
+    function watch(link){if(io&&root.contains(link)&&tasks.has(link)&&!observed.has(link)){observed.add(link);io.observe(link);}}
+    function visit(node,fn){if(node.nodeType!==1)return;if(tasks.has(node))fn(node);for(const link of node.querySelectorAll(selector))if(tasks.has(link))fn(link);}
+    function schedule(){if(!stopped&&!changing&&!doc.hidden&&!frame)frame=win.requestAnimationFrame(drain);}
+    function permitted(){const c=win.navigator?.connection;return !doc.hidden&&!c?.saveData&&!['slow-2g','2g'].includes(c?.effectiveType)&&allowUpgrade();}
+    function requirement(link,task){
+      if(!root.contains(link)||!task.valid()||link.checkVisibility&&!link.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return 0;
+      const bounds=link.getBoundingClientRect();
+      if(!posterAreaClip(win,link,null,null,bounds))return 0;
+      return task.needed(bounds);
+    }
+    function drain(){
+      frame=0;if(stopped||changing||active.size>=2||!permitted())return;
+      const selected=[];
+      for(const link of shown){
+        if(!root.contains(link)){unwatch(link);continue;}
+        if(active.has(link))continue;
+        const task=tasks.get(link);if(!task)continue;
+        const height=requirement(link,task),last=attempted.get(link);
+        if(!height||last?.revision===revision&&last.height>=height)continue;
+        selected.push({link,task,height});if(selected.length>=2-active.size)break;
+      }
+      for(const {link,task,height} of selected){
+        if(active.size>=2)break;
+        attempted.set(link,{revision,height});active.set(link,task);
+        stats.started++;stats.peak=Math.max(stats.peak,active.size);
+        const valid=()=>{if(stopped||doc.hidden||active.get(link)!==task||tasks.get(link)!==task||changing)return false;const required=requirement(link,task);return required>0&&required<=height;};
+        Promise.resolve().then(()=>task.run(height,valid)).then(ok=>{if(ok)stats.completed++;else stats.failedOrSkipped++;},()=>{stats.failedOrSkipped++;}).finally(()=>{active.delete(link);schedule();});
+      }
+    }
+    function refresh(){
+      timer=0;if(stopped||doc.hidden){changing=false;return;}
+      changing=false;stats.scans++;
+      if(!io){
+        io=new win.IntersectionObserver(entries=>{
+          for(const entry of entries){const link=entry.target;if(!root.contains(link)){unwatch(link);continue;}if(entry.isIntersecting&&entry.intersectionRect.width>0&&entry.intersectionRect.height>0)shown.add(link);else shown.delete(link);}
+          schedule();
+        },{root:null,rootMargin:'0px',threshold:[0,0.00001]});
+        mo=new win.MutationObserver(records=>{
+          for(const record of records)for(const node of record.removedNodes)visit(node,link=>{if(!root.contains(link))unwatch(link);});
+          for(const record of records)for(const node of record.addedNodes)visit(node,watch);
+        });
+        mo.observe(root,{childList:true,subtree:true});
+        doc.addEventListener('load',settled,true);
+      }
+      for(const link of observed)io.unobserve(link);
+      observed.clear();shown.clear();
+      for(const link of root.querySelectorAll(selector))watch(link);
+    }
+    function changed(){if(stopped)return;revision++;changing=true;if(timer)win.clearTimeout(timer);if(frame)win.cancelAnimationFrame(frame);frame=0;timer=win.setTimeout(refresh,220);}
+    function settled(e){const link=e.target?.closest?.(selector);if(link&&shown.has(link))schedule();}
+    function visibility(){if(doc.hidden){if(frame)win.cancelAnimationFrame(frame);frame=0;}else if(io||changing)changed();}
+    for(const name of events)win.addEventListener(name,changed,{passive:true});
+    win.navigator?.connection?.addEventListener?.('change',schedule);
+    doc.addEventListener('visibilitychange',visibility);
+    return {register(link,task){if(stopped)return;tasks.set(link,task);link.dataset.mfPosterUpgrade='1';watch(link);},stats:()=>({...stats,active:active.size,armed:!!io,observed:observed.size}),stop(){
+      stopped=true;if(timer)win.clearTimeout(timer);if(frame)win.cancelAnimationFrame(frame);io?.disconnect();mo?.disconnect();observed.clear();shown.clear();
+      for(const name of events)win.removeEventListener(name,changed);doc.removeEventListener('load',settled,true);doc.removeEventListener('visibilitychange',visibility);win.navigator?.connection?.removeEventListener?.('change',schedule);
+    }};
+  }
   function createVisiblePosterLoader(win,{allowSpeculation=()=>true,onReuse=()=>{}}={}){
     if(typeof win.IntersectionObserver!=='function'||typeof win.MutationObserver!=='function'||!win.document?.documentElement)return null;
     const doc=win.document,root=doc.documentElement,selector='[data-mf-poster-pending]';
@@ -510,7 +579,7 @@
     }
     return Object.freeze({start,stop,clear,sample,mark,snapshot,observeWork,library,united,isActive:()=>active,generation:()=>generation});
   }
-  return Object.freeze({ createDiagnostics, createBrowserSampler, createHomeStartupProbe, createPosterStartupProbe, createHomePosterPriority, createVisiblePosterLoader, visiblePosterCards, primaryPosterHeight, routeKind, resourceKind });
+  return Object.freeze({ createDiagnostics, createBrowserSampler, createHomeStartupProbe, createPosterStartupProbe, createHomePosterPriority, createVisiblePosterLoader, createPosterUpgradeLoader, visiblePosterCards, primaryPosterHeight, routeKind, resourceKind });
 });
 
 // Browser session: explicit opt-in, bounded same-tab checkpoints, no automatic upload.

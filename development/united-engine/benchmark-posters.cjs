@@ -6,7 +6,7 @@ const source=fs.readFileSync(path.resolve(__dirname,'../../src/Jellyfin.Plugin.M
 const homeSource=fs.readFileSync(path.resolve(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
 const poolStart=homeSource.indexOf('  function imageFor('),poolEnd=homeSource.indexOf('  function ensureHomeCollectionPreviewObserver(){',poolStart),rendererStart=homeSource.indexOf('  let visiblePosterLoader;'),rendererEnd=homeSource.indexOf('    const stats=[];',rendererStart);
 assert.ok(poolStart>=0&&poolEnd>poolStart&&rendererStart>poolEnd&&rendererEnd>rendererStart);
-const rendererFixture=`(()=>{const owner='token',currentToken=()=>owner,registryIdentity=()=> 'server:user:'+owner,validId=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id),compactId=id=>id.replace(/-/g,''),own=(tag,cls)=>{const n=document.createElement(tag);n.className=cls;return n;},set=(n,k,v)=>{n.setAttribute(k,v);return n;},nativeDetails=()=> '#',queueHomeCollectionPreview=()=>{},adaptiveDelay=()=>0,recommendationCardInFlight=new Map(),rows=new Map(),recommendationRows=new Map(),adaptiveMetrics={posterSrcAssignments:0};let startupProbe=null;\n${homeSource.slice(poolStart,poolEnd)}\n${homeSource.slice(rendererStart,rendererEnd)}\nreturn link;}\nwindow.__mfRenderer={imageFor,makePoster,trackPoster,offerSharedPoster,sharedPosterStats,stats:()=>visiblePosterLoader?.stats(),note:r=>visiblePosterLoader?.note(r),stop:()=>visiblePosterLoader?.stop(),metrics:adaptiveMetrics,probe:p=>startupProbe={posterReplaced:p.replaced}};})();`;
+const rendererFixture=`(()=>{const owner='token',currentToken=()=>owner,registryIdentity=()=> 'server:user:'+owner,validId=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id),compactId=id=>id.replace(/-/g,''),own=(tag,cls)=>{const n=document.createElement(tag);n.className=cls;return n;},set=(n,k,v)=>{n.setAttribute(k,v);return n;},nativeDetails=()=> '#',queueHomeCollectionPreview=()=>{},adaptiveDelay=()=>0,recommendationCardInFlight=new Map(),rows=new Map(),recommendationRows=new Map(),adaptiveMetrics={posterSrcAssignments:0};let startupProbe=null;\n${homeSource.slice(poolStart,poolEnd)}\n${homeSource.slice(rendererStart,rendererEnd)}\nreturn link;}\nwindow.__mfRenderer={imageFor,makePoster,trackPoster,offerSharedPoster,sharedPosterStats,stats:()=>visiblePosterLoader?.stats(),note:r=>visiblePosterLoader?.note(r),stop:()=>{visiblePosterLoader?.stop();posterUpgradeLoader?.stop();},upgrades:()=>posterUpgradeLoader?.stats(),metrics:adaptiveMetrics,probe:p=>startupProbe={posterReplaced:p.replaced}};})();`;
 const reference=process.env.MF_POSTER_REFERENCE?fs.readFileSync(process.env.MF_POSTER_REFERENCE,'utf8'):null;
 const samples=Math.max(1,Number(process.env.MF_POSTER_SAMPLES)||3);
 // Deterministic RGB PNG with a gradient and textured bands, no external asset.
@@ -276,6 +276,53 @@ const server=http.createServer((req,res)=>{
    assert.equal(result.resources.length,1);assert.equal(requests.length-before,4,'three seeded images plus one missing adequate variant');
    assert.ok(result.events.some(e=>e.event==='home-first-complete-poster-rail'&&e.loaded===2),'startup probe tracks swapped ready image');
    console.log('MF_POSTER_REUSE '+JSON.stringify(result));
+   await context.close();
+  }
+  // Exercise actual renderer: resize, debounce, limited concurrency, no
+  // downscale, hidden/offscreen exclusion, failed upgrade preserves old node.
+  {
+   const context=await browser.newContext({viewport:{width:800,height:600},deviceScaleFactor:1});
+   const page=await context.newPage(),origin='http://127.0.0.1:'+server.address().port;await page.goto(origin);
+   await page.addStyleTag({content:'.mf-home-poster .mf-home-cover{width:100%;height:100%;object-fit:cover} .mf-home-poster{display:block}'});
+   await page.addScriptTag({url:origin+'/poster-renderer.js'});
+   const cdp=await context.newCDPSession(page);
+   // 8 Mbit/s downlink, 40 ms latency; actual PNG transfer, not a Jellyfin encoder.
+   await cdp.send('Network.enable');await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:40,downloadThroughput:1000000,uploadThroughput:500000});
+   await page.route('**/Items/cccccccccccccccccccccccccccccccc/Images/Primary?maxHeight=640&quality=84',route=>route.fulfill({status:404,body:''}));
+   const result=await page.evaluate(async()=>{
+    const api=window.__mfRenderer,rail=document.querySelector('#rail');
+    document.querySelector('#lower').remove();rail.style.cssText='display:flex;width:720px;height:400px;overflow-x:auto;overflow-y:hidden';
+    const wait=async(fn,label)=>{const end=performance.now()+12000;while(!fn()){if(performance.now()>end)throw Error(label+' '+JSON.stringify(api.upgrades()));await new Promise(r=>setTimeout(r,20));}};
+    const cards=[];
+    for(const id of ['a','b','c','d']){
+     const card=document.createElement('article');card.className='mf-home-card';card.style.cssText='flex:0 0 160px;height:400px';
+     const link=api.makePoster({id:id.repeat(32),type:'Movie',hasPrimary:true});link.style.cssText='width:160px;height:240px;position:relative';
+     card.append(link);rail.append(card);cards.push({card,link});
+    }
+    api.note(rail);
+    await wait(()=>cards.every(x=>x.link.querySelector('img')?.naturalWidth),'initial');
+    const old=cards.map(x=>x.link.querySelector('img'));
+    const initial=api.upgrades(),initialAssignments=api.metrics.posterSrcAssignments;
+    const size=w=>{for(const {card,link} of cards){card.style.flexBasis=w+'px';link.style.width=w+'px';link.style.height=w*1.5+'px';}window.dispatchEvent(new Event('misioflix-appearance-changed'));};
+    // Debounce four changes into one scan; only two cards are initially visible.
+    const start=performance.now();size(250);size(260);size(300);size(410);
+    await wait(()=>api.upgrades().started===2,'first two upgrades');
+    const preserved=cards.slice(0,2).every((x,i)=>x.link.querySelector('img')===old[i]&&old[i].naturalWidth);
+    await wait(()=>api.upgrades().completed===2&&api.upgrades().active===0,'first two complete');
+    const upgradeSeconds=(performance.now()-start)/1000,firstStats=api.upgrades();
+    const upgraded=cards.slice(0,2).every(x=>x.link.querySelector('img').getAttribute('src').includes('maxHeight=640'));
+    rail.scrollLeft=820;
+    await wait(()=>api.upgrades().failedOrSkipped>=1&&api.upgrades().active===0,'failure');
+    const failedPreserved=cards[2].link.querySelector('img')===old[2]&&old[2].naturalWidth>0;
+    const beforeShrink=api.metrics.posterSrcAssignments;
+    size(160);rail.scrollLeft=0;await new Promise(r=>setTimeout(r,700));
+    const shrinkRequests=api.metrics.posterSrcAssignments-beforeShrink;
+    const result={initial,initialAssignments,preserved,upgraded,upgradeSeconds,firstStats,failedPreserved,shrinkRequests,stats:api.upgrades(),assignments:api.metrics.posterSrcAssignments};
+    api.stop();return result;
+   });
+   assert.equal(result.initial.armed,false);assert.equal(result.initial.started,0);assert.equal(result.initialAssignments,4);
+   assert.ok(result.preserved&&result.upgraded&&result.failedPreserved,JSON.stringify(result));assert.equal(result.firstStats.scans,1);assert.equal(result.firstStats.peak,2);assert.equal(result.shrinkRequests,0);
+   console.log('MF_POSTER_UPGRADE '+JSON.stringify(result));
    await context.close();
   }
  }finally{await browser.close();await new Promise(r=>server.close(r));}
