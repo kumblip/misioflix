@@ -42,7 +42,7 @@
     adaptiveMetrics.slowReads++;adaptiveNetUntil=Math.max(adaptiveNetUntil,Date.now()+Math.min(5000,Math.max(1500,duration*2)));
   }
   function adaptiveDelay(){return Math.max(0,adaptiveCpuUntil-Date.now(),adaptiveNetUntil-Date.now());}
-  function adaptiveStats(){return {...adaptiveMetrics,observer:!!adaptiveObserver,frameObserver:!!adaptiveFrameObserver,cpuHoldMs:Math.max(0,adaptiveCpuUntil-Date.now()),readHoldMs:Math.max(0,adaptiveNetUntil-Date.now()),saveData:navigator.connection?.saveData===true};}
+  function adaptiveStats(){return {...adaptiveMetrics,posterVisibility:visiblePosterLoader?.stats?.()||null,observer:!!adaptiveObserver,frameObserver:!!adaptiveFrameObserver,cpuHoldMs:Math.max(0,adaptiveCpuUntil-Date.now()),readHoldMs:Math.max(0,adaptiveNetUntil-Date.now()),saveData:navigator.connection?.saveData===true};}
   function startAdaptiveObserver(){
     if(typeof PerformanceObserver!=='function')return;
     if(PerformanceObserver.supportedEntryTypes?.includes('longtask'))try{
@@ -1206,7 +1206,7 @@
   function deferPrimaryPoster(img,assign){
     const identity=registryIdentity();
     if(!identity||owner!==currentToken())return false;
-    visiblePosterLoader??=window.MisioFlixDiagnostics?.createVisiblePosterLoader?.(window);
+    visiblePosterLoader??=window.MisioFlixDiagnostics?.createVisiblePosterLoader?.(window,{allowSpeculation:()=>adaptiveDelay()<=0});
     if(!visiblePosterLoader)return false;
     visiblePosterLoader.defer(img,assign,()=>identity===registryIdentity()&&owner===currentToken());
     return true;

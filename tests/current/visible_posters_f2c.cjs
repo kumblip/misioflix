@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const {createVisiblePosterLoader}=require('../../src/Jellyfin.Plugin.MisioFlix/Web/diagnostics.js');
 let callback,mutation,visibility,assigned=0,connected=new Set(),watched=new Set();
 const img=()=>({nodeType:1,dataset:{},querySelectorAll:()=>[]});
-const doc={hidden:false,documentElement:{contains:n=>connected.has(n)},addEventListener:(n,fn)=>visibility=fn,removeEventListener(){}};
+const doc={hidden:false,documentElement:{contains:n=>connected.has(n)},addEventListener:(n,fn)=>{if(n==='visibilitychange')visibility=fn;},removeEventListener(){}};
 const win={document:doc,IntersectionObserver:class{constructor(fn,opts){callback=fn;assert.equal(opts.rootMargin,'0px');assert.deepEqual(opts.threshold,[0,0.00001]);}observe(n){watched.add(n);}unobserve(n){watched.delete(n);}disconnect(){watched.clear();}},MutationObserver:class{constructor(fn){mutation=fn;}observe(){}disconnect(){}}};
 const loader=createVisiblePosterLoader(win);
 const a=img(),b=img(),c=img();
@@ -43,3 +43,31 @@ console.log('PASS F.2c.1: clipped visibility, hidden tab, detach/remount, scope 
  l.note(area);l.stop();assert.equal(frames.size,0);
 }
 console.log('PASS F.2c.2a: frame coalescing, read/write ordering, clipped geometry, scope and IO fallback');
+
+{
+ const listeners=new Map(),docListeners=new Map(),frames=new Map();let now=1000,seq=0,allowed=true,left=0,visibleReady=true;
+ const win3={...win,innerWidth:100,innerHeight:100,performance:{now:()=>now},navigator:{connection:{effectiveType:'4g',downlink:10,rtt:50}},
+  addEventListener:(n,fn)=>listeners.set(n,fn),removeEventListener:n=>listeners.delete(n),
+  requestAnimationFrame:fn=>{frames.set(++seq,fn);return seq;},cancelAnimationFrame:id=>frames.delete(id)};
+ win3.document={...doc,addEventListener:(n,fn)=>docListeners.set(n,fn),removeEventListener:n=>docListeners.delete(n)};
+ const rect=(l,r)=>({left:l,right:r,top:0,bottom:50,width:r-l,height:50});
+ const loaded=img();loaded.complete=true;loaded.getBoundingClientRect=()=>rect(0,100);
+ const make=(l,r)=>{const n=img(),events=new Map();n.getBoundingClientRect=()=>rect(l,r);n.addEventListener=(k,f)=>events.set(k,f);n.removeEventListener=k=>events.delete(k);n.finish=()=>events.get('load')?.();connected.add(n);return n;};
+ const next=make(100,150),next2=make(150,200),behind=make(-50,0);
+ const area={isConnected:true,clientWidth:100,clientHeight:50,scrollWidth:500,get scrollLeft(){return left;},getBoundingClientRect:()=>rect(0,100),
+  querySelectorAll:s=>s.includes('pending')?[behind,next2,next].filter(n=>n.dataset.mfPosterPending):[{isConnected:true,getBoundingClientRect:()=>rect(0,100),querySelector:()=>loaded}],contains:()=>true};
+ const l=createVisiblePosterLoader(win3,{allowSpeculation:()=>allowed});const order=[];
+ for(const n of [next,next2,behind])l.defer(n,()=>order.push(n));
+ const flush=()=>{const f=[...frames.values()];frames.clear();f.forEach(fn=>fn());};
+ l.note(area);flush();assert.equal(order.length,0);
+ now+=100;left=10;listeners.get('scroll')({target:area});flush();assert.equal(order.length,0,'no input');
+ listeners.get('wheel')({isTrusted:true});now+=100;left=20;win3.navigator.connection.saveData=true;listeners.get('scroll')({target:area});flush();assert.equal(order.length,0);
+ win3.navigator.connection.saveData=false;now+=100;left=30;allowed=false;listeners.get('scroll')({target:area});flush();assert.equal(order.length,0);
+ allowed=true;now+=100;left=40;loaded.complete=false;listeners.get('scroll')({target:area});flush();assert.equal(order.length,0);
+ loaded.complete=true;docListeners.get('load')({target:loaded});flush();assert.deepEqual(order,[next,next2]);assert.equal(next.fetchPriority,'low');assert.equal(l.stats().active,2);
+ callback([entry(next)]);assert.equal(next.fetchPriority,'auto');assert.equal(l.stats().promoted,1);
+ next.finish();next2.finish();assert.equal(l.stats().active,0);
+ now+=100;left=35;listeners.get('scroll')({target:area});flush();assert.deepEqual(order,[next,next2,behind]);
+ l.stop();assert.equal(listeners.size,0);
+}
+console.log('PASS F.2c.2b: user motion, network/CPU holds, visible-first, two ahead, direction, promotion and cleanup');

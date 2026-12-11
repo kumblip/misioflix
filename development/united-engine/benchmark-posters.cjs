@@ -33,6 +33,7 @@ const server=http.createServer((req,res)=>{
    const context=await browser.newContext({viewport:{width:device.width,height:device.height},deviceScaleFactor:device.visible===2?2:1,isMobile:device.visible===2,hasTouch:device.visible===2});
    const page=await context.newPage(),origin='http://127.0.0.1:'+server.address().port;
    await page.goto(origin+(mode==='reference'?'/reference':'/'));
+   if(mode==='gated')await page.evaluate(()=>{Object.defineProperty(navigator,'connection',{configurable:true,value:{effectiveType:'4g',downlink:10,rtt:50,saveData:false}});});
    async function run(label){
     const before=requests.length;
     const result=await page.evaluate(async({mode,label,sample})=>{
@@ -64,6 +65,28 @@ const server=http.createServer((req,res)=>{
      assert.equal(result.initialAssigned,device.visible,'only initially visible images receive a source');
      assert.ok(initial.every(x=>!x.includes('/off/')&&Number(x.split('/').at(-1))<device.visible),'no offscreen initial request');
      if(label===mode)assert.equal(initial.length,device.visible);
+     let ahead=null;
+     if(label===mode){
+      // A trusted horizontal wheel first reveals one partly visible poster,
+      // then leaves the next poster just outside the rail. Wait for the
+      // visible work and bounded speculation, then measure the next reveal.
+      await page.mouse.move(80,100);await page.mouse.wheel(80,0);
+      ahead=await page.evaluate(async count=>{
+       const rail=document.querySelector('#rail'),gate=window.__mfBenchGate;
+       const next=rail.children[count].querySelector('img'),following=rail.children[count+1].querySelector('img');
+       const start=performance.now();
+       while(!(next.complete&&next.naturalWidth>0)&&performance.now()-start<3000)await new Promise(r=>setTimeout(r,10));
+       const visibleLoaded=!!next.naturalWidth;
+       await new Promise(r=>setTimeout(r,230));
+       const before=!!following.naturalWidth,stats=gate.stats?.()||null,t=performance.now();
+       rail.scrollLeft=320;
+       while(!(following.complete&&following.naturalWidth>0)&&performance.now()-t<3000)await new Promise(r=>setTimeout(r,5));
+       return {visibleLoaded,prepared:before,loaded:!!following.naturalWidth,seconds:(performance.now()-t)/1000,stats};
+      },device.visible);
+      assert.ok(ahead.visibleLoaded&&ahead.loaded,'directional scroll reveals both posters');
+      if(mode==='gated'){assert.ok(ahead.stats.speculative<=2,'bounded speculation');assert.ok(ahead.prepared,'next poster prepared after visible work');}
+      else assert.equal(ahead.prepared,false,'reference does not speculate');
+     }
      scrolling=await page.evaluate(async count=>{
       const rail=document.querySelector('#rail'),lower=document.querySelector('#lower');
       const wait=async img=>{const t=performance.now();while(!(img.complete&&img.naturalWidth>0)&&performance.now()-t<5000)await new Promise(r=>setTimeout(r,20));return {loaded:!!img.naturalWidth,seconds:(performance.now()-t)/1000};};
@@ -72,16 +95,17 @@ const server=http.createServer((req,res)=>{
       window.__mfBenchGate.stop();window.__mfBenchGate=null;return {horizontal,vertical};
      },device.visible);
      assert.ok(scrolling.horizontal.loaded&&scrolling.vertical.loaded,'horizontal and vertical scrolling must reveal posters');
+     scrolling.ahead=ahead;
     }
     assert.ok(result.high<=4);if(mode==='priority'&&label==='priority')assert.equal(result.high,device.visible);
-    summaries.push({device:device.name,mode,label,seconds:settled.seconds,requests:initial.length});
+    summaries.push({device:device.name,mode,label,seconds:settled.seconds,requests:initial.length,ahead:scrolling?.ahead||null});
     console.log('MF_POSTER_BENCH '+JSON.stringify({...result,device:device.name,mode,sample,requests:initial.length,visibleRequests:initial.filter(x=>!x.includes('/off/')&&Number(x.split('/').at(-1))<device.visible).length,scrolling,posterBytes:poster.length,fixture:'PNG 320x480, synthetic 0.080 s server delay; loopback, not actual Jellyfin posters'}));
    }
    await run(mode);if(['priority','gated','reference'].includes(mode))await run('cached');await context.close();
   }
   for(const device of ['desktop','mobile-viewport'])for(const mode of ['reference','gated'])for(const label of [mode,'cached']){
    const rows=summaries.filter(x=>x.device===device&&x.mode===mode&&x.label===label);if(!rows.length)continue;
-   const times=rows.map(x=>x.seconds).sort((a,b)=>a-b);console.log('MF_POSTER_SUMMARY '+JSON.stringify({device,mode,label,n:times.length,median:times[Math.floor(times.length/2)],min:times[0],max:times.at(-1),requests:rows.map(x=>x.requests)}));
+   const times=rows.map(x=>x.seconds).sort((a,b)=>a-b);console.log('MF_POSTER_SUMMARY '+JSON.stringify({device,mode,label,n:times.length,median:times[Math.floor(times.length/2)],min:times[0],max:times.at(-1),requests:rows.map(x=>x.requests),ahead:rows.map(x=>x.ahead).filter(Boolean)}));
   }
  }finally{await browser.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});

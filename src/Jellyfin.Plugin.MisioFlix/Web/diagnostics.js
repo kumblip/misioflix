@@ -100,18 +100,23 @@
   }
   // Geometry includes clipping scroll containers; never promotes an image
   // merely because the browser's lazy-loading distance includes it.
-  function visiblePosterCards(win,area){
-    if(!area?.isConnected||win.document?.hidden)return [];
-    const intersect=(a,b)=>({left:Math.max(a.left,b.left),top:Math.max(a.top,b.top),right:Math.min(a.right,b.right),bottom:Math.min(a.bottom,b.bottom)});
-    const visible=(r,c)=>r.width>0&&r.height>0&&Math.min(r.right,c.right)>Math.max(r.left,c.left)&&Math.min(r.bottom,c.bottom)>Math.max(r.top,c.top);
-    let clip=intersect(area.getBoundingClientRect(),{left:0,top:0,right:win.innerWidth,bottom:win.innerHeight});
+  function posterAreaClip(win,area){
+    if(!area?.isConnected||win.document?.hidden)return null;
+    const r=area.getBoundingClientRect();
+    let clip={left:Math.max(r.left,0),top:Math.max(r.top,0),right:Math.min(r.right,win.innerWidth),bottom:Math.min(r.bottom,win.innerHeight)};
+    if(area.clientWidth>0){clip.left=Math.max(clip.left,r.left+(area.clientLeft||0));clip.right=Math.min(clip.right,r.left+(area.clientLeft||0)+area.clientWidth);}
+    if(area.clientHeight>0){clip.top=Math.max(clip.top,r.top+(area.clientTop||0));clip.bottom=Math.min(clip.bottom,r.top+(area.clientTop||0)+area.clientHeight);}
     for(let n=area.parentElement;n&&n!==win.document?.documentElement;n=n.parentElement){
       const style=win.getComputedStyle?.(n);if(!style)continue;
       const r=n.getBoundingClientRect();
       if(/^(auto|scroll|hidden|clip|overlay)$/.test(style.overflowX)){clip.left=Math.max(clip.left,r.left+n.clientLeft);clip.right=Math.min(clip.right,r.left+n.clientLeft+n.clientWidth);}
       if(/^(auto|scroll|hidden|clip|overlay)$/.test(style.overflowY)){clip.top=Math.max(clip.top,r.top+n.clientTop);clip.bottom=Math.min(clip.bottom,r.top+n.clientTop+n.clientHeight);}
     }
-    if(clip.right<=clip.left||clip.bottom<=clip.top)return [];
+    return clip.right<=clip.left||clip.bottom<=clip.top?null:clip;
+  }
+  function visiblePosterCards(win,area){
+    const clip=posterAreaClip(win,area);if(!clip)return [];
+    const visible=(r,c)=>r.width>0&&r.height>0&&Math.min(r.right,c.right)>Math.max(r.left,c.left)&&Math.min(r.bottom,c.bottom)>Math.max(r.top,c.top);
     const cards=[];
     for(const node of area.querySelectorAll('.mf-home-card,.mf-home-resume-card')){
       if(!node.isConnected||!visible(node.getBoundingClientRect(),clip)||node.checkVisibility&&!node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))continue;
@@ -126,36 +131,91 @@
   // Delay source assignment, not card creation. IntersectionObserver accounts
   // for both horizontal shelf clipping and vertical scrolling. Weak metadata
   // survives temporary detachment without retaining discarded card DOM.
-  function createVisiblePosterLoader(win){
+  function createVisiblePosterLoader(win,{allowSpeculation=()=>true}={}){
     if(typeof win.IntersectionObserver!=='function'||typeof win.MutationObserver!=='function'||!win.document?.documentElement)return null;
     const doc=win.document,root=doc.documentElement,selector='[data-mf-poster-pending]';
-    const pending=new WeakMap(),observed=new Set(),areas=new Set();let frame=0,stopped=false;
+    const pending=new WeakMap(),observed=new Set(),areas=new Set(),railState=new WeakMap(),speculative=new Map();let frame=0,stopped=false,motion=null,lastInput=-Infinity;
+    const clock=()=>win.performance?.now?.()??Date.now();
+    const inputEvents=['wheel','touchmove','pointerdown','keydown'];
+    const stats={visible:0,speculative:0,promoted:0};
     function unwatch(img){if(observed.delete(img))io.unobserve(img);}
     function watch(img){if(pending.has(img)&&root.contains(img)&&!observed.has(img)){observed.add(img);io.observe(img);}}
     function visit(node,fn){if(node.nodeType!==1)return;if(pending.has(node))fn(node);for(const img of node.querySelectorAll(selector))if(pending.has(img))fn(img);}
-    function admit(img){
+    function release(img){
+      const done=speculative.get(img);if(!done)return;
+      speculative.delete(img);img.removeEventListener('load',done);img.removeEventListener('error',done);unwatch(img);
+    }
+    function admit(img,ahead=false){
       const task=pending.get(img);
-      if(stopped||!task||!root.contains(img)||doc.hidden)return;
-      unwatch(img);pending.delete(img);delete img.dataset.mfPosterPending;
-      if(!task.valid())return;
-      img.loading='eager';task.assign();
+      if(stopped||!task||!root.contains(img)||doc.hidden)return false;
+      pending.delete(img);delete img.dataset.mfPosterPending;
+      if(!task.valid()){unwatch(img);return false;}
+      if(ahead){
+        img.fetchPriority='low';
+        const done=()=>{release(img);};speculative.set(img,done);
+        img.addEventListener('load',done,{once:true});img.addEventListener('error',done,{once:true});stats.speculative++;
+        // Keep the existing observation until the image enters view or settles.
+      }else{unwatch(img);stats.visible++;}
+      img.loading='eager';task.assign();return true;
     }
     const io=new win.IntersectionObserver(entries=>{
       for(const entry of entries){
         const img=entry.target;
-        if(!pending.has(img)||!root.contains(img)){unwatch(img);continue;}
+        if(!root.contains(img)){unwatch(img);continue;}
         if(!entry.isIntersecting||entry.intersectionRect.width<=0||entry.intersectionRect.height<=0)continue;
+        if(speculative.has(img)){img.fetchPriority='auto';stats.promoted++;unwatch(img);continue;}
+        if(!pending.has(img)){unwatch(img);continue;}
         admit(img);
       }
     },{root:null,rootMargin:'0px',threshold:[0,0.00001]});
     const mo=new win.MutationObserver(records=>{
       for(const record of records)for(const node of record.removedNodes)visit(node,img=>{if(!root.contains(img))unwatch(img);});
       for(const record of records)for(const node of record.addedNodes)visit(node,watch);
+      if(motion&&!motion.area.isConnected)motion=null;
+      for(const img of speculative.keys())if(!root.contains(img))unwatch(img);
     });
     mo.observe(root,{childList:true,subtree:true});
     // The existing home rail lifecycle knows when its cards have been
     // mounted. Batch all geometry reads before source writes; IO remains the
     // authority for every unnoted rail and for subsequent visibility changes.
+    function schedule(){if(!frame&&typeof win.requestAnimationFrame==='function')frame=win.requestAnimationFrame(flush);}
+    function networkAllows(){
+      const c=win.navigator?.connection;
+      return !c?.saveData&&!['slow-2g','2g','3g'].includes(c?.effectiveType)&&!(c?.rtt>300)&&!(c?.downlink>0&&c.downlink<2)&&allowSpeculation();
+    }
+    function onInput(e){if(e.isTrusted!==false)lastInput=clock();}
+    function onScroll(e){
+      const area=e.target,state=railState.get(area);if(!state)return;
+      const now=clock(),left=area.scrollLeft,dx=left-state.left,dt=now-state.at;state.left=left;state.at=now;
+      if(!dx)return;
+      // Do not turn initial position restoration or an unattended scroll into
+      // speculative network work. Skip jumps and fast flings.
+      const speed=Math.abs(dx)/Math.max(16,dt>0&&dt<250?dt:100);
+      motion=null;
+      if(doc.hidden||now-lastInput>1200||!networkAllows()||area.scrollWidth<=area.clientWidth||Math.abs(dx)>area.clientWidth*.6||speed>1.6)return;
+      motion={area,dir:Math.sign(dx),speed,at:now,remaining:2};areas.add(area);schedule();
+    }
+    function onSettled(e){
+      if(!motion||clock()-motion.at>600||!motion.area.contains(e.target))return;
+      areas.add(motion.area);schedule();
+    }
+    function aheadCandidates(m){
+      if(!m||m.remaining<=0||clock()-m.at>600||!networkAllows()||speculative.size>=2)return [];
+      const area=m.area,clip=posterAreaClip(win,area);if(!clip)return [];
+      const visible=visiblePosterCards(win,area);
+      if(!visible.length||visible.some(({img})=>img&&(pending.has(img)||!img.complete)))return [];
+      const distance=Math.min(320,Math.max(80,100+m.speed*120)),candidates=[];
+      for(const img of area.querySelectorAll(selector)){
+        if(!pending.has(img)||!root.contains(img)||img.checkVisibility&&!img.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))continue;
+        const r=img.getBoundingClientRect();if(r.width<=0||r.height<=0||r.bottom<=clip.top||r.top>=clip.bottom)continue;
+        const gap=m.dir>0?r.left-clip.right:clip.left-r.right;
+        if(gap>=-.01&&gap<=distance)candidates.push({img,gap});
+      }
+      return candidates.sort((a,b)=>a.gap-b.gap).slice(0,Math.min(m.remaining,2-speculative.size)).map(x=>x.img);
+    }
+    for(const name of inputEvents)win.addEventListener?.(name,onInput,{capture:true,passive:true});
+    win.addEventListener?.('scroll',onScroll,{capture:true,passive:true});
+    doc.addEventListener('load',onSettled,true);doc.addEventListener('error',onSettled,true);
     function flush(){
       frame=0;
       const batch=[...areas];areas.clear();
@@ -169,15 +229,25 @@
           ready.add(img);
         }
       }
+      // Finish all reads before writes. Do not start speculation in a frame
+      // that still needs to assign visible sources; load/error wakes it later.
+      const ahead=ready.size?[]:aheadCandidates(motion);
       for(const img of ready)admit(img);
+      for(const img of ahead)if(admit(img,true))motion.remaining--;
     }
     function note(area){
       if(stopped||doc.hidden||!area?.isConnected||typeof win.requestAnimationFrame!=='function')return;
-      areas.add(area);if(!frame)frame=win.requestAnimationFrame(flush);
+      if(!railState.has(area))railState.set(area,{left:area.scrollLeft||0,at:clock()});
+      areas.add(area);schedule();
     }
-    function resume(){if(!doc.hidden)for(const img of observed){io.unobserve(img);io.observe(img);}}
+    function resume(){motion=null;lastInput=-Infinity;if(!doc.hidden)for(const img of observed){io.unobserve(img);io.observe(img);}}
     doc.addEventListener('visibilitychange',resume);
-    return {note,defer(img,assign,valid=()=>true){if(stopped)return;pending.set(img,{assign,valid});img.dataset.mfPosterPending='1';watch(img);},stop(){stopped=true;if(frame)win.cancelAnimationFrame(frame);frame=0;areas.clear();mo.disconnect();io.disconnect();observed.clear();doc.removeEventListener('visibilitychange',resume);}};
+    return {note,stats:()=>({...stats,active:speculative.size}),defer(img,assign,valid=()=>true){if(stopped)return;pending.set(img,{assign,valid});img.dataset.mfPosterPending='1';watch(img);},stop(){
+      stopped=true;motion=null;if(frame)win.cancelAnimationFrame(frame);frame=0;areas.clear();mo.disconnect();
+      for(const img of speculative.keys())release(img);io.disconnect();observed.clear();doc.removeEventListener('visibilitychange',resume);
+      for(const name of inputEvents)win.removeEventListener?.(name,onInput,true);
+      win.removeEventListener?.('scroll',onScroll,true);doc.removeEventListener('load',onSettled,true);doc.removeEventListener('error',onSettled,true);
+    }};
   }
   function createHomePosterPriority(win,valid=()=>true,max=4){
     let frame=0,stopped=false,used=0;const pending=new Set(),promoted=new WeakSet();
