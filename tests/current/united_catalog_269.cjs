@@ -775,3 +775,59 @@ test('E.4c.2b production local fallback reuses predicate results but server memb
  dep=false;assert.deepEqual(select(),[]);assert.equal(calls,4);
  server=[b.id];assert.deepEqual(select(),[b]);assert.equal(calls,4);
 });
+
+test('E.4c.2c custom predicates reuse only when all tuple dependencies are unchanged',()=>{
+ const V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js'),memo=V.createProposalPredicateMemo(),scope={};
+ const root=Object.freeze({id:id(9400)}),fact=Object.freeze({completed_count:2}),genres=new Set(['fantasy']);let calls=0,child=8,planned=false;
+ const run=()=>memo.predicate('custom','v1',1,()=>{calls++;return child>=10&&planned},()=>[fact,genres,planned,child],scope,1,1)(root);
+ assert.equal(run(),false);assert.equal(run(),false);assert.equal(calls,1);
+ child=12;assert.equal(run(),false);assert.equal(calls,2);
+ planned=true;assert.equal(run(),true);assert.equal(run(),true);assert.equal(calls,3);
+});
+test('E.4c.2c authorized facts read current revision synchronously, including season and pending membership',()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  const customSortOptions='),end=source.indexOf('  function customEditor(',start);
+ const a={id:id(9500),type:'Series',watch_status:'started',remaining:3,completed_count:1},b={id:id(9501),type:'Season',parent_series_id:a.id,episode_count:12};
+ let revision='1',root=a,connected=true,dirty=false,reads=0;
+ const u={store:{ready:()=>true,viewRevision:()=>revision},get dirty(){return dirty},views:{read(path){reads++;return path==='/home/carousel-facts'?{items:[root,b],planned:[a.id]}:path==='/home/finish-facts'?{items:[root]}:path==='/home/pending-mal'?{connected,items:[{id:b.id}]}:undefined;}}};
+ const ctx={epoch:1,currentToken:()=> 'A',registryIdentity:()=> 'scope',isCurrent:()=>true,validId:x=>/^[a-f0-9]{32}$/.test(x),compactId:x=>x,unitedRuntime:()=>u,MisioFlixCatalogRules:require('../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js'),request(){throw Error('Unexpected request')}};
+ vm.runInNewContext(source.slice(start,end),ctx);
+ const first=ctx.readUnitedCarouselFacts(true);assert.equal(first.byId.get(a.id),a);assert.equal(first.seasons.get(a.id)[0],b);assert.equal(first.pending.has(a.id),true);assert.equal(first.planned.has(a.id),true);
+ assert.equal(ctx.readUnitedCarouselFacts(true),first);assert.equal(reads,2);
+ assert.equal(ctx.readUnitedFinishFacts().byId.get(a.id),a);assert.equal(reads,3);
+ root={...a,remaining:0,watch_status:'completed'};revision='2';connected=false;
+ assert.equal(ctx.readUnitedCarouselFacts(true).pending,null);assert.equal(ctx.readUnitedFinishFacts().byId.size,0);
+ dirty=true;assert.equal(ctx.readUnitedCarouselFacts(true),null);assert.equal(ctx.readUnitedFinishFacts(),null);
+});
+test('E.4c.2c ranked proposal reconciliation preserves depth, updates membership and supersedes append',()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  function authorizedProposalOrder('),end=source.indexOf('  // Retain view state',start);
+ const pool=Array.from({length:14},(_,i)=>({id:id(9600+i),date_added:String(i)}));
+ const cards=new Map(pool.map(x=>[x.id,{id:x.id,title:x.id}]));
+ let facts={byId:new Map(pool.map((x,i)=>[x.id,{remaining:14-i}]))},history=pool.slice().reverse().map(x=>({id:x.id})),calls=0;
+ const u={store:{ready:()=>true},dirty:false,views:{card:id=>cards.get(id)}};
+ const ctx={unitedRuntime:()=>u,compactId:x=>x,readUnitedFinishFacts:()=>facts,readUnitedHistoryIndex:()=>history,
+   finishOrdered:(p,f)=>p.filter(x=>f.byId.has(x.id)).sort((a,b)=>f.byId.get(a.id).remaining-f.byId.get(b.id).remaining),
+   startupSyncApplying:true,recommendationCandidates:pool,randomizeRecommendations:p=>p,setShelfSortBusy(){},SHELF_LIMIT:10};
+ vm.runInNewContext(source.slice(start,end),ctx);
+ const row={mode:'finish',matching:pool,ordered:pool.slice(),randomPool:pool.slice(),offset:14,busy:true,needsLoad:false,generation:4,section:{hidden:false},scroll:{scrollLeft:123},renderedCards:new Map(pool.slice(0,12).map(x=>[x.id,{item:cards.get(x.id)}])),
+   rail:{reconcile(items,mode){calls++;assert.equal(mode,row.mode);return new Map(items.map(item=>[item.id,{item}]))}}};
+ facts.byId.delete(pool[13].id);ctx.updateRecommendationRow(row,pool);
+ assert.equal(calls,1);assert.equal(row.generation,5);assert.equal(row.busy,false);assert.equal(row.offset,12);
+ assert.equal(row.hasMore,true);assert.equal(row.ordered[0].id,pool[12].id);assert.equal(row.ordered.some(x=>x.id===pool[13].id),false);assert.equal(row.syncScroll,123);
+ ctx.updateRecommendationRow(row,pool);assert.equal(calls,1); // same membership and rank, no rebuild
+ row.mode='recent';ctx.updateRecommendationRow(row,pool);assert.equal(calls,2);assert.equal(row.ordered[0].id,pool[13].id);
+ history=[{id:pool[0].id},...history.filter(x=>x.id!==pool[0].id)];ctx.updateRecommendationRow(row,pool);assert.equal(calls,3);assert.equal(row.ordered[0].id,pool[0].id);
+});
+test('E.4c.2c unfiltered library Finish popout uses library scope without undefined filters',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  async function currentLibraryListingOrder('),end=source.indexOf('  function openRecommendationListing(',start);
+ const a={id:id(9700),library_ids:[L]},b={id:id(9701),library_ids:[M]};
+ const ctx={compactId:x=>x,finishFacts:async()=>({byId:new Map([[a.id,{}]])}),getRecommendationCatalog:async()=>({items:[a,b]}),getLibraryFilterIndex:async filters=>{assert.ok(filters);return new Map([[L,[a]]]);},finishOrdered:(pool,f)=>pool.filter(x=>f.byId.has(x.id))};
+ vm.runInNewContext(source.slice(start,end),ctx);
+ assert.deepEqual(await ctx.currentLibraryListingOrder({lib:{id:L}},'finish'),[a]);
+ assert.deepEqual(await ctx.currentLibraryListingOrder({lib:{id:L},filtered:{watch:'all'}},'finish'),[a]);
+});

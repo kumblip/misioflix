@@ -74,8 +74,8 @@
         case '/local-watch':return ids.slice(0,80).map(x=>store.get(x)?.localWatch).filter(Boolean);
         case '/home/recommendation-watch-status':{const all=watch();return ids.length?Object.fromEntries(ids.filter(x=>all[x]).map(x=>[x,all[x]])):all;}
         case '/home/history-index':return once('history-rows',()=>rows('history',r=>!!r.history,(a,b)=>String(b.history.lastPlayed).localeCompare(String(a.history.lastPlayed))||String(a.history.name).localeCompare(String(b.history.name))).map(r=>r.history));
-        case '/home/carousel-facts':return {items:rows('facts',r=>!!r.facts).map(r=>r.facts),planned:Object.keys(watchlist())};
-        case '/home/finish-facts':return {items:rows('finish',r=>r.nativeType==='Series'&&r.facts?.watch_status==='started'&&r.facts.remaining>0).map(r=>r.facts)};
+        case '/home/carousel-facts':return once('carousel-facts',()=>({items:rows('facts',r=>!!r.facts).map(r=>r.facts),planned:Object.keys(watchlist())}));
+        case '/home/finish-facts':return once('finish-facts',()=>({items:rows('finish',r=>r.nativeType==='Series'&&r.facts?.watch_status==='started'&&r.facts.remaining>0).map(r=>r.facts)}));
         case '/home/watchlist':return watchlist();
         case '/home/watchlist/ready':return {ready:true,items:watchlist()};
         case '/home/resume':return resume();
@@ -447,7 +447,7 @@
       return row=>{
         if(!row||!Object.isFrozen(row))return read(row);
         const dep=dependency(row),old=entry.values.get(row);
-        if(old&&Object.is(old.dep,dep))return old.result;
+        if(old&&(Object.is(old.dep,dep)||Array.isArray(dep)&&Array.isArray(old.dep)&&dep.length===old.dep.length&&dep.every((value,i)=>Object.is(value,old.dep[i]))))return old.result;
         const result=!!read(row);entry.values.set(row,{dep,result});return result;
       };
     }

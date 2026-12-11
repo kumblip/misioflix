@@ -1903,10 +1903,27 @@
   function finishOrdered(pool,facts){
     return customOrdered(pool.filter(item=>facts.byId.has(compactId(item.id))),'finish',facts);
   }
+  function buildFinishFacts(report){
+    if(!Array.isArray(report?.items))throw Error('Nieprawidłowe dane Dokończ');
+    const byId=new Map();
+    for(const row of report.items){if(!validId(row?.id)||customFinish(row)===null)continue;byId.set(compactId(row.id),row);}
+    return {byId};
+  }
+  function readUnitedFinishFacts(){
+    const u=typeof unitedRuntime==='function'?unitedRuntime():null;
+    if(!u?.store.ready()||u.dirty)return null;
+    const revision=u.store.viewRevision(),prior=finishFactsCache;
+    if(prior?.store===u.store&&prior.revision===revision&&prior.serial===epoch&&prior.token===currentToken()&&prior.identity===registryIdentity()&&prior.data)return prior.data;
+    const report=u.views.read('/home/finish-facts');if(!report)return null;
+    const data=buildFinishFacts(report);prior?.controller?.abort();
+    finishFactsCache={serial:epoch,token:currentToken(),identity:registryIdentity(),store:u.store,revision,data,at:Date.now(),promise:Promise.resolve(data)};
+    return data;
+  }
   function finishFacts(){
     const serial=epoch,token=currentToken(),identity=registryIdentity();
     const current=()=>isCurrent(serial)&&token===currentToken()&&identity===registryIdentity();
     if(!current())return Promise.reject(Error('Zmieniono użytkownika'));
+    if(readUnitedFinishFacts())return finishFactsCache.promise;
     const prior=finishFactsCache;
     if(prior?.serial===serial&&prior.token===token&&prior.identity===identity&&(!prior.data||Date.now()-prior.at<=60000))return prior.promise;
     const cache={serial,token,identity,data:null,at:0,promise:null,controller:new AbortController()};finishFactsCache=cache;prior?.controller?.abort();
@@ -1914,36 +1931,53 @@
     cache.promise=(async()=>{
       const report=await request('/home/finish-facts','GET',undefined,90000,cache.controller.signal);
       if(!current()||finishFactsCache!==cache)throw Error('Dane Dokończ zostały odświeżone');
-      if(!Array.isArray(report?.items))throw Error('Nieprawidłowe dane Dokończ');
-      const byId=new Map();
-      for(const row of report.items){if(!validId(row?.id)||customFinish(row)===null)continue;byId.set(compactId(row.id),row);}
-      cache.data={byId};cache.at=Date.now();return cache.data;
+      cache.data=buildFinishFacts(report);cache.at=Date.now();return cache.data;
     })().finally(()=>end?.());
     cache.promise.catch(()=>{if(finishFactsCache===cache)finishFactsCache=null;});
     return cache.promise;
   }
   function clearFinishFacts(){const old=finishFactsCache;finishFactsCache=null;old?.controller?.abort();}
   let carouselFactsCache=null;
+  function buildCarouselFacts(report){
+    if(!Array.isArray(report?.items)||!Array.isArray(report?.planned))throw Error('Nieprawidłowe dane karuzel');
+    const byId=new Map(),seasons=new Map();
+    for(const item of report.items){if(!validId(item?.id))continue;byId.set(compactId(item.id),item);if(item.type==='Season'&&validId(item.parent_series_id)){const key=compactId(item.parent_series_id);if(!seasons.has(key))seasons.set(key,[]);seasons.get(key).push(item);}}
+    return {byId,seasons,planned:new Set(report.planned.map(compactId)),pending:null};
+  }
+  function applyPendingCarouselFacts(facts,report){
+    if(!Array.isArray(report?.items))throw Error('Nieprawidłowy stan MAL');
+    const ids=new Set();for(const row of report.items)for(const id of [row.id,row.scopeId])if(validId(id)){const key=compactId(id);ids.add(key);const parent=facts.byId.get(key)?.parent_series_id;if(validId(parent))ids.add(compactId(parent));}
+    facts.pending=report.connected?ids:null;return facts;
+  }
+  function readUnitedCarouselFacts(pending=false){
+    const u=typeof unitedRuntime==='function'?unitedRuntime():null;
+    if(!u?.store.ready()||u.dirty)return null;
+    const revision=u.store.viewRevision(),prior=carouselFactsCache;
+    if(prior?.store===u.store&&prior.revision===revision&&prior.serial===epoch&&prior.token===currentToken()&&prior.data&&(!pending||prior.pendingSettled))return prior.data;
+    const report=u.views.read('/home/carousel-facts');if(!report)return null;
+    const pendingReport=pending?u.views.read('/home/pending-mal'):null;
+    if(pending&&!pendingReport)return null; // incomplete proof uses normal guarded path
+    const data=buildCarouselFacts(report);if(pending)applyPendingCarouselFacts(data,pendingReport);
+    const promise=Promise.resolve(data);
+    carouselFactsCache={serial:epoch,token:currentToken(),store:u.store,revision,at:Date.now(),data,promise,pending:pending?promise:null,pendingSettled:pending};
+    return data;
+  }
   function carouselFacts(pending=false){
     const serial=epoch,token=currentToken();
+    if(readUnitedCarouselFacts(pending))return carouselFactsCache.promise;
     if(carouselFactsCache?.serial!==serial||carouselFactsCache?.token!==token||(carouselFactsCache.data&&Date.now()-carouselFactsCache.at>60000)){
       const cache={serial,token,at:Date.now(),data:null,promise:null,pending:null};carouselFactsCache=cache;
       cache.promise=(async()=>{
         const report=await request('/home/carousel-facts','GET',undefined,120000);
         if(!isCurrent(serial)||token!==currentToken()||cache!==carouselFactsCache)throw Error('Zmieniono użytkownika');
-        if(!Array.isArray(report?.items)||!Array.isArray(report?.planned))throw Error('Nieprawidłowe dane karuzel');
-        const byId=new Map(),seasons=new Map();
-        for(const item of report.items){if(!validId(item?.id))continue;byId.set(compactId(item.id),item);if(item.type==='Season'&&validId(item.parent_series_id)){const key=compactId(item.parent_series_id);if(!seasons.has(key))seasons.set(key,[]);seasons.get(key).push(item);}}
-        cache.data={byId,seasons,planned:new Set(report.planned.map(compactId)),pending:null};cache.at=Date.now();return cache.data;
+        cache.data=buildCarouselFacts(report);cache.at=Date.now();return cache.data;
       })();cache.promise.catch(()=>{if(carouselFactsCache===cache)carouselFactsCache=null;});
     }
     const cache=carouselFactsCache;
     if(!pending)return cache.promise;
     if(!cache.pending){cache.pending=Promise.all([cache.promise,request('/home/pending-mal','GET',undefined,90000)]).then(([facts,report])=>{
       if(!isCurrent(serial)||cache!==carouselFactsCache)throw Error('Zmieniono użytkownika');
-      if(!Array.isArray(report?.items))throw Error('Nieprawidłowy stan MAL');
-      const ids=new Set();for(const row of report.items)for(const id of [row.id,row.scopeId])if(validId(id)){const key=compactId(id);ids.add(key);const parent=facts.byId.get(key)?.parent_series_id;if(validId(parent))ids.add(compactId(parent));}
-      facts.pending=report.connected?ids:null;cache.at=Date.now();return facts;
+      applyPendingCarouselFacts(facts,report);cache.at=Date.now();return facts;
     });cache.pending.catch(()=>{cache.pending=null;});}
     return cache.pending;
   }
@@ -1979,6 +2013,14 @@
       if(!inRange(n))return false;
     }
     return true;
+  }
+  function customMembershipDependency(def,item,facts,genres,eligible){
+    const key=compactId(item.id);
+    // Canonical facts and genre sets are immutable references in United.
+    // Season-scoped episode limits also depend on child facts; include every
+    // relevant child count, not the identity of the freshly built array.
+    const children=def.episodeScope==='season'&&Array.isArray(def.ranges?.episode_count)?(facts.seasons.get(key)||[]).map(s=>customNumber(s.episode_count)):[];
+    return [eligible,genres,facts.byId.get(key),facts.planned.has(key),facts.pending?.has(key),...children];
   }
   function customFiltered(def,facts){return recommendationCandidates.filter(item=>recommendationIncludeAnime||!recommendationIsAnime(item)).filter(item=>recommendationHasRequestedAudio(item)&&recommendationHasRequestedSubtitles(item)&&recommendationHasRequestedWatchStatus(item)&&customDefinitionMatches(def,item,facts,recommendationGenresById.get(compactId(item.id)),recommendationIsAnime(item)));}
   function customKey(){return 'custom:'+Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');}
@@ -2204,7 +2246,23 @@
   }
   let historyIndexCache=null;
   function historyCacheCurrent(){return historyIndexCache?.epoch===epoch && historyIndexCache?.token===owner && owner===currentToken();}
+  function buildHistoryIndex(response){
+    if(!Array.isArray(response))throw Error('Nieprawidłowa historia');
+    const map=new Map();
+    for(const row of response)if(validId(row?.id)&&['Movie','Series'].includes(row.type)&&row.lastPlayed&&Number.isFinite(Date.parse(row.lastPlayed)))map.set(compactId(row.id),row);
+    return {map,rows:[...map.values()].sort((a,b)=>Date.parse(b.lastPlayed)-Date.parse(a.lastPlayed))};
+  }
+  function readUnitedHistoryIndex(){
+    const u=typeof unitedRuntime==='function'?unitedRuntime():null;
+    if(!u?.store.ready()||u.dirty)return null;
+    const revision=u.store.viewRevision();
+    if(historyCacheCurrent()&&historyIndexCache.store===u.store&&historyIndexCache.revision===revision&&historyIndexCache.rows)return historyIndexCache.rows;
+    const response=u.views.read('/home/history-index');if(!Array.isArray(response))return null;
+    const index=buildHistoryIndex(response);
+    historyIndexCache={epoch,token:owner,store:u.store,revision,...index,promise:null};return index.rows;
+  }
   async function loadHistoryIndex(force=false){
+    if(!force){const current=readUnitedHistoryIndex();if(current)return current;}
     if(historyCacheCurrent() && historyIndexCache.promise)return historyIndexCache.promise;
     if(!force && historyCacheCurrent() && historyIndexCache.rows)return historyIndexCache.rows;
     const serial=epoch,token=owner;
@@ -2213,10 +2271,7 @@
     cache.promise=(async()=>{
       const response=await request('/home/history-index','GET',undefined,60000);
       if(!isCurrent(serial)||owner!==token||historyIndexCache!==cache)throw Error('Historia została odświeżona');
-      if(!Array.isArray(response))throw Error('Nieprawidłowa historia');
-      const map=new Map();
-      for(const row of response)if(validId(row?.id)&&['Movie','Series'].includes(row.type)&&row.lastPlayed&&Number.isFinite(Date.parse(row.lastPlayed)))map.set(compactId(row.id),row);
-      cache.map=map;cache.rows=[...map.values()].sort((a,b)=>Date.parse(b.lastPlayed)-Date.parse(a.lastPlayed));
+      const index=buildHistoryIndex(response);cache.map=index.map;cache.rows=index.rows;
       return cache.rows;
     })();
     try{return await cache.promise;}finally{cache.promise=null;}
@@ -2420,6 +2475,7 @@
     const card=preparedImage?renderPreparedCard(item,false,preparedImage):makeCard(item);
     const poster=card.querySelector('.mf-home-poster');
     if(poster)poster.dataset.mfHistorySummary='1';
+    if(showDate&&typeof readUnitedHistoryIndex==='function')readUnitedHistoryIndex();
     const entry=historyCacheCurrent()?historyIndexCache.map?.get(compactId(item.id)):null;
     if(showDate){
       const date=entry?.lastPlayed?new Date(entry.lastPlayed):null;
@@ -4516,7 +4572,7 @@
     if(!row.filtered||!row.section.isConnected||!homeRoot?.isConnected)return;
     const mode=row.mode;
     if(ownLibrariesEnabled()&&ownLibraryKinds.has(ownRegistryCurrent()?.byId.get(compactId(row.lib.id))?.category)){window.location.hash=ownLibraryHref(row.lib.id,{sort:mode,filters:row.filtered});return;}
-    if(mode==='finish'){openRecommendationListing({genre:libraryShelfTitle(row.lib),mode,ordered:row.finishOrder||[],isLibrary:true});return;}
+    if(mode==='finish'){openRecommendationListing({genre:libraryShelfTitle(row.lib),mode,ordered:row.finishOrder||[],isLibrary:true,libId:row.lib.id,sourceRow:row});return;}
     const snapshot=row.filteredOrderMode===mode&&row.filteredOrder?row.filteredOrder.slice():null;
     openRecommendationListing({genre:libraryShelfTitle(row.lib),mode,ordered:snapshot||[],isLibrary:true,libId:row.lib.id,sourceRow:row,
       loadOrdered:snapshot?null:()=>libraryOrderedPool(row,mode)});
@@ -4864,6 +4920,14 @@
   // v0.4.110: Clicking a genre rail opens its entire authorized catalog as
   // a paginated modal (all matched titles, same current random/latest order).
   // No new server endpoint, no MAL writes and no global route changes.
+  async function currentLibraryListingOrder(row,mode){
+    const libraryId=compactId(row.lib.id);
+    if(mode==='finish'){
+      const [facts,pool]=await Promise.all([finishFacts(),row.filtered?getLibraryFilterIndex(row.filtered).then(map=>map.get(libraryId)||[]):getRecommendationCatalog().then(c=>c.items.filter(item=>item.library_ids?.some(id=>compactId(id)===libraryId)))]);
+      return finishOrdered(pool,facts);
+    }
+    return libraryOrderedPool(row,mode);
+  }
   function openRecommendationListing(row){
     if(!homeRoot?.isConnected||!row||(!row.isLibrary&&(!row.ordered?.length||(row.mode==='recent'&&row.needsLoad))))return;
     closeSearch();
@@ -4947,9 +5011,9 @@
       if(!alive())return;const u=unitedRuntime();if(!u?.store.ready())return;
       const revision=u.store.viewRevision();let updated=null;
       if(libraryId&&row.sourceRow&&u.views.compatible(libraryId)){
-        try{updated=listingMode==='finish'?finishOrdered((await getLibraryFilterIndex(row.sourceRow.filtered)).get(compactId(libraryId))||[],await finishFacts()):await libraryOrderedPool(row.sourceRow,listingMode);}catch{return;}
+        try{updated=await currentLibraryListingOrder(row.sourceRow,listingMode);}catch{return;}
         if(!alive()||!u.store.ready()||u.store.viewRevision()!==revision)return;
-      }else if(sourceKey){const source=recommendationRows.get(sourceKey);if(source?.mode===listingMode&&!source.needsLoad)updated=source.ordered;else if(source?.mode===listingMode&&!['recent','finish'].includes(listingMode))updated=source.ordered;}
+      }else if(sourceKey){const source=recommendationRows.get(sourceKey);if(source?.mode===listingMode)updated=authorizedProposalOrder(source,source.matching)??(!source.needsLoad||!['recent','finish'].includes(listingMode)?source.ordered:null);else if(!source&&recommendationInitialized)updated=[];}
       if(updated&&listingMode==='random'){const byId=new Map(updated.map(x=>[compactId(x.id),x]));const retained=[];for(const x of ordered){const id=compactId(x.id);if(byId.has(id)){retained.push(byId.get(id));byId.delete(id);}}updated=retained.concat([...byId.values()]);}
       const visibleAffected=ordered.some(x=>ids.has(compactId(x.id)));if(!visibleAffected&&!headerChanged&&(!updated||updated.length===ordered.length&&updated.every((x,i)=>compactId(x.id)===compactId(ordered[i].id))))return;
       const previousOffset=offset,position=scroller.scrollTop;
@@ -5182,7 +5246,8 @@
     },globalRules,{rowLocal:recommendationWatchMode==='all',volatile:recommendationWatchMode!=='all',memoDependency:item=>recommendationWatchMode==='all'?null:recommendationWatchSnapshot?.get(compactId(item.id))}));
     const customPresets=recommendationPresets.filter(p=>p.definition);
     const needsPending=customPresets.some(p=>p.definition.pending==='yes');
-    const facts=customPresets.length&&carouselFactsCache?.serial===epoch&&carouselFactsCache?.token===currentToken()&&Date.now()-carouselFactsCache.at<=60000?carouselFactsCache.data:null;
+    const immediate=customPresets.length&&typeof readUnitedCarouselFacts==='function'?readUnitedCarouselFacts(needsPending):null;
+    const facts=immediate||(customPresets.length&&carouselFactsCache?.serial===epoch&&carouselFactsCache?.token===currentToken()&&Date.now()-carouselFactsCache.at<=60000?carouselFactsCache.data:null);
     if(customPresets.length&&(!facts||needsPending&&facts.pending===null&&!carouselFactsCache?.pendingSettled)){
       const serial=epoch,areaNow=area;
       const loading=carouselFacts(needsPending);const cache=carouselFactsCache;
@@ -5196,11 +5261,11 @@
       const selected=preset.normalizedGenres;
       if(preset.definition){
         if(!facts||preset.definition.pending==='yes'&&facts.pending===null)continue;
-        const definition=preset.definition,id=definition.key,matching=indexedCarouselMembers('custom:'+id,recommendationCandidates,item=>eligible.has(item)&&customDefinitionMatches(definition,item,facts,recommendationGenresById.get(compactId(item.id)),isAnime(item)),JSON.stringify([globalRules,definition,new Date().getTimezoneOffset()]),{volatile:recommendationWatchMode!=='all'||definition.pending==='yes'||Array.isArray(definition.ranges?.days),serverKey:id,definition,residual:item=>eligible.has(item)});
+        const definition=preset.definition,id=definition.key,matching=indexedCarouselMembers('custom:'+id,recommendationCandidates,item=>eligible.has(item)&&customDefinitionMatches(definition,item,facts,recommendationGenresById.get(compactId(item.id)),isAnime(item)),JSON.stringify([globalRules,definition,new Date().getTimezoneOffset()]),{volatile:true,serverKey:id,definition,residual:item=>eligible.has(item),memoDependency:Array.isArray(definition.ranges?.days)?null:item=>customMembershipDependency(definition,item,facts,recommendationGenresById.get(compactId(item.id)),eligible.has(item))});
         if(!matching.length)continue;
         let row=recommendationRows.get(id);const signature=JSON.stringify(definition);
         if(row&&row.customSignature!==signature){row.generation++;row.section.remove();row=null;}
-        if(row){const changed=row.customFacts!==facts;row.customFacts=facts;if(changed)row.matching=[];updateRecommendationRow(row,matching);}
+        if(row){const changed=row.customFacts!==facts;row.customFacts=facts;updateRecommendationRow(row,matching,changed);}
         else{row=recommendationShelf(definition.name,matching,matching,id);row.customSignature=signature;row.customFacts=facts;row.mode=(typeof homeViewSaved==='function'&&homeViewSaved()?.rails.get(id)?.mode)||definition.sort||'random';row.ordered=row.mode==='random'?row.randomPool:customOrdered(matching,row.mode,facts);row.hasMore=!!row.ordered.length;row.mfSyncSort?.();const edit=own('button','mf-home-button','✎');edit.type='button';edit.setAttribute('aria-label','Edytuj '+definition.name);edit.addEventListener('click',()=>{openGenrePicker(id);});row.finish?.parentNode?.insertBefore(edit,row.finish);row.customSort=own('select','mf-custom-sort');row.customSort.setAttribute('aria-label','Sortowanie '+definition.name);for(const [v,t] of customSortOptions){const opt=own('option','',t);opt.value=v;row.customSort.appendChild(opt);}row.customSort.value=row.mode;row.customSort.addEventListener('change',()=>row.mfSwap?.(row.customSort.value));row.finish?.parentNode?.insertBefore(row.customSort,row.finish);}
         if(['finish','recent','oldest-played'].includes(definition.sort)&&row.mode===definition.sort&&!row.ordered.length){row.generation++;row.section.remove();continue;}
         row.section.dataset.mfGenreKey=id;nextRows.set(id,row);continue;
@@ -5283,7 +5348,22 @@
       for(const row of recommendationRows.values())if(row.needsLoad&&!row.busy)observer.observe(row.section);
     }else for(const row of recommendationRows.values())if(row.needsLoad&&!row.busy)void loadRecommendationPage(row,true);
   }finally{mfPerfEnd243?.();}}
-  function updateRecommendationRow(row,matching){
+  function authorizedProposalOrder(row,matching){
+    const u=typeof unitedRuntime==='function'?unitedRuntime():null;
+    if(!u?.store.ready()||u.dirty)return null;
+    if(row.mode==='random')return null;
+    if(row.customFacts)return customOrdered(matching,row.mode,row.customFacts);
+    if(row.mode==='finish'){
+      const facts=readUnitedFinishFacts();return facts?finishOrdered(matching,facts):null;
+    }
+    if(row.mode==='recent'){
+      const history=readUnitedHistoryIndex();if(!history)return null;
+      const eligible=new Set(matching.map(item=>compactId(item.id)));
+      return history.filter(entry=>eligible.has(compactId(entry.id)));
+    }
+    return null;
+  }
+  function updateRecommendationRow(row,matching,factsChanged=false){
     // An unchanged candidate set needs no re-render unless its authorization
     // cache has expired or been explicitly invalidated (e.g. MAL update).
     const now=Date.now();
@@ -5293,12 +5373,19 @@
       const cached=recommendationCardCache.get(id);
       return cached?.item===entry.item&&(typeof recommendationCardUsable==='function'?recommendationCardUsable(id,cached,now):cached&&now-cached.at<RECOMMENDATION_CARD_TTL_MS);
     };
-    if(row.matching.length===matching.length&&row.matching.every((item,i)=>item===matching[i])&&
-      !row.section.hidden&&Array.from(row.renderedCards).every(([id,entry])=>fresh(id,entry)))return;
+    const sameMatching=row.matching.length===matching.length&&row.matching.every((item,i)=>item===matching[i]);
+    const syncing=typeof startupSyncApplying!=='undefined'&&startupSyncApplying;
+    const ranked=(syncing||factsChanged)?authorizedProposalOrder(row,matching):null;
+    const sameRank=!ranked||ranked.length===row.ordered.length&&ranked.every((item,i)=>compactId(item.id)===compactId(row.ordered[i]?.id));
+    const needsRank=['recent','finish'].includes(row.mode);
+    if(sameMatching&&sameRank&&(!factsChanged||ranked||row.mode==='random')&&(!syncing||!needsRank||ranked)&&
+      !row.section.hidden&&Array.from(row.renderedCards).every(([id,entry])=>fresh(id,entry))){if(ranked)row.ordered=ranked;return;}
     const unified=typeof unitedRuntime==='function'?unitedRuntime():null;
-    const selective=typeof startupSyncApplying!=='undefined'&&startupSyncApplying&&unified?.store.ready()&&!unified.dirty&&
-      row.rail?.reconcile&&!row.busy&&!row.needsLoad&&!['recent','finish'].includes(row.mode);
-    const loadedDepth=row.offset;
+    const selective=syncing&&unified?.store.ready()&&!unified.dirty&&row.rail?.reconcile&&!row.needsLoad&&
+      (!needsRank||ranked!==null)&&(!row.busy||row.renderedCards.size>0);
+    // An in-flight append advanced offset optimistically. Only retain the
+    // materialized depth; its superseded response is guarded by generation.
+    const loadedDepth=row.busy?row.renderedCards.size:row.offset;
     if(typeof startupSyncApplying!=='undefined'&&startupSyncApplying)row.syncScroll=row.scroll.scrollLeft;
     row.matching=matching;
     row.generation++; // invalidate ANY in-flight page before touching its state
@@ -5311,7 +5398,7 @@
       if(typeof startupSyncApplying!=='undefined'&&startupSyncApplying){const present=new Set(recommendationCandidates.map(item=>compactId(item.id)));row.randomPool=row.randomPool.map(item=>current.get(compactId(item.id))||item).filter(item=>present.has(compactId(item.id)));}
       row.randomPool.push(...randomizeRecommendations(matching.filter(item=>!known.has(compactId(item.id)))));
     }
-    row.ordered=row.mode==='random'?row.randomPool.filter(item=>eligible.has(compactId(item.id))):row.customFacts?customOrdered(matching,row.mode,row.customFacts):row.mode==='recent'||row.mode==='finish'?row.ordered.filter(item=>eligible.has(compactId(item.id))):row.base;
+    row.ordered=ranked??(row.mode==='random'?row.randomPool.filter(item=>eligible.has(compactId(item.id))):row.customFacts?customOrdered(matching,row.mode,row.customFacts):row.mode==='recent'||row.mode==='finish'?row.ordered.filter(item=>eligible.has(compactId(item.id))):row.base);
     if(selective){
       const depth=Math.min(row.ordered.length,Math.max(SHELF_LIMIT,loadedDepth));
       const cards=row.ordered.slice(0,depth).map(item=>unified.views.card(compactId(item.id)));
@@ -5319,7 +5406,9 @@
         const rendered=row.rail.reconcile(cards,row.mode);
         if(rendered){
           row.renderedCards=rendered;row.offset=depth;row.hasMore=depth<row.ordered.length;
-          row.needsLoad=false;row.retainedRail=null;row.section.hidden=false;return;
+          row.needsLoad=false;row.retainedRail=null;row.section.hidden=false;
+          if(!depth&&needsRank)row.scroll.appendChild(own('p','mf-home-empty',row.mode==='recent'?'Brak historii oglądania dla tego gatunku.':'Brak rozpoczętych produkcji z potwierdzoną liczbą pozostałych odcinków.'));
+          if(row.mode==='recent')globalThis.window?.MisioFlixPaintSearchHistory?.();return;
         }
       }
     }
@@ -5577,7 +5666,7 @@
         const changed=entry.unitedRevision?entry.unitedRevision!==unified?.store.viewRevision()||JSON.stringify(data.items.map(x=>x.id))!==JSON.stringify(entry.data.items.map(x=>x.id))||data.hasMore!==entry.data.hasMore||data.nextStartIndex!==entry.data.nextStartIndex:JSON.stringify(data)!==JSON.stringify(entry.data);rememberInitialShelf(row,data,row.mode,0);
         if(!changed)return;
         row.offset=start;row.hasMore=more;
-        if(!revision||row.filtered||!['latest','random'].includes(row.mode)||!row.rail?.reconcile(items,row.mode)){row.syncScroll=row.scroll.scrollLeft;row.rail?.hydrate(items,row.mode);}
+        if(!revision||!unified?.views.compatible(row.lib.id)||!row.rail?.reconcile(items,row.mode)){row.syncScroll=row.scroll.scrollLeft;row.rail?.hydrate(items,row.mode);}
         syncShelfSort(row);
         if(!items.length)row.scroll.appendChild(own('p','mf-home-empty','Brak pozycji w tej bibliotece.'));
       }catch(error){if(isCurrent(serial)&&row.section.isConnected&&/^HTTP (401|403)$/.test(error.message)){dropRetainedShelf(entry.key);row.rail.clear();row.scroll.replaceChildren(own('p','mf-home-empty','Biblioteka niedostępna.'));row.hasMore=false;}}
