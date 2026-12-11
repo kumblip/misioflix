@@ -20,17 +20,35 @@
   const phase=name=>globalThis.MisioFlixDiagnosticSession?.start?.('united.'+name)||(()=>{});
   const rotate=(x,n)=>(x>>>n)|(x<<(32-n));
   function sha256(value){
-    const bytes=encoder.encode(value),n=bytes.length,len=Math.ceil((n+9)/64)*64;
-    const buf=new Uint8Array(len);buf.set(bytes);buf[n]=128;
-    const v=new DataView(buf.buffer);v.setUint32(len-8,Math.floor(n/0x20000000));v.setUint32(len-4,n*8);
-    const H=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]),W=new Uint32Array(64);
-    for(let i=0;i<len;i+=64){
-      for(let j=0;j<16;j++)W[j]=v.getUint32(i+j*4);
+    const bytes=encoder.encode(value),n=bytes.length,full=n-n%64;
+    // Process the original UTF-8 bytes directly; only the final one/two
+    // blocks require padding. Keep the eight chaining words in scalars.
+    const input=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+    const tail=new Uint8Array(n%64<56?64:128);tail.set(bytes.subarray(full));tail[n%64]=128;
+    const padded=new DataView(tail.buffer);padded.setUint32(tail.length-8,Math.floor(n/0x20000000));padded.setUint32(tail.length-4,n*8);
+    const W=new Uint32Array(64);
+    let h0=0x6a09e667,h1=0xbb67ae85,h2=0x3c6ef372,h3=0xa54ff53a,h4=0x510e527f,h5=0x9b05688c,h6=0x1f83d9ab,h7=0x5be0cd19;
+    for(let i=0;i<full+tail.length;i+=64){
+      const v=i<full?input:padded,offset=i<full?i:i-full;
+      for(let j=0;j<16;j++)W[j]=v.getUint32(offset+j*4);
       for(let j=16;j<64;j++){const a=W[j-15],b=W[j-2];W[j]=(W[j-16]+(rotate(a,7)^rotate(a,18)^(a>>>3))+W[j-7]+(rotate(b,17)^rotate(b,19)^(b>>>10)))>>>0;}
-      let [a,b,c,d,e,f,g,h]=H;
+      let a=h0,b=h1,c=h2,d=h3,e=h4,f=h5,g=h6,h=h7;
       for(let j=0;j<64;j++){const t1=(h+(rotate(e,6)^rotate(e,11)^rotate(e,25))+((e&f)^(~e&g))+K[j]+W[j])>>>0,t2=((rotate(a,2)^rotate(a,13)^rotate(a,22))+((a&b)^(a&c)^(b&c)))>>>0;h=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0;}
-      [a,b,c,d,e,f,g,h].forEach((x,j)=>H[j]=(H[j]+x)>>>0);
-    }return Array.from(H,x=>x.toString(16).padStart(8,'0')).join('');
+      h0=(h0+a)>>>0;h1=(h1+b)>>>0;h2=(h2+c)>>>0;h3=(h3+d)>>>0;h4=(h4+e)>>>0;h5=(h5+f)>>>0;h6=(h6+g)>>>0;h7=(h7+h)>>>0;
+    }
+    const word=x=>x.toString(16).padStart(8,'0');
+    return word(h0)+word(h1)+word(h2)+word(h3)+word(h4)+word(h5)+word(h6)+word(h7);
+  }
+  // HTTP has no asynchronous WebCrypto. Yield only after a bounded amount
+  // of synchronous work; no partial generation is ever published.
+  function cooperativeHashBudget(){
+    if(globalThis.crypto?.subtle||!globalThis.performance?.now||typeof globalThis.setTimeout!=='function')return null;
+    let since=performance.now();
+    return ()=>{
+      if(performance.now()-since<12)return null;
+      const wait=typeof globalThis.scheduler?.yield==='function'?globalThis.scheduler.yield():new Promise(resolve=>setTimeout(resolve,0));
+      return wait.then(()=>{since=performance.now();});
+    };
   }
   async function digest(text){if(globalThis.crypto?.subtle){return hex(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',encoder.encode(text))));}return sha256(text);}
   const sessionKey=s=>s&&guid(s.server)&&guid(s.profile)&&typeof s.session==='string'&&s.session.length?JSON.stringify([s.server,s.profile,s.session]):null;
@@ -113,12 +131,14 @@
     for(const id of packet.removed){need(guid(id)&&entries.has(id)&&!touched.has(id),'Invalid removal');touched.add(id);entries.delete(id);}
     // Bound payload before parsing and hash only new/changed records; unchanged records retain object identity.
     let incoming=0;for(const e of packet.changed){need(plain(e)&&typeof e.json==='string','Invalid record');incoming+=6*e.json.length+1024;need(incoming<=MAX_BYTES,'United data budget exceeded');}
+    const hashBudget=cooperativeHashBudget();
     for(let i=0;i<packet.changed.length;i+=64){
       const batch=await Promise.all(packet.changed.slice(i,i+64).map(e=>{
         const old=baseline?.entries.get(e.id);
         return old&&old.id===e.id&&old.hash===e.hash&&old.json===e.json?old:parseEntry(e);
       }));
       for(const entry of batch){need(!touched.has(entry.id),'Duplicate United update');touched.add(entry.id);const old=entries.get(entry.id)||baseline?.entries.get(entry.id);entries.set(entry.id,old?.hash===entry.hash?old:entry);}
+      if(i+64<packet.changed.length){const pause=hashBudget?.();if(pause)await pause;}
     }
     recordsEnd();const relationsEnd=phase("decodeRelations");
     need(entries.size===packet.count&&entries.size<=MAX_ROWS,'United count mismatch');
@@ -187,12 +207,18 @@
   function joinDiskObject(shared,layout){
     if(typeof layout==='string')return layout;
     need(Array.isArray(layout)&&plain(shared),'Invalid United shared layout');
-    return '{'+layout.map(part=>{
-      if(typeof part==='string')return part;
+    // Preserve the raw canonical member bytes, without allocating a
+    // temporary array of reconstructed members for every nested object.
+    let result='{';
+    for(let i=0;i<layout.length;i++){
+      const part=layout[i];if(i)result+=',';
+      if(typeof part==='string'){result+=part;continue;}
       need(Array.isArray(part)&&Object.hasOwn(shared,part[1]),'Missing United shared field');
-      if(part[0]==='s'){need(typeof shared[part[1]]==='string','Invalid United shared field');return shared[part[1]];}
-      need(part[0]==='n'&&typeof part[2]==='string','Invalid United nested field');return part[2]+joinDiskObject(shared[part[1]],part[3]);
-    }).join(',')+'}';
+      const value=shared[part[1]];
+      if(part[0]==='s'){need(typeof value==='string','Invalid United shared field');result+=value;continue;}
+      need(part[0]==='n'&&typeof part[2]==='string','Invalid United nested field');result+=part[2]+joinDiskObject(value,part[3]);
+    }
+    return result+'}';
   }
   function splitDiskHeader(raw){
     const parts=new Map();
@@ -306,11 +332,11 @@
     }
     async function prepare(key,packet){
       const server=key.split(':')[0];need(guid(server)&&guid(key.split(':')[1])&&key.split(':').length===2,'Invalid United disk scope');
-      const changed=[];
+      const changed=[],hashBudget=cooperativeHashBudget();
       for(let i=0;i<packet.changed.length;i+=64){changed.push(...await Promise.all(packet.changed.slice(i,i+64).map(async e=>{
         const {shared,layout}=splitDiskObject(e.json,'row'),json=JSON.stringify(shared),sharedKey=server+':'+await digest(json);
         return {row:{key,id:e.id,hash:e.hash,sharedKey,layout},json};
-      })));}
+      })));if(i+64<packet.changed.length){const pause=hashBudget?.();if(pause)await pause;}}
       const header=splitDiskHeader(packet.headerJson),headerHash=await digest(packet.headerJson);
       for(const view of packet.carouselViews||[])header.parts.set('carousel:'+view.key,view.membersJson);
       return {changed,header,headerHash,startup:startupFragment(packet.headerJson)};

@@ -1038,3 +1038,21 @@ test('E.5b.2 collection prefix restores current scope and loaded depth without o
  assert.equal(ctx.applyCollectionPrefix(page,state,u,hint),true);assert.equal(state.offset,59);assert.equal(state.hasMore,true);assert.equal(reads,59);assert.equal(painted[0].key,keys[79]);assert.ok(!painted.some(e=>e.key===keys[20]));assert.equal(restored,hint.position);
  u.dirty=true;assert.equal(ctx.applyCollectionPrefix(page,state,u,hint),false);assert.equal(reads,59);
 });
+
+test('F.2b SHA-256 exact padding boundaries, UTF-8 and independent deterministic corpus',()=>{
+ const samples=['\ud800','\udc00','a\u0000b','日本語😀'.repeat(10000)];
+ for(const n of [0,1,7,31,55,56,57,63,64,65,119,120,121,127,128,129,255,256,257,1023,1024,1025,65535,65536,65537])samples.push('a'.repeat(n),'ą'.repeat(n),'😀'.repeat(n));
+ let seed=123456;for(let i=0;i<128;i++){let s='';for(let j=0;j<i*13;j++){seed=(Math.imul(seed,1664525)+1013904223)>>>0;s+=String.fromCharCode(seed>>>16);}samples.push(s);}
+ for(const raw of samples)assert.equal(U.sha256(raw),H(raw),'SHA length '+Buffer.byteLength(raw));
+});
+test('F.2b insecure HTTP cooperative verification still rejects corrupted data and never publishes early',async()=>{
+ const vm=require('node:vm'),fs=require('node:fs');
+ let ticks=0,yields=0;const ctx={module:{exports:{}},TextEncoder,Uint8Array,DataView,performance:{now:()=>++ticks*13},setTimeout:cb=>{yields++;queueMicrotask(cb);}};
+ vm.runInNewContext(fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/united-catalog.js'),'utf8'),ctx);
+ const V=ctx.module.exports,s=snapshot(header(),rows(260)),session={server:S,profile:A,session:'http'};
+ const good=packet(s),u=V.create({getSession:()=>session,transport:async()=>good});
+ const job=u.open();assert.equal(u.ready(),false);await job;assert.equal(u.stats().rows,260);assert.ok(yields>=4);
+ const corrupted={...good,changed:good.changed.map((e,i)=>i===259?{...e,json:e.json.replace('Tytuł','Inny')}:e)};
+ const bad=V.create({getSession:()=>session,transport:async()=>corrupted});
+ await assert.rejects(bad.open(),/checksum mismatch/);assert.equal(bad.ready(),false);assert.throws(()=>bad.get(id(1000)),/not authorized/);
+});
