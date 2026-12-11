@@ -69,12 +69,14 @@ internal static class ProjectionCoordinatorTests
         long Ms(int d)=>now.AddDays(d).ToUnixTimeMilliseconds();
         string Canon(JsonElement e)=>JoinRow("{}",JsonNode.Parse(e.GetRawText())!.AsObject());
         string CanonNode(JsonNode n)=>Canon(JsonSerializer.SerializeToElement(n));
+        string statusOne="watching";
+        int archiveProgress=3;
         JsonElement Archive(int progress)=>JsonSerializer.SerializeToElement(new{
             account=101,complete=true,full=true,asOf=now,count=2,
             entries=new Dictionary<string,object>{{"1",Entry(1,progress)},{"2",Entry(2,2)}},
             versions=new Dictionary<string,string>{{"1",Version(Entry(1,progress))},{"2",Version(Entry(2,2))}},
             removed=Array.Empty<int>()});
-        object Entry(int id,int progress)=>new{mal_id=id,status="watching",score=7,episodes_watched=(int?)progress,times_rewatched=(int?)2,is_rewatching=(bool?)true};
+        object Entry(int id,int progress)=>new{mal_id=id,status=id==1?statusOne:"watching",score=7,episodes_watched=(int?)progress,times_rewatched=(int?)2,is_rewatching=(bool?)true};
         string Version(object x)=>Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(x)));
         var excludedKey="custom:"+Guid.NewGuid().ToString("N");var timedKey="custom:"+Guid.NewGuid().ToString("N");
         var views=new Dictionary<string,string>{{"library:"+lib.ToString("N"),JsonSerializer.Serialize(new[]{root.ToString("N"),untouched.ToString("N")}.Order(StringComparer.Ordinal))},
@@ -196,6 +198,39 @@ internal static class ProjectionCoordinatorTests
         Check(result2.Status==CommitResult.Committed,"no-op preserves every rank without writes");
         Check(result2.Status==CommitResult.Committed&&result2.Header!.Revision==written.Revision&&store.GetState(a).Generation==batch2.Base.Generation&&store.GetState(a).Cursor==batch2.Base.Head,"no-op advances cursor but not content generation");
         Check(store.ReadProjectionSeal(a)?.Checkpoints.Single(c=>c.Domain==Domain.NativeUser).Fingerprint==new string('b',64),"fresh evidence on no-op");
+        // A genuine MAL event changes one archive status and no media rows.
+        // Then change only progress; status receipts must remain untouched.
+        string MalStatusReceipt(int id)=>Scalar(a,"SELECT receipt FROM united_mal_frame_read WHERE server=$s AND profile=$p AND mal_id="+id);
+        var original1=MalStatusReceipt(1);var original2=MalStatusReceipt(2);
+        ProjectionCommit ArchiveChange(ProjectionCommit previousCommit)
+        {
+            Check(store.Append(a,new(Guid.NewGuid(),Domain.Mal,EventKind.Invalidate,root,MalSourceKey.Encode(101,1)))==AppendResult.Added,"targeted MAL event");
+            var batch=store.Capture(a)!;var p=store.PlanIncremental(batch,(s,d,id,h,c)=>[root]).Plan!;
+            using var doc=JsonDocument.Parse(previousCommit.Header!.FullHeader);var h=doc.RootElement;
+            var res=store.CalculateResume(p,h,new(a,true,Resume()),(s,id,c)=>null).Patch!;
+            var pen=store.CalculatePending(p,h,new Dictionary<Guid,int>(),new(a,101,true,[root],Pending(),new Dictionary<Guid,int>()),(s,id,c)=>null).Patch!;
+            var d=store.ComposeCoreHeader(p,h,res,pen,new(batch,true,Archive(archiveProgress)),(s,account,id,current,c)=>[root]).Draft!;
+            var patch=store.CalculateFamilyRows(p,(s,id,c)=>new(a,root,[newRoot,newSeason]),(s,id,c)=>new(a,root,[newRoot,newSeason])).Patch!;
+            Check(d.ChangedMalIds.SequenceEqual([1])&&patch.Upserts.Count==0,"exact MAL delta without row changes");
+            return store.CommitProjection(new(d,patch,true,cps2,[],[]),h,()=>now);
+        }
+        foreach(var op in new[]{"INSERT","UPDATE","DELETE"})
+            Sql("CREATE TRIGGER forbid_other_status_"+op+" BEFORE "+op+" ON united_mal_frame_read WHEN "+
+                (op=="INSERT"?"NEW":"OLD")+".mal_id=2 BEGIN SELECT RAISE(ABORT,'unrelated MAL status'); END;");
+        statusOne="completed";
+        result2=ArchiveChange(result2);
+        Check(result2.Status==CommitResult.Committed&&MalStatusReceipt(1)!=original1&&MalStatusReceipt(2)==original2&&
+            Scalar(a,"SELECT status FROM united_mal_frame_read WHERE server=$s AND profile=$p AND mal_id=1")=="completed",
+            "one MAL status changes without touching other receipt");
+        foreach(var op in new[]{"INSERT","UPDATE","DELETE"})Sql("DROP TRIGGER forbid_other_status_"+op);
+        var changedReceipt=MalStatusReceipt(1);
+        foreach(var op in new[]{"INSERT","UPDATE","DELETE"})
+            Sql("CREATE TRIGGER forbid_progress_status_"+op+" BEFORE "+op+" ON united_mal_frame_read BEGIN SELECT RAISE(ABORT,'progress-only status write'); END;");
+        archiveProgress=4;
+        result2=ArchiveChange(result2);
+        Check(result2.Status==CommitResult.Committed&&MalStatusReceipt(1)==changedReceipt&&MalStatusReceipt(2)==original2,
+            "MAL progress-only change does not rewrite status receipts");
+        foreach(var op in new[]{"INSERT","UPDATE","DELETE"})Sql("DROP TRIGGER forbid_progress_status_"+op);
         // Time-only path after a genuine sealed source update.
         string View(string key)=>Scalar(a,"SELECT members_json FROM profile_carousel_views WHERE server=$s AND profile=$p AND view_key='"+key+"'");
         var afterNoop=store.ReadProjectionSeal(a)!;
@@ -287,7 +322,7 @@ internal static class ProjectionCoordinatorTests
             var p2=p.Plan!;
             var r=store.CalculateResume(p2,header,new(a,true,Resume()),(s,id,c)=>null).Patch!;
             var q=store.CalculatePending(p2,header,new Dictionary<Guid,int>(),new(a,101,true,[root],Pending(),new Dictionary<Guid,int>()),(s,id,c)=>null).Patch!;
-            var d=store.ComposeCoreHeader(p2,header,r,q,new(p2.Batch,true,Archive(3)),(s,account,id,current,c)=>[root]).Draft!;
+            var d=store.ComposeCoreHeader(p2,header,r,q,new(p2.Batch,true,Archive(archiveProgress)),(s,account,id,current,c)=>[root]).Draft!;
             var diff=store.CalculateFamilyRows(p2,(s,id,c)=>{
                 Check(s==a&&id==root,"old profile family only");return new(a,root,[oldRow,newSeason]);
             },(s,id,c)=>{
@@ -379,7 +414,7 @@ internal static class ProjectionCoordinatorTests
             var p2=p.Plan!;
             var r=store.CalculateResume(p2,mixedOld,new(a,true,Resume()),(s,id,c)=>null).Patch!;
             var q=store.CalculatePending(p2,mixedOld,new Dictionary<Guid,int>(),new(a,101,true,p2.Families,Pending(),new Dictionary<Guid,int>()),(s,id,c)=>null).Patch!;
-            var d=store.ComposeCoreHeader(p2,mixedOld,r,q,new(p2.Batch,true,Archive(3)),(s,account,id,current,c)=>[root]).Draft!;
+            var d=store.ComposeCoreHeader(p2,mixedOld,r,q,new(p2.Batch,true,Archive(archiveProgress)),(s,account,id,current,c)=>[root]).Draft!;
             int reads=0;
             var diff=store.CalculateFamilyRows(p2,(s,id,c)=>{reads++;return new(a,id,id==root?[renamedRoot,newSeason]:[otherRow]);},
                 (s,id,c)=>{reads++;return new(a,id,id==root?[mixedRoot,newSeason]:[mixedOther]);});
@@ -429,7 +464,7 @@ internal static class ProjectionCoordinatorTests
         {
             var r=store.CalculateResume(p,header,new(a,true,Resume()),(s,id,c)=>null).Patch!;
             var q=store.CalculatePending(p,header,new Dictionary<Guid,int>(),new(a,101,true,p.Families,Pending(),new Dictionary<Guid,int>()),(s,id,c)=>null).Patch!;
-            var d=store.ComposeCoreHeader(p,header,r,q,new(p.Batch,true,Archive(3)),(s,account,id,current,c)=>[root]).Draft!;
+            var d=store.ComposeCoreHeader(p,header,r,q,new(p.Batch,true,Archive(archiveProgress)),(s,account,id,current,c)=>[root]).Draft!;
             int reads=0;
             var diff=store.CalculateFamilyRows(p,(s,id,c)=>{reads++;return new(a,id,id==root?[beforeRoot,newSeason]:[beforeOther]);},
                 (s,id,c)=>{reads++;return new(a,id,id==root?[currentRoot,newSeason]:[currentOther]);});

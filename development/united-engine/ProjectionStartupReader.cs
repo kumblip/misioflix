@@ -106,7 +106,7 @@ CREATE INDEX IF NOT EXISTS united_mal_mapping_lookup ON profile_items(server,pro
         Run(db,tx,MalFrameDdl);
         var state=MalFrameHeader(header.Revision,full);var entries=CGet(CGet(full,"mal"),"entries");
         var prior=ReadMalFrameState(db,tx,scope);
-        bool incremental=delta is not null&&prior==MalFrameHeader(delta.Revision,delta.Previous)&&
+        bool incremental=delta is not null&&prior is not null&&prior==MalFrameHeader(delta.Revision,delta.Previous)&&
             prior.Account==state.Account&&prior.Complete==state.Complete;
         if(!incremental)
             Run(db,tx,"DELETE FROM united_mal_frame_read WHERE server=$s AND profile=$p",Args(scope));
