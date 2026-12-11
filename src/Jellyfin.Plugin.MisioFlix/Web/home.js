@@ -530,7 +530,7 @@
         if(!result?.items.length||!current())return null;
         scroll.replaceChildren();
         for(const item of result.items){const card=makeCard(item);card.classList.add('mf-home-genre-card');scroll.appendChild(card);}
-        section.style.minHeight='';
+        section.style.minHeight='';if(typeof noteStartupRail==='function')noteStartupRail(scroll,1);
         if(result.seed)state.partialProposalOrders.orders.set(plan.key,{seed:result.seed,prefix:result.prefix});
         else if(result.order)state.partialProposalOrders.orders.set(plan.key,result.order);
         return true;
@@ -2474,7 +2474,7 @@
       const page=await historyCardPage(ids.map(id=>({id})),0,SHELF_LIMIT);
       if(!alive()||!row.expanded)return;
       if(!page.items.length){hideEmptyWatchlist(row);return;}
-      row.scroll.replaceChildren(...page.items.map(makeWatchlistCard));
+      row.scroll.replaceChildren(...page.items.map(makeWatchlistCard));if(typeof noteStartupRail==='function')noteStartupRail(row.scroll,2);
     }catch{if(alive()&&row.expanded)row.scroll.replaceChildren(own('p','mf-home-empty','Lista niedostępna – odśwież.'));}
     finally{if(job===row.job)row.refresh.disabled=false;}
   }finally{mfPerfEnd243?.();}}
@@ -2582,6 +2582,7 @@
       ?data.nextStartIndex:start+list.length;
     row.hasMore=Boolean(data.hasMore)&&list.length>0;
     row.mode=mode;
+    if(list.length&&typeof noteStartupRail==='function')noteStartupRail(row.scroll,row.partialPreview?1:2);
     syncShelfSort(row);if(row.syncScroll!==undefined&&!row.syncAnchor){row.scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}
     if(!row.scroll.childElementCount)
       row.scroll.appendChild(own('p','mf-home-empty',mode==='recent'?'Brak historii oglądania w tej karuzeli.':mode==='finish'?'Brak rozpoczętych seriali z potwierdzoną liczbą pozostałych odcinków.':'Brak pozycji w tej bibliotece.'));
@@ -2910,7 +2911,7 @@
     controls.disabled=resumeData.hidden.length===0;
     controls.setAttribute('aria-expanded',String(showHiddenResume));
     controls.setAttribute('aria-pressed',String(showHiddenResume));
-    area.scrollLeft=oldOffset;
+    area.scrollLeft=oldOffset;if(typeof noteStartupRail==='function')noteStartupRail(area,0);
   }
   let resumeReadJob=0;
   async function loadResume(serial){
@@ -5528,7 +5529,7 @@
         }else{
           for(const [id,entry] of nextCards){row.scroll.appendChild(entry.node);row.renderedCards.set(id,entry);}
         }
-        row.rail?.sync();if(row.syncScroll!==undefined&&!row.syncAnchor){row.scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}diagEnd?.();
+        row.rail?.sync();if(row.syncScroll!==undefined&&!row.syncAnchor){row.scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}if(added&&typeof noteStartupRail==='function')noteStartupRail(row.scroll,2);diagEnd?.();
       }
       if(row.section.style)row.section.style.minHeight="";row.hasMore=row.offset<row.ordered.length;
       if(reset){row.scroll.replaceChildren();row.renderedCards.clear();}
@@ -5904,6 +5905,7 @@
     row.renderedCards=new Map(items.map(item=>[compactId(item.id),{item,node:null}]));
     row.rail.hydrate(items,row.mode,row.renderedCards);row.retainedRail=null;
     if(!items.length)row.scroll.appendChild(own('p','mf-home-empty','Brak pozycji dla aktualnych warunków.'));
+    if(items.length&&typeof noteStartupRail==='function')noteStartupRail(row.scroll,2);
     restoreHomePositionSoon();return true;
   }
   function retainedRecommendationPool(key,pool,eligible=null){
@@ -5994,7 +5996,7 @@
       if(ordered?.some(x=>!x))return false;
       if(row.mode==='finish')row.finishOrder=ordered;else if(row.filtered){row.filteredOrder=ordered;row.filteredOrderMode=row.mode;}else if(row.mode==='recent')row.historyRows=ordered;
       row.loaded=true;row.section.style.minHeight='';row.retainedShelf=entry;row.offset=entry.data.nextStartIndex;row.hasMore=entry.data.hasMore;
-      row.rail.hydrate(cards,row.mode);syncShelfSort(row);restoreHomePositionSoon();return true;
+      row.rail.hydrate(cards,row.mode);if(typeof noteStartupRail==='function')noteStartupRail(row.scroll,2);syncShelfSort(row);restoreHomePositionSoon();return true;
     }
     if(u?.store.ready()&&!u.dirty&&u.views.compatible(entry.lib)&&entry.unitedRevision!==u.store.viewRevision()){
       // Recompute the same loaded extent from the current local catalogue.
@@ -6007,7 +6009,7 @@
           items.push(...data.items);const next=Number.isInteger(data.nextStartIndex)&&data.nextStartIndex>start?data.nextStartIndex:start+data.items.length;more=!!data.hasMore&&next>start&&!!data.items.length;start=next;
         }while(more&&items.length<entry.data.items.length&&start<30000);
         row.loaded=true;row.offset=start;row.hasMore=more;row.finishOrder=copy.finishOrder;row.filteredOrder=copy.filteredOrder;row.filteredOrderMode=copy.filteredOrderMode;row.historyRows=copy.historyRows;row.section.style.minHeight='';
-        rememberInitialShelf(row,{items,nextStartIndex:start,hasMore:more},row.mode,0);row.rail.hydrate(items,row.mode);if(!items.length)row.scroll.appendChild(own('p','mf-home-empty','Brak pozycji w tej bibliotece.'));syncShelfSort(row);restoreHomePositionSoon();return true;
+        rememberInitialShelf(row,{items,nextStartIndex:start,hasMore:more},row.mode,0);row.rail.hydrate(items,row.mode);if(items.length&&typeof noteStartupRail==='function')noteStartupRail(row.scroll,2);if(!items.length)row.scroll.appendChild(own('p','mf-home-empty','Brak pozycji w tej bibliotece.'));syncShelfSort(row);restoreHomePositionSoon();return true;
       }catch{return false;}
     }
     const grant=startRetainedShelfAccess(serial,[row])?.get(key);if(!grant||grant.covered.get(key)!==entry)return false;
@@ -7045,12 +7047,15 @@
     void load();return page;
   }
 
+  let startupProbe=null;
+  function noteStartupRail(area,kind){startupProbe?.note(area,kind);}
   function mount(host){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.mount');try{
     if(mounting)return;
     mounting=true;
     try{
       epoch++;homeViewIdentity=registryIdentity();historyIndexCache=null;carouselFactsCache=null;clearFinishFacts();
       const serial=epoch;
+      startupProbe?.stop();startupProbe=window.MisioFlixDiagnosticSession?.homeStartup?.(serial)||null;
       homePreferences={pins:[],genres:[],libraries:null,genreOrder:[]};homePreferencesReady=false;homePreferencesBusy=false;
       recommendationCatalogReady=false;defaultRecommendationPresets=[];recommendationGenreOptions.clear();closeGenrePicker();
       homeRoot=own('div','mf-home-0412');
@@ -7089,7 +7094,7 @@
       homeRoot.appendChild(genreArea);
       recommendationInitialized=false;for(const r of recommendationRows.values())r.rail?.clear();recommendationRows.clear();
       clearRecommendationCardCache();recommendationGenresById.clear();
-      host.prepend(homeRoot);
+      host.prepend(homeRoot);startupProbe?.mark('home-shell');
       beginHomePositionRestore();observeCollectionsFeed();
       document.documentElement.classList.add('mf-home-custom-active');
       syncCollectionsPage();
@@ -7102,13 +7107,14 @@
       const resumeReady=loadResume(serial),watchlistReady=paintWatchlistShelf(),proposalsReady=savedView?.mode==='libraries'?Promise.resolve():prepareRecommendations(serial);
       // Cache hit/no selected rails/failed proposal request => ordinary watchlist.
       void proposalsReady.then(()=>finishStartupWatchlist(startup),()=>finishStartupWatchlist(startup));
-      void Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady]).then(()=>{if(homePositionPending?.serial===serial){homePositionPending.settled=true;restoreHomePositionSoon();}});
+      void Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady]).then(()=>{if(isCurrent(serial))startupProbe?.mark('home-startup-tasks-settled');if(homePositionPending?.serial===serial){homePositionPending.settled=true;restoreHomePositionSoon();}});
       void Promise.allSettled([librariesReadyPromise,proposalsReady,homePreferencesPromise]).then(()=>{
         if(isCurrent(serial)&&homePreferencesReady){scheduleWatchWarmup(serial);void restoreListingOnHome(serial);}
       });
     }finally{mounting=false;}
   }finally{mfPerfEnd243?.();}}
   function unmountHome(){
+    startupProbe?.stop();startupProbe=null;
     if(homeRoot?.classList.contains('mf-collections-page-active'))rememberCollectionsView();else if(homeRoot)rememberHomeView();
     stopUnitedPartial(unitedState);
     stopHomePositionRestore();

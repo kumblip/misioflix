@@ -71,6 +71,33 @@
     if(['script','link','css','font'].includes(initiator))return 'web:asset';
     return 'other';
   }
+  // Opt-in per-home-mount milestones, sampled at the next layout frame.
+  // "Visible" means an intersecting rendered box, not image download or paint.
+  function createHomeStartupProbe(win,mount,emit,valid=()=>true){
+    const start=win.performance.now(),pending=new Map(),seen=new Set();let frame=0,stopped=false;
+    const mark=(event,counts={})=>{if(stopped||!valid()||seen.has(event))return;seen.add(event);emit(event,{mount,elapsedMs:Math.max(0,Math.round(win.performance.now()-start)),...counts});};
+    function intersects(rect,clip){return rect.width>0&&rect.height>0&&rect.right>clip.left&&rect.left<clip.right&&rect.bottom>clip.top&&rect.top<clip.bottom;}
+    function check(){
+      frame=0;if(stopped||!valid()||win.document?.hidden)return;
+      const viewport={left:0,top:0,right:win.innerWidth,bottom:win.innerHeight};
+      for(const [area,kind] of pending){
+        if(!area.isConnected){pending.delete(area);continue;}
+        const r=area.getBoundingClientRect();
+        if(!intersects(r,viewport))continue;
+        const clip={left:Math.max(r.left,0),top:Math.max(r.top,0),right:Math.min(r.right,viewport.right),bottom:Math.min(r.bottom,viewport.bottom)};
+        const card=Array.from(area.querySelectorAll('.mf-home-card,.mf-home-resume-card')).find(node=>node.isConnected&&intersects(node.getBoundingClientRect(),clip)&&(!node.checkVisibility||node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})));
+        if(!card)continue;
+        mark('home-first-card',{railKind:kind});
+        if(kind===1)mark('home-first-preview-rail',{railKind:kind});
+        if(kind===2)mark('home-first-complete-rail',{railKind:kind});
+        pending.delete(area);
+      }
+    }
+    function note(area,kind){if(stopped||!valid()||!area||seen.has('home-first-card')&&seen.has('home-first-complete-rail')&&(kind!==1||seen.has('home-first-preview-rail')))return;
+      pending.set(area,kind);if(!frame)frame=win.requestAnimationFrame(check);}
+    mark('home-mount');
+    return {mark,note,stop(){stopped=true;if(frame)win.cancelAnimationFrame(frame);frame=0;pending.clear();}};
+  }
   function createBrowserSampler(win,{valid=()=>true,onLimit=()=>{},capacity=720,interval=5000,onSample=()=>{}}={}) {
     const perf=win.performance, doc=win.document;
     const version=String(doc?.currentScript?.src||'').match(/[?&]v=(\d+\.\d+\.\d+\.\d+)(?:&|$)/)?.[1]||'0.4.269.0';
@@ -140,9 +167,9 @@
     function mark(label='checkpoint'){if(!active||!valid())return;const event=['checkpoint','scroll-start','lag','scroll-end','home','library','search','details','playback'].includes(label)?label:'checkpoint';keep(markers,{atMs:round(clock()-started),route:current,visit:routeSerial,event},128);sample(event);}
     // Fixed vocabulary + numeric counts only: no URL, item IDs, profile or revision hashes.
     function united(event,counts={}){
-      if(!active||!valid()||!['request-empty','request-disk','request-ram','request-candidate','response-full','response-delta','response-unchanged','published','request-failed','cleared','suspended','superseded','mutation','player-returned','media-playing','media-ended','media-pause'].includes(event))return;
+      if(!active||!valid()||!['request-empty','request-disk','request-ram','request-candidate','response-full','response-delta','response-unchanged','published','request-failed','cleared','suspended','superseded','mutation','player-returned','media-playing','media-ended','media-pause','home-mount','home-shell','home-first-card','home-first-preview-rail','home-first-complete-rail','home-startup-tasks-settled'].includes(event))return;
       if(liveRoute()!==current)transition();
-      const safe={};for(const k of ['rows','changed','removed','headerEdits','carouselViews','force','fresh','fullCheck','startup','reasonCode'])if(Number.isSafeInteger(counts?.[k])&&counts[k]>=0)safe[k]=counts[k];
+      const safe={};for(const k of ['rows','changed','removed','headerEdits','carouselViews','force','fresh','fullCheck','startup','reasonCode','mount','elapsedMs','railKind'])if(Number.isSafeInteger(counts?.[k])&&counts[k]>=0)safe[k]=counts[k];
       keep(markers,{atMs:round(clock()-started),route:current,visit:routeSerial,event:'united-'+event,...safe},128);
     }
     function transition(){if(!active||!valid())return;sample('route-end',false);current=liveRoute();routeSerial++;page().visits++;lastOffsets.clear();lastFrame=0;keep(markers,{atMs:round(clock()-started),route:current,visit:routeSerial,event:'route'},128);}
@@ -179,7 +206,7 @@
     }
     return Object.freeze({start,stop,clear,sample,mark,snapshot,observeWork,library,united,isActive:()=>active,generation:()=>generation});
   }
-  return Object.freeze({ createDiagnostics, createBrowserSampler, routeKind, resourceKind });
+  return Object.freeze({ createDiagnostics, createBrowserSampler, createHomeStartupProbe, routeKind, resourceKind });
 });
 
 // Browser session: explicit opt-in, bounded same-tab checkpoints, no automatic upload.
@@ -312,6 +339,7 @@ if (typeof window !== 'undefined' && window.MisioFlixDiagnostics && !window.Misi
       library(event,offset,returned,appended){if(owner){guard();sampler.library(event,offset,returned,appended);}},
       mark(label){guard();sampler.mark(label);},
       united(event,counts){if(owner){guard();sampler.united(event,counts);}},
+      homeStartup(mount){if(!owner)return null;guard();if(!sampler.isActive())return null;const gen=sampler.generation();return window.MisioFlixDiagnostics.createHomeStartupProbe(window,mount,(event,counts)=>this.united(event,counts),()=>sampler.isActive()&&sampler.generation()===gen&&scope()===owner);},
       pause(){guard();if(scope()===owner)pause();},
       resume(){guard();if(owner&&!sampler.isActive())this.setEnabled(true);},
       export(){guard();if(owner&&scope()===owner)download(this.snapshot(),'MisioFlix-browser-diagnostics.json');},
