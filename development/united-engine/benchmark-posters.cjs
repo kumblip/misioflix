@@ -63,7 +63,7 @@ const server=http.createServer((req,res)=>{
     let scrolling=null;
     if(['gated','reference'].includes(mode)){
      assert.equal(result.initialAssigned,device.visible,'only initially visible images receive a source');
-     assert.ok(initial.every(x=>!x.includes('/off/')&&Number(x.split('/').at(-1))<device.visible),'no offscreen initial request');
+     assert.ok(initial.every(x=>!x.includes('/off/')&&Number(x.split('/').at(-1))<device.visible),'no offscreen initial request: '+JSON.stringify({mode,label,sample,initial}));
      if(label===mode)assert.equal(initial.length,device.visible);
      let ahead=null;
      if(label===mode){
@@ -108,6 +108,18 @@ const server=http.createServer((req,res)=>{
       const wait=async img=>{const t=performance.now();while(!(img.complete&&img.naturalWidth>0)&&performance.now()-t<5000)await new Promise(r=>setTimeout(r,20));return {loaded:!!img.naturalWidth,seconds:(performance.now()-t)/1000};};
       rail.scrollLeft=rail.clientWidth;const horizontal=await wait(rail.children[count].querySelector('img'));
       lower.scrollIntoView();const vertical=await wait(lower.children[0].querySelector('img'));
+      // A new cached run must not inherit requests still queued by the
+      // previous scroll. Settle the complete visible cohort and all sources
+      // admitted during this run before resetting the same URL fixture.
+      const D=window.MisioFlixDiagnostics,deadline=performance.now()+8000;
+      let drained=false;
+      while(performance.now()<deadline){
+        await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        const shown=D.visiblePosterCards(window,lower).map(x=>x.img).filter(Boolean);
+        if(shown.length&&shown.every(i=>i.complete&&i.naturalWidth)&&[...document.querySelectorAll('img[src]')].every(i=>i.complete)){drained=true;break;}
+        await new Promise(r=>setTimeout(r,10));
+      }
+      if(!drained)throw Error('previous poster cohort did not drain before reset');
       window.__mfBenchGate.stop();window.__mfBenchGate=null;return {horizontal,vertical};
      },device.visible);
      assert.ok(scrolling.horizontal.loaded&&scrolling.vertical.loaded,'horizontal and vertical scrolling must reveal posters');
