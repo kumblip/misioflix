@@ -652,3 +652,42 @@ test('E.4c.1 stale resume response cannot replace a newer result',async()=>{
  requests[0]({items:['old'],hidden:[]});await old;
  assert.equal(painted.length,1);assert.deepEqual(painted[0].items,['new']);
 });
+
+test('E.4c.2a listing DOM retains unchanged scoped entries and removes stale cards',()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  function reconcileListingCards('),end=source.indexOf('  function paintSearchResults(',start);
+ assert.ok(start>=0&&end>start);
+ let created=0;
+ const grid={children:[],insertBefore(n,b){if(n===b)return;if(n.parentNode)n.remove();const i=b?this.children.indexOf(b):this.children.length;assert.ok(i>=0);this.children.splice(i,0,n);n.parentNode=this;}};
+ const render=item=>{created++;return {item,parentNode:null,remove(){if(this.parentNode){this.parentNode.children.splice(this.parentNode.children.indexOf(this),1);this.parentNode=null;}}};};
+ const ctx={compactId:x=>x,searchTile:item=>({id:item.id,title:item.title})};vm.runInNewContext(source.slice(start,end),ctx);
+ const a={id:id(8100),title:'A'},b={id:id(8101),title:'B'},c={id:id(8102),title:'C'},d={id:id(8103),title:'D'};
+ const entries=[{...a,library_id:L},{...a,library_id:M},{...b,library_id:L},{...c,library_id:L}].map(x=>ctx.searchListingEntry(x,{}));
+ const first=ctx.reconcileListingCards(grid,[],entries,render);
+ assert.equal(created,4);assert.notEqual(first[0].node,first[1].node);
+ const next=ctx.reconcileListingCards(grid,first,[entries[1],entries[0],{...entries[2],item:{...b,title:'New B'}},ctx.searchListingEntry({...d,library_id:L},{})],render,{ids:new Set([b.id]),headerChanged:false});
+ assert.equal(next[0].node,first[1].node);assert.equal(next[1].node,first[0].node);
+ assert.notEqual(next[2].node,first[2].node);assert.equal(first[3].node.parentNode,null);assert.equal(created,6);
+ const all=ctx.reconcileListingCards(grid,next,next.map(({key,item})=>({key,item})),render,{ids:new Set(),headerChanged:true});
+ assert.equal(created,10);assert.notEqual(all[0].node,next[0].node);
+ const changed=ctx.reconcileListingCards(grid,all,all.map(({key,item})=>({key,item})),render,{ids:new Set([a.id]),headerChanged:false});
+ assert.equal(created,12);assert.equal(changed[2].node,all[2].node);
+ const duplicate=ctx.reconcileListingCards(grid,changed,[entries[0],entries[0]],render,{ids:new Set(),headerChanged:false});
+ assert.notEqual(duplicate[0].node,duplicate[1].node);assert.equal(created,14);
+});
+test('E.4c.2a newer search generation supersedes in-flight catalog and preserves busy ownership',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  async function loadSearch('),end=source.indexOf('  function openSearch(',start);
+ assert.ok(start>=0&&end>start);
+ const requests=[],painted=[],state={requestId:0,overlay:{isConnected:true},refresh:{disabled:false},status:{},pool:[{}]};
+ const ctx={activeSearch:state,loadScopedCatalog:()=>new Promise(resolve=>requests.push(resolve)),resetWatchStatusSnapshot(){},displaySearchCatalog:(_s,data,preserve,change)=>painted.push({data,preserve,change})};
+ vm.runInNewContext(source.slice(start,end),ctx);
+ const old=ctx.loadSearch(state);const newer=state.applyUnitedGeneration(new Set([id(8100)]),false);
+ assert.equal(requests.length,2);
+ requests[0]({items:['stale']});await old;
+ assert.equal(painted.length,0);assert.equal(state.refresh.disabled,true);
+ requests[1]({items:['fresh']});await newer;
+ assert.equal(painted.length,1);assert.deepEqual(painted[0].data.items,['fresh']);assert.equal(painted[0].preserve,true);assert.equal(state.refresh.disabled,false);
+});

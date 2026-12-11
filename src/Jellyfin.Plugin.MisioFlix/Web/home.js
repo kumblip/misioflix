@@ -3390,14 +3390,41 @@
       if(event.target.closest?.('a[href^="#/details?"]'))closeSearch();
     });
   }
-  function paintSearchResults(state,preserveShown=false){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.paintSearchResults');try{
+  // Key includes the library in scoped search: the same title can legitimately
+  // appear in two authorized libraries. Never keep a detached or stale node.
+  function reconcileListingCards(grid,previous,items,render,change=null){
+    const before=new Map(),duplicates=new Set(),counts=new Map();
+    for(const entry of previous||[]){
+      if(before.has(entry.key))duplicates.add(entry.key);
+      before.set(entry.key,entry);
+    }
+    for(const entry of items)counts.set(entry.key,(counts.get(entry.key)||0)+1);
+    const next=items.map(entry=>{
+      const old=before.get(entry.key);
+      const reuse=change&&!change.headerChanged&&!change.ids?.has(compactId(entry.item.id))&&
+        old&&old.node?.parentNode===grid&&!duplicates.has(entry.key)&&counts.get(entry.key)===1&&
+        (old.item===entry.item||JSON.stringify(old.item)===JSON.stringify(entry.item));
+      return {...entry,node:reuse?old.node:render(entry.item)};
+    });
+    const keep=new Set(next.map(entry=>entry.node));
+    for(const child of Array.from(grid.children))if(!keep.has(child))child.remove();
+    next.forEach((entry,index)=>{
+      const current=grid.children[index];
+      if(current!==entry.node)grid.insertBefore(entry.node,current||null);
+    });
+    return next;
+  }
+  function searchListingEntry(item,state){
+    return {key:compactId(item.library_id||'')+':'+compactId(item.id),item:searchTile(item,state)};
+  }
+  function paintSearchResults(state,preserveShown=false,change=null){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.paintSearchResults');try{
     if(state.advanced)syncAdvancedSearch(state);
     if(state.watchSnapshot)void loadWatchStatusSnapshot(state);
     state.matches=state.pool.filter(item=>fitsSearch(item,state));
     if(state.genreButtons)refreshGenreCounts(state);
     state.shown=Math.min(preserveShown?Math.max(30,state.shown):30,state.matches.length);
-    state.grid.replaceChildren();
-    for(const item of state.matches.slice(0,state.shown))state.grid.appendChild(makeCard(searchTile(item,state)));
+    const entries=state.matches.slice(0,state.shown).map(item=>searchListingEntry(item,state));
+    state.resultEntries=reconcileListingCards(state.grid,state.resultEntries,entries,makeCard,change);
     if(!state.matches.length)state.grid.appendChild(own('p','mf-home-empty',state.watchMode&&state.watchLoading?'Odczyt historii oglądania…':state.watchMode&&state.watchError?'Nie udało się odczytać pełnej historii. Odśwież dane.':'Brak wyników dla wybranych warunków.'));
     state.feed.hidden=state.shown>=state.matches.length;
     state.feed.textContent='Przewiń niżej, aby wczytać kolejne wyniki…';
@@ -3422,7 +3449,8 @@
   }
   function appendMoreResults(state){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.appendMoreResults');try{
     const more=state.matches.slice(state.shown,state.shown+30);
-    more.forEach(item=>state.grid.appendChild(makeCard(searchTile(item,state))));
+    state.resultEntries??=[];
+    more.forEach(item=>{const entry=searchListingEntry(item,state);entry.node=makeCard(entry.item);state.grid.appendChild(entry.node);state.resultEntries.push(entry);});
     state.shown+=more.length;
     state.feed.hidden=state.shown>=state.matches.length;
     state.feed.textContent='Przewiń niżej, aby wczytać kolejne wyniki…';
@@ -3779,7 +3807,7 @@
     closeWhenNavigate(state);
     return state;
   }
-  function displaySearchCatalog(state,data,preserveFilters=false){
+  function displaySearchCatalog(state,data,preserveFilters=false,change=null){
     const previous=preserveFilters?new Map(state.genreStates):null;
     const previousNames=preserveFilters?new Map([...(state.unavailableGenres||[]),...state.genreNames]):null;
     const previousCount=preserveFilters?state.shown:0;
@@ -3801,16 +3829,23 @@
       }
       drawGenreButtons(state);
     }
-    paintSearchResults(state);
+    paintSearchResults(state,!!change&&preserveFilters,change);
     if(preserveFilters){
       while(state.shown<previousCount && state.shown<state.matches.length)appendMoreResults(state);
       state.scroller.scrollTop=previousScroll;
     }
     if(state.unmatchedGenre)state.status.textContent='Nie znaleziono gatunku „'+state.unmatchedGenre+'” w tej wyszukiwarce.';
   }
-  async function loadSearch(state,force=false,preserve=false){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.loadSearch');try{
+  async function loadSearch(state,force=false,preserve=false,change=null){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.loadSearch');try{
     const job=++state.requestId;
-    state.applyUnitedGeneration=()=>{if(state===activeSearch&&!state.refresh.disabled){resetWatchStatusSnapshot(state);void loadSearch(state,false,true);}};
+    state.applyUnitedGeneration=(ids,headerChanged)=>{
+      if(state!==activeSearch||!state.overlay.isConnected)return;
+      // Supersede an in-flight catalog read instead of losing the committed
+      // generation while the refresh button is disabled. A superseded response
+      // must not paint or clear the newer request's busy state.
+      resetWatchStatusSnapshot(state);
+      return loadSearch(state,false,true,{ids,headerChanged});
+    };
     state.status.textContent=force?'Odświeżanie katalogu z Jellyfina…':'Odczytywanie katalogu — bez przeładowania strony Jellyfin…';
     state.refresh.disabled=true;
     try{
@@ -3819,7 +3854,7 @@
       // Manual refresh is an update of the same results: keep genre choices,
       // already shown cards and the modal scroll position, just like the
       // automatic stale-cache refresh below.
-      displaySearchCatalog(state,data,(force||preserve) && state.pool.length>0);
+      displaySearchCatalog(state,data,(force||preserve) && state.pool.length>0,change);
       if(data.needsRefresh){
         // Display cached results first, then silently replace with current data.
         // Do not reset any user's typed query, type, library or genre filters.
@@ -4838,7 +4873,8 @@
     const listingCards=(ids,aliveCheck)=>{const u=typeof unitedRuntime==='function'?unitedRuntime():null;return libraryId&&u?.store.ready()&&!u.dirty&&u.views.compatible(libraryId)?Promise.resolve(ids.map(id=>u.views.card(id,libraryId)).filter(Boolean)):recommendationCards(ids,aliveCheck);};
     const serial=epoch;
     const state={kind:row.isLibrary?'library':'proposal',opener,overlay,cleanup:null};
-    let offset=0,loading=false,observer=null,orderReady=!row.loadOrdered,finished=false,virtual=null,listingGeneration=0;
+    let offset=0,loading=false,observer=null,orderReady=!row.loadOrdered,finished=false,virtual=null,listingGeneration=0,listingEntries=[];
+    const renderListingCard=item=>{const card=recentMode?historyCard(item,true):makeCard(item);card.classList.add('mf-home-genre-card');return card;};
     const alive=()=>activeSearch===state&&searchModal===overlay&&isCurrent(serial)&&overlay.isConnected;
     async function next(){
       if(!alive()||loading||finished)return;
@@ -4853,7 +4889,7 @@
         // Keep the existing feed for short lists and non-grid compatibility CSS.
         if(ordered.length>=96&&getComputedStyle(grid).display==='grid'){
           const seen=new Set(),unique=ordered.filter(x=>{const id=compactId(x?.id);if(!validId(id)||seen.has(id))return false;seen.add(id);return true;});
-          observer?.disconnect();observer=null;finished=true;
+          observer?.disconnect();observer=null;finished=true;listingEntries=[];
           grid.classList.add('mf-virtual-listing-grid');
           virtual=ownLibraryWindow(grid,more,status,alive,
             (ids,signal)=>listingCards(ids,()=>alive()&&!signal.aborted),
@@ -4872,12 +4908,12 @@
           const start=offset;offset+=ids.length;attempts++;
           let list;
           try{list=await listingCards(ids,alive);}
-          catch(e){offset=start;throw e;}
+          catch(e){if(run===listingGeneration)offset=start;throw e;}
           if(!alive()||run!==listingGeneration)return;
           for(const item of (Array.isArray(list)?list:[])){
-            const card=recentMode?historyCard(item,true):makeCard(item);card.classList.add('mf-home-genre-card');
+            const card=renderListingCard(item);
             // Keep the description in the DOM; profile appearance controls visibility.
-            grid.appendChild(card);added++;
+            grid.appendChild(card);listingEntries.push({key:compactId(item.id),item,node:card});added++;
           }
         }
         if(!alive()||run!==listingGeneration)return;
@@ -4913,9 +4949,11 @@
       listingGeneration++;loading=false;more.disabled=false;
       ordered=(updated||ordered).map(x=>u.store.get(compactId(x.id))).filter(Boolean);
       if(virtual){const anchor=virtual.remember();virtual.invalidate?.(ids);virtual.reset(ordered,anchor,true,true);return;}
-      grid.replaceChildren();offset=0;finished=false;orderReady=true;
+      offset=0;finished=false;orderReady=true;
       const count=Math.min(previousOffset||24,ordered.length);
-      for(const row of ordered.slice(0,count)){const item=u.views.card(row.id,libraryId);if(item){const card=recentMode?historyCard(item,true):makeCard(item);card.classList.add('mf-home-genre-card');grid.appendChild(card);}}
+      const entries=ordered.slice(0,count).map(row=>u.views.card(row.id,libraryId)).filter(Boolean).map(item=>({key:compactId(item.id),item}));
+      listingEntries=reconcileListingCards(grid,listingEntries,entries,renderListingCard,{ids,headerChanged});
+      if(recentMode)globalThis.window?.MisioFlixPaintSearchHistory?.();
       offset=count;finished=offset>=ordered.length;more.hidden=finished;scroller.scrollTop=position;
       if(!finished){observer?.disconnect();observer=bindListingFeed(scroller,more,next);}
       status.textContent='Wyświetlono '+grid.querySelectorAll('.mf-home-card').length+' pozycji';
