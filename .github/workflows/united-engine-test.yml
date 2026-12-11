@@ -1,4 +1,4 @@
-name: United — bieżące rankingi E.4c.2c.1
+name: United — historia i synchronizacja E.4c.2c.2
 
 on:
   push:
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Testy klienta United i IndexedDB E.4c.2c.1
+      - name: Testy klienta United i IndexedDB E.4c.2c.2
         run: |
           node --check src/Jellyfin.Plugin.MisioFlix/Web/home.js
           node --check src/Jellyfin.Plugin.MisioFlix/Web/united-views.js

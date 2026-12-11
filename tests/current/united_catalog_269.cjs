@@ -831,3 +831,55 @@ test('E.4c.2c unfiltered library Finish popout uses library scope without undefi
  assert.deepEqual(await ctx.currentLibraryListingOrder({lib:{id:L}},'finish'),[a]);
  assert.deepEqual(await ctx.currentLibraryListingOrder({lib:{id:L},filtered:{watch:'all'}},'finish'),[a]);
 });
+
+test('E.4c.2c.2 grouped history keeps nodes and groups, moves unchanged calendar entries, replaces changed dates',()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  function reconcileHistoryGroups('),end=source.indexOf('  function openHistory(',start);
+ let created=0;
+ function node(){return {children:[],parentNode:null,insertBefore(n,b){if(n===b)return;if(n.parentNode)n.remove();const i=b?this.children.indexOf(b):this.children.length;assert.ok(i>=0);this.children.splice(i,0,n);n.parentNode=this;},remove(){if(this.parentNode){this.parentNode.children.splice(this.parentNode.children.indexOf(this),1);this.parentNode=null;}}};}
+ const host=node(),groups=new Map(),ctx={compactId:x=>x};vm.runInNewContext(source.slice(start,end),ctx);
+ const create=()=>{const section=node(),grid=node();section.insertBefore(grid,null);host.insertBefore(section,null);return grid;};
+ const render=()=>{created++;return node();};
+ const target=(n,date,last='2026-12-10')=>({item:{id:id(n)},history:{id:id(n),lastPlayed:last},date:{key:date}});
+ const a=target(9800,'today'),b=target(9801,'today'),c=target(9802,'week'),d=target(9803,'month');
+ const first=ctx.reconcileHistoryGroups(host,groups,new Map(),[a,b,c,d],create,render,{ids:new Set(),headerChanged:false});
+ const today=groups.get('today'),week=groups.get('week'),month=groups.get('month');
+ const next=ctx.reconcileHistoryGroups(host,groups,first,[{...c,date:{key:'today'},history:{...c.history,lastPlayed:'2026-12-11'}},a,{...b,date:{key:'week'}}],create,render,{ids:new Set([c.item.id]),headerChanged:false});
+ assert.equal(created,5);assert.equal(groups.get('today'),today);assert.equal(groups.get('week'),week);
+ assert.equal(next.get(a.item.id).node,first.get(a.item.id).node);
+ assert.equal(next.get(b.item.id).node,first.get(b.item.id).node);assert.equal(next.get(b.item.id).node.parentNode,week);
+ assert.notEqual(next.get(c.item.id).node,first.get(c.item.id).node);assert.equal(month.parentNode.parentNode,null);assert.equal(first.get(d.item.id).node.parentNode,null);
+ assert.equal(today.children[0],next.get(c.item.id).node);assert.equal(today.children[1],next.get(a.item.id).node);
+ const last=ctx.reconcileHistoryGroups(host,groups,next,[a],create,render,{ids:new Set(),headerChanged:true});assert.equal(created,6);assert.notEqual(last.get(a.item.id).node,next.get(a.item.id).node);
+});
+test('E.4c.2c.2 busy library keeps pending invalidation; old read cannot publish and refresh drains once',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  function shelfReadStamp('),end=source.indexOf('  async function refreshCommittedShelf(',start);
+ let rev='1',dirty=false,reads=0;const store={ready:()=>true,viewRevision:()=>rev},u={store,get dirty(){return dirty},views:{compatible:()=>true}};
+ const ctx={unitedRuntime:()=>u,isCurrent:()=>true,refreshCommittedShelf:()=>{reads++}};
+ vm.runInNewContext(source.slice(start,end),ctx);
+ const row={loaded:true,busy:true,lib:{id:L},section:{isConnected:true}};
+ const stamp=ctx.shelfReadStamp(row);rev='2';ctx.queueCommittedShelfRefresh(row,1);ctx.queueCommittedShelfRefresh(row,1);
+ assert.equal(ctx.shelfReadCurrent(row,stamp),false);assert.equal(row.unitedShelfPending,true);assert.equal(reads,0);
+ row.busy=false;dirty=true;ctx.flushCommittedShelfRefresh(row,1);await Promise.resolve();assert.equal(reads,0);assert.equal(row.unitedShelfPending,true);
+ dirty=false;ctx.flushCommittedShelfRefresh(row,1);ctx.flushCommittedShelfRefresh(row,1);await Promise.resolve();assert.equal(reads,1);assert.equal(row.unitedShelfPending,false);
+ const latest=ctx.shelfReadStamp(row);assert.equal(ctx.shelfReadCurrent(row,latest),true);rev='3';assert.equal(ctx.shelfReadCurrent(row,latest),false);
+});
+test('E.4c.2c.2 committed shelf refresh retains depth and discards a superseded page',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  async function refreshCommittedShelf('),end=source.indexOf('  async function loadShelf(',start);
+ let revision=1,requests=[],published=[],flushed=0;
+ const ctx={unitedRuntime:()=>({}),shelfReadStamp:()=>revision,shelfReadCurrent:(_r,s)=>s===revision,isCurrent:()=>true,RANDOM_LIMIT:5,SHELF_LIMIT:10,setShelfSortBusy(){},syncShelfSort(){},
+ fetchShelfData:(_r,_m,offset)=>new Promise(resolve=>requests.push({offset,resolve})),rememberInitialShelf:(_r,d)=>published.push(d),flushCommittedShelfRefresh:()=>flushed++};
+ vm.runInNewContext(source.slice(start,end),ctx);
+ const items=Array.from({length:40},(_,i)=>({id:id(9900+i)}));
+ const row={mode:'latest',offset:12,section:{isConnected:true},rail:{reconcile:()=>new Map()},scroll:{}};
+ const first=ctx.refreshCommittedShelf(row,1);requests[0].resolve({items:items.slice(0,10),nextStartIndex:10,hasMore:true});await Promise.resolve();
+ assert.equal(requests[1].offset,10);requests[1].resolve({items:items.slice(10,35),nextStartIndex:35,hasMore:true});await first;
+ assert.equal(row.offset,12);assert.equal(published[0].items.length,12);assert.equal(row.hasMore,true);
+ const stale=ctx.refreshCommittedShelf(row,1);revision++;requests[2].resolve({items:items.slice(0,10),nextStartIndex:10,hasMore:true});await stale;
+ assert.equal(published.length,1);assert.equal(row.unitedShelfPending,true);assert.equal(row.busy,false);assert.equal(flushed,2);
+});

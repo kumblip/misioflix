@@ -749,7 +749,7 @@
       if(homeRoot?.isConnected&&isCurrent(epoch)){
         startupSyncApplying=true;
         try{if(recommendationInitialized){const data=state.views.catalog('proposals');if(data)applyRecommendationCatalog(data);}}finally{startupSyncApplying=false;}
-        for(const row of rows.values())if(row.loaded&&row.retainedShelf&&(libraries.has(row.lib.id)||row.retainedShelf.data.items.some(x=>affected.has(compactId(x.id)))))refreshRetainedShelfLater(row,row.retainedShelf,epoch);
+        for(const row of rows.values())if((row.loaded||row.busy||row.unitedShelfPending)&&(row.unitedShelfPending||headerChanged||libraries.has(row.lib.id)||row.retainedShelf?.data.items.some(x=>affected.has(compactId(x.id)))))queueCommittedShelfRefresh(row,epoch);
         if(watchChanged&&recommendationWatchMode==='all')scheduleWatchWarmup(epoch);
         if(panels.has('watchlist'))void paintWatchlistShelf(true);if(panels.has('resume'))void loadResume(epoch);
       }
@@ -2557,7 +2557,7 @@
       for(const row of selected)void loadShelf(row,'latest',true);
       return;
     }
-    const serial=epoch;
+    const serial=epoch,stamps=new Map(batched.map(row=>[row,shelfReadStamp(row)]));
     for(const row of batched){
       row.busy=true;setShelfSortBusy(row,true);
       row.scroll.replaceChildren(own('p','mf-home-empty','Ładowanie…'));
@@ -2571,6 +2571,7 @@
         .map(data=>[compactId(data?.libraryId),data]));
       for(const row of batched){
         if(!row.section.isConnected)continue;
+        if(!shelfReadCurrent(row,stamps.get(row))){row.unitedShelfPending=true;continue;}
         const data=returned.get(compactId(row.lib.id));
         if(data){const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('carouselRender');acceptShelfResponse(row,data,'latest',0);diagEnd?.();}
         else fallback.push(row); // e.g. permissions were changed during load
@@ -2579,10 +2580,10 @@
       if(isCurrent(serial))fallback.push(...batched.filter(row=>row.section.isConnected));
     }finally{
       for(const row of batched){
-        row.busy=false;setShelfSortBusy(row,false);
+        row.busy=false;setShelfSortBusy(row,false);flushCommittedShelfRefresh(row,serial);
       }
     }
-    if(isCurrent(serial))for(const row of fallback)void loadShelf(row,'latest',true);
+    if(isCurrent(serial))for(const row of fallback)if(!row.unitedShelfPending&&!row.unitedShelfQueued)void loadShelf(row,'latest',true);
     // Synthetic global BoxSets is intentionally separate: no invented GUID.
     for(const row of selected.filter(row=>row.lib.id==='collections'))
       if(row.section.isConnected&&isCurrent(serial))void loadShelf(row,'latest',true);
@@ -2613,12 +2614,93 @@
         `mode=${mode}&startIndex=${start}&limit=${mode==='random'?RANDOM_LIMIT:(reset?SHELF_LIMIT:SHELF_MORE_LIMIT)}`+(mode==='random'&&row.unitedShuffle?'&shuffle=1':''));
       return data;
   }
+  // A committed generation can arrive while a shelf is loading. Keep a
+  // per-row invalidation, not a timer that silently skips a busy row.
+  function shelfReadStamp(row){
+    const u=typeof unitedRuntime==='function'?unitedRuntime():null;
+    return {serial:row.unitedShelfSerial||0,store:u?.store.ready()?u.store:null,revision:u?.store.ready()?u.store.viewRevision():null};
+  }
+  function shelfReadCurrent(row,stamp){
+    if((row.unitedShelfSerial||0)!==stamp.serial)return false;
+    if(!stamp.store)return true;
+    const u=typeof unitedRuntime==='function'?unitedRuntime():null;
+    return u?.store===stamp.store&&u.store.ready()&&!u.dirty&&u.store.viewRevision()===stamp.revision;
+  }
+  function queueCommittedShelfRefresh(row,serial){
+    row.unitedShelfSerial=(row.unitedShelfSerial||0)+1;
+    row.unitedShelfPending=true;flushCommittedShelfRefresh(row,serial);
+  }
+  function flushCommittedShelfRefresh(row,serial){
+    if(!row.unitedShelfPending||row.busy||row.unitedShelfQueued||!isCurrent(serial)||!row.section.isConnected)return;
+    const u=typeof unitedRuntime==='function'?unitedRuntime():null;
+    if(!u?.store.ready()||u.dirty)return;
+    row.unitedShelfQueued=true;
+    Promise.resolve().then(()=>{
+      row.unitedShelfQueued=false;
+      if(!row.unitedShelfPending||row.busy||!isCurrent(serial)||!row.section.isConnected)return;
+      const active=unitedRuntime();if(!active?.store.ready()||active.dirty)return;
+      row.unitedShelfPending=false;
+      if(!row.loaded){void loadShelf(row,row.mode,true);return;}
+      if(!active.views.compatible(row.lib.id)){void loadShelf(row,row.mode,true);return;}
+      void refreshCommittedShelf(row,serial);
+    });
+  }
+  async function refreshCommittedShelf(row,serial){
+    const u=unitedRuntime(),stamp=shelfReadStamp(row),mode=row.mode,depth=Math.max(mode==='random'?RANDOM_LIMIT:SHELF_LIMIT,row.offset||0);
+    const copy={...row,historyRows:null,finishOrder:null,filteredOrder:null,unitedShuffle:false};
+    row.busy=true;setShelfSortBusy(row,true);
+    const current=()=>isCurrent(serial)&&row.section.isConnected&&row.mode===mode&&shelfReadCurrent(row,stamp);
+    try{
+      if(mode==='random'&&row.filtered){
+        const pool=await libraryOrderedPool(copy,'random'),byId=new Map(pool.map(x=>[compactId(x.id),x])),kept=[];
+        for(const old of row.filteredOrder||row.retainedShelf?.data.items||[]){const key=compactId(old.id);if(byId.has(key)){kept.push(byId.get(key));byId.delete(key);}}
+        copy.filteredOrder=kept.concat([...byId.values()]);copy.filteredOrderMode=mode;
+      }
+      const items=[];let offset=0,more=false;
+      do{
+        const data=await fetchShelfData(copy,mode,offset,offset===0&&!copy.filteredOrder,serial);
+        if(!current()){row.unitedShelfPending=true;return;}
+        if(!data||!Array.isArray(data.items))throw Error('Niekompletna karuzela');
+        const next=Number.isInteger(data.nextStartIndex)&&data.nextStartIndex>offset?data.nextStartIndex:offset+data.items.length;
+        const take=Math.min(data.items.length,depth-items.length);
+        items.push(...data.items.slice(0,take));
+        // A truncated page can only be used when each returned card accounts
+        // for exactly one source position. Otherwise retain the whole page.
+        if(take<data.items.length&&next-offset!==data.items.length){items.push(...data.items.slice(take));more=!!data.hasMore;offset=next;}
+        else if(take<data.items.length){offset+=take;more=true;}
+        else{more=!!data.hasMore&&next>offset&&data.items.length>0;offset=next;}
+      }while(more&&items.length<depth&&offset<40000);
+      if(!current()){row.unitedShelfPending=true;return;}
+      row.finishOrder=copy.finishOrder;row.historyRows=copy.historyRows;row.filteredOrder=copy.filteredOrder;row.filteredOrderMode=copy.filteredOrderMode;
+      row.offset=offset;row.hasMore=more;
+      const data={items,nextStartIndex:offset,hasMore:more};
+      rememberInitialShelf(row,data,mode,0);
+      if(!row.rail?.reconcile(items,mode)){
+        row.syncScroll=row.scroll.scrollLeft;
+        if(row.rail)row.rail.hydrate(items,mode);else{row.restoringInitialShelf=true;try{acceptShelfResponse(row,data,mode,0);}finally{row.restoringInitialShelf=false;}}
+      }
+      if(!items.length&&!row.scroll.querySelector('.mf-home-empty'))row.scroll.appendChild(own('p','mf-home-empty','Brak pozycji w tej bibliotece.'));
+      syncShelfSort(row);
+      if(mode==='recent')globalThis.window?.MisioFlixPaintSearchHistory?.();
+    }catch(error){
+      if(!current()){row.unitedShelfPending=true;return;}
+      if(/^HTTP (401|403)$/.test(error.message)){row.rail?.clear();row.scroll.replaceChildren(own('p','mf-home-empty','Biblioteka niedostępna.'));row.hasMore=false;}
+      else {row.unitedShelfFailed=true;}
+    }finally{
+      row.busy=false;setShelfSortBusy(row,false);flushCommittedShelfRefresh(row,serial);
+    }
+  }
   async function loadShelf(row,mode,reset){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.loadShelf');try{
     if(row.busy || !homeRoot?.isConnected || !row.section.isConnected)return;
+    if(!reset&&(row.unitedShelfPending||row.unitedShelfFailed)){row.unitedShelfFailed=false;queueCommittedShelfRefresh(row,epoch);return;}
     if(reset&&mode===row.mode&&!row.loaded&&typeof restoreRetainedShelf==='function'&&await restoreRetainedShelf(row))return;
     if(row.busy||!homeRoot?.isConnected||!row.section.isConnected)return;
     const serial=epoch;
     row.busy=true;row.unitedShuffle=reset&&row.loaded&&mode==='random';
+    const stamp=shelfReadStamp(row),copy={...row};
+    const superseded=()=>{if(shelfReadCurrent(row,stamp))return false;
+      if(reset){row.loaded=false;row.mode=mode;row.retainedShelf=null;}
+      row.unitedShelfPending=true;return true;};
     const start=reset?0:row.offset;
     if(reset){
       row.rail?.clear();row.scroll.replaceChildren(own('p','mf-home-empty','Ładowanie…'));
@@ -2632,8 +2714,9 @@
       }
       if(row.partialPreview)row.partialPreview=false;
       row.partialReload=false;
-      data=await fetchShelfData(row,mode,start,reset,serial);if(!data)return;
-      if(!isCurrent(serial)||!row.section.isConnected)return;
+      data=await fetchShelfData(copy,mode,start,reset,serial);
+      if(!isCurrent(serial)||!row.section.isConnected||superseded()||!data)return;
+      row.historyRows=copy.historyRows;row.finishOrder=copy.finishOrder;row.filteredOrder=copy.filteredOrder;row.filteredOrderMode=copy.filteredOrderMode;row.unitedShelfFailed=false;
       const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('carouselRender');
       if(reset)acceptShelfResponse(row,data,mode,start);
       else {
@@ -2650,7 +2733,7 @@
       }
       diagEnd?.();
     }catch(e){
-      if(!isCurrent(serial)||!row.section.isConnected)return;
+      if(!isCurrent(serial)||!row.section.isConnected||superseded())return;
       const msg=own('p','mf-home-empty','Nie udało się pobrać biblioteki. ');
       const again=own('button','mf-home-button','Spróbuj ponownie');
       again.type='button';again.addEventListener('click',()=>loadShelf(row,mode,reset));
@@ -2658,7 +2741,7 @@
       if(reset)row.scroll.replaceChildren(msg);
       else row.scroll.appendChild(msg);
     }finally{
-      row.busy=false;row.unitedShuffle=false;setShelfSortBusy(row,false);
+      row.busy=false;row.unitedShuffle=false;setShelfSortBusy(row,false);flushCommittedShelfRefresh(row,serial);
       if(mode==='recent')globalThis.window?.MisioFlixPaintSearchHistory?.();
     }
   }finally{mfPerfEnd243?.();}}
@@ -4098,6 +4181,38 @@
   function historyMatches(row,filter){
     return globalThis.MisioFlixCatalogRules.matchesMediaKind(row,filter,{requireKnownNonAnime:true});
   }
+  // Reconcile date groups and cards as separate keyed structures. A calendar
+  // boundary can move an unchanged card to a different group without rebuilding it.
+  function reconcileHistoryGroups(host,groups,previous,targets,createGroup,render,change){
+    const next=new Map(),wantedGroups=new Map();
+    const equal=(a,b)=>a===b||JSON.stringify(a)===JSON.stringify(b);
+    for(const target of targets){
+      const key=compactId(target.item.id);if(next.has(key))continue;
+      let group=wantedGroups.get(target.date.key);
+      if(!group){
+        group=groups.get(target.date.key)||createGroup(target.date);
+        wantedGroups.set(target.date.key,group);
+      }
+      const old=previous.get(key);
+      const reuse=old&&old.node?.parentNode&&!change.headerChanged&&!change.ids.has(key)&&equal(old.item,target.item)&&equal(old.history,target.history);
+      const node=reuse?old.node:render(target.item);
+      next.set(key,{...target,node});
+    }
+    const keep=new Set([...next.values()].map(x=>x.node));
+    for(const old of previous.values())if(!keep.has(old.node))old.node.remove();
+    const positions=new Map();
+    for(const entry of next.values()){
+      const grid=wantedGroups.get(entry.date.key),i=positions.get(grid)||0;
+      if(grid.children[i]!==entry.node)grid.insertBefore(entry.node,grid.children[i]||null);
+      positions.set(grid,i+1);
+    }
+    for(const [key,grid] of groups)if(!wantedGroups.has(key))grid.parentNode?.remove();
+    let i=0;for(const grid of wantedGroups.values()){
+      const section=grid.parentNode;if(host.children[i]!==section)host.insertBefore(section,host.children[i]||null);i++;
+    }
+    groups.clear();for(const [key,grid] of wantedGroups)groups.set(key,grid);
+    return next;
+  }
   function openHistory(){
     if(!homeRoot?.isConnected)return;
     closeSearch();
@@ -4111,7 +4226,7 @@
     const more=own('button','mf-home-button','Wczytaj kolejne');more.type='button';more.hidden=true;
     append(tools,filters,refresh);append(scroller,summary,tools,groupsHost,status,more);
     const state={kind:'history',opener,overlay,cleanup:null};
-    let allRows=[],ordered=[],offset=0,loading=false,indexLoading=false,observer=null,ready=false,job=0,filter='all',rendered=0,groupNow=new Date();
+    let allRows=[],ordered=[],offset=0,loading=false,indexLoading=false,observer=null,ready=false,job=0,indexJob=0,filter='all',rendered=0,groupNow=new Date(),historyEntries=new Map();
     const groups=new Map(),buttons=new Map();
     const alive=()=>activeSearch===state&&searchModal===overlay&&isCurrent(serial)&&overlay.isConnected;
     for(const [key,label] of [['all','Wszystkie'],['anime','Anime'],['movie','Filmy'],['series','Seriale']]){
@@ -4119,15 +4234,17 @@
       button.classList.toggle('mf-home-view-active',key===filter);buttons.set(key,button);filters.appendChild(button);
       button.addEventListener('click',()=>{if(!alive()||filter===key)return;filter=key;for(const [k,b] of buttons){b.setAttribute('aria-pressed',String(k===filter));b.classList.toggle('mf-home-view-active',k===filter);}if(ready)applyFilter();});
     }
+    function createHistoryGroup(date){
+      const section=own('section','mf-home-history-group'),grid=nativeItemsContainer('mf-home-search-grid mf-home-recommendation-grid');
+      append(section,own('h3','mf-home-history-group-title',date.label),grid);groupsHost.appendChild(section);return grid;
+    }
+    function renderHistoryEntry(item){const card=historyCard(item,true);card.classList.add('mf-home-genre-card');card.querySelector('.mf-home-card-desc')?.remove();return card;}
     function appendHistoryItem(item,entry){
-      if(!entry)return;
+      if(!entry||historyEntries.has(compactId(item.id)))return;
       const date=historyDateGroup(entry.lastPlayed,groupNow);
-      let grid=groups.get(date.key);
-      if(!grid){
-        const section=own('section','mf-home-history-group');grid=nativeItemsContainer('mf-home-search-grid mf-home-recommendation-grid');
-        append(section,own('h3','mf-home-history-group-title',date.label),grid);groupsHost.appendChild(section);groups.set(date.key,grid);
-      }
-      const card=historyCard(item,true);card.classList.add('mf-home-genre-card');card.querySelector('.mf-home-card-desc')?.remove();grid.appendChild(card);rendered++;
+      let grid=groups.get(date.key);if(!grid){grid=createHistoryGroup(date);groups.set(date.key,grid);}
+      const node=renderHistoryEntry(item);grid.appendChild(node);
+      historyEntries.set(compactId(item.id),{item,history:entry,date,node});rendered++;
     }
     async function next(){
       if(!alive()||loading||!ready||offset>=ordered.length)return;
@@ -4144,7 +4261,7 @@
       }catch{if(alive()&&work===job){status.textContent='Nie udało się pobrać kart.';more.hidden=false;more.textContent='Spróbuj ponownie';more.dataset.mfFeedRetry='1';}}
       finally{if(work===job){loading=false;more.disabled=false;}}
     }
-    function resetGroups(){job++;loading=false;offset=0;rendered=0;groups.clear();groupsHost.replaceChildren();more.hidden=true;more.disabled=false;delete more.dataset.mfFeedRetry;}
+    function resetGroups(){job++;loading=false;offset=0;rendered=0;groups.clear();historyEntries.clear();groupsHost.replaceChildren();more.hidden=true;more.disabled=false;delete more.dataset.mfFeedRetry;}
     function applyFilter(){
       resetGroups();ordered=allRows.filter(row=>historyMatches(row,filter));groupNow=new Date();
       summary.textContent='Ostatnio oglądane · '+ordered.length+' produkcji';
@@ -4154,24 +4271,27 @@
     }
     async function initialize(force=false){
       if(indexLoading||!alive())return;
-      resetGroups();const work=job;indexLoading=true;refresh.disabled=true;ready=false;
+      resetGroups();const work=++indexJob;indexLoading=true;refresh.disabled=true;ready=false;
       status.textContent='Odczyt historii oglądania…';
       try{
         if(force){const u=typeof unitedRuntime==='function'?unitedRuntime():null;if(u&&!u.unsupported)await ensureUnited(u,true,false,true);}
-        allRows=await loadHistoryIndex(force);if(!alive()||work!==job)return;
-        ready=true;applyFilter();
-      }catch{if(alive()&&work===job)status.textContent='Nie udało się odczytać historii. Użyj przycisku Odśwież historię.';}
-      finally{indexLoading=false;refresh.disabled=false;}
+        const result=await loadHistoryIndex(force);if(!alive()||work!==indexJob)return;
+        allRows=result;ready=true;applyFilter();
+      }catch{if(alive()&&work===indexJob)status.textContent='Nie udało się odczytać historii. Użyj przycisku Odśwież historię.';}
+      finally{if(work===indexJob){indexLoading=false;refresh.disabled=false;}}
     }
-    state.applyUnitedGeneration=()=>{
-      const u=unitedRuntime();if(!alive()||!u?.store.ready()||indexLoading||!ready)return;
-      const shown=offset,position=scroller.scrollTop;
-      const result=u.views.read('/home/history-index');if(!Array.isArray(result))return;
-      resetGroups();allRows=result;ordered=allRows.filter(row=>historyMatches(row,filter));groupNow=new Date();
+    state.applyUnitedGeneration=(ids=new Set(),headerChanged=false)=>{
+      const u=unitedRuntime();if(!alive()||!u?.store.ready()||u.dirty)return;
+      const shown=offset,position=scroller.scrollTop,result=readUnitedHistoryIndex();if(!Array.isArray(result))return;
+      // Supersede both the initial index read and any in-flight page.
+      indexJob++;job++;indexLoading=false;loading=false;ready=true;refresh.disabled=false;more.disabled=false;delete more.dataset.mfFeedRetry;
+      allRows=result;ordered=allRows.filter(row=>historyMatches(row,filter));groupNow=new Date();
       summary.textContent='Ostatnio oglądane · '+ordered.length+' produkcji';
       offset=Math.min(shown||24,ordered.length);
-      for(const row of ordered.slice(0,offset)){const item=u.views.card(row.id);if(item)appendHistoryItem(item,row);}
-      more.hidden=offset>=ordered.length;status.textContent='Wyświetlono '+rendered+' z '+ordered.length+' pozycji';scroller.scrollTop=position;
+      const targets=[];for(const row of ordered.slice(0,offset)){const item=u.views.card(row.id);if(item)targets.push({item,history:row,date:historyDateGroup(row.lastPlayed,groupNow)});}
+      historyEntries=reconcileHistoryGroups(groupsHost,groups,historyEntries,targets,createHistoryGroup,renderHistoryEntry,{ids,headerChanged});
+      rendered=historyEntries.size;
+      more.hidden=offset>=ordered.length;more.textContent='Wczytaj kolejne';status.textContent='Wyświetlono '+rendered+' z '+ordered.length+' pozycji';scroller.scrollTop=position;
       globalThis.window?.MisioFlixPaintSearchHistory?.();
     };
     refresh.addEventListener('click',()=>void initialize(true));
@@ -4944,11 +5064,11 @@
     const listingCards=(ids,aliveCheck)=>{const u=typeof unitedRuntime==='function'?unitedRuntime():null;return libraryId&&u?.store.ready()&&!u.dirty&&u.views.compatible(libraryId)?Promise.resolve(ids.map(id=>u.views.card(id,libraryId)).filter(Boolean)):recommendationCards(ids,aliveCheck);};
     const serial=epoch;
     const state={kind:row.isLibrary?'library':'proposal',opener,overlay,cleanup:null};
-    let offset=0,loading=false,observer=null,orderReady=!row.loadOrdered,finished=false,virtual=null,listingGeneration=0,listingEntries=[];
+    let offset=0,loading=false,observer=null,orderReady=!row.loadOrdered,finished=false,virtual=null,listingGeneration=0,listingEntries=[],listingUpdateJob=0,listingUpdating=false,pendingListingChange=null;
     const renderListingCard=item=>{const card=recentMode?historyCard(item,true):makeCard(item);card.classList.add('mf-home-genre-card');return card;};
     const alive=()=>activeSearch===state&&searchModal===overlay&&isCurrent(serial)&&overlay.isConnected;
     async function next(){
-      if(!alive()||loading||finished)return;
+      if(!alive()||loading||finished||listingUpdating)return;
       const run=listingGeneration;loading=true;more.disabled=true;delete more.dataset.mfFeedRetry;
       status.textContent='Wczytywanie kolejnych pozycji…';
       try{
@@ -4976,11 +5096,10 @@
         while(alive()&&offset<ordered.length&&added===0&&attempts<5){
           const ids=ordered.slice(offset,offset+24).map(x=>compactId(x.id));
           if(!ids.length)break;
-          const start=offset;offset+=ids.length;attempts++;
-          let list;
-          try{list=await listingCards(ids,alive);}
-          catch(e){if(run===listingGeneration)offset=start;throw e;}
+          const start=offset;attempts++;
+          const list=await listingCards(ids,alive);
           if(!alive()||run!==listingGeneration)return;
+          offset=start+ids.length;
           for(const item of (Array.isArray(list)?list:[])){
             const card=renderListingCard(item);
             // Keep the description in the DOM; profile appearance controls visibility.
@@ -5008,26 +5127,31 @@
     mountListing(state,close);
     observer=bindListingFeed(scroller,more,next);
     state.applyUnitedGeneration=async(ids,headerChanged=false)=>{
-      if(!alive())return;const u=unitedRuntime();if(!u?.store.ready())return;
+      if(!alive())return;const u=unitedRuntime();if(!u?.store.ready()||u.dirty)return;
+      const pending=pendingListingChange;pendingListingChange={ids:new Set([...(pending?.ids||[]),...ids]),headerChanged:!!(pending?.headerChanged||headerChanged)};
+      const change=pendingListingChange,updateJob=++listingUpdateJob;listingUpdating=true;
       const revision=u.store.viewRevision();let updated=null;
+      try{
       if(libraryId&&row.sourceRow&&u.views.compatible(libraryId)){
         try{updated=await currentLibraryListingOrder(row.sourceRow,listingMode);}catch{return;}
-        if(!alive()||!u.store.ready()||u.store.viewRevision()!==revision)return;
+        if(!alive()||updateJob!==listingUpdateJob||!u.store.ready()||u.dirty||u.store.viewRevision()!==revision)return;
       }else if(sourceKey){const source=recommendationRows.get(sourceKey);if(source?.mode===listingMode)updated=authorizedProposalOrder(source,source.matching)??(!source.needsLoad||!['recent','finish'].includes(listingMode)?source.ordered:null);else if(!source&&recommendationInitialized)updated=[];}
       if(updated&&listingMode==='random'){const byId=new Map(updated.map(x=>[compactId(x.id),x]));const retained=[];for(const x of ordered){const id=compactId(x.id);if(byId.has(id)){retained.push(byId.get(id));byId.delete(id);}}updated=retained.concat([...byId.values()]);}
-      const visibleAffected=ordered.some(x=>ids.has(compactId(x.id)));if(!visibleAffected&&!headerChanged&&(!updated||updated.length===ordered.length&&updated.every((x,i)=>compactId(x.id)===compactId(ordered[i].id))))return;
+      if(!alive()||updateJob!==listingUpdateJob||!u.store.ready()||u.dirty||u.store.viewRevision()!==revision)return;
+      const visibleAffected=ordered.some(x=>change.ids.has(compactId(x.id)));if(!visibleAffected&&!change.headerChanged&&orderReady&&(!updated||updated.length===ordered.length&&updated.every((x,i)=>compactId(x.id)===compactId(ordered[i].id)))){pendingListingChange=null;return;}
       const previousOffset=offset,position=scroller.scrollTop;
       listingGeneration++;loading=false;more.disabled=false;
       ordered=(updated||ordered).map(x=>u.store.get(compactId(x.id))).filter(Boolean);
-      if(virtual){const anchor=virtual.remember();virtual.invalidate?.(ids);virtual.reset(ordered,anchor,true,true);return;}
+      if(virtual){const anchor=virtual.remember();virtual.invalidate?.(change.headerChanged?new Set(ordered.map(x=>compactId(x.id))):change.ids);virtual.reset(ordered,anchor,true,true);pendingListingChange=null;return;}
       offset=0;finished=false;orderReady=true;
       const count=Math.min(previousOffset||24,ordered.length);
       const entries=ordered.slice(0,count).map(row=>u.views.card(row.id,libraryId)).filter(Boolean).map(item=>({key:compactId(item.id),item}));
-      listingEntries=reconcileListingCards(grid,listingEntries,entries,renderListingCard,{ids,headerChanged});
+      listingEntries=reconcileListingCards(grid,listingEntries,entries,renderListingCard,change);
       if(recentMode)globalThis.window?.MisioFlixPaintSearchHistory?.();
       offset=count;finished=offset>=ordered.length;more.hidden=finished;scroller.scrollTop=position;
       if(!finished){observer?.disconnect();observer=bindListingFeed(scroller,more,next);}
-      status.textContent='Wyświetlono '+grid.querySelectorAll('.mf-home-card').length+' pozycji';
+      status.textContent='Wyświetlono '+grid.querySelectorAll('.mf-home-card').length+' pozycji';pendingListingChange=null;
+      }finally{if(updateJob===listingUpdateJob)listingUpdating=false;}
     };
     state.cleanup=()=>{observer?.disconnect();observer=null;virtual?.dispose();virtual=null;};
     void next();
