@@ -140,7 +140,7 @@
     const inputEvents=['wheel','touchmove','pointerdown','keydown'];
     const stats={visible:0,speculative:0,promoted:0,horizontal:0,vertical:0,railScans:0,geometryReads:0};
     const scrollPosition=node=>node===doc?(win.scrollY??doc.scrollingElement?.scrollTop??0):(node?.scrollTop||0);
-    function rememberVertical(node){if(node&&!verticalState.has(node))verticalState.set(node,{top:scrollPosition(node),at:clock()});}
+    function rememberVertical(node,reset=false){if(node&&(reset||!verticalState.has(node)))verticalState.set(node,{top:scrollPosition(node),at:null});}
     function unwatch(img){if(observed.delete(img))io.unobserve(img);}
     function watch(img){if(pending.has(img)&&root.contains(img)&&!observed.has(img)){observed.add(img);io.observe(img);}}
     function visit(node,fn){if(node.nodeType!==1)return;if(pending.has(node))fn(node);for(const img of node.querySelectorAll(selector))if(pending.has(img))fn(img);}
@@ -193,24 +193,25 @@
     function onInput(e){
       if(e.isTrusted===false||stopped||doc.hidden)return;
       lastInput=clock();
-      if(!armed){
+      const first=!armed;
+      if(first){
         armed=true;
         // Restore offsets may have changed without user input. Establish a
         // fresh baseline before enabling any speculative scroll/load work.
-        for(const rail of rails)railState.set(rail,{left:rail.scrollLeft||0,at:lastInput});
-        verticalState.set(doc,{top:scrollPosition(doc),at:lastInput});
+        for(const rail of rails)railState.set(rail,{left:rail.scrollLeft||0,at:null});
+        rememberVertical(doc,true);
         win.addEventListener?.('scroll',onScroll,{capture:true,passive:true});
         doc.addEventListener('load',onSettled,true);doc.addEventListener('error',onSettled,true);
       }
       // Only register vertical ancestors of the actual interaction, not of
       // every rail during first paint. Existing baselines preserve velocity.
       rememberVertical(doc);
-      for(let n=e.target;n&&n!==doc;n=n.parentElement)rememberVertical(n);
+      for(let n=e.target;n&&n!==doc;n=n.parentElement)rememberVertical(n,first);
     }
     function onScroll(e){
       const area=e.target,hs=railState.get(area),now=clock();
       if(hs){
-        const left=area.scrollLeft,dx=left-hs.left,dt=now-hs.at;hs.left=left;hs.at=now;
+        const left=area.scrollLeft,dx=left-hs.left,dt=hs.at===null?100:now-hs.at;hs.left=left;hs.at=now;
         if(dx){
           const speed=Math.abs(dx)/Math.max(16,dt>0&&dt<250?dt:100);motion=null;
           if(doc.hidden||now-lastInput>1200||!networkAllows()||area.scrollWidth<=area.clientWidth||Math.abs(dx)>area.clientWidth*.6||speed>1.6)return;
@@ -218,7 +219,7 @@
         }
       }
       const vs=verticalState.get(area);if(!vs)return;
-      const top=scrollPosition(area),dy=top-vs.top,dt=now-vs.at;vs.top=top;vs.at=now;
+      const top=scrollPosition(area),dy=top-vs.top,dt=vs.at===null?100:now-vs.at;vs.top=top;vs.at=now;
       if(!dy)return;
       motion=null;const height=area===doc?win.innerHeight:area.clientHeight;
       const speed=Math.abs(dy)/Math.max(16,dt>0&&dt<250?dt:100);
