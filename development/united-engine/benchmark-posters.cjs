@@ -213,7 +213,7 @@ const server=http.createServer((req,res)=>{
    console.log('MF_POSTER_STRESS '+JSON.stringify({count,mode,start,initialRequests,jump,end,requests:requests.length-before,posterBytes:poster.length,startHeapBytes:startHeap.usedSize,endHeapBytes:endHeap.usedSize}));
    await context.close();
   }
-  for(const device of [{name:'desktop-small',w:160,h:240,dpr:1,wanted:240},{name:'desktop-default',w:172,h:258,dpr:1,wanted:320},{name:'phone-retina',w:160,h:240,dpr:2,wanted:480},{name:'phone-dpr3',w:160,h:240,dpr:3,wanted:720,previous:960},{name:'phone-dpr3-medium',w:172,h:258,dpr:3,wanted:800,previous:960},{name:'phone-dpr4',w:160,h:240,dpr:4,wanted:960,previous:960},{name:'landscape',w:320,h:180,dpr:1,wanted:480}]){
+  for(const device of [{name:'desktop-small',w:160,h:240,dpr:1,wanted:240},{name:'desktop-default',w:172,h:258,dpr:1,wanted:320},{name:'phone-retina',w:160,h:240,dpr:2,wanted:480},{name:'phone-dpr3',w:160,h:240,dpr:3,wanted:720,previous:720},{name:'phone-dpr3-medium',w:172,h:258,dpr:3,wanted:800,previous:800},{name:'phone-dpr4',w:160,h:240,dpr:4,wanted:960,previous:960},{name:'landscape',w:320,h:180,dpr:1,wanted:480}]){
    for(const mode of (reference?['fixed','previous','adaptive']:['fixed','adaptive'])){
     const context=await browser.newContext({viewport:{width:800,height:600},deviceScaleFactor:device.dpr});
     const page=await context.newPage(),origin='http://127.0.0.1:'+server.address().port;await page.goto(origin+(mode==='previous'?'/reference':'/'));
