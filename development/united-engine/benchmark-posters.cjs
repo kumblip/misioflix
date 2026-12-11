@@ -3,6 +3,10 @@
 const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const {chromium}=require('playwright');
 const source=fs.readFileSync(path.resolve(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web/diagnostics.js'),'utf8');
+const homeSource=fs.readFileSync(path.resolve(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+const poolStart=homeSource.indexOf('  function imageFor('),poolEnd=homeSource.indexOf('  function ensureHomeCollectionPreviewObserver(){',poolStart),rendererStart=homeSource.indexOf('  let visiblePosterLoader;'),rendererEnd=homeSource.indexOf('    const stats=[];',rendererStart);
+assert.ok(poolStart>=0&&poolEnd>poolStart&&rendererStart>poolEnd&&rendererEnd>rendererStart);
+const rendererFixture=`(()=>{const owner='token',currentToken=()=>owner,registryIdentity=()=> 'server:user:'+owner,validId=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id),compactId=id=>id.replace(/-/g,''),own=(tag,cls)=>{const n=document.createElement(tag);n.className=cls;return n;},set=(n,k,v)=>{n.setAttribute(k,v);return n;},nativeDetails=()=> '#',queueHomeCollectionPreview=()=>{},adaptiveDelay=()=>0,recommendationCardInFlight=new Map(),rows=new Map(),recommendationRows=new Map(),adaptiveMetrics={posterSrcAssignments:0};let startupProbe=null;\n${homeSource.slice(poolStart,poolEnd)}\n${homeSource.slice(rendererStart,rendererEnd)}\nreturn link;}\nwindow.__mfRenderer={imageFor,makePoster,trackPoster,offerSharedPoster,sharedPosterStats,stats:()=>visiblePosterLoader?.stats(),note:r=>visiblePosterLoader?.note(r),stop:()=>visiblePosterLoader?.stop(),metrics:adaptiveMetrics,probe:p=>startupProbe={posterReplaced:p.replaced}};})();`;
 const reference=process.env.MF_POSTER_REFERENCE?fs.readFileSync(process.env.MF_POSTER_REFERENCE,'utf8'):null;
 const samples=Math.max(1,Number(process.env.MF_POSTER_SAMPLES)||3);
 // Deterministic RGB PNG with a gradient and textured bands, no external asset.
@@ -33,6 +37,8 @@ let requests=[];
 const server=http.createServer((req,res)=>{
  if(req.url==='/'||req.url==='/reference'){res.writeHead(200,{'Content-Type':'text/html'});return res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}.rail{display:flex;width:min(640px,100vw);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;height:240px}.mf-home-card{flex:0 0 160px;height:240px}.mf-home-cover{width:160px;height:240px}.lower{margin-top:1100px}</style><script src="/diagnostics.js"></script><div id="rail" class="rail"></div><div id="lower" class="rail lower"></div>'.replace('/diagnostics.js',req.url==='/reference'?'/reference.js':'/diagnostics.js'));}
  if(req.url==='/diagnostics.js'||req.url==='/reference.js'){res.writeHead(200,{'Content-Type':'text/javascript'});return res.end(req.url==='/reference.js'?reference:source);}
+ if(req.url==='/poster-renderer.js'){res.writeHead(200,{'Content-Type':'text/javascript'});return res.end(rendererFixture);}
+ if(req.url.startsWith('/Items/')){const size=Number(new URL(req.url,'http://fixture').searchParams.get('maxHeight')),png=variants.get(size);requests.push(req.url);if(!png){res.writeHead(404);res.end();return;}setTimeout(()=>{res.writeHead(200,{'Content-Type':'image/png','Content-Length':png.length,'Cache-Control':'public,max-age=3600'});res.end(png);},80);return;}
  if(req.url.startsWith('/sized/')){requests.push(req.url);const size=Number(req.url.split('/')[2]),png=variants.get(size);if(!png){res.writeHead(404);res.end();return;}setTimeout(()=>{res.writeHead(200,{'Content-Type':'image/png','Content-Length':png.length,'Cache-Control':'public,max-age=3600'});res.end(png);},80);return;}
  if(req.url.startsWith('/poster/')){requests.push(req.url);setTimeout(()=>{if(req.url.includes('broken')){res.writeHead(404);res.end();}else{res.writeHead(200,{'Content-Type':'image/png','Content-Length':poster.length,'Cache-Control':'public,max-age=3600'});res.end(poster);}},80);return;}
  res.writeHead(404);res.end();
@@ -233,6 +239,44 @@ const server=http.createServer((req,res)=>{
     console.log('MF_POSTER_SIZE '+JSON.stringify({device:device.name,mode,dpr:device.dpr,...result,requests:requests.length-before}));
     await context.close();
    }
+  }
+  // Execute the actual production cache and makePoster image branch with
+  // real DOM nodes, rather than only testing the selector in isolation.
+  {
+   const context=await browser.newContext({viewport:{width:800,height:600},deviceScaleFactor:3});
+   const page=await context.newPage(),origin='http://127.0.0.1:'+server.address().port;await page.goto(origin);
+   await page.addScriptTag({url:origin+'/poster-renderer.js'});
+   const before=requests.length;
+   const result=await page.evaluate(async()=>{
+    const api=window.__mfRenderer,D=window.MisioFlixDiagnostics,rail=document.querySelector('#rail');
+    document.querySelector('#lower').remove();rail.style.width='320px';
+    const a={id:'a'.repeat(32),type:'Movie',hasPrimary:true},b={id:'b'.repeat(32),type:'Movie',hasPrimary:true};
+    async function seed(item,size){
+      const img=document.createElement('img');img.className='mf-home-cover';
+      const url=api.imageFor(item,size);api.trackPoster(img,url);
+      await new Promise((resolve,reject)=>{img.addEventListener('load',resolve,{once:true});img.addEventListener('error',reject,{once:true});img.src=url;});
+      api.offerSharedPoster(img);return img;
+    }
+    const small=await seed(a,320),ready=await seed(a,720),tooSmall=await seed(b,320);
+    performance.clearResourceTimings();
+    const events=[],probe=D.createPosterStartupProbe(window,(event,counts)=>events.push({event,...counts}));
+    api.probe(probe);
+    const add=item=>{const c=document.createElement('article');c.className='mf-home-card';const link=api.makePoster(item);link.style.cssText='display:block;width:160px;height:240px;position:relative';c.append(link);rail.append(c);return c;};
+    const card=add(a),other=add(b),placeholder=card.querySelector('img');
+    probe.note(rail,2);api.note(rail);
+    const deadline=performance.now()+8000;
+    while(performance.now()<deadline&&!events.some(e=>e.event==='home-first-complete-poster-rail'))await new Promise(r=>setTimeout(r,10));
+    const actual=card.querySelector('img'),second=other.querySelector('img');
+    const resources=performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname.startsWith('/Items/'));
+    const result={reused:actual===ready,placeholderRemoved:!placeholder.isConnected,smallUntouched:!small.isConnected,undersizedRejected:second!==tooSmall,secondUrl:second.getAttribute('src'),secondLoaded:second.naturalWidth>0,assignments:api.metrics.posterSrcAssignments,stats:api.stats(),pool:api.sharedPosterStats(),events,resources:resources.map(e=>new URL(e.name).pathname+new URL(e.name).search)};
+    probe.stop();api.stop();return result;
+   });
+   assert.ok(result.reused&&result.placeholderRemoved&&result.smallUntouched&&result.undersizedRejected&&result.secondLoaded,JSON.stringify(result));
+   assert.ok(result.secondUrl.includes('maxHeight=720'));assert.equal(result.assignments,1);assert.equal(result.stats.reused,1);
+   assert.equal(result.resources.length,1);assert.equal(requests.length-before,4,'three seeded images plus one missing adequate variant');
+   assert.ok(result.events.some(e=>e.event==='home-first-complete-poster-rail'&&e.loaded===2),'startup probe tracks swapped ready image');
+   console.log('MF_POSTER_REUSE '+JSON.stringify(result));
+   await context.close();
   }
  }finally{await browser.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});

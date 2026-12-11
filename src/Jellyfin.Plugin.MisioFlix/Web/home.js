@@ -6612,7 +6612,7 @@
     function prunePosters(){
       clearTimeout(posterExpiry);posterExpiry=0;const now=Date.now();
       const height=libraryPosterHeight();
-      for(const [id,p] of posters)if(now-p.at>=POSTER_AGE||cached.get(id)?.dto!==p.dto||p.height<height)dropPoster(id,true);
+      for(const [id,p] of posters){if(now-p.at>=POSTER_AGE||cached.get(id)?.dto!==p.dto)dropPoster(id);else if(p.height<height)dropPoster(id,true);}
       while(bufferedPosterBytes()>POSTER_BUFFER_BYTES&&posters.size){
         const completed=[...posters].find(([,p])=>p.img.complete);if(!completed)break;
         dropPoster(completed[0],true);
@@ -6622,7 +6622,8 @@
     }
     function takePoster(id,dto){
       const p=posters.get(id);if(!p)return null;
-      if(p.dto!==dto||Date.now()-p.at>=POSTER_AGE||p.height<libraryPosterHeight()||p.img.getAttribute('src')!==p.url||p.img.complete&&!p.img.naturalWidth){dropPoster(id,true);posterStats();return null;}
+      if(p.dto!==dto||Date.now()-p.at>=POSTER_AGE||posterVariantHeight(dto,p.url)!==p.height||p.img.getAttribute('src')!==p.url||p.img.complete&&!p.img.naturalWidth){dropPoster(id);posterStats();return null;}
+      if(p.height<libraryPosterHeight()){dropPoster(id,true);posterStats();return null;}
       posters.delete(id);clearTimeout(p.timeout);p.img.onload=p.img.onerror=null;posterReuse++;posterStats();return p.img;
     }
     function posterConstrained(){return navigator.connection?.saveData===true||latency>600||Date.now()<posterBlockedUntil;}
