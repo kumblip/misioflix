@@ -470,11 +470,29 @@
   }
   // A navigation ticket contains only UI state and the expected detail route.
   // Never reopen a modal on an unrelated home visit or under a different token.
-  function listingReturnPhase(ticket,from,to,identity){
+  function listingReturnPhase(ticket,from,to,identity,proof={}){
     if(!ticket||ticket.identity!==identity)return null;
-    const detail=hash=>{if(!/^#\/details\?/i.test(hash||''))return '';return id(new URLSearchParams(hash.split('?')[1]||'').get('id'));};
-    if(ticket.phase==='leave')return from===ticket.origin&&detail(to)===ticket.target?{...ticket,phase:'detail'}:null;
-    if(ticket.phase==='detail')return detail(from)===ticket.target&&to===ticket.origin?{...ticket,phase:'return'}:null;
+    const detail=hash=>{if(!/^#\/details\?/i.test(hash||''))return '';const key=id(new URLSearchParams(hash.split('?')[1]||'').get('id'));return guid(key)?key:'';};
+    const player=hash=>/^#\/?(?:video|playback|player)(?:[?/#&]|$)/i.test(hash||'');
+    const target=detail(to),previous=detail(from);
+    if(ticket.phase==='leave'){
+      if(from!==ticket.origin)return null;
+      if(target===ticket.target)return {...ticket,phase:'detail',lastDetail:target};
+      if(ticket.play&&player(to))return {...ticket,phase:'player'};
+      return null;
+    }
+    if(ticket.phase==='detail'){
+      if(previous!==(ticket.lastDetail||ticket.target))return null;
+      if(to===ticket.origin)return {...ticket,phase:'return'};
+      if(player(to))return {...ticket,phase:'player',lastDetail:previous};
+      if(target&&proof.related===true)return {...ticket,lastDetail:target};
+      return null;
+    }
+    if(ticket.phase==='player'&&player(from)){
+      if(to===ticket.origin)return {...ticket,phase:'return'};
+      if(player(to))return ticket;
+      if(target&&(target===ticket.target||target===ticket.lastDetail||proof.playerSeason===target||proof.related===true))return {...ticket,phase:'detail',lastDetail:target};
+    }
     return null;
   }
   function mergeListingOrder(rows,prior){

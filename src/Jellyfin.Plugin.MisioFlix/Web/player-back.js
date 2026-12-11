@@ -106,6 +106,9 @@
       // Capture the click and replace that ACTION with exactly one destination.
       // Do not invoke the native Back handler, change to an episode first,
       // or try to repair a later navigation with setTimeout/reload.
+      // Notify the view-retention layer of this already authenticated redirect.
+      // Do not change the native destination or invoke a second navigation.
+      if(typeof window.dispatchEvent==='function'&&typeof CustomEvent==='function')window.dispatchEvent(new CustomEvent('misioflix-player-season-return',{detail:{from:window.location.hash,to:route,seasonId}}));
       window.location.hash = route;
       try { window.scrollTo(0, 0); } catch { /* embedded WebView */ }
       console.info('[MisioFlix Player Back] Przejście bezpośrednio do sezonu', seasonId);

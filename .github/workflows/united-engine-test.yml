@@ -1,4 +1,4 @@
-name: United — powrót do widoków E.5b.1
+name: United — powrót z odtwarzacza E.5b.2
 
 on:
   push:
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Testy klienta United i IndexedDB E.5b.1
+      - name: Testy klienta United i IndexedDB E.5b.2
         run: |
           node --check src/Jellyfin.Plugin.MisioFlix/Web/home.js
           node --check src/Jellyfin.Plugin.MisioFlix/Web/united-views.js

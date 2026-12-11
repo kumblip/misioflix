@@ -997,3 +997,29 @@ test('E.5b switching between short and virtual popout preserves the same anchor'
  const short={position:{y:1000},virtualPosition:virtual,depth:0};assert.equal(ctx.listingReturnPosition(short).anchor,anchor);
  assert.equal(ctx.listingRestoreDepth(short,keys.slice(0,90),24),84);
 });
+
+test('E.5b.2 player round trip preserves origin, requires proven related detail or season',()=>{
+ const V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js'),target=id(12400),season=id(12401),other=id(12402),home='#/home',detail='#/details?id='+target,seasonRoute='#/details?id='+season,player='#/video';
+ const ticket={identity:'A',origin:home,target,phase:'leave',view:{kind:'watchlist'}},step=(t,f,to,p)=>V.listingReturnPhase(t,f,to,'A',p);
+ const d=step(ticket,home,detail),p=step(d,detail,player);
+ assert.equal(p.phase,'player');assert.equal(step(p,player,home).phase,'return');assert.equal(step(p,player,seasonRoute),null);
+ const s=step(p,player,seasonRoute,{playerSeason:season});assert.equal(s.lastDetail,season);assert.equal(step(s,seasonRoute,home).phase,'return');
+ assert.equal(step(d,detail,'#/details?id='+other),null);
+ assert.equal(step(d,detail,seasonRoute,{related:true}).lastDetail,season);
+ assert.equal(step(ticket,home,player),null);assert.equal(step({...ticket,play:true},home,player).phase,'player');
+ assert.equal(step(p,player,'#/home?tab=1'),null);
+ assert.equal(V.listingReturnPhase(p,player,home,'B'),null);
+});
+test('E.5b.2 watchlist restoration counts matching authorized entries and correct source offset',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  function watchlistRestorePlan('),end=source.indexOf('  function openWatchlist(',start);
+ const a=source.indexOf('  function listingRestoreDepth('),b=source.indexOf('  function restoreListingPosition(',a);
+ const ctx={window:{MisioFlixUnitedViews:V},compactId:x=>x};vm.runInNewContext(source.slice(a,b)+source.slice(start,end),ctx);
+ const ids=Array.from({length:100},(_,i)=>id(12500+i)),cards=new Map(ids.map((id,i)=>[id,{id,type:i%2?'Series':'Movie'}]));cards.delete(ids[4]);
+ const read=id=>cards.get(id),match=(r,f)=>r.type===f;
+ const first=ctx.watchlistRestorePlan(ids,'Movie',null,read,match);assert.equal(first.items.length,24);assert.equal(first.offset,49);assert.equal(first.items.some(x=>x.id===ids[4]),false);
+ const restored=ctx.watchlistRestorePlan(ids,'Movie',{depth:30,position:{anchor:V.captureViewAnchor(ids,60,0)}},read,match);
+ assert.ok(restored.items.some(x=>x.id===ids[60]));assert.equal(restored.offset,100);
+ const empty=ctx.watchlistRestorePlan(ids,'Season',null,read,match);assert.equal(empty.items.length,0);assert.equal(empty.offset,100);
+});
