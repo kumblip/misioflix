@@ -338,7 +338,7 @@ test('E.3c proposal plans use exact saved genre and custom predicate, layout ord
  const edited={...f.prefs,customCarousels:[{...f.definition,status:'completed'}]};
  assert.deepEqual(proposalV.partialProposalPlans(f.startup,edited).map(x=>x.key),[f.key]);
  assert.deepEqual(proposalV.partialProposalPlans(f.startup,{...f.prefs,genreOrder:[]}),[]);
- assert.deepEqual(proposalV.partialProposalPlans(f.startup,f.prefs,new Map([[f.key,{mode:'recent'}],[f.custom,{scroll:20}]])),[]);
+ assert.deepEqual(proposalV.partialProposalPlans(f.startup,f.prefs,new Map([[f.key,{mode:'alpha'}],[f.custom,{scroll:20}]])),[]);
  const hidden={...f.prefs,customCarousels:[{...f.definition,hidden:true}]};
  assert.deepEqual(proposalV.partialProposalPlans(f.startup,hidden).map(x=>x.key),[f.key]);
 });
@@ -491,4 +491,34 @@ test('E.3c.2b random transport binds seed, revision, request limit and rejects w
  response={...response,seed:'11111111111111111111111111111111'};await assert.rejects(reader.random(f.key,a.revision,seed,25),/Incomplete/);
  response={...response,seed,limit:10};await assert.rejects(reader.random(f.key,a.revision,seed,25),/Incomplete/);
  await assert.rejects(reader.random(f.key,a.revision,'bad',25),/rank request/);
+});
+
+
+test('E.3c.3a history uses actual playback index for genre, facts for custom, and exact finish/rewatch counts',()=>{
+ const f=proposalFixture(),filters={...f.filters,audio:'all'};
+ const pool=f.r.map((r,i)=>({...r,type:'Series',nativeType:'Series',card:{...r.card,type:'Series'},
+   history:{id:r.id,type:'Series',lastPlayed:'2026-02-0'+(i+1)+'T00:00:00Z'},
+   facts:{id:r.id,type:'Series',last_played:'2026-01-0'+(4-i)+'T00:00:00+00:00',watch_status:i===3?'watched':'started',remaining:[5,1,1,0][i],completed_count:[1,3,2,0][i]}}));
+ const read=(kind,mode,rows=pool)=>{const plan={...f.plans[kind==='genre'?0:1],mode};return proposalV.partialProposal(f.startup,{...f.page,key:plan.key,rows},plan,filters,proposalRules,()=>{throw Error('history must not shuffle')});};
+ assert.deepEqual(read('genre','recent').items.map(x=>x.id),pool.slice().reverse().map(x=>x.id));
+ assert.deepEqual(read('custom','recent').items.map(x=>x.id),pool.map(x=>x.id));
+ assert.deepEqual(read('custom','oldest-played').items.map(x=>x.id),pool.slice().reverse().map(x=>x.id));
+ assert.deepEqual(read('genre','finish').items.map(x=>x.id),[pool[1].id,pool[2].id,pool[0].id]);
+ assert.deepEqual(read('custom','rewatches').items.map(x=>x.id),[pool[1].id,pool[2].id,pool[0].id,pool[3].id]);
+ assert.equal(read('genre','recent',pool.map(r=>({...r,history:{...r.history,lastPlayed:pool[0].history.lastPlayed}}))),undefined);
+ assert.equal(read('custom','finish',pool.map((r,i)=>i===1?{...r,facts:null}:r)),undefined);
+ const plan={...f.plans[0],mode:'recent'},req=proposalV.partialPrefixRequest(plan,filters);
+ assert.deepEqual(req,{key:f.key,kind:'history',limit:10,mode:'recent'});
+ const page={...f.page,kind:'history',mode:'recent',limit:10,rows:pool.slice().reverse()};
+ assert.deepEqual(proposalV.partialFilteredPrefix(f.startup,page,plan,filters,proposalRules,U.sha256).items.map(x=>x.id),pool.slice().reverse().map(x=>x.id));
+ assert.equal(proposalV.partialFilteredPrefix(f.startup,{...page,mode:'finish'},plan,filters,proposalRules,U.sha256),undefined);
+ assert.equal(proposalV.partialFilteredPrefix(f.startup,{...page,rows:pool},plan,filters,proposalRules,U.sha256),undefined);
+});
+test('E.3c.3a history rank transport binds mode and limit, never accepts another mode',async()=>{
+ const f=proposalFixture();let request,response={...f.page,kind:'history',mode:'finish',limit:10,rows:[...f.a.entries.values()]};
+ const reader=U.createPartialReader({getSession:()=>({server:S,profile:A,session:'A'}),transport:async req=>{request=req;return response}});
+ const p=await reader.history(f.key,f.a.revision,'finish');
+ assert.equal(request.mode,'finish');assert.equal(p.mode,'finish');
+ response={...response,mode:'recent'};await assert.rejects(reader.history(f.key,f.a.revision,'finish'),/Incomplete/);
+ await assert.rejects(reader.history(f.key,f.a.revision,'invalid'),/history mode/);
 });

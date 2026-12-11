@@ -731,7 +731,7 @@ public sealed class MisioFlixController : ControllerBase
 #if UNITED_ENGINE_DEVELOPMENT
     // Deliberately test-build only. No untrusted profile or server argument.
     // 409 is the same result for a missing, oversized or unprovable slice.
-    public sealed record UnitedPartialRequest(string Kind,string? Revision,string[]? Ids,string? Key,int? Limit=null,string? Seed=null);
+    public sealed record UnitedPartialRequest(string Kind,string? Revision,string[]? Ids,string? Key,int? Limit=null,string? Seed=null,string? Mode=null);
     [HttpPost("api/catalog/united/partial")]
     [Authorize]
     [RequestSizeLimit(32000)]
@@ -740,10 +740,12 @@ public sealed class MisioFlixController : ControllerBase
         Response.Headers.CacheControl="private, no-store";
         if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
         if(input.Revision is { } revision&&(revision.Length!=64||revision.Any(c=>!(c is >= '0' and <= '9' or >= 'a' and <= 'f'))))return BadRequest();
-        if(input.Limit is not null&&(input.Kind is not ("latest" or "random")||input.Limit is not (10 or 25))||
+        if(input.Limit is not null&&(input.Kind is not ("latest" or "random" or "history")||input.Limit is not (10 or 25))||
             input.Seed is not null&&(input.Kind!="random"||input.Seed.Length!=32||
                 input.Seed.Any(c=>!(c is >= '0' and <= '9' or >= 'a' and <= 'f'))||!Guid.TryParseExact(input.Seed,"N",out var seedId)||seedId==Guid.Empty)||
-            input.Kind=="random"&&input.Seed is null)return BadRequest();
+            input.Kind=="random"&&input.Seed is null||
+            input.Kind=="history"&&input.Mode is not ("recent" or "finish" or "oldest-played" or "rewatches")||
+            input.Kind!="history"&&input.Mode is not null)return BadRequest();
         Func<bool>? guard=null;
         void Capture(Func<bool> current)=>guard=current;
         object? payload=null;
@@ -765,14 +767,14 @@ public sealed class MisioFlixController : ControllerBase
                     revision=p.Revision,malAccount=p.MalAccount,reconciliationPending=p.ReconciliationPending,
                     rows=p.Rows.Select(r=>new{id=r.Id.ToString("N"),json=r.Json}).ToArray()};
             }
-            else if(input.Kind is ("latest" or "random")&&input.Ids is null&&input.Key is {Length:>0 and <=20064} rankKey&&input.Revision is not null)
+            else if(input.Kind is ("latest" or "random" or "history")&&input.Ids is null&&input.Key is {Length:>0 and <=20064} rankKey&&input.Revision is not null)
             {
                 int limit=input.Limit??10;
                 var p=await _catalog.ReadUnitedEngineViewAsync(Request,rankKey,0,limit,input.Revision,cancel,Capture,
-                    latestPreview:input.Kind=="latest",randomSeed:input.Seed).ConfigureAwait(false);
+                    latestPreview:input.Kind=="latest",randomSeed:input.Seed,historyMode:input.Mode).ConfigureAwait(false);
                 if(p is not null&&p.NextOffset is null&&!p.ReconciliationPending)
                     payload=new{kind=input.Kind,server=p.Scope.Server.ToString("N"),profile=p.Scope.Profile.ToString("N"),
-                        revision=p.Revision,malAccount=p.MalAccount,key=p.Key,offset=0,nextOffset=(int?)null,seed=input.Seed,limit,
+                        revision=p.Revision,malAccount=p.MalAccount,key=p.Key,offset=0,nextOffset=(int?)null,seed=input.Seed,mode=input.Mode,limit,
                         reconciliationPending=false,rows=p.Rows.Select(r=>new{id=r.Id.ToString("N"),json=r.Json}).ToArray()};
             }
             else if(input.Kind=="view"&&input.Ids is null&&input.Key is {Length:>0 and <=20064} key&&input.Revision is not null)

@@ -21,7 +21,7 @@ internal sealed record ProjectionViewPage(Scope Scope,string Revision,int MalAcc
 // every returned row and sensitive reference, and the same request/account/
 // policy through publication. No global or ID-only permission check.
 internal sealed record ViewAuthorization(Scope Scope,
-    Func<ProjectionViewPage,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false,bool RequireAccessRelations=false,bool RequireWholeView=false,bool LatestPreview=false,string? RandomSeed=null);
+    Func<ProjectionViewPage,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false,bool RequireAccessRelations=false,bool RequireWholeView=false,bool LatestPreview=false,string? RandomSeed=null,string? HistoryMode=null);
 
 internal sealed partial class EngineStore
 {
@@ -33,6 +33,11 @@ CREATE TABLE IF NOT EXISTS united_view_latest(
  server TEXT NOT NULL, profile TEXT NOT NULL, view_key TEXT NOT NULL, revision TEXT NOT NULL,
  ids TEXT NOT NULL, receipt TEXT NOT NULL,
  PRIMARY KEY(server,profile,view_key),
+ FOREIGN KEY(server,profile,view_key) REFERENCES profile_carousel_views(server,profile,view_key) ON DELETE CASCADE
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS united_view_history_rank(
+ server TEXT NOT NULL, profile TEXT NOT NULL, view_key TEXT NOT NULL, mode TEXT NOT NULL, revision TEXT NOT NULL,
+ ids TEXT NOT NULL, receipt TEXT NOT NULL, PRIMARY KEY(server,profile,view_key,mode),
  FOREIGN KEY(server,profile,view_key) REFERENCES profile_carousel_views(server,profile,view_key) ON DELETE CASCADE
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS united_view_read_state(
@@ -103,7 +108,90 @@ CREATE TABLE IF NOT EXISTS united_view_id_block(
     // writer-side pass over committed row columns; no reconstruction of
     // full rows or relation graphs, and no catalog scan in the reader.
     // Unknown date formats disable this accelerator for the affected view.
-    private sealed record LatestFact(string Type,string? Date,bool Card,bool Anime,bool Movies);
+    private sealed record LatestFact(string Type,string? Date,bool Card,bool Anime,bool Movies,
+        string NativeType,string? Facts,string? History);
+    private sealed record HistoryRankFact(string Id,long? Date,long? HistoryDate,double? Remaining,double? Rewatches,bool ValidFacts,bool ValidHistory);
+    private static bool HistoryModeAllowed(string key,string mode)=>ProposalViewKey(key)&&
+        (mode is "recent" or "finish"||key.StartsWith("custom:",StringComparison.Ordinal)&&mode is ("oldest-played" or "rewatches"));
+    // Date.parse operates at millisecond precision. Only canonical ISO
+    // dates with an explicit zone are accepted, not client-local dates.
+    private static bool RankTime(JsonElement value,out long? date)
+    {
+        date=null;
+        if(value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)return true;
+        if(value.ValueKind!=JsonValueKind.String)return false;
+        string s=value.GetString()!;
+        if(s.Length==0)return true;
+        if(s.Length>35||!System.Text.RegularExpressions.Regex.IsMatch(s,
+            @"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,7})?(?:Z|[+-][0-9]{2}:[0-9]{2})\z")||
+            !DateTimeOffset.TryParse(s,System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out var t))return false;
+        date=t.ToUnixTimeMilliseconds();return true;
+    }
+    private static HistoryRankFact HistoryFact(string id,LatestFact f)
+    {
+        long? date=null,historyDate=null;double? remaining=null,rewatches=null;bool validFacts=false,validHistory=true;
+        if(f.Facts is not null)
+        {
+            using var doc=JsonDocument.Parse(f.Facts);var fact=doc.RootElement;
+            validFacts=fact.ValueKind==JsonValueKind.Object&&RankTime(CGet(fact,"last_played"),out date);
+            var count=CGet(fact,"completed_count");
+            if(count.ValueKind==JsonValueKind.Number&&count.TryGetDouble(out var n)&&double.IsFinite(n)&&n>=0)rewatches=Math.Max(0,n-1);
+            else if(count.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))validFacts=false;
+            var rem=CGet(fact,"remaining");
+            if(rem.ValueKind==JsonValueKind.Number&&rem.TryGetDouble(out var r)&&double.IsFinite(r)&&r>0&&r==Math.Truncate(r))
+            {if(f.Type=="Series"&&f.NativeType=="Series"&&CText(fact,"watch_status")=="started")remaining=r;}
+            else if(rem.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)&&
+                (rem.ValueKind!=JsonValueKind.Number||!rem.TryGetDouble(out var zero)||zero!=0))validFacts=false;
+        }
+        if(f.History is not null)
+        {
+            using var doc=JsonDocument.Parse(f.History);var h=doc.RootElement;
+            validHistory=h.ValueKind==JsonValueKind.Object&&CText(h,"id")==id&&CText(h,"type")==f.Type&&RankTime(CGet(h,"lastPlayed"),out historyDate);
+        }
+        return new(id,date,historyDate,remaining,rewatches,validFacts,validHistory);
+    }
+    private static string HistoryReceipt(Scope scope,string revision,string key,string mode,string ids,string memberReceipt)
+        =>LatestReceipt(scope,revision,key+"\n"+mode,ids,memberReceipt);
+    private static void PutHistoryRank(SqliteConnection db,SqliteTransaction tx,Scope scope,HeaderWriteResult header,
+        string key,string memberReceipt,string[] eligible,IReadOnlyDictionary<string,HistoryRankFact> facts)
+    {
+        bool custom=key.StartsWith("custom:",StringComparison.Ordinal);
+        var all=eligible.Select(id=>facts[id]).ToArray();
+        foreach(var mode in custom?new[]{"recent","finish","oldest-played","rewatches"}:new[]{"recent","finish"})
+        {
+            bool history=mode=="recent"&&!custom;
+            if(history?all.Any(f=>!f.ValidHistory):all.Any(f=>!f.ValidFacts))continue;
+            // Missing rewatch counts have a stable-input-order tie-break in
+            // Home. Do not rank those until the full authorized pool exists.
+            if(mode=="rewatches"&&all.Any(f=>f.Rewatches is null))continue;
+            double? Value(HistoryRankFact f)=>mode switch
+            {
+                "finish"=>f.Remaining,"rewatches"=>f.Rewatches,
+                _=>history?f.HistoryDate:f.Date
+            };
+            var selected=all.Where(f=>Value(f).HasValue);
+            var ranked=(mode is "finish" or "oldest-played"?selected.OrderBy(Value):selected.OrderByDescending(Value))
+                .ThenByDescending(f=>f.Date??0).ThenBy(f=>f.Id,StringComparer.Ordinal).Take(LatestPreviewLimit+1).ToArray();
+            // Ordinary recent's secondary ordering comes from the history
+            // name and source date string. Decline ties at the boundary too.
+            if(history&&ranked.Select(f=>f.HistoryDate).Distinct().Count()!=ranked.Length)continue;
+            var packed=string.Concat(ranked.Take(LatestPreviewLimit).Select(f=>f.Id));
+            Run(db,tx,"INSERT INTO united_view_history_rank(server,profile,view_key,mode,revision,ids,receipt) VALUES($s,$p,$key,$mode,$r,$ids,$hash)",
+                Args(scope,("$key",key),("$mode",mode),("$r",header.Revision),("$ids",packed),
+                    ("$hash",HistoryReceipt(scope,header.Revision,key,mode,packed,memberReceipt))));
+        }
+    }
+    private static Guid[]? ReadHistoryRank(SqliteConnection db,SqliteTransaction tx,Scope scope,ViewReadStamp stamp,string key,int limit,string mode)
+    {
+        using var c=Command(db,tx,"SELECT l.ids,l.receipt,h.receipt FROM united_view_history_rank l JOIN united_view_read_hash h ON h.server=l.server AND h.profile=l.profile AND h.view_key=l.view_key WHERE l.server=$s AND l.profile=$p AND l.view_key=$key AND l.mode=$mode AND l.revision=$r AND length(l.ids)<=$max",
+            Args(scope,("$key",key),("$mode",mode),("$r",stamp.Revision),("$max",LatestPreviewLimit*32)));
+        using var r=c.ExecuteReader();if(!r.Read())return null;
+        var packed=r.GetString(0);
+        if(packed.Length%32!=0||HistoryReceipt(scope,stamp.Revision,key,mode,packed,r.GetString(2))!=r.GetString(1))return null;
+        var ids=Enumerable.Range(0,packed.Length/32).Select(i=>packed.Substring(i*32,32)).ToArray();
+        if(ids.Any(id=>!GuidN(id))||ids.Distinct(StringComparer.Ordinal).Count()!=ids.Length)return null;
+        return ids.Take(limit).Select(id=>Guid.ParseExact(id,"N")).ToArray();
+    }
     private static bool RankedDate(string value)
         =>value.Length==0||value.Length<=35&&System.Text.RegularExpressions.Regex.IsMatch(value,
             @"\A[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z)?\z",
@@ -121,7 +209,8 @@ CREATE TABLE IF NOT EXISTS united_view_id_block(
 SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),json_extract(s.json,'$.date_added'),
  json_type(p.personal_json,'$.card'),json_type(p.personal_json,'$.card.anime'),
  json_type(p.personal_json,'$.cardVariants.anime'),json_type(p.personal_json,'$.cardVariants.anime.anime'),
- json_type(p.personal_json,'$.cardVariants.movies'),json_type(p.personal_json,'$.cardVariants.movies.anime')
+ json_type(p.personal_json,'$.cardVariants.movies'),json_type(p.personal_json,'$.cardVariants.movies.anime'),
+ json_extract(s.json,'$.nativeType'),json_extract(p.personal_json,'$.facts'),json_extract(p.personal_json,'$.history')
  FROM profile_items p JOIN shared_items s ON s.server=p.server AND s.item=p.item AND s.content_hash=p.shared_hash
  WHERE p.server=$s AND p.profile=$p
 """;
@@ -134,7 +223,7 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
             bool card=T(4)=="object";
             facts.Add(r.GetString(0),new(T(1)??"",date,card,
                 (T(6)=="object"?T(7):T(5))=="true",
-                (T(8)=="object"?T(9):T(5))=="false"));
+                (T(8)=="object"?T(9):T(5))=="false",T(10)??T(1)??"",T(11),T(12)));
         }
         if(facts.Count!=ids.Length)throw new InvalidDataException("Rank row count mismatch");
         var categories=new Dictionary<string,string>(StringComparer.Ordinal){{"library:collections","collections"}};
@@ -157,6 +246,8 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
         // Clear obsolete or unsupported accelerators, not the primary view
         // index. The whole update is in the projection seal transaction.
         Run(db,tx,"DELETE FROM united_view_latest WHERE server=$s AND profile=$p",Args(scope));
+        Run(db,tx,"DELETE FROM united_view_history_rank WHERE server=$s AND profile=$p",Args(scope));
+        var historyFacts=facts.ToDictionary(x=>x.Key,x=>HistoryFact(x.Key,x.Value),StringComparer.Ordinal);
         foreach(var (key,category) in categories)
         {
             if(!views.TryGetValue(key,out var json))continue;
@@ -172,6 +263,7 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
                 return f.Card&&(category=="proposal"?true:category=="collections"?f.Type=="BoxSet":
                     (f.Type is "Movie" or "Series")&&(category=="anime"?f.Anime:f.Movies));
             }).ToArray();
+            if(category=="proposal")PutHistoryRank(db,tx,scope,header,key,ViewReceipt(scope,manifest,key,json),eligible,historyFacts);
             if(eligible.Any(id=>facts[id].Date is null))continue;
             var ordered=eligible.OrderByDescending(id=>facts[id].Date,StringComparer.Ordinal)
                 .ThenBy(id=>id,StringComparer.Ordinal).Take(LatestPreviewLimit+1).ToArray();
@@ -297,13 +389,14 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
     {
         ArgumentNullException.ThrowIfNull(authorization);ArgumentNullException.ThrowIfNull(clock);
         cancel.ThrowIfCancellationRequested();var scope=authorization.Scope;Validate(scope);
-        bool random=authorization.RandomSeed is not null,ranked=authorization.LatestPreview||random;
+        bool random=authorization.RandomSeed is not null,history=authorization.HistoryMode is not null,ranked=authorization.LatestPreview||random||history;
         if(scope.IsShared||string.IsNullOrEmpty(key)||key.Length>20064||offset<0||
            offset>FullProjectionCodec.MaxRows||limit is <1 or >SliceRowLimit||
            offset>0&&expectedRevision is null||
            ranked&&(authorization.RequireWholeView||offset!=0||limit>LatestPreviewLimit||
                expectedRevision is null||!(key.StartsWith("library:",StringComparison.Ordinal)||ProposalViewKey(key)))||
-           random&&(authorization.LatestPreview||!ProposalViewKey(key)||!GuidN(authorization.RandomSeed!)))return null;
+           random&&(authorization.LatestPreview||history||!ProposalViewKey(key)||!GuidN(authorization.RandomSeed!))||
+           history&&(authorization.LatestPreview||!HistoryModeAllowed(key,authorization.HistoryMode!)))return null;
         try
         {
             if(!authorization.StillCurrent())return null;
@@ -322,7 +415,7 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
                 {
                     if(SlicePending(slice,at))return null;
                     rankedIds=random?ReadRandomPreview(db,tx,scope,slice,view,key,limit,authorization.RandomSeed!,cancel):
-                        ReadLatestPreview(db,tx,scope,view,key,limit);
+                        history?ReadHistoryRank(db,tx,scope,view,key,limit,authorization.HistoryMode!):ReadLatestPreview(db,tx,scope,view,key,limit);
                     if(rankedIds is null)return null;
                     rows=ReadSliceRows(db,tx,scope,rankedIds,cancel);if(rows is null)return null;
                     next=null; // no total, no pagination for this preview
@@ -367,7 +460,7 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
                     authorization.RequireAccessContext&&ReadStartupPayload(db,tx,scope,slice.Anchor.Revision)?.Hash!=contextHash||
                     authorization.RequireAccessRelations&&!AccessClosureCurrent(db,tx,scope,candidate.AccessRows,cancel)||
                     ranked&&((random?ReadRandomPreview(db,tx,scope,slice,view,key,limit,authorization.RandomSeed!,cancel):
-                        ReadLatestPreview(db,tx,scope,view,key,limit)) is not { } latestIds||
+                        history?ReadHistoryRank(db,tx,scope,view,key,limit,authorization.HistoryMode!):ReadLatestPreview(db,tx,scope,view,key,limit)) is not { } latestIds||
                         !latestIds.SequenceEqual(rankedIds!)||!AccessClosureCurrent(db,tx,scope,candidate.Rows,cancel))||
                     authorization.RequireWholeView&&(!ReadViewIds(db,tx,scope,slice,view,key,0,SliceRowLimit+1,cancel).SequenceEqual(wholeIds!)||
                     !AccessClosureCurrent(db,tx,scope,candidate.AccessViewRows,cancel)))return null;

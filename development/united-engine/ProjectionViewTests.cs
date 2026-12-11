@@ -34,7 +34,9 @@ internal static class ProjectionViewTests
             library_ids=new[]{library.ToString("N")},shelf_ids=new[]{library.ToString("N")},
             collection_ids=boxes.Select(x=>x.ToString("N")).ToArray(),member_ids=type=="BoxSet"?members.Select(x=>x.ToString("N")).ToArray():null,
             date_added=id==movie?"2026-01-01T00:00:00Z":id==root?"2025-01-01T00:00:00Z":"2024-01-01T00:00:00Z",
-            facts=new{watch_status="started",last_played=id==movie?"2026-01-01T00:00:00Z":null},card=new{title,progress=0,anime=false}});
+            facts=new{watch_status="started",last_played=id==movie?"2026-01-01T00:00:00Z":null,remaining=type=="Series"?3:(int?)null,completed_count=2},
+            history=type is "Movie" or "Series"?new{id=id.ToString("N"),type,lastPlayed=id==movie?"2026-01-01T00:00:00Z":null}:null,
+            card=new{title,progress=0,anime=false}});
         // Non-collections must not have a member_ids field at all.
         JsonElement Media(Guid id,string type,string title,Guid[] boxes)
         {
@@ -69,6 +71,7 @@ internal static class ProjectionViewTests
         var extra=Enumerable.Range(0,1000).Select(i=>{
             var n=JsonNode.Parse(Media(Guid.NewGuid(),"Movie","Unrelated "+i,[]).GetRawText())!.AsObject();
             n["date_added"]=new DateTimeOffset(2025,2,1,0,0,0,TimeSpan.Zero).AddMinutes(i).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+            n["history"]!["lastPlayed"]=n["date_added"]!.DeepClone();n["facts"]!["last_played"]=n["date_added"]!.DeepClone();
             return JsonSerializer.SerializeToElement(n);
         }).ToArray();
         var all=rows.Concat(extra).ToArray();
@@ -107,6 +110,18 @@ internal static class ProjectionViewTests
             proposal.Rows.Select(r=>r.Id).SequenceEqual(rankExpected),"large genre ranked prefix");
         Check(Read(rankedAuth,"genre-lang:"+genre,0,10,revision) is {Rows.Count:10} language&&
             language.Rows.Select(r=>r.Id).SequenceEqual(rankExpected),"large genre saved language prefix");
+        var recent=auth with {HistoryMode="recent"};
+        var expectedRecent=all.Where(r=>r.GetProperty("history").ValueKind==JsonValueKind.Object&&r.GetProperty("history").GetProperty("lastPlayed").ValueKind==JsonValueKind.String)
+            .OrderByDescending(r=>r.GetProperty("history").GetProperty("lastPlayed").GetString(),StringComparer.Ordinal)
+            .Take(10).Select(r=>Guid.ParseExact(r.GetProperty("id").GetString()!,"N")).ToArray();
+        Check(Read(recent,genre,0,10,revision) is {Rows.Count:10,NextOffset:null} recentPage&&
+            recentPage.Rows.Select(r=>r.Id).SequenceEqual(expectedRecent),"large actual playback history rank");
+        Check(Read(auth with {HistoryMode="finish"},genre,0,10,revision) is {Rows.Count:1} finish&&finish.Rows[0].Id==root,"finish selects started native series with remaining episodes");
+        Check(Read(recent,"genre-lang:"+genre,0,10,revision) is {Rows.Count:10},"history respects saved language membership");
+        Check(Read(recent,library,0,10,revision) is null&&Read(recent,genre,0,10) is null&&
+            Read(recent with {HistoryMode="rewatches"},genre,0,10,revision) is null,"history mode and revision bounds");
+        Check(Read(recent with {RequireWholeView=true},genre,0,10,revision) is null&&
+            Read(recent with {VerifyAsync=(p,c)=>Task.FromResult(false)},genre,0,10,revision) is null,"history rank requires live unrestricted authorization");
         const string seed="0123456789abcdef0123456789abcdef";
         var randomAuth=auth with {RandomSeed=seed};
         var expectedRandom=expected.OrderBy(id=>EngineStore.RandomRank(seed,id),StringComparer.Ordinal)

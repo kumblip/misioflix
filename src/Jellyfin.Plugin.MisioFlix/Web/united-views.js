@@ -152,12 +152,12 @@
     const names=new Map((prefs.genres||[]).filter(n=>typeof n==='string'&&normalized(n)).map(n=>[normalized(n),n.trim()]));
     const configured=prefs.genreOrder.length?prefs.genreOrder:[...names.keys()].map(g=>proposalGenreKey([g]));
     const plans=new Map();
-    function mode(key,defaultMode){
+    function mode(key,defaultMode,custom=false){
       const saved=savedModes.get(key);
       // A loaded/scrolling rail must be restored by the full catalogue.
       if(saved?.ids?.length||saved?.scroll>0)return null;
       const chosen=saved?.mode||defaultMode;
-      return ['latest','random'].includes(chosen)?chosen:null;
+      return ['latest','random','recent','finish',...(custom?['oldest-played','rewatches']:[])].includes(chosen)?chosen:null;
     }
     for(const key of configured){
       if(typeof key!=='string'||!key.startsWith('genre:'))continue;
@@ -180,11 +180,39 @@
          def.pending==='yes'||Array.isArray(def.ranges?.days))continue;
       const matches=(rules.customCarousels||[]).filter(x=>x?.key===def.key);
       if(matches.length!==1||!same(predicate(matches[0]),predicate(def)))continue;
-      const m=mode(def.key,def.sort||'random');if(!m)continue;
+      const m=mode(def.key,def.sort||'random',true);if(!m)continue;
       plans.set(def.key,{key:def.key,label:def.name,mode:m,kind:'custom',savedTracks:[]});
     }
     const ranks=new Map(prefs.genreOrder.map((k,i)=>[k,i]));
     return [...plans.values()].sort((a,b)=>(ranks.get(a.key)??Number.MAX_SAFE_INTEGER)-(ranks.get(b.key)??Number.MAX_SAFE_INTEGER));
+  }
+  function historyMode(plan){return ['recent','finish'].includes(plan?.mode)||plan?.kind==='custom'&&['oldest-played','rewatches'].includes(plan?.mode);}
+  // Keep the history comparator identical to Home's existing semantics.
+  // Unrecognized facts or ambiguous source ties decline partial rendering.
+  function historyOrder(pool,plan,rules){
+    const history=plan.mode==='recent'&&plan.kind==='genre',mode=plan.mode,ranked=[];
+    for(const row of pool){
+      const f=history?row.history:row.facts;
+      if(!f){if(history)continue;return undefined;}
+      if(f.id!==row.id||f.type!==row.type)return undefined;
+      const raw=history?f.lastPlayed:f.last_played;
+      const date=raw==null||raw===''?null:Date.parse(raw);
+      if(date!==null&&(!Number.isFinite(date)||typeof raw!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,7})?(?:Z|[+-]\d{2}:\d{2})$/.test(raw)))return undefined;
+      let n=date;
+      if(mode==='finish'){
+        if(row.type!=='Series'||row.nativeType!=='Series'||rules.normalizeWatchStatus(f.watch_status)!=='started')continue;
+        if(f.remaining==null||f.remaining===0)continue;
+        if(!Number.isSafeInteger(f.remaining)||f.remaining<1)return undefined;
+        n=f.remaining;
+      }else if(mode==='rewatches'){
+        if(!Number.isSafeInteger(f.completed_count)||f.completed_count<0)return undefined;
+        n=Math.max(0,f.completed_count-1);
+      }
+      if(n!==null)ranked.push({row,n,date});
+    }
+    if(history&&new Set(ranked.map(x=>x.n)).size!==ranked.length)return undefined;
+    const dir=mode==='finish'||mode==='oldest-played'?1:-1;
+    return ranked.sort((a,b)=>dir*(a.n-b.n)||((b.date??0)-(a.date??0))||String(a.row.id).localeCompare(String(b.row.id))).map(x=>x.row);
   }
   function partialProposal(startup,page,plan,filters,rules,orderPool,limit=10){
     if(startup?.kind!=='startup'||page?.kind!=='view'||startup.revision!==page.revision||
@@ -192,7 +220,7 @@
       startup.reconciliationPending||page.reconciliationPending||page.key!==plan?.key||
       page.offset!==0||page.nextOffset!==null||!Array.isArray(page.rows)||page.rows.length>128||
       !startup.metadata||!rules||typeof orderPool!=='function'||limit!==10||
-      !['genre','custom'].includes(plan.kind)||!['random','latest'].includes(plan.mode)||
+      !['genre','custom'].includes(plan.kind)||!['random','latest'].includes(plan.mode)&&!historyMode(plan)||
       typeof filters?.anime!=='boolean'||!['default','pl','original','all'].includes(filters.audio)||
       !['default','pl','other','all'].includes(filters.subtitles)||
       !['all','unwatched','started','completed'].includes(filters.watch))return undefined;
@@ -217,6 +245,10 @@
       }
       if(saved?.length&&!saved.some(k=>rules.trackMatches(row,k)))continue;
       eligible.push(row);
+    }
+    if(historyMode(plan)){
+      const ordered=historyOrder(eligible,plan,rules);
+      return ordered?{items:ordered.slice(0,limit).map(r=>r.card),hasMore:false}:undefined;
     }
     // Genre random order is over its unfiltered pool; custom random order
     // is over its already filtered membership, exactly as recommendationShelf.
@@ -262,13 +294,13 @@
   // (the server returned every member of that ranked set). Otherwise do
   // not substitute a biased sample, a short page or a false empty rail.
   function partialPrefixRequest(plan,filters){
-    if(!['latest','random'].includes(plan?.mode)||!['genre','custom'].includes(plan.kind)||
+    if(!['latest','random'].includes(plan?.mode)&&!historyMode(plan)||!['genre','custom'].includes(plan.kind)||
        typeof filters?.anime!=='boolean'||!['default','pl','original','all'].includes(filters.audio)||
        !['default','pl','other','all'].includes(filters.subtitles)||
        !['all','unwatched','started','completed'].includes(filters.watch))return null;
     const saved=plan.kind==='genre'&&filters.audio==='default'&&filters.subtitles==='default'&&plan.savedTracks?.length;
     const residual=!filters.anime||filters.watch!=='all'||!['default','all'].includes(filters.audio)||!['default','all'].includes(filters.subtitles);
-    return {key:saved?'genre-lang:'+plan.key:plan.key,kind:plan.mode,limit:residual?25:10};
+    return {key:saved?'genre-lang:'+plan.key:plan.key,kind:historyMode(plan)?'history':plan.mode,limit:residual?25:10,...(historyMode(plan)?{mode:plan.mode}:{})};
   }
   function seededProposalOrder(pool,seed,sha256){
     if(!guid(seed)||/^0+$/.test(seed)||typeof sha256!=='function'||pool.length>50000)return null;
@@ -286,6 +318,10 @@
     if(req.kind==='random'){
       const sorted=seededProposalOrder(page.rows,page.seed,sha256);
       if(!sorted||sorted.some((r,i)=>r!==page.rows[i]))return undefined;
+    }else if(req.kind==='history'){
+      if(page.mode!==req.mode)return undefined;
+      const sorted=historyOrder(page.rows,plan,rules);
+      if(!sorted||sorted.length!==page.rows.length||sorted.some((r,i)=>r!==page.rows[i]))return undefined;
     }else{
       const dates=page.rows.map(r=>String(r.date_added||''));
       if(new Set(dates).size!==dates.length||dates.some((d,i)=>i>0&&dates[i-1].localeCompare(d)<0))return undefined;
