@@ -21,12 +21,13 @@ internal sealed record ProjectionViewPage(Scope Scope,string Revision,int MalAcc
 // every returned row and sensitive reference, and the same request/account/
 // policy through publication. No global or ID-only permission check.
 internal sealed record ViewAuthorization(Scope Scope,
-    Func<ProjectionViewPage,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false,bool RequireAccessRelations=false,bool RequireWholeView=false,bool LatestPreview=false);
+    Func<ProjectionViewPage,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false,bool RequireAccessRelations=false,bool RequireWholeView=false,bool LatestPreview=false,string? RandomSeed=null);
 
 internal sealed partial class EngineStore
 {
     internal const int ViewIdBlockSize=256;
     internal const int LatestPreviewLimit=25;
+    internal const int RandomMemberLimit=50000;
     internal const string ViewReadDdl="""
 CREATE TABLE IF NOT EXISTS united_view_latest(
  server TEXT NOT NULL, profile TEXT NOT NULL, view_key TEXT NOT NULL, revision TEXT NOT NULL,
@@ -274,18 +275,35 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
         return output.ToArray();
     }
 
+    // Random order is a per-request seeded permutation, independent of
+    // canonical membership order and residual filters. Only compact IDs
+    // are traversed; no full row, private payload or MAL archive is read
+    // for the discarded members. Bounded even for a sparse huge universe.
+    internal static string RandomRank(string seed,Guid id)=>ProjectionRowCodec.Hash(seed+":"+id.ToString("N"));
+    private static Guid[]? ReadRandomPreview(SqliteConnection db,SqliteTransaction tx,Scope scope,SliceStamp slice,
+        ViewReadStamp stamp,string key,int limit,string seed,CancellationToken cancel)
+    {
+        var ids=ReadViewIds(db,tx,scope,slice,stamp,key,0,RandomMemberLimit+1,cancel);
+        if(ids.Length>RandomMemberLimit)return null;
+        return ids.Select(id=>{cancel.ThrowIfCancellationRequested();return (Id:id,Rank:RandomRank(seed,id));})
+            .OrderBy(x=>x.Rank,StringComparer.Ordinal).ThenBy(x=>x.Id.ToString("N"),StringComparer.Ordinal)
+            .Take(limit).Select(x=>x.Id).ToArray();
+    }
+    private static bool ProposalViewKey(string key)=>key.StartsWith("genre:",StringComparison.Ordinal)||
+        key.StartsWith("genre-lang:genre:",StringComparison.Ordinal)||key.StartsWith("custom:",StringComparison.Ordinal);
+
     internal async Task<ProjectionViewPage?> ReadAuthorizedViewPageAsync(ViewAuthorization authorization,string key,
         int offset,int limit,string? expectedRevision,Func<DateTimeOffset> clock,CancellationToken cancel=default)
     {
         ArgumentNullException.ThrowIfNull(authorization);ArgumentNullException.ThrowIfNull(clock);
         cancel.ThrowIfCancellationRequested();var scope=authorization.Scope;Validate(scope);
+        bool random=authorization.RandomSeed is not null,ranked=authorization.LatestPreview||random;
         if(scope.IsShared||string.IsNullOrEmpty(key)||key.Length>20064||offset<0||
            offset>FullProjectionCodec.MaxRows||limit is <1 or >SliceRowLimit||
            offset>0&&expectedRevision is null||
-           authorization.LatestPreview&&(authorization.RequireWholeView||offset!=0||limit>LatestPreviewLimit||
-               expectedRevision is null||!(key.StartsWith("library:",StringComparison.Ordinal)||
-               key.StartsWith("genre:",StringComparison.Ordinal)||key.StartsWith("genre-lang:genre:",StringComparison.Ordinal)||
-               key.StartsWith("custom:",StringComparison.Ordinal))))return null;
+           ranked&&(authorization.RequireWholeView||offset!=0||limit>LatestPreviewLimit||
+               expectedRevision is null||!(key.StartsWith("library:",StringComparison.Ordinal)||ProposalViewKey(key)))||
+           random&&(authorization.LatestPreview||!ProposalViewKey(key)||!GuidN(authorization.RandomSeed!)))return null;
         try
         {
             if(!authorization.StillCurrent())return null;
@@ -300,10 +318,12 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
                 IReadOnlyList<ReadProjectionRow>? wholeRows=null;
                 IReadOnlyList<ReadProjectionRow>? rows;
                 int? next;
-                if(authorization.LatestPreview)
+                if(ranked)
                 {
                     if(SlicePending(slice,at))return null;
-                    rankedIds=ReadLatestPreview(db,tx,scope,view,key,limit);if(rankedIds is null)return null;
+                    rankedIds=random?ReadRandomPreview(db,tx,scope,slice,view,key,limit,authorization.RandomSeed!,cancel):
+                        ReadLatestPreview(db,tx,scope,view,key,limit);
+                    if(rankedIds is null)return null;
                     rows=ReadSliceRows(db,tx,scope,rankedIds,cancel);if(rows is null)return null;
                     next=null; // no total, no pagination for this preview
                 }
@@ -346,11 +366,12 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
                 if(ReadSliceStamp(db,tx,scope)!=slice||ReadViewStamp(db,tx,scope,slice)!=view||
                     authorization.RequireAccessContext&&ReadStartupPayload(db,tx,scope,slice.Anchor.Revision)?.Hash!=contextHash||
                     authorization.RequireAccessRelations&&!AccessClosureCurrent(db,tx,scope,candidate.AccessRows,cancel)||
-                    authorization.LatestPreview&&(ReadLatestPreview(db,tx,scope,view,key,limit) is not { } latestIds||
+                    ranked&&((random?ReadRandomPreview(db,tx,scope,slice,view,key,limit,authorization.RandomSeed!,cancel):
+                        ReadLatestPreview(db,tx,scope,view,key,limit)) is not { } latestIds||
                         !latestIds.SequenceEqual(rankedIds!)||!AccessClosureCurrent(db,tx,scope,candidate.Rows,cancel))||
                     authorization.RequireWholeView&&(!ReadViewIds(db,tx,scope,slice,view,key,0,SliceRowLimit+1,cancel).SequenceEqual(wholeIds!)||
                     !AccessClosureCurrent(db,tx,scope,candidate.AccessViewRows,cancel)))return null;
-            var latest=clock();if(latest<at||!authorization.StillCurrent()||authorization.LatestPreview&&SlicePending(slice,latest))return null;
+            var latest=clock();if(latest<at||!authorization.StillCurrent()||ranked&&SlicePending(slice,latest))return null;
             cancel.ThrowIfCancellationRequested();
             return candidate with {AccessContext=null,AccessRows=null,AccessViewRows=null,ReconciliationPending=SlicePending(slice,latest)};
         }

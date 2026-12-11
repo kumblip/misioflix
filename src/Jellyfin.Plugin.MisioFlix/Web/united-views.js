@@ -257,6 +257,54 @@
        !result.items.every((r,i)=>r.id===page.rows[i].id))return undefined;
     return {items:result.items,hasMore:false};
   }
+  // A bounded rank prefix can support residual filters if it contains
+  // enough matches to fill the first page, or is shorter than its bound
+  // (the server returned every member of that ranked set). Otherwise do
+  // not substitute a biased sample, a short page or a false empty rail.
+  function partialPrefixRequest(plan,filters){
+    if(!['latest','random'].includes(plan?.mode)||!['genre','custom'].includes(plan.kind)||
+       typeof filters?.anime!=='boolean'||!['default','pl','original','all'].includes(filters.audio)||
+       !['default','pl','other','all'].includes(filters.subtitles)||
+       !['all','unwatched','started','completed'].includes(filters.watch))return null;
+    const saved=plan.kind==='genre'&&filters.audio==='default'&&filters.subtitles==='default'&&plan.savedTracks?.length;
+    const residual=!filters.anime||filters.watch!=='all'||!['default','all'].includes(filters.audio)||!['default','all'].includes(filters.subtitles);
+    return {key:saved?'genre-lang:'+plan.key:plan.key,kind:plan.mode,limit:residual?25:10};
+  }
+  function seededProposalOrder(pool,seed,sha256){
+    if(!guid(seed)||/^0+$/.test(seed)||typeof sha256!=='function'||pool.length>50000)return null;
+    const keys=new Set(),ranked=[];
+    for(const row of pool){
+      const key=id(row.id);if(!guid(key)||keys.has(key))return null;keys.add(key);
+      ranked.push({row,key,rank:sha256(seed+':'+key)});
+    }
+    return ranked.sort((a,b)=>a.rank<b.rank?-1:a.rank>b.rank?1:a.key<b.key?-1:a.key>b.key?1:0).map(x=>x.row);
+  }
+  function partialFilteredPrefix(startup,page,plan,filters,rules,sha256){
+    const req=partialPrefixRequest(plan,filters);
+    if(!req||page?.kind!==req.kind||page.key!==req.key||page.limit!==req.limit||
+      !Array.isArray(page.rows)||page.rows.length>req.limit||page.nextOffset!==null)return undefined;
+    if(req.kind==='random'){
+      const sorted=seededProposalOrder(page.rows,page.seed,sha256);
+      if(!sorted||sorted.some((r,i)=>r!==page.rows[i]))return undefined;
+    }else{
+      const dates=page.rows.map(r=>String(r.date_added||''));
+      if(new Set(dates).size!==dates.length||dates.some((d,i)=>i>0&&dates[i-1].localeCompare(d)<0))return undefined;
+    }
+    const result=partialProposal(startup,{...page,key:plan.key,kind:'view'},plan,filters,rules,(_k,p)=>p);
+    if(!result||result.items.length<10&&page.rows.length===req.limit)return undefined;
+    return {items:result.items,hasMore:false,...(req.kind==='random'?{seed:page.seed,prefix:result.items.map(r=>id(r.id))}:{})};
+  }
+  // Recreate the full permutation only after full authorization. Require
+  // the exact visible prefix to agree with the full eligible pool. This
+  // also detects mismatches in server predicates or live MAL status.
+  function adoptSeededProposalOrder(pool,eligible,proof,sha256){
+    if(!proof||!Array.isArray(eligible)||!Array.isArray(proof.prefix)||!proof.prefix.length||proof.prefix.length>10)return null;
+    const ordered=seededProposalOrder(pool,proof.seed,sha256);if(!ordered)return null;
+    const allowed=new Set(eligible.map(r=>id(r.id)));
+    const actual=ordered.filter(r=>allowed.has(id(r.id))).slice(0,10).map(r=>id(r.id));
+    if(actual.length!==proof.prefix.length||actual.some((k,i)=>k!==proof.prefix[i]))return null;
+    return ordered;
+  }
   // Handoff is allowed only on exact pool equality; never resurrect a removed
   // ID or replace a new full pool with the smaller preview.
   function adoptProposalOrder(pool,ids){
@@ -265,5 +313,5 @@
     if(byId.size!==pool.length||ids.some(k=>!byId.has(k)))return null;
     return ids.map(k=>byId.get(k));
   }
-  return Object.freeze({create,supports,required,partialShelf,partialProposalPlans,partialProposal,partialProposalRankKey,partialRankedProposal,adoptProposalOrder});
+  return Object.freeze({create,supports,required,partialShelf,partialProposalPlans,partialProposal,partialProposalRankKey,partialRankedProposal,partialPrefixRequest,partialFilteredPrefix,seededProposalOrder,adoptSeededProposalOrder,adoptProposalOrder});
 });

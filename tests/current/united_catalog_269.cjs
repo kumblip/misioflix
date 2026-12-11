@@ -454,3 +454,41 @@ test('E.3c.2 authorization denial survives queue closure; no normal fallback on 
  await new Promise(r=>setImmediate(r));deny();
  await rejection;assert.equal(await waiting,null);
 });
+
+
+test('E.3c.2b seeded prefix equals full eligible permutation and cannot masquerade as full pool',()=>{
+ const f=proposalFixture(),seed='0123456789abcdef0123456789abcdef',plan={...f.plans[0],mode:'random'};
+ const pool=Array.from({length:60},(_,i)=>({...f.r[0],id:id(4000+i),card:{...f.r[0].card,id:id(4000+i)},pl_audio:i%3!==0}));
+ const filter={...f.filters,audio:'pl'},req=proposalV.partialPrefixRequest(plan,filter);
+ assert.deepEqual(req,{key:f.key,kind:'random',limit:25});
+ const ranked=proposalV.seededProposalOrder(pool,seed,U.sha256);
+ const prefix={...f.page,kind:'random',seed,limit:25,rows:ranked.slice(0,25)};
+ const result=proposalV.partialFilteredPrefix(f.startup,prefix,plan,filter,proposalRules,U.sha256);
+ const eligible=pool.filter(x=>x.pl_audio);
+ assert.deepEqual(result.items.map(x=>x.id),ranked.filter(x=>x.pl_audio).slice(0,10).map(x=>x.id));
+ assert.equal(result.order,undefined);assert.equal(result.hasMore,false);
+ assert.deepEqual(proposalV.adoptSeededProposalOrder(pool.slice().reverse(),eligible,result,U.sha256),ranked);
+ assert.equal(proposalV.adoptSeededProposalOrder(pool,eligible.filter(r=>r.id!==result.prefix[0]),result,U.sha256),null);
+ assert.equal(proposalV.partialFilteredPrefix(f.startup,{...prefix,rows:prefix.rows.slice().reverse()},plan,filter,proposalRules,U.sha256),undefined);
+ assert.equal(proposalV.partialFilteredPrefix(f.startup,{...prefix,rows:prefix.rows.map(r=>({...r,pl_audio:false}))},plan,filter,proposalRules,U.sha256),undefined);
+ const complete={...prefix,rows:ranked.slice(0,3)};
+ assert.ok(proposalV.partialFilteredPrefix(f.startup,complete,plan,filter,proposalRules,U.sha256));
+});
+test('E.3c.2b latest residual filter requires a filled prefix or complete small view',()=>{
+ const f=proposalFixture(),plan={...f.plans[0],mode:'latest'},filters={...f.filters,audio:'pl'};
+ const pool=Array.from({length:25},(_,i)=>({...f.r[0],id:id(5000+i),card:{...f.r[0].card,id:id(5000+i)},date_added:'2026-01-'+String(25-i).padStart(2,'0'),pl_audio:i%2===0}));
+ const page={...f.page,kind:'latest',limit:25,rows:pool};
+ assert.deepEqual(proposalV.partialFilteredPrefix(f.startup,page,plan,filters,proposalRules,U.sha256).items.map(x=>x.id),pool.filter(x=>x.pl_audio).slice(0,10).map(x=>x.id));
+ assert.equal(proposalV.partialFilteredPrefix(f.startup,{...page,rows:pool.map(r=>({...r,pl_audio:false}))},plan,filters,proposalRules,U.sha256),undefined);
+ assert.equal(proposalV.partialFilteredPrefix(f.startup,{...page,rows:pool.slice().reverse()},plan,filters,proposalRules,U.sha256),undefined);
+});
+test('E.3c.2b random transport binds seed, revision, request limit and rejects wrong receipt',async()=>{
+ const f=proposalFixture(),a=f.a,seed='0123456789abcdef0123456789abcdef';
+ let request,response={...f.page,kind:'random',seed,limit:25,rows:[...a.entries.values()]};
+ const reader=U.createPartialReader({getSession:()=>({server:S,profile:A,session:'A'}),transport:async req=>{request=req;return response}});
+ const p=await reader.random(f.key,a.revision,seed,25);
+ assert.equal(request.seed,seed);assert.equal(request.limit,25);assert.equal(p.seed,seed);assert.equal(p.limit,25);
+ response={...response,seed:'11111111111111111111111111111111'};await assert.rejects(reader.random(f.key,a.revision,seed,25),/Incomplete/);
+ response={...response,seed,limit:10};await assert.rejects(reader.random(f.key,a.revision,seed,25),/Incomplete/);
+ await assert.rejects(reader.random(f.key,a.revision,'bad',25),/rank request/);
+});

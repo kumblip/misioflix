@@ -96,14 +96,14 @@ public sealed partial class MisioFlixCatalogService
     // startup/resume read. Both share the same live policy and scope checks.
     internal Task<ProjectionSlice?> ReadUnitedEngineSliceAsync(HttpRequest caller,IReadOnlyList<Guid> ids,
         string? revision,CancellationToken cancel,Action<Func<bool>>? captureGuard=null)
-        =>ReadUnitedEnginePageAsync<ProjectionSlice>(caller,revision,null,ids,0,0,cancel,captureGuard,false,false);
+        =>ReadUnitedEnginePageAsync<ProjectionSlice>(caller,revision,null,ids,0,0,cancel,captureGuard,false,false,null);
 
     internal Task<ProjectionViewPage?> ReadUnitedEngineViewAsync(HttpRequest caller,string key,int offset,int limit,
-        string? revision,CancellationToken cancel,Action<Func<bool>>? captureGuard=null,bool wholeView=false,bool latestPreview=false)
-        =>ReadUnitedEnginePageAsync<ProjectionViewPage>(caller,revision,key,null,offset,limit,cancel,captureGuard,wholeView,latestPreview);
+        string? revision,CancellationToken cancel,Action<Func<bool>>? captureGuard=null,bool wholeView=false,bool latestPreview=false,string? randomSeed=null)
+        =>ReadUnitedEnginePageAsync<ProjectionViewPage>(caller,revision,key,null,offset,limit,cancel,captureGuard,wholeView,latestPreview,randomSeed);
 
     private async Task<T?> ReadUnitedEnginePageAsync<T>(HttpRequest caller,string? revision,string? key,
-        IReadOnlyList<Guid>? ids,int offset,int limit,CancellationToken cancel,Action<Func<bool>>? captureGuard,bool wholeView,bool latestPreview) where T:class
+        IReadOnlyList<Guid>? ids,int offset,int limit,CancellationToken cancel,Action<Func<bool>>? captureGuard,bool wholeView,bool latestPreview,string? randomSeed) where T:class
     {
         try
         {
@@ -128,7 +128,7 @@ public sealed partial class MisioFlixCatalogService
                 restricted=null;
             }
             else if(restricted is null)return null;
-            if(latestPreview&&restricted is not null)return null;
+            if((latestPreview||randomSeed is not null)&&restricted is not null)return null;
             using var info=await GetJsonAsync(origin,"System/Info/Public",auth,cancel).ConfigureAwait(false);
             if(!Guid.TryParse(Text(Get(info.RootElement,"Id")),out var server)||server==Guid.Empty)return null;
             var scope=new Scope(server,profile);var nativeScope=new UnitedCatalogScope(server,profile);
@@ -194,7 +194,7 @@ public sealed partial class MisioFlixCatalogService
                     ids,revision,()=>DateTimeOffset.UtcNow,cancel).ConfigureAwait(false);
             else if(key is not null)
                 result=await store.ReadAuthorizedViewPageAsync(new ViewAuthorization(scope,
-                    (p,ct)=>Verify(p.Scope,p.MalAccount,p.AccessContext,p.Rows,p.AccessRows,p.Key,p.ReconciliationPending,ct,p.AccessViewRows),Current,true,true,RequireWholeView:restricted is not null||wholeView,LatestPreview:latestPreview),
+                    (p,ct)=>Verify(p.Scope,p.MalAccount,p.AccessContext,p.Rows,p.AccessRows,p.Key,p.ReconciliationPending,ct,p.AccessViewRows),Current,true,true,RequireWholeView:restricted is not null||wholeView,LatestPreview:latestPreview,RandomSeed:randomSeed),
                     key,offset,limit,revision,()=>DateTimeOffset.UtcNow,cancel).ConfigureAwait(false);
             else return null;
             cancel.ThrowIfCancellationRequested();

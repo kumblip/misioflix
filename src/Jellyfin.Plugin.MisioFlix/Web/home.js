@@ -506,12 +506,19 @@
     await Promise.allSettled(placeholders.map(({plan,section,scroll})=>queue.enqueue(async()=>{
       let result;
       try{
-        const rankedKey=adapter.partialProposalRankKey(plan,filters);
-        if(rankedKey){
+        const rank=adapter.partialPrefixRequest(plan,filters);
+        // Existing retained orders must not be replaced by a new seed.
+        const retained=retainedOrder?.identity===registryIdentity()&&retainedOrder?.scope===catalogFullKey('proposals')&&retainedOrder.orders.has(plan.key);
+        if(rank&&!(rank.kind==='random'&&retained)){
           try{
-            const prefix=await reader.latest(rankedKey,startup.revision);
+            let prefix;
+            if(rank.kind==='random'){
+              const random=globalThis.crypto?.getRandomValues?.(new Uint8Array(16));
+              if(random){const seed=Array.from(random,b=>b.toString(16).padStart(2,'0')).join('');
+                prefix=await reader.random(rank.key,startup.revision,seed,rank.limit);}
+            }else prefix=await reader.latest(rank.key,startup.revision,rank.limit);
             if(!current())return null;
-            result=adapter.partialRankedProposal(startup,prefix,plan,filters,rules);
+            if(prefix)result=adapter.partialFilteredPrefix(startup,prefix,plan,filters,rules,window.MisioFlixUnited.sha256);
           }catch(error){if(/^HTTP (401|403)$/.test(error.message))throw error;}
         }
         if(!result&&current()){
@@ -523,7 +530,8 @@
         scroll.replaceChildren();
         for(const item of result.items){const card=makeCard(item);card.classList.add('mf-home-genre-card');scroll.appendChild(card);}
         section.style.minHeight='';
-        if(result.order)state.partialProposalOrders.orders.set(plan.key,result.order);
+        if(result.seed)state.partialProposalOrders.orders.set(plan.key,{seed:result.seed,prefix:result.prefix});
+        else if(result.order)state.partialProposalOrders.orders.set(plan.key,result.order);
         return true;
       }catch(error){
         if(/^HTTP (401|403)$/.test(error.message))stopUnitedPartial(state,false,true);
@@ -4885,7 +4893,7 @@
     // Shuffle the complete preset, then restrict that order to the active filters.
     // The relative order of surviving titles remains stable until explicit shuffle.
     const eligible=new Set(items.map(item=>compactId(item.id)));
-    const randomPool=typeof retainedRecommendationPool==='function'&&typeof retainedOrder!=='undefined'?retainedRecommendationPool(pinKey,fullPool):randomizeRecommendations(fullPool);
+    const randomPool=typeof retainedRecommendationPool==='function'&&typeof retainedOrder!=='undefined'?retainedRecommendationPool(pinKey,fullPool,items):randomizeRecommendations(fullPool);
     const row={...controls,isGenre:true,genre,
       matching:items,randomPool,base,ordered:randomPool.filter(item=>eligible.has(compactId(item.id))),
       mode:'random',offset:0,hasMore:base.length>0,busy:false,generation:0,needsLoad:true,renderedCards:new Map()};
@@ -5281,12 +5289,13 @@
     row.renderedCards=new Map(items.map(item=>[compactId(item.id),{item,node:null}]));
     row.rail.hydrate(items,row.mode,row.renderedCards);row.retainedRail=null;restoreHomePositionSoon();return true;
   }
-  function retainedRecommendationPool(key,pool){
+  function retainedRecommendationPool(key,pool,eligible=null){
     const u=unitedState,preview=u?.partialProposalOrders;
     if(preview&&u.store.ready()&&!u.dirty){
       const ids=preview.orders.get(key);preview.orders.delete(key);
       if(preview.revision===u.store.revision()&&ids){
-        const adopted=window.MisioFlixUnitedViews.adoptProposalOrder(pool,ids);
+        const adopted=Array.isArray(ids)?window.MisioFlixUnitedViews.adoptProposalOrder(pool,ids):
+          window.MisioFlixUnitedViews.adoptSeededProposalOrder(pool,eligible,ids,window.MisioFlixUnited.sha256);
         if(adopted)return adopted;
       }
     }

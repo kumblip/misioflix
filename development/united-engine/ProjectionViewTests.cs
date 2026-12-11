@@ -107,6 +107,22 @@ internal static class ProjectionViewTests
             proposal.Rows.Select(r=>r.Id).SequenceEqual(rankExpected),"large genre ranked prefix");
         Check(Read(rankedAuth,"genre-lang:"+genre,0,10,revision) is {Rows.Count:10} language&&
             language.Rows.Select(r=>r.Id).SequenceEqual(rankExpected),"large genre saved language prefix");
+        const string seed="0123456789abcdef0123456789abcdef";
+        var randomAuth=auth with {RandomSeed=seed};
+        var expectedRandom=expected.OrderBy(id=>EngineStore.RandomRank(seed,id),StringComparer.Ordinal)
+            .ThenBy(id=>id.ToString("N"),StringComparer.Ordinal).Take(25).ToArray();
+        Check(Read(randomAuth,genre,0,25,revision) is {Rows.Count:25,NextOffset:null} randomPage&&
+            randomPage.Rows.Select(r=>r.Id).SequenceEqual(expectedRandom),"random prefix ranks entire large membership, not first ID block");
+        Check(Read(randomAuth,"genre-lang:"+genre,0,10,revision) is {Rows.Count:10} rp&&
+            rp.Rows.Select(r=>r.Id).SequenceEqual(expectedRandom.Take(10)),"same seed preserves order across language subset");
+        Check(Read(randomAuth with {RandomSeed="abcdef0123456789abcdef0123456789"},genre,0,10,revision) is {Rows.Count:10} otherRandom&&
+            !otherRandom.Rows.Select(r=>r.Id).SequenceEqual(expectedRandom.Take(10)),"different seed changes prefix");
+        Check(Read(randomAuth,library,0,10,revision) is null&&Read(randomAuth,genre,1,10,revision) is null&&
+            Read(randomAuth,genre,0,26,revision) is null&&Read(randomAuth,genre,0,10) is null,"random request bounds");
+        Check(Read(randomAuth with {RandomSeed="bad"},genre,0,10,revision) is null&&
+            Read(randomAuth with {RequireWholeView=true},genre,0,10,revision) is null&&
+            Read(randomAuth with {LatestPreview=true},genre,0,10,revision) is null,"random seed and mode validation");
+        Check(Read(randomAuth with {VerifyAsync=(p,c)=>Task.FromResult(false)},genre,0,10,revision) is null,"random requires live authorization");
         Check(Read(rankedAuth with {RequireWholeView=true},genre,0,10,revision) is null,"restricted proposal prefix refused");
         Check(Read(rankedAuth with {RequireWholeView=true},library,0,10,revision) is null,"rank mode cannot replace restricted whole view");
         Check(Read(rankedAuth with {VerifyAsync=(p,c)=>Task.FromResult(false)},library,0,10,revision) is null,"rank preview requires authorization");
