@@ -895,3 +895,41 @@ test('E.4c.2c.2 same revision reauthorization invalidates an outstanding shelf r
  ready=true;access++;assert.equal(ctx.shelfReadCurrent(row,stamp),false);
  assert.equal(ctx.shelfReadCurrent(row,ctx.shelfReadStamp(row)),true);
 });
+
+test('E.5a identity anchor survives insertion, removal and resize with bounded neighbors',()=>{
+ const V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js'),keys=Array.from({length:40},(_,i)=>id(10000+i));
+ const a=V.captureViewAnchor(keys,20,.4);
+ assert.equal(a.neighbors.length,17);
+ const inserted=[id(11000),...keys];assert.deepEqual(V.resolveViewAnchor(a,inserted),{index:21,fraction:.4,key:keys[20]});
+ const removed=inserted.filter(k=>k!==keys[20]);assert.deepEqual(V.resolveViewAnchor(a,removed),{index:21,fraction:0,key:keys[21]});
+ const absent=[id(12000),id(12001)];assert.deepEqual(V.resolveViewAnchor(a,absent),{index:1,fraction:0,key:absent[1]});
+ assert.equal(V.resolveViewAnchor(a,[]),null);
+});
+test('E.5a restore proposal depth from current authorized rank, not retained membership',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  function restoreProposalPages('),end=source.indexOf('  function retainedRecommendationPool(',start);
+ const pool=Array.from({length:20},(_,i)=>({id:id(10100+i)})),old=pool.map(x=>x.id);
+ const current=[pool[19],...pool.slice(0,19).filter(x=>x!==pool[4])],byId=new Map(current.map(x=>[x.id,x]));
+ let hydrated=null,dirty=false;
+ const u={store:{ready:()=>true},get dirty(){return dirty},views:{card:id=>byId.get(id)}};
+ const ctx={window:{MisioFlixUnitedViews:V},unitedRuntime:()=>u,homeViewSaved:()=>({mutation:999}),compactId:x=>x,authorizedProposalOrder:()=>current,SHELF_LIMIT:10,restoreHomePositionSoon(){}};
+ vm.runInNewContext(source.slice(start,end),ctx);
+ const row={retainedRail:{depth:12,mode:'recent',ids:old.slice(0,12),order:old,anchor:V.captureViewAnchor(old,9,.2)},mode:'recent',base:current,matching:current,section:{style:{}},rail:{hydrate(items){hydrated=Array.from(items)}}};
+ assert.equal(ctx.restoreProposalPages(row),true);assert.equal(row.offset,12);assert.equal(row.hasMore,true);assert.equal(hydrated[0],pool[19]);assert.equal(hydrated.includes(pool[4]),false);assert.equal(row.ordered,current);
+ row.retainedRail={depth:12,mode:'recent'};dirty=true;assert.equal(ctx.restoreProposalPages(row),false);
+});
+test('E.5a short shelf captures card offset and restores same card after reorder',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  function shelfWindow(row){'),end=source.indexOf('  function connectShelfNavigation(',start);
+ const scroll={children:[],dataset:{},isConnected:true,clientWidth:500,scrollLeft:150,clientLeft:0,getBoundingClientRect:()=>({left:0}),addEventListener(){},appendChild(n){this.insertBefore(n,null)},insertBefore(n,b){if(n===b)return;if(n.parentNode)n.remove();const i=b?this.children.indexOf(b):this.children.length;this.children.splice(i,0,n);n.parentNode=this;}};
+ function node(item){return {item,parentNode:null,classList:{contains:k=>k==='mf-home-card',add(){}},getBoundingClientRect(){const left=scroll.children.indexOf(this)*100-scroll.scrollLeft;return {left,right:left+100,width:100}},remove(){if(this.parentNode){this.parentNode.children.splice(this.parentNode.children.indexOf(this),1);this.parentNode=null;}}};}
+ const ctx={window:{MisioFlixUnitedViews:V},compactId:x=>x,makeCard:node,historyCard:node,clearTimeout,cancelAnimationFrame(){},navigator:{}};
+ vm.runInNewContext(source.slice(start,end),ctx);
+ const row={scroll,mode:'latest'},rail=ctx.shelfWindow(row),pool=Array.from({length:6},(_,i)=>({id:id(10200+i)}));
+ for(const item of pool){const n=node(item);scroll.appendChild(n);rail.record(n,item,'latest');}
+ const saved=rail.remember();assert.equal(saved.neighbors[0].key,pool[1].id);assert.equal(saved.fraction,.5);
+ rail.reconcile([pool[0],pool[2],pool[1],...pool.slice(3)],'latest');assert.equal(scroll.scrollLeft,250);
+ assert.equal(row.syncAnchor,undefined);
+});

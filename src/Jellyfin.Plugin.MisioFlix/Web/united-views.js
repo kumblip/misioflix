@@ -453,5 +453,20 @@
     }
     return {predicate,clear,stats:()=>({views:entries.size,weight})};
   }
-  return Object.freeze({create,supports,required,reconcileRailEntries,proposalGenreIndex,createProposalPredicateMemo,partialShelf,partialProposalPlans,partialProposal,partialProposalRankKey,partialRankedProposal,partialPrefixRequest,partialFilteredPrefix,seededProposalOrder,adoptSeededProposalOrder,adoptProposalOrder});
+  // Anchors contain IDs and relative offsets only, never authorization or DTOs.
+  function captureViewAnchor(keys,index,fraction=0){
+    if(!keys.length||!Number.isFinite(index))return null;
+    index=Math.max(0,Math.min(keys.length-1,Math.floor(index)));
+    const neighbors=[];
+    for(let d=0;d<=8;d++)for(const i of d?[index+d,index-d]:[index])if(i>=0&&i<keys.length&&keys[i])neighbors.push({key:keys[i],delta:i-index});
+    return {index,fraction:Number.isFinite(fraction)?Math.max(-1,Math.min(1,fraction)):0,neighbors};
+  }
+  function resolveViewAnchor(anchor,keys){
+    if(!anchor||!keys.length)return null;
+    const positions=new Map(keys.map((key,i)=>[key,i]));
+    for(const entry of anchor.neighbors||[])if(positions.has(entry.key))return {index:positions.get(entry.key),fraction:entry.delta===0?anchor.fraction:0,key:entry.key};
+    const index=Math.max(0,Math.min(keys.length-1,Number.isFinite(anchor.index)?anchor.index:0));
+    return {index,fraction:0,key:keys[index]};
+  }
+  return Object.freeze({create,supports,required,reconcileRailEntries,captureViewAnchor,resolveViewAnchor,proposalGenreIndex,createProposalPredicateMemo,partialShelf,partialProposalPlans,partialProposal,partialProposalRankKey,partialRankedProposal,partialPrefixRequest,partialFilteredPrefix,seededProposalOrder,adoptSeededProposalOrder,adoptProposalOrder});
 });

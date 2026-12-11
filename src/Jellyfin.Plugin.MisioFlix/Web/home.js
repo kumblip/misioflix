@@ -1471,6 +1471,29 @@
     const spacer=()=>{const n=own('div','mf-shelf-virtual-spacer');n.setAttribute('aria-hidden','true');return n;};
     const cards=()=>Array.from(scroll.children).filter(n=>n.classList.contains('mf-home-card'));
     function record(node,item,mode,entry={item,node}){entry.mode=mode;byNode.set(node,entry);return entry;}
+    const logical=()=>active?entries:cards().map(node=>byNode.get(node)).filter(Boolean);
+    function remember(){
+      if(row.syncAnchor)return row.syncAnchor;
+      const list=logical(),keys=list.map(e=>compactId(e.item.id)),api=window.MisioFlixUnitedViews;
+      if(!keys.length||!api?.captureViewAnchor)return null;
+      const left=row.syncScroll??scroll.scrollLeft;
+      if(active&&step>0){const index=Math.max(0,Math.min(keys.length-1,Math.floor(left/step)));return api.captureViewAnchor(keys,index,left/step-index);}
+      if(!scroll.getBoundingClientRect)return null;
+      const edge=scroll.getBoundingClientRect().left+(scroll.clientLeft||0);
+      if(!Number.isFinite(edge))return null;
+      const index=list.findIndex(e=>e.node?.getBoundingClientRect?.().right>edge);
+      if(index<0)return null;
+      const rect=list[index].node.getBoundingClientRect();
+      return api.captureViewAnchor(keys,index,rect.width>0?(edge-rect.left)/rect.width:0);
+    }
+    function restoreShortAnchor(){
+      if(!row.syncAnchor||!scroll.clientWidth)return false;
+      const list=logical(),resolved=window.MisioFlixUnitedViews?.resolveViewAnchor?.(row.syncAnchor,list.map(e=>compactId(e.item.id)));
+      const rect=resolved&&list[resolved.index]?.node?.getBoundingClientRect?.(),edge=scroll.getBoundingClientRect?.().left;
+      if(!rect||!Number.isFinite(rect.left)||!Number.isFinite(edge)||!rect.width)return false;
+      scroll.scrollLeft+=rect.left-edge-(scroll.clientLeft||0)+resolved.fraction*rect.width;
+      delete row.syncAnchor;delete row.syncScroll;return true;
+    }
     function queue(){if(active&&!raf)raf=requestAnimationFrame(()=>{raf=0;paint();});}
     function measureAgain(){maxHeight=0;layoutDirty=true;queue();}
     function clear(){
@@ -1504,6 +1527,10 @@
           if(step&&Math.abs(step-nextStep)>.05)left=left/step*nextStep;
           step=nextStep;lastWindow='';
         }
+        if(row.syncAnchor&&step>0){
+          const resolved=window.MisioFlixUnitedViews?.resolveViewAnchor?.(row.syncAnchor,entries.map(e=>compactId(e.item.id)));
+          if(resolved){left=Math.max(0,(resolved.index+resolved.fraction)*step);delete row.syncAnchor;lastWindow='';}
+        }
         // Preserve the visible viewport and at least one full viewport on
         // each side. Under pressure only new speculative mounts are reduced;
         // already mounted cards within the regular buffer stay alive.
@@ -1532,8 +1559,9 @@
       }finally{endMetric?.();}
     }
     function sync(){
-      if(fallback||!scroll.isConnected)return;
-      const children=cards();if(!active&&children.length<THRESHOLD)return;
+      if(!scroll.isConnected)return;
+      if(fallback){restoreShortAnchor();return;}
+      const children=cards();if(!active&&children.length<THRESHOLD){restoreShortAnchor();return;}
       if(children.some(n=>!byNode.has(n)))return;
       for(const node of children){const e=byNode.get(node);if(known.has(e))continue;known.add(e);mounted.set(entries.length,e);entries.push(e);}
       if(!active){active=true;observer=new ResizeObserver(()=>{layoutDirty=true;queue();});observer.observe(scroll);window.addEventListener('misioflix-appearance-changed',measureAgain);window.addEventListener('resize',measureAgain);navigator.connection?.addEventListener?.('change',queue);}
@@ -1544,7 +1572,7 @@
       clear();scroll.replaceChildren();
       if(items.length<THRESHOLD||typeof ResizeObserver!=='function'){
         for(const item of items){const entry=rendered?.get(compactId(item.id))||{item,mode,node:null};entry.mode=mode;const node=build(entry);record(node,item,mode,entry);scroll.appendChild(node);}
-        sync();if(row.syncScroll!==undefined&&scroll.clientWidth){scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}return;
+        sync();if(row.syncScroll!==undefined&&scroll.clientWidth&&!row.syncAnchor){scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}return;
       }
       entries=items.map(item=>{const e=rendered?.get(compactId(item.id))||{item,node:null};e.mode=mode;return e;});known=new Set(entries);
       // A single measuring card is sufficient: the existing rail renderer
@@ -1562,10 +1590,11 @@
       const plan=window.MisioFlixUnitedViews.reconcileRailEntries(previous,items,mode);
       if(!plan)return null;
       let left=row.syncScroll??scroll.scrollLeft;
+      const preserved=remember();if(preserved)row.syncAnchor=preserved;
       const oldIndex=active&&step>0?Math.min(previous.length-1,Math.floor(left/step)):-1;
       const anchor=oldIndex>=0?compactId(previous[oldIndex]?.item?.id):null;
       const next=plan.next.map(({entry,item})=>{entry.item=item;return entry;});
-      if(anchor&&step>0){
+      if(anchor&&step>0&&!row.syncAnchor){
         const index=next.findIndex(e=>compactId(e.item.id)===anchor);
         if(index>=0)left=Math.max(0,left+(index-oldIndex)*step);
       }
@@ -1590,11 +1619,11 @@
         for(const node of Array.from(scroll.children))if(!keep.has(node))node.remove();
         nodes.forEach((node,i)=>{if(scroll.children[i]!==node)scroll.insertBefore(node,scroll.children[i]||null);});
         row.syncScroll=left;sync();
-        if(row.syncScroll!==undefined&&scroll.clientWidth){scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}
+        if(row.syncScroll!==undefined&&scroll.clientWidth&&!row.syncAnchor){scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}
       }
       return new Map(next.map(e=>[compactId(e.item.id),e]));
     }
-    return {record,sync,clear,hydrate,reconcile};
+    return {record,sync,clear,hydrate,reconcile,remember};
   }
   function connectShelfNavigation(scroll,row,{pageWidth=false}={}){
     // Only the standard library/proposal adapters expose row.scroll. Resume
@@ -2529,7 +2558,7 @@
       ?data.nextStartIndex:start+list.length;
     row.hasMore=Boolean(data.hasMore)&&list.length>0;
     row.mode=mode;
-    syncShelfSort(row);if(row.syncScroll!==undefined){row.scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}
+    syncShelfSort(row);if(row.syncScroll!==undefined&&!row.syncAnchor){row.scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}
     if(!row.scroll.childElementCount)
       row.scroll.appendChild(own('p','mf-home-empty',mode==='recent'?'Brak historii oglądania w tej karuzeli.':mode==='finish'?'Brak rozpoczętych seriali z potwierdzoną liczbą pozostałych odcinków.':'Brak pozycji w tej bibliotece.'));
   }
@@ -2698,6 +2727,7 @@
     if(row.busy||!homeRoot?.isConnected||!row.section.isConnected)return;
     const serial=epoch;
     row.busy=true;row.unitedShuffle=reset&&row.loaded&&mode==='random';
+    if(reset&&row.loaded){delete row.syncAnchor;delete row.syncScroll;row.retainedRail=null;}
     const stamp=shelfReadStamp(row),copy={...row};
     const superseded=()=>{if(shelfReadCurrent(row,stamp))return false;
       if(reset){row.loaded=false;row.mode=mode;row.retainedShelf=null;}
@@ -5185,7 +5215,7 @@
     row.mfSyncSort=()=>syncShelfSort(row);
     const swap=mode=>{
       if(row.busy){row.mfSyncSort?.();return;}
-      row.retainedRail=null;const changedHistoryMode=(row.mode==='recent')!==(mode==='recent');
+      row.retainedRail=null;delete row.syncAnchor;delete row.syncScroll;const changedHistoryMode=(row.mode==='recent')!==(mode==='recent');
       row.mode=mode;
       if(changedHistoryMode){row.rail?.clear();row.renderedCards.clear();row.scroll.replaceChildren();}
       if(mode==='random')row.randomPool=randomizeRecommendations(row.randomPool);
@@ -5272,7 +5302,7 @@
         }else{
           for(const [id,entry] of nextCards){row.scroll.appendChild(entry.node);row.renderedCards.set(id,entry);}
         }
-        row.rail?.sync();if(row.syncScroll!==undefined){row.scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}diagEnd?.();
+        row.rail?.sync();if(row.syncScroll!==undefined&&!row.syncAnchor){row.scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}diagEnd?.();
       }
       if(row.section.style)row.section.style.minHeight="";row.hasMore=row.offset<row.ordered.length;
       if(reset){row.scroll.replaceChildren();row.renderedCards.clear();}
@@ -5557,7 +5587,7 @@
   let startupSyncApplying=false,startupSyncMutation=0;
   let retainedOrder=null,retainedView=null;
   const STARTUP_RECHECK_MS=60000; // Scoped native shelf only.
-  let homePositionPending=null,homePositionFrame=0;
+  let homePositionPending=null,homePositionFrame=0,homePositionObserver=null,homePositionTimer=0,homePositionCancel=null;
   function homeViewport(){
     for(let n=homeRoot?.parentElement;n&&n!==document.body&&n!==document.documentElement;n=n.parentElement)if(/^(auto|scroll|overlay)$/.test(getComputedStyle(n).overflowY)&&n.clientHeight>0)return {node:n,top:n.getBoundingClientRect().top+n.clientTop};
     return {node:window,top:0};
@@ -5566,8 +5596,27 @@
     if(!homeRoot?.isConnected)return null;const v=homeViewport();
     const sections=[...homeRoot.querySelectorAll("#mf-home-rows > [data-mf-pin],#mf-home-recommendations > [data-mf-pin]")].filter(n=>n.getClientRects().length&&n.getBoundingClientRect().height>0);
     const heights=new Map(sections.map(n=>[n.dataset.mfPin,n.getBoundingClientRect().height]));
-    const anchor=sections.find(n=>n.getBoundingClientRect().bottom>v.top);
-    return {key:anchor?.dataset.mfPin||null,offset:anchor?anchor.getBoundingClientRect().top-v.top:0,y:v.node===window?window.scrollY:v.node.scrollTop,heights};
+    const viewportBottom=v.node===window?window.innerHeight:v.top+v.node.clientHeight;
+    const index=sections.findIndex(n=>{const r=n.getBoundingClientRect();return r.bottom>v.top&&r.top<viewportBottom;});
+    const anchor=index<0?null:sections[index];
+    const neighbors=anchor?window.MisioFlixUnitedViews?.captureViewAnchor?.(sections.map(n=>n.dataset.mfPin),index,0):null;
+    const offsets=new Map((neighbors?.neighbors||[]).map(({key})=>[key,sections.find(n=>n.dataset.mfPin===key).getBoundingClientRect().top-v.top]));
+    return {key:anchor?.dataset.mfPin||null,offset:anchor?anchor.getBoundingClientRect().top-v.top:0,y:v.node===window?window.scrollY:v.node.scrollTop,heights,neighbors,offsets};
+  }
+  function stopHomePositionRestore(){
+    homePositionPending=null;if(homePositionFrame)cancelAnimationFrame(homePositionFrame);homePositionFrame=0;
+    homePositionObserver?.disconnect();homePositionObserver=null;clearTimeout(homePositionTimer);homePositionTimer=0;
+    if(homePositionCancel){for(const name of ['wheel','touchstart','pointerdown','keydown'])window.removeEventListener(name,homePositionCancel,true);homePositionCancel=null;}
+  }
+  function beginHomePositionRestore(){
+    if(!homePositionPending)return;
+    homePositionCancel=()=>stopHomePositionRestore();
+    for(const name of ['wheel','touchstart','pointerdown','keydown'])window.addEventListener(name,homePositionCancel,{capture:true,passive:true});
+    // A few startup layout changes may shift the reserved anchor; observe
+    // only during restoration, never fight the user's own navigation.
+    if(typeof ResizeObserver==='function'){homePositionObserver=new ResizeObserver(()=>restoreHomePositionSoon());homePositionObserver.observe(homeRoot);}
+    homePositionTimer=setTimeout(()=>stopHomePositionRestore(),3000);
+    restoreHomePositionSoon();
   }
   function restoreHomePositionSoon(){
     if(!homePositionPending||homePositionFrame)return;
@@ -5576,32 +5625,35 @@
       const container=homeRoot.querySelector(homeViewSaved()?.mode==='libraries'?'#mf-home-rows':'#mf-home-recommendations');
       if(!container||container.hidden)return;
       const sections=[...container.children].filter(n=>n.dataset.mfPin);
-      if(!sections.length)return;
-      // Reserve earlier rail heights without constructing their cards. Clear
-      // each reservation when that rail is hydrated by its normal observer.
-      for(const section of sections){const h=p.position.heights.get(section.dataset.mfPin);if(h&&!section.querySelector('.mf-home-card'))section.style.minHeight=h+'px';}
-      const anchor=sections.find(n=>n.dataset.mfPin===p.position.key),v=homeViewport();
-      if(anchor){const dy=anchor.getBoundingClientRect().top-v.top-p.position.offset;if(v.node===window)window.scrollBy(0,dy);else v.node.scrollTop+=dy;}
+      if(!sections.length&&!p.settled)return;
+      // Reserve earlier rail heights once. Later observations must not
+      // reinstate a reservation that an authorized empty rail has cleared.
+      p.reserved??=new Set();
+      for(const section of sections){const key=section.dataset.mfPin,h=p.position.heights.get(key);if(!p.reserved.has(key)){p.reserved.add(key);if(h&&!section.querySelector('.mf-home-card'))section.style.minHeight=h+'px';}}
+      const v=homeViewport();
+      let anchor=sections.find(n=>n.dataset.mfPin===p.position.key);
+      if(!anchor&&p.position.key&&!p.settled)return;
+      if(!anchor&&p.position.neighbors){const resolved=window.MisioFlixUnitedViews?.resolveViewAnchor?.(p.position.neighbors,sections.map(n=>n.dataset.mfPin));if(resolved)anchor=sections[resolved.index];}
+      if(anchor){const offset=p.position.offsets?.get(anchor.dataset.mfPin)??p.position.offset;const dy=anchor.getBoundingClientRect().top-v.top-offset;if(Math.abs(dy)>.5){if(v.node===window)window.scrollBy(0,dy);else v.node.scrollTop+=dy;}}
       else if(v.node===window)window.scrollTo(0,p.position.y);else v.node.scrollTop=p.position.y;
-      homePositionPending=null;
     });
   }
   function rememberHomeView(){
     if(!homeRoot?.isConnected||!registryIdentity()||homeViewIdentity!==registryIdentity()||owner!==currentToken())return;
     const rails=new Map();let count=0;for(const row of [...rows.values(),...recommendationRows.values()]){const key=row.section?.dataset?.mfPin;if(!key)continue;
-      const saved={mode:row.mode,scroll:row.syncScroll??row.scroll?.scrollLeft??0};
+      const saved={mode:row.mode,scroll:row.syncScroll??row.scroll?.scrollLeft??0,anchor:row.rail?.remember?.()||null,depth:row.offset||0};
       if(row.isGenre&&row.renderedCards?.size&&count+row.renderedCards.size+(row.ordered?.length||0)<=30000){saved.ids=[...row.renderedCards.keys()];saved.order=row.ordered.map(x=>compactId(x.id));saved.offset=row.offset;count+=saved.ids.length+saved.order.length;}
       rails.set(key,saved);
     }
     retainedView={identity:registryIdentity(),scope:catalogFullKey('proposals'),mode:homeRoot.querySelector('.mf-home-content-mode-toggle')?.dataset.mfHomeMode||'recommendations',anime:recommendationIncludeAnime,audio:recommendationAudioMode,subtitles:recommendationSubtitlesMode,watch:recommendationWatchMode,libraryFilters:{...libraryFilters},rails,position:rememberHomePosition(),mutation:startupSyncMutation};
   }
   function homeViewSaved(){return typeof registryIdentity==='function'&&retainedView?.identity===registryIdentity()&&retainedView.scope===catalogFullKey('proposals')?retainedView:null;}
-  function restoreRailView(row){const saved=homeViewSaved()?.rails.get(row.section?.dataset?.mfPin);if(saved){row.mode=saved.mode||row.mode;row.syncScroll=saved.scroll;row.retainedRail=saved;return true;}return false;}
+  function restoreRailView(row){const saved=homeViewSaved()?.rails.get(row.section?.dataset?.mfPin);if(saved){row.mode=saved.mode||row.mode;row.syncScroll=saved.scroll;row.syncAnchor=saved.anchor;row.retainedRail=saved;return true;}return false;}
 
   const HOME_SHELF_BYTES=8*1024*1024; // bounded retained loaded pages; no navigation/idle eviction
   const retainedShelves=new Map();let retainedShelfBytes=0;
   function dropRetainedShelf(id){const old=retainedShelves.get(id);if(old){retainedShelfBytes-=old.bytes;retainedShelves.delete(id);}}
-  function clearRetainedHome(){retainedOrder=null;retainedView=null;retainedShelfAccess=null;retainedShelves.clear();retainedShelfBytes=0;}
+  function clearRetainedHome(){stopHomePositionRestore();retainedOrder=null;retainedView=null;retainedShelfAccess=null;retainedShelves.clear();retainedShelfBytes=0;}
   function trimRetainedHome(){
     const identity=registryIdentity(),scope=catalogFullKey('proposals');
     for(const [id,entry] of retainedShelves)if(entry.identity!==identity||entry.scope!==scope)dropRetainedShelf(id);
@@ -5610,17 +5662,21 @@
     const saved=row.retainedRail,view=homeViewSaved();
     const unified=typeof unitedRuntime==='function'?unitedRuntime():null;
     const authorized=unified?.store.ready()&&!unified.dirty;
-    if(!saved?.ids?.length||!authorized||view?.mutation!==startupSyncMutation||saved.mode!==row.mode)return false;
+    if(!saved?.depth||!authorized||!row.rail||saved.mode!==row.mode||!view)return false;
     const candidates=new Map(row.base.map(item=>[compactId(item.id),item]));
-    if(saved.order.some(id=>!candidates.has(id)))return false;
-    const expected=row.customFacts&&['recent','finish'].includes(row.mode)?customOrdered(row.base,row.mode,row.customFacts):row.ordered;
-    if((row.customFacts||!['recent','finish'].includes(row.mode))&&(saved.order.length!==expected.length||saved.order.some((id,i)=>id!==compactId(expected[i]?.id))))return false;
-    // Fresh scope/ID authorization precedes any display. Cache age alone is
-    // not grounds to discard a loaded rail or its horizontal anchor.
-    const items=[];for(const id of saved.ids){const item=unified.views.card(id);if(!candidates.has(id)||!item)return false;items.push(item);}
-    row.section.style.minHeight="";row.ordered=saved.order.map(id=>candidates.get(id));row.offset=saved.offset;row.hasMore=row.offset<row.ordered.length;row.needsLoad=false;row.section.hidden=false;
+    // Recompute the rank from the authorized generation, including history
+    // and finish facts. Retained IDs are a position hint, never a membership grant.
+    const expected=authorizedProposalOrder(row,row.matching)||(!['recent','finish'].includes(row.mode)?row.ordered:null);
+    if(!Array.isArray(expected))return false;
+    const keys=expected.map(x=>compactId(x.id));
+    const exact=window.MisioFlixUnitedViews.resolveViewAnchor(saved.anchor,keys);
+    const depth=Math.min(expected.length,Math.max(SHELF_LIMIT,saved.depth,exact?exact.index+1:0));
+    const items=[];for(const id of keys.slice(0,depth)){const item=unified.views.card(id);if(!candidates.has(id)||!item)return false;items.push(item);}
+    row.section.style.minHeight="";row.ordered=expected;row.offset=depth;row.hasMore=row.offset<row.ordered.length;row.needsLoad=false;row.section.hidden=false;
     row.renderedCards=new Map(items.map(item=>[compactId(item.id),{item,node:null}]));
-    row.rail.hydrate(items,row.mode,row.renderedCards);row.retainedRail=null;restoreHomePositionSoon();return true;
+    row.rail.hydrate(items,row.mode,row.renderedCards);row.retainedRail=null;
+    if(!items.length)row.scroll.appendChild(own('p','mf-home-empty','Brak pozycji dla aktualnych warunków.'));
+    restoreHomePositionSoon();return true;
   }
   function retainedRecommendationPool(key,pool,eligible=null){
     const u=unitedState,preview=u?.partialProposalOrders;
@@ -6794,7 +6850,7 @@
       recommendationInitialized=false;for(const r of recommendationRows.values())r.rail?.clear();recommendationRows.clear();
       clearRecommendationCardCache();recommendationGenresById.clear();
       host.prepend(homeRoot);
-      observeCollectionsFeed();
+      beginHomePositionRestore();observeCollectionsFeed();
       document.documentElement.classList.add('mf-home-custom-active');
       syncCollectionsPage();
       homePreferencesPromise=loadHomePreferences(serial);
@@ -6806,7 +6862,7 @@
       const resumeReady=loadResume(serial),watchlistReady=paintWatchlistShelf(),proposalsReady=savedView?.mode==='libraries'?Promise.resolve():prepareRecommendations(serial);
       // Cache hit/no selected rails/failed proposal request => ordinary watchlist.
       void proposalsReady.then(()=>finishStartupWatchlist(startup),()=>finishStartupWatchlist(startup));
-      void Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady]);
+      void Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady]).then(()=>{if(homePositionPending?.serial===serial){homePositionPending.settled=true;restoreHomePositionSoon();}});
       void Promise.allSettled([librariesReadyPromise,proposalsReady]).then(()=>{
         if(isCurrent(serial)&&homePreferencesReady){scheduleWatchWarmup(serial);}
       });
@@ -6815,7 +6871,7 @@
   function unmountHome(){
     if(homeRoot)rememberHomeView();
     stopUnitedPartial(unitedState);
-    homePositionPending=null;if(homePositionFrame)cancelAnimationFrame(homePositionFrame);homePositionFrame=0;
+    stopHomePositionRestore();
     retainUnitedHomeOrder(true);retainedShelfAccess=null;
     if(startupWatchlist?.cache&&watchlistCache===startupWatchlist.cache&&(!watchlistCache.ids||watchlistCache.promise))watchlistCache=null;
     finishStartupWatchlist(startupWatchlist);
