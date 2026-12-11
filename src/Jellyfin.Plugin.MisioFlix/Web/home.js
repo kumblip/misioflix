@@ -3308,7 +3308,81 @@
     overlay.addEventListener('click',e=>{if(e.target===overlay)closeSearch();});
     return {overlay,dialog,header,heading,close,main};
   }
+  let retainedListing=null,listingReturnJob=0;
+  function listingPosition(scroller,entries){
+    const y=scroller.scrollTop,edge=scroller.getBoundingClientRect().top+(scroller.clientTop||0);
+    const list=Array.from(entries).filter(e=>e.node?.isConnected);
+    const keys=list.map(e=>e.key||compactId(e.item.id));
+    const i=list.findIndex(e=>e.node.getBoundingClientRect().bottom>edge);
+    if(i<0)return {y,anchor:null,offset:0};
+    const rect=list[i].node.getBoundingClientRect();
+    return {y,anchor:window.MisioFlixUnitedViews.captureViewAnchor(keys,i,0),offset:edge-rect.top};
+  }
+  function listingRestoreDepth(saved,keys,minimum){
+    const resolved=window.MisioFlixUnitedViews.resolveViewAnchor(saved?.position?.anchor,keys);
+    // Keep existing feed depth; bound additional prefix work on a distant
+    // rank move. Virtual listings can jump directly without this budget.
+    return Math.min(keys.length,Math.max(minimum,saved?.depth||0,Math.min((saved?.depth||minimum)+300,(resolved?.index??-1)+minimum)));
+  }
+  function restoreListingPosition(scroller,entries,saved){
+    if(!saved)return;
+    const list=Array.from(entries),keys=list.map(e=>e.key||compactId(e.item.id));
+    const resolved=window.MisioFlixUnitedViews.resolveViewAnchor(saved.anchor,keys);
+    const node=resolved&&list[resolved.index]?.node;
+    if(node?.isConnected){
+      const edge=scroller.getBoundingClientRect().top+(scroller.clientTop||0),rect=node.getBoundingClientRect();
+      scroller.scrollTop+=rect.top-edge+(resolved.key===saved.anchor?.neighbors?.[0]?.key?saved.offset:0);
+    }else scroller.scrollTop=saved.y||0;
+  }
+  function closeListingForDetails(state,event){
+    const link=event.target.closest?.('a[href^="#/details?"]');
+    if(!link||event.defaultPrevented||event.button>0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey||link.target&&link.target!=='_self')return;
+    const target=compactId(new URLSearchParams((link.getAttribute('href')||'').split('?')[1]||'').get('id'));
+    const identity=registryIdentity(),origin=window.location.hash;
+    if(state===activeSearch&&state.returnView&&identity&&validId(target)&&homeRouteFor(origin)){
+      const view=state.returnView();
+      if(view)retainedListing={identity,origin,target,phase:'leave',view};
+    }
+    closeSearch();
+  }
+  function advanceListingReturn(from,to){
+    if(!retainedListing)return;
+    retainedListing=window.MisioFlixUnitedViews?.listingReturnPhase(retainedListing,from,to,registryIdentity())||null;
+    listingReturnJob++;
+  }
+  async function restoreListingOnHome(serial){
+    const ticket=retainedListing;
+    if(ticket?.phase!=='return'||ticket.identity!==registryIdentity()||ticket.origin!==window.location.hash||activeSearch||!isCurrent(serial)||!homeRoot?.isConnected)return;
+    const job=++listingReturnJob,view=ticket.view;
+    const current=()=>retainedListing===ticket&&job===listingReturnJob&&ticket.identity===registryIdentity()&&ticket.origin===window.location.hash&&!activeSearch&&isCurrent(serial)&&homeRoot?.isConnected;
+    try{
+      const u=unitedRuntime();if(!u||u.unsupported)return;
+      if(!u.store.ready()||u.dirty)await ensureUnited(u);
+      if(!current()||!u.store.ready()||u.dirty)return;
+      if(view.kind==='anime'||view.kind==='media'){retainedListing=null;openSearch(view.kind,'',view);return;}
+      if(view.kind==='history'){retainedListing=null;openHistory(view);return;}
+      if(view.kind==='proposal'){
+        if(!recommendationInitialized)await prepareRecommendations(serial);
+        if(!current()||!u.store.ready()||u.dirty)return;
+        const source=recommendationRows.get(view.sourceKey);
+        if(!source||source.mode!==view.mode)return;
+        const ordered=authorizedProposalOrder(source,source.matching)??(!['recent','finish'].includes(view.mode)||!source.needsLoad?source.ordered:null);
+        if(!Array.isArray(ordered))return;
+        retainedListing=null;openRecommendationListing({...source,ordered,needsLoad:false},view);return;
+      }
+      if(view.kind==='library'){
+        const lib=librariesCache.find(l=>compactId(l.id)===view.libId);
+        if(!lib||!u.views.compatible(view.libId))return;
+        const sourceRow={lib,filtered:view.filters||null};
+        const ordered=await currentLibraryListingOrder(sourceRow,view.mode);
+        if(!current()||!u.store.ready()||u.dirty)return;
+        retainedListing=null;openRecommendationListing({genre:libraryShelfTitle(lib),mode:view.mode,ordered,isLibrary:true,libId:lib.id,sourceRow},view);
+      }
+    }catch{/* Return hint never bypasses the normal authorized view path. */}
+    finally{if(retainedListing===ticket&&job===listingReturnJob)retainedListing=null;}
+  }
   function mountListing(state,focus){
+    retainedListing=null;listingReturnJob++;
     activeSearch=state;searchModal=state.overlay;
     document.body.appendChild(state.overlay);
     document.body.classList.add('mf-home-search-open');
@@ -3557,7 +3631,7 @@
   }
   function closeWhenNavigate(state){
     state.grid.addEventListener('click',event=>{
-      if(event.target.closest?.('a[href^="#/details?"]'))closeSearch();
+      closeListingForDetails(state,event);
     });
   }
   // Key includes the library in scoped search: the same title can legitimately
@@ -3593,7 +3667,9 @@
     if(state.watchSnapshot)void loadWatchStatusSnapshot(state);
     state.matches=state.pool.filter(item=>fitsSearch(item,state));
     if(state.genreButtons)refreshGenreCounts(state);
-    state.shown=Math.min(preserveShown?Math.max(30,state.shown):30,state.matches.length);
+    const saved=state.savedReturn;
+    const keys=saved?state.matches.map(item=>compactId(item.library_id||'')+':'+compactId(item.id)):null;
+    state.shown=saved?listingRestoreDepth(saved,keys,30):Math.min(preserveShown?Math.max(30,state.shown):30,state.matches.length);
     const entries=state.matches.slice(0,state.shown).map(item=>searchListingEntry(item,state));
     state.resultEntries=reconcileListingCards(state.grid,state.resultEntries,entries,makeCard,change);
     if(!state.matches.length)state.grid.appendChild(own('p','mf-home-empty',state.watchMode&&state.watchLoading?'Odczyt historii oglądania…':state.watchMode&&state.watchError?'Nie udało się odczytać pełnej historii. Odśwież dane.':'Brak wyników dla wybranych warunków.'));
@@ -3603,6 +3679,7 @@
     state.status.textContent=`Wyniki: ${state.matches.length} · pokazano ${state.shown} · lista źródłowa: ${state.pool.length}${source}`;
     suggestSearch(state);
     globalThis.window?.MisioFlixPaintSearchHistory?.();
+    if(saved&&!state.watchLoading){state.savedReturn=null;restoreListingPosition(state.scroller,state.resultEntries,saved.position);}
     queueSearchAutoLoad(state);
   }finally{mfPerfEnd243?.();}}
   function queueSearchAutoLoad(state){
@@ -3695,7 +3772,7 @@
         if(alias)content.appendChild(own('span','mf-home-suggestion-match',`Alternatywny tytuł: ${alias}`));
       }
       append(link,cover,content);
-      link.addEventListener('click',closeSearch);
+      link.addEventListener('click',event=>closeListingForDetails(state,event));
       state.suggestions.appendChild(link);
     }
     state.suggestions.hidden=!titles.length;
@@ -3978,9 +4055,36 @@
     closeWhenNavigate(state);
     return state;
   }
+  function captureSearchReturn(state){
+    return {kind:state.kind,query:state.input.value,includeSeasons:state.includeSeasons.checked,lektor:state.lektor.value,
+      dates:Object.fromEntries(['yearFrom','yearTo','airYear','airSeason'].map(k=>[k,state[k]?.value||''])),
+      libraries:[...state.libraryStates],types:[...state.typeStates],genres:[...state.genreStates],
+      genreNames:[...state.genreNames,...(state.unavailableGenres||[])],unmatched:state.unmatchedGenre,
+      watchMode:state.watchMode,watchMin:state.watchMin,advanced:state.advancedExpanded,expanded:state.genresExpanded,
+      depth:state.shown,position:listingPosition(state.scroller,state.resultEntries||[])};
+  }
+  function applySearchReturn(state,saved){
+    state.input.value=saved.query;state.includeSeasons.checked=!!saved.includeSeasons;state.lektor.value=saved.lektor;
+    for(const k of ['yearFrom','yearTo','airYear','airSeason'])if(state[k]){
+      const value=saved.dates?.[k]||'',control=state[k];
+      if(value&&![...control.options].some(o=>o.value===value))control.appendChild(optionNode(value,value));
+      control.value=value;
+    }
+    state.libraryStates=new Map(saved.libraries);state.typeStates=new Map(saved.types);
+    state.watchMode=saved.watchMode;state.watchMin=saved.watchMin;state.advancedExpanded=!!saved.advanced;state.genresExpanded=!!saved.expanded;
+    // Keep a selected library even when it disappeared; a positive choice
+    // must not silently broaden to other libraries. No access is granted.
+    const options=state.libraryOptions.slice();
+    for(const [id,mode] of state.libraryStates)if(mode&&!options.some(o=>o.id===id))options.push({id,label:'Biblioteka niedostępna'});
+    state.libraryOptions=options;
+    renderChoiceGroup(state.libraryChoices.choices,options,state.libraryStates,()=>paintSearchResults(state));
+    renderChoiceGroup(state.typeChoices.choices,state.typeOptions,state.typeStates,(selected,mode)=>{if(selected==='seasons'&&mode===1)state.includeSeasons.checked=true;paintSearchResults(state);});
+    drawWatchFilter(state);syncAdvancedSearch(state);
+  }
   function displaySearchCatalog(state,data,preserveFilters=false,change=null){
-    const previous=preserveFilters?new Map(state.genreStates):null;
-    const previousNames=preserveFilters?new Map([...(state.unavailableGenres||[]),...state.genreNames]):null;
+    const saved=state.savedReturn;
+    const previous=saved?new Map(saved.genres):preserveFilters?new Map(state.genreStates):null;
+    const previousNames=saved?new Map(saved.genreNames):preserveFilters?new Map([...(state.unavailableGenres||[]),...state.genreNames]):null;
     const previousCount=preserveFilters?state.shown:0;
     const previousScroll=preserveFilters?state.scroller.scrollTop:0;
     state.pool=sortCatalog(data.items.filter(x=>globalThis.MisioFlixCatalogRules.searchCatalogIncludes(x,state.kind)));
@@ -4000,8 +4104,9 @@
       }
       drawGenreButtons(state);
     }
+    if(saved)state.unmatchedGenre=saved.unmatched||'';
     paintSearchResults(state,!!change&&preserveFilters,change);
-    if(preserveFilters){
+    if(preserveFilters&&!saved){
       while(state.shown<previousCount && state.shown<state.matches.length)appendMoreResults(state);
       state.scroller.scrollTop=previousScroll;
     }
@@ -4050,13 +4155,16 @@
       }
     }finally{if(job===state.requestId)state.refresh.disabled=false;}
   }finally{mfPerfEnd243?.();}}
-  function openSearch(kind,initialGenre=''){
+  function openSearch(kind,initialGenre='',saved=null){
     if(!homeRoot?.isConnected)return;
     closeSearch();
     const opener=document.activeElement;
     const state=createSearchModal(kind);
     state.opener=opener;state.initialGenre=initialGenre;state.unmatchedGenre='';
-    mountListing(state,state.input);
+    state.returnView=()=>captureSearchReturn(state);
+    state.savedReturn=saved;
+    if(saved)applySearchReturn(state,saved);
+    mountListing(state,saved?null:state.input);
     void loadSearch(state);
   }
   function linkedGenreRequest(){
@@ -4244,7 +4352,7 @@
     groups.clear();for(const [key,grid] of wantedGroups)groups.set(key,grid);
     return next;
   }
-  function openHistory(){
+  function openHistory(saved=null){
     if(!homeRoot?.isConnected)return;
     closeSearch();
     const serial=epoch,opener=document.activeElement;
@@ -4257,13 +4365,14 @@
     const more=own('button','mf-home-button','Wczytaj kolejne');more.type='button';more.hidden=true;
     append(tools,filters,refresh);append(scroller,summary,tools,groupsHost,status,more);
     const state={kind:'history',opener,overlay,cleanup:null};
-    let allRows=[],ordered=[],offset=0,loading=false,indexLoading=false,observer=null,ready=false,job=0,indexJob=0,filter='all',rendered=0,groupNow=new Date(),historyEntries=new Map();
+    let allRows=[],ordered=[],offset=0,loading=false,indexLoading=false,observer=null,ready=false,job=0,indexJob=0,filter=saved?.filter||'all',rendered=0,groupNow=new Date(),historyEntries=new Map();
+    state.returnView=()=>({kind:'history',filter,depth:offset,position:listingPosition(scroller,historyEntries.values())});
     const groups=new Map(),buttons=new Map();
     const alive=()=>activeSearch===state&&searchModal===overlay&&isCurrent(serial)&&overlay.isConnected;
     for(const [key,label] of [['all','Wszystkie'],['anime','Anime'],['movie','Filmy'],['series','Seriale']]){
       const button=own('button','mf-home-button',label);button.type='button';button.setAttribute('aria-pressed',String(key===filter));
       button.classList.toggle('mf-home-view-active',key===filter);buttons.set(key,button);filters.appendChild(button);
-      button.addEventListener('click',()=>{if(!alive()||filter===key)return;filter=key;for(const [k,b] of buttons){b.setAttribute('aria-pressed',String(k===filter));b.classList.toggle('mf-home-view-active',k===filter);}if(ready)applyFilter();});
+      button.addEventListener('click',()=>{if(!alive()||filter===key)return;saved=null;filter=key;for(const [k,b] of buttons){b.setAttribute('aria-pressed',String(k===filter));b.classList.toggle('mf-home-view-active',k===filter);}if(ready)applyFilter();});
     }
     function createHistoryGroup(date){
       const section=own('section','mf-home-history-group'),grid=nativeItemsContainer('mf-home-search-grid mf-home-recommendation-grid');
@@ -4297,8 +4406,16 @@
       resetGroups();ordered=allRows.filter(row=>historyMatches(row,filter));groupNow=new Date();
       summary.textContent='Ostatnio oglądane · '+ordered.length+' produkcji';
       scroller.scrollTop=0;
-      if(!ordered.length){status.textContent=filter==='all'?'Brak historii oglądania.':'Brak produkcji w tej kategorii.';return;}
-      void next();
+      if(!ordered.length){status.textContent=filter==='all'?'Brak historii oglądania.':'Brak produkcji w tej kategorii.';saved=null;return;}
+      const u=typeof unitedRuntime==='function'?unitedRuntime():null;
+      if(saved&&u?.store.ready()&&!u.dirty){
+        offset=listingRestoreDepth(saved,ordered.map(r=>compactId(r.id)),24);
+        for(const entry of ordered.slice(0,offset)){const item=u.views.card(entry.id);if(item)appendHistoryItem(item,entry);}
+        more.hidden=offset>=ordered.length;status.textContent='Wyświetlono '+rendered+' z '+ordered.length+' pozycji';
+        restoreListingPosition(scroller,historyEntries.values(),saved.position);saved=null;
+        globalThis.window?.MisioFlixPaintSearchHistory?.();return;
+      }
+      saved=null;void next();
     }
     async function initialize(force=false){
       if(indexLoading||!alive())return;
@@ -4318,15 +4435,16 @@
       indexJob++;job++;indexLoading=false;loading=false;ready=true;refresh.disabled=false;more.disabled=false;delete more.dataset.mfFeedRetry;
       allRows=result;ordered=allRows.filter(row=>historyMatches(row,filter));groupNow=new Date();
       summary.textContent='Ostatnio oglądane · '+ordered.length+' produkcji';
-      offset=Math.min(shown||24,ordered.length);
+      offset=saved?listingRestoreDepth(saved,ordered.map(r=>compactId(r.id)),24):Math.min(shown||24,ordered.length);
       const targets=[];for(const row of ordered.slice(0,offset)){const item=u.views.card(row.id);if(item)targets.push({item,history:row,date:historyDateGroup(row.lastPlayed,groupNow)});}
       historyEntries=reconcileHistoryGroups(groupsHost,groups,historyEntries,targets,createHistoryGroup,renderHistoryEntry,{ids,headerChanged});
       rendered=historyEntries.size;
-      more.hidden=offset>=ordered.length;more.textContent='Wczytaj kolejne';status.textContent='Wyświetlono '+rendered+' z '+ordered.length+' pozycji';scroller.scrollTop=position;
+      more.hidden=offset>=ordered.length;more.textContent='Wczytaj kolejne';status.textContent='Wyświetlono '+rendered+' z '+ordered.length+' pozycji';
+      if(saved){restoreListingPosition(scroller,historyEntries.values(),saved.position);saved=null;}else scroller.scrollTop=position;
       globalThis.window?.MisioFlixPaintSearchHistory?.();
     };
     refresh.addEventListener('click',()=>void initialize(true));
-    groupsHost.addEventListener('click',e=>{if(e.target.closest?.('a[href^="#/details?"]'))closeSearch();});
+    groupsHost.addEventListener('click',e=>closeListingForDetails(state,e));
     mountListing(state,close);
     observer=bindListingFeed(scroller,more,next);
     state.cleanup=()=>observer?.disconnect();
@@ -5080,8 +5198,8 @@
     }
     return libraryOrderedPool(row,mode);
   }
-  function openRecommendationListing(row){
-    if(!homeRoot?.isConnected||!row||(!row.isLibrary&&(!row.ordered?.length||(row.mode==='recent'&&row.needsLoad))))return;
+  function openRecommendationListing(row,saved=null){
+    if(!homeRoot?.isConnected||!row||(!saved&&!row.isLibrary&&(!row.ordered?.length||(row.mode==='recent'&&row.needsLoad))))return;
     closeSearch();
     const opener=document.activeElement;
     const {overlay,dialog,header,close,main:scroller}=createListingShell(row.genre,{label:(row.isLibrary?'Przefiltrowana biblioteka: ':'Wszystkie propozycje: ')+row.genre,dialogClass:'mf-home-recommendation-dialog'});
@@ -5098,6 +5216,7 @@
     const state={kind:row.isLibrary?'library':'proposal',opener,overlay,cleanup:null};
     let offset=0,loading=false,observer=null,orderReady=!row.loadOrdered,finished=false,virtual=null,listingGeneration=0,listingEntries=[],listingUpdateJob=0,listingUpdating=false,pendingListingChange=null;
     const renderListingCard=item=>{const card=recentMode?historyCard(item,true):makeCard(item);card.classList.add('mf-home-genre-card');return card;};
+    state.returnView=()=>({kind:state.kind,sourceKey,libId:libraryId,filters:row.sourceRow?.filtered?{...row.sourceRow.filtered}:null,mode:listingMode,depth:offset,position:listingPosition(scroller,listingEntries),virtualPosition:virtual?.remember()||null});
     const alive=()=>activeSearch===state&&searchModal===overlay&&isCurrent(serial)&&overlay.isConnected;
     async function next(){
       if(!alive()||loading||finished||listingUpdating)return;
@@ -5122,7 +5241,17 @@
             {metric:'listing',maxAge:RECOMMENDATION_CARD_TTL_MS,
               render:(item,poster)=>{const card=recentMode?historyCard(item,true,poster):renderPreparedCard(item,false,poster);card.classList.add('mf-home-genre-card');return card;},
               afterMount:recentMode?()=>globalThis.window?.MisioFlixPaintSearchHistory?.():null});
-          virtual.reset(unique);return;
+          virtual.reset(unique,saved?.virtualPosition||null);saved=null;return;
+        }
+        if(saved&&u?.store.ready()&&!u.dirty){
+          const position=saved.position;
+          const depth=listingRestoreDepth(saved,ordered.map(r=>compactId(r.id)),24);
+          const entries=ordered.slice(0,depth).map(r=>u.views.card(r.id,libraryId)).filter(Boolean).map(item=>({key:compactId(item.id),item}));
+          listingEntries=reconcileListingCards(grid,listingEntries,entries,renderListingCard);
+          offset=depth;finished=offset>=ordered.length;more.hidden=finished;more.textContent='Wczytaj kolejne';
+          status.textContent='Wyświetlono '+listingEntries.length+' pozycji';
+          restoreListingPosition(scroller,listingEntries,position);saved=null;
+          if(recentMode)globalThis.window?.MisioFlixPaintSearchHistory?.();if(finished)observer?.disconnect();return;
         }
         let added=0,attempts=0;
         // One page of at most 24 IDs: match the authorization gate and server
@@ -5157,7 +5286,7 @@
         if(run===listingGeneration){loading=false;more.disabled=false;}
       }
     }
-    grid.addEventListener('click',e=>{if(e.target.closest?.('a[href^="#/details?"]'))closeSearch();});
+    grid.addEventListener('click',e=>closeListingForDetails(state,e));
     mountListing(state,close);
     observer=bindListingFeed(scroller,more,next);
     state.applyUnitedGeneration=async(ids,headerChanged=false)=>{
@@ -5173,7 +5302,7 @@
       if(updated&&listingMode==='random'){const byId=new Map(updated.map(x=>[compactId(x.id),x]));const retained=[];for(const x of ordered){const id=compactId(x.id);if(byId.has(id)){retained.push(byId.get(id));byId.delete(id);}}updated=retained.concat([...byId.values()]);}
       if(!alive()||updateJob!==listingUpdateJob||!u.store.ready()||u.dirty||u.store.viewRevision()!==revision)return;
       const visibleAffected=ordered.some(x=>change.ids.has(compactId(x.id)));if(!visibleAffected&&!change.headerChanged&&orderReady&&!loading&&(!updated||updated.length===ordered.length&&updated.every((x,i)=>compactId(x.id)===compactId(ordered[i].id)))){pendingListingChange=null;return;}
-      const previousOffset=offset,position=scroller.scrollTop;
+      const previousOffset=offset,position=listingPosition(scroller,listingEntries);
       listingGeneration++;loading=false;more.disabled=false;
       const previousOrder=ordered;
       ordered=(updated||ordered).map(x=>u.store.get(compactId(x.id))).filter(Boolean);
@@ -5183,7 +5312,7 @@
       const entries=ordered.slice(0,count).map(row=>u.views.card(row.id,libraryId)).filter(Boolean).map(item=>({key:compactId(item.id),item}));
       listingEntries=reconcileListingCards(grid,listingEntries,entries,renderListingCard,change);
       if(recentMode)globalThis.window?.MisioFlixPaintSearchHistory?.();
-      offset=count;finished=offset>=ordered.length;more.hidden=finished;scroller.scrollTop=position;
+      offset=count;finished=offset>=ordered.length;more.hidden=finished;restoreListingPosition(scroller,listingEntries,position);
       if(!finished){observer?.disconnect();observer=bindListingFeed(scroller,more,next);}
       status.textContent='Wyświetlono '+grid.querySelectorAll('.mf-home-card').length+' pozycji';pendingListingChange=null;
       }finally{if(updateJob===listingUpdateJob)listingUpdating=false;}
@@ -5656,7 +5785,7 @@
   const HOME_SHELF_BYTES=8*1024*1024; // bounded retained loaded pages; no navigation/idle eviction
   const retainedShelves=new Map();let retainedShelfBytes=0;
   function dropRetainedShelf(id){const old=retainedShelves.get(id);if(old){retainedShelfBytes-=old.bytes;retainedShelves.delete(id);}}
-  function clearRetainedHome(){stopHomePositionRestore();retainedOrder=null;retainedView=null;retainedShelfAccess=null;retainedShelves.clear();retainedShelfBytes=0;}
+  function clearRetainedHome(){stopHomePositionRestore();retainedListing=null;listingReturnJob++;retainedOrder=null;retainedView=null;retainedShelfAccess=null;retainedShelves.clear();retainedShelfBytes=0;}
   function trimRetainedHome(){
     const identity=registryIdentity(),scope=catalogFullKey('proposals');
     for(const [id,entry] of retainedShelves)if(entry.identity!==identity||entry.scope!==scope)dropRetainedShelf(id);
@@ -6584,7 +6713,12 @@
         let targetY=null;
         const geometryChanged=!old||old.key!==g.key||layoutDirty;
         if(geometryChanged){for(const node of mounted.values())measuredBoxes.delete(node);layout=g;layoutDirty=false;heights.clear();measureRows.clear();measureAll=true;rebuild();dirty=true;reconcileAll=true;measure=true;if(anchor){const row=Math.floor(anchor.index/g.cols);targetY=prefix[row]+Math.min(anchor.offset,g.estimate);}}
-        if(restore){const i=rows.findIndex(x=>compactId(x.id)===restore.id);if(i>=0)targetY=prefix[Math.floor(i/layout.cols)]+Math.min(restore.offset,layout.estimate);restore=null;}
+        if(restore){
+          const resolved=restore.anchor?window.MisioFlixUnitedViews?.resolveViewAnchor?.(restore.anchor,rows.map(x=>compactId(x.id))):null;
+          const i=resolved?.index??rows.findIndex(x=>compactId(x.id)===restore.id);
+          if(i>=0)targetY=prefix[Math.floor(i/layout.cols)]+Math.min(resolved&&resolved.key!==restore.id?0:restore.offset,layout.estimate);
+          restore=null;
+        }
         const y=v.top-origin,height=v.bottom-v.top;
         if(measure&&!geometryChanged){
           measure=false;let changed=false,earliest=Infinity;const anchorRow=rowAt(Math.max(0,y)),before=prefix[anchorRow];
@@ -6667,7 +6801,10 @@
         // retained for changed row heights and restoring scroll position.
         if(targetY!==null){windowWork260.anchorReads++;adjust(v,grid.getBoundingClientRect().top+g.padding+targetY-v.top);queue();}
         const actualY=localTop,firstRow=rowAt(Math.max(0,actualY)),i=firstRow*layout.cols;
-        lastPosition={id:itemKey(i),offset:Math.max(0,actualY-prefix[firstRow])};
+        const from=Math.max(0,i-8),to=Math.min(rows.length,i+9);
+        const anchorHint=window.MisioFlixUnitedViews?.captureViewAnchor?.(rows.slice(from,to).map(x=>compactId(x.id)),i-from,0);
+        if(anchorHint)anchorHint.index=i;
+        lastPosition={id:itemKey(i),offset:Math.max(0,actualY-prefix[firstRow]),anchor:anchorHint};
         schedulePosters();
         }finally{const ms=performance.now()-commitStarted;windowWork260.commitCount++;windowWork260.commitMs+=ms;commitFinish?.(ms);if(!adaptiveObserver)adaptiveNoteCpu(readMs+ms,'paint');finish?.(readMs+ms);legacyFinish?.();}
         };
@@ -6866,8 +7003,8 @@
       // Cache hit/no selected rails/failed proposal request => ordinary watchlist.
       void proposalsReady.then(()=>finishStartupWatchlist(startup),()=>finishStartupWatchlist(startup));
       void Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady]).then(()=>{if(homePositionPending?.serial===serial){homePositionPending.settled=true;restoreHomePositionSoon();}});
-      void Promise.allSettled([librariesReadyPromise,proposalsReady]).then(()=>{
-        if(isCurrent(serial)&&homePreferencesReady){scheduleWatchWarmup(serial);}
+      void Promise.allSettled([librariesReadyPromise,proposalsReady,homePreferencesPromise]).then(()=>{
+        if(isCurrent(serial)&&homePreferencesReady){scheduleWatchWarmup(serial);void restoreListingOnHome(serial);}
       });
     }finally{mounting=false;}
   }finally{mfPerfEnd243?.();}}
@@ -7139,7 +7276,8 @@
       if(!homeRouteFor(link.getAttribute('href')||''))unmountHome();
     },true);
     document.addEventListener('play',event=>{if(event.target?.tagName==='VIDEO')watchlistCache=null;},true);
-    window.addEventListener('hashchange',()=>{
+    window.addEventListener('hashchange',event=>{
+      if(retainedListing){const hash=url=>{try{return new URL(url).hash;}catch{return '';}};advanceListingReturn(hash(event.oldURL),hash(event.newURL));}
       touchUnitedActivity();
       if(/^#\/?(?:video|playback|player)(?:[?/#&]|$)/i.test(window.location.hash||'')){watchlistCache=null;invalidateWatchIndex(true);}
       // Once the user leaves the library a future cold load may retry once.

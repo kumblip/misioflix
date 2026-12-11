@@ -945,3 +945,37 @@ test('E.5a home view retains bounded anchor and committed depth without a second
  const saved=ctx.homeViewSaved().rails.get('rail');assert.equal(saved.depth,1);assert.equal(saved.anchor,anchor);assert.equal(saved.order,undefined);assert.equal(saved.ids,undefined);
  const restored={section:{dataset:{mfPin:'rail'}}};assert.equal(ctx.restoreRailView(restored),true);assert.equal(restored.syncAnchor,anchor);
 });
+
+test('E.5b return ticket requires exact detail round trip and current identity',()=>{
+ const V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js'),target=id(12001);
+ const home='#/home',detail='#/details?id='+target,ticket={identity:'A',origin:home,target,phase:'leave',view:{kind:'media'}};
+ assert.equal(V.listingReturnPhase(ticket,home,'#/details?id='+id(12002),'A'),null);
+ assert.equal(V.listingReturnPhase(ticket,home,detail,'B'),null);
+ const visited=V.listingReturnPhase(ticket,home,detail,'A');assert.equal(visited.phase,'detail');
+ assert.equal(V.listingReturnPhase(visited,detail,'#/home?tab=1','A'),null);
+ assert.equal(V.listingReturnPhase(visited,detail,home,'A').phase,'return');
+ assert.equal(V.listingReturnPhase(visited,'#/details?id='+id(12002),home,'A'),null);
+});
+test('E.5b modal anchor retains scoped duplicate IDs and bounded prefix depth',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  function listingPosition('),end=source.indexOf('  function closeListingForDetails(',start);
+ const ctx={window:{MisioFlixUnitedViews:V},compactId:x=>x};vm.runInNewContext(source.slice(start,end),ctx);
+ const scroller={scrollTop:150,clientTop:0,getBoundingClientRect:()=>({top:0})};
+ const rows=Array.from({length:5},(_,i)=>({key:(i%2?'A:':'B:')+id(12100+Math.floor(i/2)),item:{id:id(12100+Math.floor(i/2))},node:{isConnected:true,getBoundingClientRect:()=>({top:i*100-scroller.scrollTop,bottom:(i+1)*100-scroller.scrollTop})}}));
+ const saved=ctx.listingPosition(scroller,rows);assert.equal(saved.anchor.neighbors[0].key,rows[1].key);assert.equal(saved.offset,50);
+ const newRows=[rows[4],rows[0],rows[1],rows[2],rows[3]].map((e,i)=>({...e,node:{isConnected:true,getBoundingClientRect:()=>({top:i*100-scroller.scrollTop,bottom:(i+1)*100-scroller.scrollTop})}}));
+ ctx.restoreListingPosition(scroller,newRows,saved);assert.equal(scroller.scrollTop,250);
+ const keys=Array.from({length:2000},(_,i)=>String(i));const position={anchor:V.captureViewAnchor(keys,1000,0)};
+ assert.equal(ctx.listingRestoreDepth({depth:90,position},keys,30),390);
+ assert.equal(ctx.listingRestoreDepth({depth:90,position:{anchor:V.captureViewAnchor(keys,95,0)}},keys,30),125);
+});
+test('E.5b search snapshot retains filter values and no catalog or card payload',()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  function captureSearchReturn('),end=source.indexOf('  function applySearchReturn(',start);
+ const ctx={listingPosition:()=>({y:456})};vm.runInNewContext(source.slice(start,end),ctx);
+ const state={kind:'anime',input:{value:'test'},includeSeasons:{checked:true},lektor:{value:'original'},yearFrom:{value:'2005'},airSeason:{value:'winter'},libraryStates:new Map([[L,1]]),typeStates:new Map([['seasons',1]]),genreStates:new Map([['action',2]]),genreNames:new Map([['action','Action']]),watchMode:3,watchMin:4,advancedExpanded:true,genresExpanded:false,shown:90,scroller:{},pool:[{title:'private data'}],resultEntries:[]};
+ const saved=ctx.captureSearchReturn(state);
+ assert.equal(saved.query,'test');assert.equal(saved.includeSeasons,true);assert.equal(saved.watchMin,4);assert.equal(saved.dates.yearFrom,'2005');assert.equal(saved.depth,90);assert.equal(saved.pool,undefined);assert.equal(saved.resultEntries,undefined);assert.equal(saved.genres[0][1],2);
+});

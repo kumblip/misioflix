@@ -468,5 +468,14 @@
     const index=Math.max(0,Math.min(keys.length-1,Number.isFinite(anchor.index)?anchor.index:0));
     return {index,fraction:0,key:keys[index]};
   }
-  return Object.freeze({create,supports,required,reconcileRailEntries,captureViewAnchor,resolveViewAnchor,proposalGenreIndex,createProposalPredicateMemo,partialShelf,partialProposalPlans,partialProposal,partialProposalRankKey,partialRankedProposal,partialPrefixRequest,partialFilteredPrefix,seededProposalOrder,adoptSeededProposalOrder,adoptProposalOrder});
+  // A navigation ticket contains only UI state and the expected detail route.
+  // Never reopen a modal on an unrelated home visit or under a different token.
+  function listingReturnPhase(ticket,from,to,identity){
+    if(!ticket||ticket.identity!==identity)return null;
+    const detail=hash=>{if(!/^#\/details\?/i.test(hash||''))return '';return id(new URLSearchParams(hash.split('?')[1]||'').get('id'));};
+    if(ticket.phase==='leave')return from===ticket.origin&&detail(to)===ticket.target?{...ticket,phase:'detail'}:null;
+    if(ticket.phase==='detail')return detail(from)===ticket.target&&to===ticket.origin?{...ticket,phase:'return'}:null;
+    return null;
+  }
+  return Object.freeze({create,supports,required,reconcileRailEntries,captureViewAnchor,resolveViewAnchor,listingReturnPhase,proposalGenreIndex,createProposalPredicateMemo,partialShelf,partialProposalPlans,partialProposal,partialProposalRankKey,partialRankedProposal,partialPrefixRequest,partialFilteredPrefix,seededProposalOrder,adoptSeededProposalOrder,adoptProposalOrder});
 });
