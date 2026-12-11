@@ -3406,6 +3406,7 @@
         (old.item===entry.item||JSON.stringify(old.item)===JSON.stringify(entry.item));
       return {...entry,node:reuse?old.node:render(entry.item)};
     });
+    if(!change||change.headerChanged){grid.replaceChildren(...next.map(entry=>entry.node));return next;}
     const keep=new Set(next.map(entry=>entry.node));
     for(const child of Array.from(grid.children))if(!keep.has(child))child.remove();
     next.forEach((entry,index)=>{
@@ -3838,6 +3839,11 @@
   }
   async function loadSearch(state,force=false,preserve=false,change=null){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.loadSearch');try{
     const job=++state.requestId;
+    if(change){
+      const pending=state.pendingSearchChange;
+      state.pendingSearchChange={ids:new Set([...(pending?.ids||[]),...(change.ids||[])]),headerChanged:!!(pending?.headerChanged||change.headerChanged)};
+    }
+    const committedChange=force?null:state.pendingSearchChange||null;
     state.applyUnitedGeneration=(ids,headerChanged)=>{
       if(state!==activeSearch||!state.overlay.isConnected)return;
       // Supersede an in-flight catalog read instead of losing the committed
@@ -3854,7 +3860,8 @@
       // Manual refresh is an update of the same results: keep genre choices,
       // already shown cards and the modal scroll position, just like the
       // automatic stale-cache refresh below.
-      displaySearchCatalog(state,data,(force||preserve) && state.pool.length>0,change);
+      displaySearchCatalog(state,data,(force||preserve) && state.pool.length>0,committedChange);
+      if(job===state.requestId)state.pendingSearchChange=null;
       if(data.needsRefresh){
         // Display cached results first, then silently replace with current data.
         // Do not reset any user's typed query, type, library or genre filters.

@@ -659,7 +659,7 @@ test('E.4c.2a listing DOM retains unchanged scoped entries and removes stale car
  const start=source.indexOf('  function reconcileListingCards('),end=source.indexOf('  function paintSearchResults(',start);
  assert.ok(start>=0&&end>start);
  let created=0;
- const grid={children:[],insertBefore(n,b){if(n===b)return;if(n.parentNode)n.remove();const i=b?this.children.indexOf(b):this.children.length;assert.ok(i>=0);this.children.splice(i,0,n);n.parentNode=this;}};
+ const grid={children:[],replaceChildren(...nodes){for(const n of [...this.children])n.remove();for(const n of nodes)this.insertBefore(n,null);},insertBefore(n,b){if(n===b)return;if(n.parentNode)n.remove();const i=b?this.children.indexOf(b):this.children.length;assert.ok(i>=0);this.children.splice(i,0,n);n.parentNode=this;}};
  const render=item=>{created++;return {item,parentNode:null,remove(){if(this.parentNode){this.parentNode.children.splice(this.parentNode.children.indexOf(this),1);this.parentNode=null;}}};};
  const ctx={compactId:x=>x,searchTile:item=>({id:item.id,title:item.title})};vm.runInNewContext(source.slice(start,end),ctx);
  const a={id:id(8100),title:'A'},b={id:id(8101),title:'B'},c={id:id(8102),title:'C'},d={id:id(8103),title:'D'};
@@ -690,4 +690,22 @@ test('E.4c.2a newer search generation supersedes in-flight catalog and preserves
  assert.equal(painted.length,0);assert.equal(state.refresh.disabled,true);
  requests[1]({items:['fresh']});await newer;
  assert.equal(painted.length,1);assert.deepEqual(painted[0].data.items,['fresh']);assert.equal(painted[0].preserve,true);assert.equal(state.refresh.disabled,false);
+});
+
+test('E.4c.2a overlapping search changes retain all invalidations until successful paint',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  async function loadSearch('),end=source.indexOf('  function openSearch(',start);
+ const requests=[],painted=[],state={requestId:0,overlay:{isConnected:true},refresh:{disabled:false},status:{},pool:[{}]};
+ const ctx={activeSearch:state,loadScopedCatalog:()=>new Promise((resolve,reject)=>requests.push({resolve,reject})),resetWatchStatusSnapshot(){},displaySearchCatalog:(_s,data,preserve,change)=>painted.push(change)};
+ vm.runInNewContext(source.slice(start,end),ctx);
+ const first=ctx.loadSearch(state,false,true,{ids:new Set([id(8200)]),headerChanged:true});
+ const second=state.applyUnitedGeneration(new Set([id(8201)]),false);
+ requests[1].reject(Error('transient'));await second;
+ requests[0].resolve({items:[]});await first;
+ assert.equal(painted.length,0);
+ const third=state.applyUnitedGeneration(new Set([id(8202)]),false);
+ requests[2].resolve({items:['fresh']});await third;
+ assert.equal(painted.length,1);assert.deepEqual([...painted[0].ids],[id(8200),id(8201),id(8202)]);
+ assert.equal(painted[0].headerChanged,true);assert.equal(state.pendingSearchChange,null);
 });
