@@ -133,12 +133,22 @@
     Array.isArray(a)===Array.isArray(b)&&Object.keys(a).length===Object.keys(b).length&&
     Object.keys(a).every(k=>Object.hasOwn(b,k)&&same(a[k],b[k]));
   const predicate=d=>Object.fromEntries(Object.entries(d).filter(([k])=>!['name','sort','hidden'].includes(k)));
-  const tracks=value=>Array.isArray(value)?[...new Set(value.map(x=>x==='en_subtitles'?'other_subtitles':x))].sort():[];
+  // ReadUnitedCarouselRules seals sorted sets, whereas HomePreferences
+  // retains the user's visual rail order. Compare membership, render in
+  // the actual UI order. Never require alphabetical visual ordering.
+  const sameStringSet=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&
+    a.every(x=>typeof x==='string')&&b.every(x=>typeof x==='string')&&
+    same([...new Set(a)].sort(),[...new Set(b)].sort());
+  const tracks=value=>{
+    if(!Array.isArray(value))return [];
+    const selected=[...new Set(value.map(x=>x==='en_subtitles'?'other_subtitles':x))].sort();
+    return selected.length===4&&selected.every(k=>['pl_audio','pl_subtitles','other_audio','other_subtitles'].includes(k))?[]:selected;
+  };
   function partialProposalPlans(startup,prefs,savedModes=new Map()){
     const rules=startup?.metadata?.carouselRules;
     if(startup?.kind!=='startup'||startup.reconciliationPending||!rules||!prefs||
       !Array.isArray(prefs.genreOrder)||!Array.isArray(rules.genreOrder)||
-      !same(prefs.genreOrder,rules.genreOrder)||!same(prefs.genres,rules.genres))return [];
+      !sameStringSet(prefs.genreOrder,rules.genreOrder)||!sameStringSet(prefs.genres??[],rules.genres))return [];
     const names=new Map((prefs.genres||[]).filter(n=>typeof n==='string'&&normalized(n)).map(n=>[normalized(n),n.trim()]));
     const configured=prefs.genreOrder.length?prefs.genreOrder:[...names.keys()].map(g=>proposalGenreKey([g]));
     const plans=new Map();

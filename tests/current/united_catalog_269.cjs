@@ -384,3 +384,15 @@ test('E.3c preview DOM and random order are removed on denial, only exact full h
  assert.equal(ctx.clearPartialProposalNodes(state,true),true);assert.equal(removed,1);assert.equal(state.partialProposalNodes,null);assert.ok(state.partialProposalOrders);
  ctx.clearPartialProposalNodes(state);assert.equal(state.partialProposalOrders,null);
 });
+
+
+test('E.3c production sorted rule seal does not override personal rail layout order',()=>{
+ const f=proposalFixture(),ruleSeal={...f.startup.metadata.carouselRules,genreOrder:[...f.prefs.genreOrder].sort(),genres:[...f.prefs.genres].sort()};
+ const start={...f.startup,metadata:{...f.startup.metadata,carouselRules:ruleSeal}};
+ assert.deepEqual(proposalV.partialProposalPlans(start,f.prefs).map(p=>p.key),[f.key,f.custom]);
+ assert.deepEqual(proposalV.partialProposalPlans(start,{...f.prefs,genreOrder:[f.custom,f.key]}).map(p=>p.key),[f.custom,f.key]);
+ assert.deepEqual(proposalV.partialProposalPlans(start,{...f.prefs,genres:['Comedy']}),[]);
+ const allTracks=['pl_audio','pl_subtitles','other_audio','en_subtitles'];
+ const s={...start,metadata:{...start.metadata,carouselRules:{...ruleSeal,genreLanguages:{[f.key]:allTracks}}}};
+ assert.deepEqual(proposalV.partialProposalPlans(s,{...f.prefs,genreLanguages:{}})[0].savedTracks,[]);
+});
