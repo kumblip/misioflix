@@ -266,6 +266,7 @@ internal static class ProjectionCoordinatorTests
         Check(store.PlanSharedRebase(b).Status==PlanStatus.Reconcile,"unsealed sibling cannot rebase");
         var renamed=JsonNode.Parse(newRoot.GetRawText())!.AsObject();
         renamed["title"]="Shared title update";
+        renamed["date_added"]="2026-02-01";
         renamed["card"]!["title"]="Shared title update";
         renamed["facts"]!["title"]="Shared title update";
         renamed["cardVariants"]!["anime"]!["title"]="Shared title update";
@@ -299,7 +300,18 @@ internal static class ProjectionCoordinatorTests
         failed=false;try{store.CommitSharedRebase(rb,sharedBefore,()=>now.AddDays(4));}catch(SqliteException){failed=true;}
         Check(failed&&store.GetState(a)==rebaseBefore&&Rev(a)==timed2.Header.Revision&&Read(a,root)==Canon(newRoot),"shared rebase failure leaves old generation and rows");
         Sql("DROP TRIGGER reject_rebase_seal;");
+        var changedLibraryKey="library:"+secondLib.ToString("N");
+        string RankFor(string k)=>Scalar(a,"SELECT ids FROM united_view_latest WHERE server=$s AND profile=$p AND view_key='"+k+"'");
+        Check(RankFor(changedLibraryKey)==root.ToString("N"),"fixture has affected rank without membership edit");
+        var untouchedRank=RankFor(libraryKey);
+        Sql("CREATE TABLE rank_rebuild_audit(view_key TEXT NOT NULL);");
+        Sql("CREATE TRIGGER audit_rank_insert AFTER INSERT ON united_view_latest BEGIN INSERT INTO rank_rebuild_audit VALUES(NEW.view_key); END;");
+        Sql("CREATE TRIGGER protect_other_rank BEFORE DELETE ON united_view_latest WHEN OLD.view_key='"+libraryKey+"' BEGIN SELECT RAISE(ABORT,'unrelated rank delete'); END;");
         var rebased=store.CommitSharedRebase(rb,sharedBefore,()=>now.AddDays(4));
+        Check(Scalar(a,"SELECT COUNT(*) FROM rank_rebuild_audit WHERE view_key='"+changedLibraryKey+"'")=="1"&&
+            Scalar(a,"SELECT COUNT(*) FROM rank_rebuild_audit WHERE view_key='"+libraryKey+"'")=="0"&&
+            RankFor(libraryKey)==untouchedRank&&RankFor(changedLibraryKey)==root.ToString("N"),"changed row with stable membership rebuilds only affected rank");
+        Sql("DROP TRIGGER protect_other_rank; DROP TRIGGER audit_rank_insert; DELETE FROM rank_rebuild_audit;");
         Check(rebased.Status==CommitResult.Committed&&rebased.Header!.Revision==Revision(rebased.Header.FullHeader,renamedRoot,newSeason,otherRow),"shared metadata update commits exact profile revision");
         Check(store.GetState(a).SharedGeneration==store.GetState(a.Shared).Generation&&store.ReadProjectionSeal(a)?.Revision==rebased.Header!.Revision,"seal and shared generation advanced atomically");
         Check(store.GetState(b)==b0&&Rev(b)==bRev&&Mal(a,2)==otherMal&&Read(a,untouched)==Canon(otherRow),"sibling and unaffected production preserved");
@@ -310,7 +322,16 @@ internal static class ProjectionCoordinatorTests
         using var noopHeader=JsonDocument.Parse(rebased.Header!.FullHeader);
         var noChangeBase=store.GetState(a);
         rb=RebaseObservation(noopHeader.RootElement,renamedRoot,[renamedRoot,newSeason]);
+        // A corrupt old receipt cannot be relabeled as valid, even on an
+        // otherwise identical source observation. Repair just that view.
+        Sql("UPDATE united_view_latest SET receipt='bad' WHERE server='"+a.S+"' AND profile='"+a.P+"' AND view_key='"+libraryKey+"'");
+        Sql("CREATE TRIGGER audit_rank_insert AFTER INSERT ON united_view_latest BEGIN INSERT INTO rank_rebuild_audit VALUES(NEW.view_key); END;");
         var noChange=store.CommitSharedRebase(rb,noopHeader.RootElement,()=>now.AddDays(4));
+        Check(Scalar(a,"SELECT COUNT(*) FROM rank_rebuild_audit WHERE view_key='"+libraryKey+"'")=="1"&&
+            Scalar(a,"SELECT COUNT(*) FROM rank_rebuild_audit WHERE view_key='"+changedLibraryKey+"'")=="0"&&
+            RankFor(libraryKey)==untouchedRank&&Scalar(a,"SELECT receipt FROM united_view_latest WHERE server=$s AND profile=$p AND view_key='"+libraryKey+"'")!="bad",
+            "corrupt rank repaired without rebuilding another view");
+        Sql("DROP TRIGGER audit_rank_insert; DROP TABLE rank_rebuild_audit;");
         Check(noChange.Status==CommitResult.Committed&&noChange.Header!.Revision==rebased.Header.Revision&&
             store.GetState(a).Generation==noChangeBase.Generation&&store.GetState(a).SharedGeneration==store.GetState(a.Shared).Generation,"unchanged content advances shared generation only");
         // Private playback and shared metadata must be consumed together.
