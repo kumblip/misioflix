@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Testy klienta United i IndexedDB F.2b.2
+      - name: Testy klienta United i IndexedDB F.2c.1
         run: |
           node --check src/Jellyfin.Plugin.MisioFlix/Web/home.js
           node --check src/Jellyfin.Plugin.MisioFlix/Web/united-views.js
@@ -41,7 +41,7 @@ jobs:
           git fetch --depth=1 origin 0367039e33b5154e5bc3119a229537305f041861
           git show 0367039e33b5154e5bc3119a229537305f041861:src/Jellyfin.Plugin.MisioFlix/Web/united-catalog.js > "$RUNNER_TEMP/mf-f2b1-catalog.js"
           MF_BENCH_REFERENCE_CATALOG="$RUNNER_TEMP/mf-f2b1-catalog.js" NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-browser.cjs --http-compare
-      - name: Benchmark widocznych plakatów F.2b.2
+      - name: Benchmark widocznych plakatów F.2c.1
         run: NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-posters.cjs
       - name: Wersja SDK
         run: dotnet --info

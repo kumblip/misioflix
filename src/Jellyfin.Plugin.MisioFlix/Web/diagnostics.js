@@ -144,7 +144,7 @@
         unwatch(img);pending.delete(img);delete img.dataset.mfPosterPending;
         img.loading='eager';task.assign();
       }
-    },{root:null,rootMargin:'0px',threshold:0});
+    },{root:null,rootMargin:'0px',threshold:[0,0.00001]});
     const mo=new win.MutationObserver(records=>{
       for(const record of records)for(const node of record.removedNodes)visit(node,img=>{if(!root.contains(img))unwatch(img);});
       for(const record of records)for(const node of record.addedNodes)visit(node,watch);

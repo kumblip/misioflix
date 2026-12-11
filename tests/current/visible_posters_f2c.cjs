@@ -4,7 +4,7 @@ const {createVisiblePosterLoader}=require('../../src/Jellyfin.Plugin.MisioFlix/W
 let callback,mutation,visibility,assigned=0,connected=new Set(),watched=new Set();
 const img=()=>({nodeType:1,dataset:{},querySelectorAll:()=>[]});
 const doc={hidden:false,documentElement:{contains:n=>connected.has(n)},addEventListener:(n,fn)=>visibility=fn,removeEventListener(){}};
-const win={document:doc,IntersectionObserver:class{constructor(fn,opts){callback=fn;assert.equal(opts.rootMargin,'0px');}observe(n){watched.add(n);}unobserve(n){watched.delete(n);}disconnect(){watched.clear();}},MutationObserver:class{constructor(fn){mutation=fn;}observe(){}disconnect(){}}};
+const win={document:doc,IntersectionObserver:class{constructor(fn,opts){callback=fn;assert.equal(opts.rootMargin,'0px');assert.deepEqual(opts.threshold,[0,0.00001]);}observe(n){watched.add(n);}unobserve(n){watched.delete(n);}disconnect(){watched.clear();}},MutationObserver:class{constructor(fn){mutation=fn;}observe(){}disconnect(){}}};
 const loader=createVisiblePosterLoader(win);
 const a=img(),b=img(),c=img();
 const entry=(target,w=1,h=1)=>({target,isIntersecting:true,intersectionRect:{width:w,height:h}});
