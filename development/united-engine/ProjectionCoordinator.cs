@@ -45,8 +45,15 @@ internal sealed partial class EngineStore
             if(c.ExecuteScalar() is null)throw new InvalidDataException("Unknown evidence references absent root");
         }
     }
+    // Only the transaction coordinator may provide this bounded change set.
+    // Full reconciliation never reuses ranks from a previous projection.
+    private sealed record RankDelta(string Revision,JsonElement Previous,IReadOnlySet<string> Rows,IReadOnlySet<string> Views,bool UniverseChanged);
+    private static RankDelta RankChanges(string revision,JsonElement previous,FamilyRowPatch rows,StoredViewPatch views)
+        =>new(revision,previous,rows.Upserts.Select(r=>r.Id.ToString("N")).Concat(rows.Removed.Select(id=>id.ToString("N"))).ToHashSet(StringComparer.Ordinal),
+            views.ChangedKeys.ToHashSet(StringComparer.Ordinal),rows.Removed.Count!=0||
+            rows.Upserts.Any(r=>!rows.PreviousRows.Any(o=>o.Id==r.Id)));
     private static void SealProjection(SqliteConnection db,SqliteTransaction tx,Batch batch,HeaderWriteResult header,
-        Checkpoint[] checkpoints,Dictionary<Guid,int> unknown)
+        Checkpoint[] checkpoints,Dictionary<Guid,int> unknown,RankDelta? rankDelta=null)
     {
         var scope=batch.Scope;var state=Read(db,tx,scope);
         if(!state.Prepared||state.Gap||state.Head!=state.Cursor||state.Cursor!=batch.Base.Head||
@@ -64,7 +71,7 @@ internal sealed partial class EngineStore
         Run(db,tx,"INSERT INTO profile_validation(server,profile,revision,evidence_json,evidence_hash) VALUES($s,$p,$r,$json,$hash) ON CONFLICT(server,profile) DO UPDATE SET revision=excluded.revision,evidence_json=excluded.evidence_json,evidence_hash=excluded.evidence_hash",
             Args(scope,("$r",header.Revision),("$json",json),("$hash",hash)));
         PutReadAnchor(db,tx,scope,state,header,hash);
-        PutViewReadIndex(db,tx,scope,header);
+        PutViewReadIndex(db,tx,scope,header,rankDelta);
         PutStartupRead(db,tx,scope,header);
     }
 
@@ -144,7 +151,7 @@ internal sealed partial class EngineStore
         if(deltas.Length>CalculationRowLimit)return new(CommitResult.Ineligible);
         var prepared=new Prepared(deltas,checkpoints,fingerprints,dependencies,new(false,membership.Deadlines));
         HeaderWriteResult? written=null;
-        string? priorRevision=null;
+        string? priorRevision=null;RankDelta? rankDelta=null;
         void CheckClock()
         {
             cancel.ThrowIfCancellationRequested();var latest=clock();
@@ -168,13 +175,14 @@ internal sealed partial class EngineStore
             priorRevision=baseline.Revision;
             var stored=ApplyStoredViews(db,tx,membership,CText(previous,"carouselIndexHash"),cancel);
             var count=ApplyFamilyRows(db,tx,rows,cancel);
+            rankDelta=RankChanges(baseline.Revision,previous,rows,stored);
             written=ApplyCoreHeader(db,tx,baseline,draft,stored,count,membership,now,cancel,mixedTemporal);
             if(written.NextCheck!=expectedNext||(written.Revision!=priorRevision)!=(deltas.Length!=0))
                 throw new InvalidDataException("Revision delta mismatch");
         },(db,tx)=>{
             if(written is null)throw new InvalidDataException("Missing header result");
             CheckClock();
-            SealProjection(db,tx,batch,written,checkpoints,unknown);
+            SealProjection(db,tx,batch,written,checkpoints,unknown,rankDelta);
             CheckClock();
         },rebase?draft.Plan:null);
         return new(result,result==CommitResult.Committed?written:null);

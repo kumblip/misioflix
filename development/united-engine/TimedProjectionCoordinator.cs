@@ -47,7 +47,7 @@ internal sealed partial class EngineStore
             prior.Revision,timed.PreviousCheck,timed.NextCheck,at=now.ToUnixTimeMilliseconds(),membership=timed.Edits,deadlines=timed.Temporal.Edits})));
         var checkpoints=prior.Checkpoints.Select(c=>c.Domain==Domain.Carousel?temporalCheckpoint:c).OrderBy(c=>c.Domain).ToArray();
         var prepared=new Prepared([new(DeltaKind.View,CarouselTimeAddress.View)],[temporalCheckpoint],Temporal:timed.Temporal);
-        HeaderWriteResult? written=null;
+        HeaderWriteResult? written=null;RankDelta? rankDelta=null;
         void CheckClock()
         {
             cancel.ThrowIfCancellationRequested();var latest=clock();
@@ -67,6 +67,7 @@ internal sealed partial class EngineStore
             var unchanged=ApplyFamilyRows(db,tx,rows,cancel);
             if(unchanged is not {Upserts:0,Removed:0,CountDelta:0})throw new InvalidDataException("Time event cannot change rows");
             var stored=ApplyStoredViews(db,tx,membership,CText(previous,"carouselIndexHash"),cancel);
+            rankDelta=RankChanges(baseline.Revision,previous,rows,stored);
             var final=JsonNode.Parse(baseline.FullHeader)!.AsObject();
             final["carouselIndexHash"]=stored.Manifest;
             final.Remove("carouselNextCheck");
@@ -81,7 +82,7 @@ internal sealed partial class EngineStore
             written=new(revision,full,baseline.Count,next,0);
         },(db,tx)=>{
             if(written is null)throw new InvalidDataException("Missing timed result");
-            CheckClock();SealProjection(db,tx,batch,written,checkpoints,prior.PendingUnknowns);CheckClock();
+            CheckClock();SealProjection(db,tx,batch,written,checkpoints,prior.PendingUnknowns,rankDelta);CheckClock();
         });
         return new(result,result==CommitResult.Committed?written:null);
     }

@@ -38,7 +38,7 @@ internal static class ProjectionCoordinatorTests
         JsonElement Row(Guid id,string type,string title,int progress,Guid[] libraries)=>JsonSerializer.SerializeToElement(new{
             id=id.ToString("N"),type,title,parent_series_id=type=="Season"?root.ToString("N"):null,
             library_ids=libraries.Select(x=>x.ToString("N")).ToArray(),shelf_ids=libraries.Take(1).Select(x=>x.ToString("N")).ToArray(),
-            collection_ids=Array.Empty<string>(),card=new{title,progress},facts=new{title,watch_status="started",last_played=id==untouched?"2026-01-01T00:00:00Z":null},
+            collection_ids=Array.Empty<string>(),card=new{title,progress,anime=false},facts=new{title,watch_status="started",last_played=id==untouched?"2026-01-01T00:00:00Z":null},
             history=new{count=progress},cardVariants=new{anime=new{title,progress}},extraField="private"});
         var oldRoot=Row(root,"Series","Old",10,[lib,secondLib]);
         var oldSeason=Row(season,"Season","Season",5,[lib]);
@@ -186,7 +186,14 @@ internal static class ProjectionCoordinatorTests
         var draft2=store.ComposeCoreHeader(plan2,prior,resume2,pending2,new(batch2,true,Archive(3)),(s,account,id,current,c)=>[root]).Draft!;
         var rows2=store.CalculateFamilyRows(plan2,(s,id,c)=>new(a,root,[newRoot,newSeason]),(s,id,c)=>new(a,root,[newRoot,newSeason])).Patch!;
         var cps2=cps.Select(c=>c.Domain==Domain.NativeUser?c with {Fingerprint=new string('b',64)}:c).ToArray();
+        // No-op must not even rewrite the derived rank tables.
+        foreach(var table in new[]{"united_view_latest","united_view_history_rank"})
+            foreach(var op in new[]{"INSERT","UPDATE","DELETE"})
+                Sql("CREATE TRIGGER forbid_noop_"+table+"_"+op+" BEFORE "+op+" ON "+table+" BEGIN SELECT RAISE(ABORT,'no-op rank write'); END;");
         var result2=store.CommitProjection(new(draft2,rows2,true,cps2,[],[]),prior,()=>now);
+        foreach(var table in new[]{"united_view_latest","united_view_history_rank"})
+            foreach(var op in new[]{"INSERT","UPDATE","DELETE"})Sql("DROP TRIGGER forbid_noop_"+table+"_"+op);
+        Check(result2.Status==CommitResult.Committed,"no-op preserves every rank without writes");
         Check(result2.Status==CommitResult.Committed&&result2.Header!.Revision==written.Revision&&store.GetState(a).Generation==batch2.Base.Generation&&store.GetState(a).Cursor==batch2.Base.Head,"no-op advances cursor but not content generation");
         Check(store.ReadProjectionSeal(a)?.Checkpoints.Single(c=>c.Domain==Domain.NativeUser).Fingerprint==new string('b',64),"fresh evidence on no-op");
         // Time-only path after a genuine sealed source update.
@@ -217,7 +224,17 @@ internal static class ProjectionCoordinatorTests
         },()=>now.AddDays(2));}catch(InvalidDataException){failed=true;}
         Check(failed&&store.GetState(a)==timeBatch.Base&&Rev(a)==timeRevision,"uncommitted family rejected");
         reads=0;
+        // A time-only edit may rebind the revision, but may not delete or
+        // regenerate an unrelated library rank or change its ordered IDs.
+        var libraryKey="library:"+lib.ToString("N");
+        string RankIds()=>Scalar(a,"SELECT ids FROM united_view_latest WHERE server=$s AND profile=$p AND view_key='"+libraryKey+"'");
+        var oldRank=RankIds();Check(oldRank.Length>0,"fixture has reusable library rank");
+        Sql("CREATE TRIGGER preserve_library_rank_delete BEFORE DELETE ON united_view_latest WHEN OLD.view_key='"+libraryKey+"' BEGIN SELECT RAISE(ABORT,'unaffected rank deleted'); END;");
+        Sql("CREATE TRIGGER preserve_library_rank_insert BEFORE INSERT ON united_view_latest WHEN NEW.view_key='"+libraryKey+"' BEGIN SELECT RAISE(ABORT,'unaffected rank rebuilt'); END;");
+        Sql("CREATE TRIGGER preserve_library_rank_ids BEFORE UPDATE OF ids ON united_view_latest WHEN OLD.view_key='"+libraryKey+"' BEGIN SELECT RAISE(ABORT,'unaffected rank reordered'); END;");
         var timed=store.CommitTimedProjection(timeBatch,timeHeader.RootElement,ReadDue,()=>now.AddDays(2));
+        Check(RankIds()==oldRank&&Scalar(a,"SELECT revision FROM united_view_latest WHERE server=$s AND profile=$p AND view_key='"+libraryKey+"'")==timed.Header!.Revision,"time-only commit rebinds unchanged rank without recalculation");
+        Sql("DROP TRIGGER preserve_library_rank_delete;");Sql("DROP TRIGGER preserve_library_rank_insert;");Sql("DROP TRIGGER preserve_library_rank_ids;");
         Check(timed.Status==CommitResult.Committed&&timed.Header!.NextCheck==Ms(4)&&timed.Header.Revision!=timeRevision&&View(timedKey)=="[]"&&reads==1,"deadline-only revision with one due family");
         var afterTime=store.ReadProjectionSeal(a)!;
         Check(afterTime.Checkpoints.Where(c=>c.Domain!=Domain.Carousel).SequenceEqual(afterNoop.Checkpoints.Where(c=>c.Domain!=Domain.Carousel))&&

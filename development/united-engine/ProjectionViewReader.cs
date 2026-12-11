@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS united_view_id_block(
     // per profile, one digest per view. Reuses existing production encoding.
     // Deliberately validates the stored manifest and IDs at commit time;
     // this adds a bounded linear writer-side pass, never a request-side scan.
-    private static void PutViewReadIndex(SqliteConnection db,SqliteTransaction tx,Scope scope,HeaderWriteResult header)
+    private static void PutViewReadIndex(SqliteConnection db,SqliteTransaction tx,Scope scope,HeaderWriteResult header,RankDelta? delta=null)
     {
         using var doc=JsonDocument.Parse(header.FullHeader);
         var manifest=CText(doc.RootElement,"carouselIndexHash");
@@ -89,6 +89,21 @@ CREATE TABLE IF NOT EXISTS united_view_id_block(
         }
         if(StoredViewManifest(views)!=manifest)throw new InvalidDataException("View index manifest mismatch");
         Run(db,tx,ViewReadDdl);
+        // Validate the OLD state before replacing its revision and receipts.
+        // Changes to the universe or ranking configuration are full fallback.
+        ViewReadStamp? prior=null;
+        if(delta is not null&&!delta.UniverseChanged&&SameHeaderField(delta.Previous,doc.RootElement,"libraries")&&
+            SameHeaderField(delta.Previous,doc.RootElement,"carouselRules"))
+        {
+            using var c=Command(db,tx,"SELECT revision,manifest,universe,stamp_hash FROM united_view_read_state WHERE server=$s AND profile=$p",Args(scope));
+            using var r=c.ExecuteReader();
+            if(r.Read())
+            {
+                var old=new ViewReadStamp(r.GetString(0),r.GetString(1),r.GetString(2));
+                if(old.Revision==delta.Revision&&old.Manifest==CText(delta.Previous,"carouselIndexHash")&&old.Universe==universe&&
+                    ViewStampHash(scope,old)==r.GetString(3))prior=old;
+            }
+        }
         for(int start=0,block=0;start<ids.Length;start+=ViewIdBlockSize,block++)
         {
             var packed=string.Concat(ids.Skip(start).Take(ViewIdBlockSize));
@@ -103,7 +118,7 @@ CREATE TABLE IF NOT EXISTS united_view_id_block(
         var stamp=new ViewReadStamp(header.Revision,manifest,universe);
         Run(db,tx,"INSERT INTO united_view_read_state(server,profile,revision,manifest,universe,stamp_hash) VALUES($s,$p,$r,$m,$u,$hash) ON CONFLICT(server,profile) DO UPDATE SET revision=excluded.revision,manifest=excluded.manifest,universe=excluded.universe,stamp_hash=excluded.stamp_hash",
             Args(scope,("$r",stamp.Revision),("$m",stamp.Manifest),("$u",stamp.Universe),("$hash",ViewStampHash(scope,stamp))));
-        PutLatestPreviews(db,tx,scope,header,doc.RootElement,manifest,ids,views);
+        PutLatestPreviews(db,tx,scope,header,doc.RootElement,manifest,ids,views,prior,delta);
     }
     // Only IDs, no media or private fields copied. Use a single narrow
     // writer-side pass over committed row columns; no reconstruction of
@@ -199,8 +214,45 @@ CREATE TABLE IF NOT EXISTS united_view_id_block(
             System.Text.RegularExpressions.RegexOptions.CultureInvariant);
     private static string LatestReceipt(Scope scope,string revision,string key,string ids,string memberReceipt)
         =>ProjectionRowCodec.Hash(scope.S+"\n"+scope.P+"\n"+revision+"\n"+ViewDigest(key)+"\n"+memberReceipt+"\n"+ids);
+    // Rebind a verified unchanged prefix, not its underlying members.
+    // A corrupt prefix is recalculated, never silently blessed with a new hash.
+    private static bool ReuseRanks(SqliteConnection db,SqliteTransaction tx,Scope scope,ViewReadStamp prior,
+        HeaderWriteResult header,string manifest,string key,string json,HashSet<string> members)
+    {
+        var oldMember=ViewReceipt(scope,prior.Manifest,key,json);var newMember=ViewReceipt(scope,manifest,key,json);
+        var saved=new List<(string? Mode,string Ids,string Hash)>();
+        foreach(var history in new[]{false,true})
+        {
+            var sql=history?"SELECT mode,revision,ids,receipt FROM united_view_history_rank WHERE server=$s AND profile=$p AND view_key=$key":
+                "SELECT NULL,revision,ids,receipt FROM united_view_latest WHERE server=$s AND profile=$p AND view_key=$key";
+            using var c=Command(db,tx,sql,Args(scope,("$key",key)));using var r=c.ExecuteReader();
+            while(r.Read())
+            {
+                var mode=r.IsDBNull(0)?null:r.GetString(0);var packed=r.GetString(2);
+                if(r.GetString(1)!=prior.Revision||packed.Length>LatestPreviewLimit*32||packed.Length%32!=0||
+                    mode is not null&&!HistoryModeAllowed(key,mode))return false;
+                var ids=Enumerable.Range(0,packed.Length/32).Select(i=>packed.Substring(i*32,32)).ToArray();
+                if(ids.Distinct(StringComparer.Ordinal).Count()!=ids.Length||ids.Any(id=>!GuidN(id)||!members.Contains(id)))return false;
+                var oldHash=mode is null?LatestReceipt(scope,prior.Revision,key,packed,oldMember):HistoryReceipt(scope,prior.Revision,key,mode,packed,oldMember);
+                if(r.GetString(3)!=oldHash)return false;
+                var hash=mode is null?LatestReceipt(scope,header.Revision,key,packed,newMember):HistoryReceipt(scope,header.Revision,key,mode,packed,newMember);
+                saved.Add((mode,packed,hash));
+            }
+        }
+        if(prior.Revision==header.Revision&&prior.Manifest==manifest)return true;
+        foreach(var (mode,packed,hash) in saved)
+        {
+            var sql=mode is null?"UPDATE united_view_latest SET revision=$r,receipt=$hash WHERE server=$s AND profile=$p AND view_key=$key":
+                "UPDATE united_view_history_rank SET revision=$r,receipt=$hash WHERE server=$s AND profile=$p AND view_key=$key AND mode=$mode";
+            var args=Args(scope,("$key",key),("$r",header.Revision),("$hash",hash));
+            if(mode is not null)args=[..args,("$mode",mode)];
+            if(Run(db,tx,sql,args)!=1)throw new InvalidDataException("Missing reusable rank");
+        }
+        return true;
+    }
+
     private static void PutLatestPreviews(SqliteConnection db,SqliteTransaction tx,Scope scope,HeaderWriteResult header,
-        JsonElement full,string manifest,string[] ids,IReadOnlyDictionary<string,string> views)
+        JsonElement full,string manifest,string[] ids,IReadOnlyDictionary<string,string> views,ViewReadStamp? prior,RankDelta? delta)
     {
         var facts=new Dictionary<string,LatestFact>(StringComparer.Ordinal);
         // Shared technical date/type; personal anime variant flags. This
@@ -215,18 +267,6 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
  FROM profile_items p JOIN shared_items s ON s.server=p.server AND s.item=p.item AND s.content_hash=p.shared_hash
  WHERE p.server=$s AND p.profile=$p
 """;
-        using(var c=Command(db,tx,sql,Args(scope)))
-        using(var r=c.ExecuteReader())while(r.Read())
-        {
-            string? T(int i)=>r.IsDBNull(i)?null:r.GetString(i);
-            string? date=T(2) switch {null or "null"=>"","text"=>T(3),_=>null};
-            if(date is not null&&!RankedDate(date))date=null;
-            bool card=T(4)=="object";
-            facts.Add(r.GetString(0),new(T(1)??"",date,card,
-                (T(6)=="object"?T(7):T(5))=="true",
-                (T(8)=="object"?T(9):T(5))=="false",T(10)??T(1)??"",T(11),T(12)));
-        }
-        if(facts.Count!=ids.Length)throw new InvalidDataException("Rank row count mismatch");
         var categories=new Dictionary<string,string>(StringComparer.Ordinal){{"library:collections","collections"}};
         foreach(var lib in CGet(full,"libraries").EnumerateArray())
             categories["library:"+CText(lib,"id")]=CText(lib,"category");
@@ -244,18 +284,61 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
                 if(key.StartsWith("custom:",StringComparison.Ordinal)&&CText(d,"pending")!="yes"&&!CTemporal(d)&&!CTrue(d,"hidden"))
                     categories[key]="proposal";
             }
-        // Clear obsolete or unsupported accelerators, not the primary view
-        // index. The whole update is in the projection seal transaction.
-        Run(db,tx,"DELETE FROM united_view_latest WHERE server=$s AND profile=$p",Args(scope));
-        Run(db,tx,"DELETE FROM united_view_history_rank WHERE server=$s AND profile=$p",Args(scope));
-        var historyFacts=facts.ToDictionary(x=>x.Key,x=>HistoryFact(x.Key,x.Value),StringComparer.Ordinal);
+        // Decide affected views using verified membership and actual row
+        // upserts, not just changed membership. A changed date/history can
+        // alter rank without changing the set of members.
+        var rebuild=new List<(string Key,string Category,string Json,string[] Members)>();
+        var needed=new HashSet<string>(StringComparer.Ordinal);
+        var known=ids.ToHashSet(StringComparer.Ordinal);
+        if(prior is null)
+        {
+            Run(db,tx,"DELETE FROM united_view_latest WHERE server=$s AND profile=$p",Args(scope));
+            Run(db,tx,"DELETE FROM united_view_history_rank WHERE server=$s AND profile=$p",Args(scope));
+        }
         foreach(var (key,category) in categories)
         {
             if(!views.TryGetValue(key,out var json))continue;
             using var doc=JsonDocument.Parse(json);
             var members=CarouselMembers(doc.RootElement,ids);
             if(members is null||members.Distinct(StringComparer.Ordinal).Count()!=members.Length||
-               members.Any(id=>!facts.ContainsKey(id)))throw new InvalidDataException("Invalid ranked membership");
+               members.Any(id=>!known.Contains(id)))throw new InvalidDataException("Invalid ranked membership");
+            var set=members.ToHashSet(StringComparer.Ordinal);
+            if(prior is not null&&!delta!.Views.Contains(key)&&!set.Overlaps(delta.Rows)&&
+                ReuseRanks(db,tx,scope,prior,header,manifest,key,json,set))continue;
+            if(prior is not null)
+            {
+                Run(db,tx,"DELETE FROM united_view_latest WHERE server=$s AND profile=$p AND view_key=$key",Args(scope,("$key",key)));
+                Run(db,tx,"DELETE FROM united_view_history_rank WHERE server=$s AND profile=$p AND view_key=$key",Args(scope,("$key",key)));
+            }
+            rebuild.Add((key,category,json,members));needed.UnionWith(members);
+        }
+        // Read rank facts once per affected member. If the affected set is
+        // the entire universe, use the old narrow scan; otherwise point
+        // batches avoid touching unrelated private JSON.
+        void LoadFacts(string query,(string,object)[] args)
+        {
+            using var c=Command(db,tx,query,args);
+            using var r=c.ExecuteReader();while(r.Read())
+            {
+                string? T(int i)=>r.IsDBNull(i)?null:r.GetString(i);
+                string? date=T(2) switch {null or "null"=>"","text"=>T(3),_=>null};
+                if(date is not null&&!RankedDate(date))date=null;
+                bool card=T(4)=="object";
+                facts.Add(r.GetString(0),new(T(1)??"",date,card,
+                    (T(6)=="object"?T(7):T(5))=="true",
+                    (T(8)=="object"?T(9):T(5))=="false",T(10)??T(1)??"",T(11),T(12)));
+            }
+        }
+        if(needed.Count>0&&needed.Count==ids.Length)LoadFacts(sql,Args(scope));
+        else foreach(var batch in needed.Chunk(128))
+        {
+            var parameters=batch.Select((id,i)=>("$id"+i,(object)id)).ToArray();
+            LoadFacts(sql+" AND p.item IN ("+string.Join(",",parameters.Select(x=>x.Item1))+")",[..Args(scope),..parameters]);
+        }
+        if(facts.Count!=needed.Count)throw new InvalidDataException("Rank row count mismatch");
+        var historyFacts=facts.ToDictionary(x=>x.Key,x=>HistoryFact(x.Key,x.Value),StringComparer.Ordinal);
+        foreach(var (key,category,json,members) in rebuild)
+        {
             // Proposal membership already applies the same saved rules.
             // If a member cannot be represented, refuse rather than drop it.
             if(category=="proposal"&&members.Any(id=>!facts[id].Card||facts[id].Type is not ("Movie" or "Series")))continue;
