@@ -105,7 +105,7 @@
     const h=startup.metadata,byId=new Map(page.rows.map(r=>[r.id,r]));
     if(byId.size!==page.rows.length)return undefined;
     const store={header:()=>h,revision:()=>page.revision,get:id=>byId.get(id),
-      view:(_key,{filter,compare})=>page.rows.filter(filter).slice().sort(compare).map(r=>r.id),
+      view:(_key,{filter,compare})=>page.rows.filter(filter).slice().sort((a,b)=>compare(a,b)||(a.id<b.id?-1:a.id>b.id?1:0)).map(r=>r.id),
       page:(ids,offset,count)=>ids.slice(offset,offset+count).map(id=>byId.get(id))};
     const adapter=create(store);
     if(!adapter.compatible(scope))return undefined;

@@ -268,3 +268,33 @@ test('E.3 independent view requests neither wait for nor publish a full projecti
  pending.get('library:'+L)({kind:'view',...scope,key:'library:'+L,offset:0,nextOffset:null,rows:[]});
  await rejected;
 });
+
+
+test('E.3 partial shelf uses exact full-store ID tie break and rejects mismatched card scope',()=>{
+ const V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js'),I=id(1000),J=id(1001),rev='a'.repeat(64);
+ const make=id=>({id,type:'Movie',nativeType:'Movie',library_ids:[M],shelf_ids:[M],date_added:'2026-01-01',card:{id,type:'Movie',anime:false,title:id}});
+ const common={server:S,profile:A,revision:rev,malAccount:42,reconciliationPending:false},startup={kind:'startup',...common,metadata:header()};
+ const page={kind:'view',...common,key:'library:'+M,offset:0,nextOffset:null,rows:[make(J),make(I)]};
+ assert.deepEqual(V.partialShelf(startup,page,M).items.map(x=>x.id),[I,J]);
+ assert.equal(V.partialShelf(startup,{...page,rows:[{...make(I),shelf_ids:[L]}]},M),undefined);
+});
+test('E.3 home preview is cleared on suspension and normal render resumes after full authorization',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  function stopUnitedPartial('),end=source.indexOf('  function partialCurrent(',start);
+ assert.ok(start>=0&&end>start);
+ let invalidated=0,cleared=0,blocked=0,painted=0,registryRead=0;
+ const row={partialPreview:true,loaded:true,offset:10,hasMore:true,mode:'latest',section:{isConnected:true},busy:false,
+  rail:{clear(){cleared++}},scroll:{replaceChildren(){}}};
+ const state={partial:{invalidate(){invalidated++}},partialStart:Promise.resolve(),partialTimer:0,partialRegistry:true,dirty:false,
+  store:{ready:()=>true}};
+ const ctx={rows:new Map([[IForTest(),row]]),clearTimeout,queueMicrotask,own:()=>({}),blockUnitedPresentation:b=>blocked+=+b,
+  unitedSessionAlive:()=>true,loadShelf:()=>{painted++},homeRoot:{isConnected:true},epoch:1,isCurrent:()=>true,loadLibraries:()=>{registryRead++;return Promise.resolve()}};
+ function IForTest(){return 'row'}
+ vm.runInNewContext(source.slice(start,end),ctx);
+ ctx.stopUnitedPartial(state,false,true);
+ assert.equal(invalidated,1);assert.equal(cleared,1);assert.equal(blocked,1);
+ assert.equal(row.loaded,false);assert.equal(row.partialReload,true);assert.equal(row.hasMore,false);assert.equal(state.partial,null);
+ ctx.stopUnitedPartial(state,true);await new Promise(r=>setImmediate(r));
+ assert.equal(painted,1);assert.equal(registryRead,1);assert.equal(row.partialReload,false);assert.equal(state.partialRegistry,false);
+});

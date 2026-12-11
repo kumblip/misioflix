@@ -336,7 +336,7 @@
       if(Date.now()-state.lastActivity<UNITED_IDLE_MS){scheduleUnitedIdle(state);return;}
       // Do not delete the durable IndexedDB base. Discard its RAM references
       // and the old view adapters; a real user action reopens it with auth.
-      state.expired=true;stopUnitedStream(state);clearTimeout(state.timer);clearTimeout(state.mutationTimer);
+      state.expired=true;stopUnitedPartial(state);stopUnitedStream(state);clearTimeout(state.timer);clearTimeout(state.mutationTimer);
       if(activeSearch)closeSearch();closeOwnLibraryPage();unmountHome();clearRetainedHome();
       clearSharedMetadata();clearSharedPosters();clearRecommendationCardCache();invalidateWatchIndex(true);
       historyIndexCache=null;carouselFactsCache=null;watchlistCache=null;clearFinishFacts();state.store.invalidateAccess();state.views=window.MisioFlixUnitedViews.create(state.store);
@@ -400,13 +400,27 @@
   }
   // Experimental, per-tab opt-in. No production activation or migration.
   function unitedPartialEnabled(){try{return sessionStorage.getItem('mf-united-partial-preview-v1')==='1';}catch{return false;}}
-  function stopUnitedPartial(state,repaint=false){
-    if(!state?.partial)return;
-    state.partial.invalidate();state.partial=null;state.partialStart=null;
-    for(const row of rows.values())if(row.partialPreview){
-      row.partialPreview=false;row.loaded=false;row.offset=0;row.hasMore=false;
-      row.rail?.clear();row.scroll.replaceChildren(own('p','mf-home-empty','Ładowanie…'));
-      if(repaint&&row.section.isConnected&&!row.busy)queueMicrotask(()=>{if(unitedSessionAlive(state)&&state.store.ready()&&!state.dirty&&!row.loaded&&!row.busy&&row.section.isConnected)void loadShelf(row,row.mode,true);});
+  function stopUnitedPartial(state,repaint=false,suspend=false){
+    if(!state)return;
+    const wasPartial=!!state.partial;
+    if(wasPartial){state.partial.invalidate();state.partial=null;state.partialStart=null;}
+    clearTimeout(state.partialTimer);state.partialTimer=0;
+    let hadPreview=false;
+    for(const row of rows.values()){
+      if(wasPartial&&row.partialPreview){
+        hadPreview=true;row.partialPreview=false;row.partialReload=true;row.loaded=false;row.offset=0;row.hasMore=false;
+        row.rail?.clear();row.scroll.replaceChildren(own('p','mf-home-empty','Ładowanie…'));
+      }
+      if(repaint&&row.partialReload&&!state.dirty&&row.section.isConnected&&!row.busy){
+        row.partialReload=false;
+        queueMicrotask(()=>{if(unitedSessionAlive(state)&&state.store.ready()&&!state.dirty&&!row.loaded&&!row.busy&&row.section.isConnected)void loadShelf(row,row.mode,true);});
+      }
+    }
+    if(suspend&&(hadPreview||state.partialRegistry)){blockUnitedPresentation(true);}
+    if(repaint&&state.partialRegistry&&!state.dirty){
+      state.partialRegistry=false;
+      queueMicrotask(()=>{if(unitedSessionAlive(state)&&state.store.ready()&&!state.dirty)
+        void (homeRoot?.isConnected&&isCurrent(epoch)?loadLibraries(epoch,true):readLibraryRegistry(true)).catch(()=>{});});
     }
   }
   function partialCurrent(state){return !!state?.partial&&unitedSessionAlive(state)&&!state.expired&&!state.dirty&&!state.verifyNext&&!state.store.ready()&&!document.hidden;}
@@ -424,12 +438,16 @@
   async function partialInitialShelf(state,row,mode,reset){
     if(!partialCurrent(state)||!reset||row.loaded||row.filtered||mode!=='latest')return null;
     const startup=await partialStartup(state);if(!startup||!partialCurrent(state))return null;
+    // Limit parallel previews; extra consumers join the ordinary full sync.
+    if((state.partialInFlight||0)>=3)return null;
     const reader=state.partial,scope=row.lib.id;
+    state.partialInFlight=(state.partialInFlight||0)+1;
     try{
       const p=await reader.view('library:'+scope,startup.revision);
       if(!partialCurrent(state)||state.partial!==reader)return null;
       return window.MisioFlixUnitedViews.partialShelf(startup,p,scope,SHELF_LIMIT)||null;
     }catch(error){if(/^HTTP (401|403)$/.test(error.message))throw error;return null;}
+    finally{state.partialInFlight--;}
   }
   function unitedRuntime(){
     if(typeof window==='undefined'||!window.MisioFlixUnited||!window.MisioFlixUnitedViews||window.MisioFlixColdResetInProgress)return null;
@@ -443,9 +461,13 @@
       getSession,transport:(body,{signal})=>requestUnshared('/catalog/united/sync','POST',body,120000,signal),
       storage,requireCoverage:window.MisioFlixUnitedViews.required
     });
-    if(unitedPartialEnabled()&&window.MisioFlixUnited.createPartialReader)
+    if(unitedPartialEnabled()&&window.MisioFlixUnited.createPartialReader){
       state.partial=window.MisioFlixUnited.createPartialReader({getSession,storage,
         transport:(body,{signal})=>requestUnshared('/catalog/united/partial','POST',body,15000,signal)});
+      // A preview is not an access lease. Do not retain it indefinitely if
+      // full sync is stalled and the change stream has not yet started.
+      state.partialTimer=setTimeout(()=>{if(unitedSessionAlive(state))stopUnitedPartial(state,false,true);},15000);
+    }
     state.store=store;state.views=window.MisioFlixUnitedViews.create(store);unitedState=state;scheduleUnitedIdle(state);
     store.subscribe(event=>{if(unitedState!==state||identity!==registryIdentity())return;
       if(event.kind==='clear'||event.kind==='suspended'){stopUnitedPartial(state);blockUnitedPresentation(true);return;}
@@ -481,6 +503,7 @@
     if(state!==unitedState||state.identity!==registryIdentity())throw Error('Zmieniono sesję Jellyfin');
     if(state.unsupported)return false;
     if(state.expired)throw Error('United oczekuje na aktywność urządzenia');
+    if(verifyAccess||state.verifyNext)stopUnitedPartial(state,false,true);
     if(state.pending){
       if(state.reconciliationPending&&state.store.ready()&&!state.dirty&&!force&&!verifyAccess&&!fullCheck)return true;
       if(verifyAccess)void state.store.revalidate().catch(()=>{});
@@ -509,6 +532,7 @@
       return true;
     }).catch(error=>{
       if(state!==unitedState||state.identity!==registryIdentity()||serial!==state.serial||/^HTTP (401|403)$/.test(error.message))throw error;
+      stopUnitedPartial(state,false,true);
       // United is the only active catalogue. A missing endpoint or transient
       // failure is not permission to reactivate the retired 268 catalogue.
       if(state.store.ready())state.dirty=dirty||!!(state.latestSignal&&signalAhead(state.latestSignal.revision,state.sourceRevision));
@@ -2408,11 +2432,12 @@
     }
     setShelfSortBusy(row,true);
     try{
-      const u=unitedState;let data=await partialInitialShelf(u,row,mode,reset);
+      const u=unitedState;let data=partialCurrent(u)?await partialInitialShelf(u,row,mode,reset):null;
       if(data&&partialCurrent(u)&&isCurrent(serial)&&row.section.isConnected){
         row.partialPreview=true;acceptShelfResponse(row,{...data,hasMore:false},mode,start);return;
       }
       if(row.partialPreview)row.partialPreview=false;
+      row.partialReload=false;
       data=await fetchShelfData(row,mode,start,reset,serial);if(!data)return;
       if(!isCurrent(serial)||!row.section.isConnected)return;
       const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('carouselRender');
@@ -5562,14 +5587,20 @@
     if(previous&&u?.store.ready()&&!u.dirty&&accessMatchesRegistry({libraries:u.store.header().libraries},previous.rows))return previous.rows;
     if(registryPending?.identity===identity)return registryPending.promise;
     const pending={identity,promise:null};
-    pending.promise=(async()=>{const startup=await partialStartup(u);return startup?.metadata.libraries??await request('/home/libraries');})().then(raw=>{
-      const list=libraryRegistryRows(raw);
+    pending.promise=(async()=>{
+      const startup=partialCurrent(u)?await partialStartup(u):null;
+      return startup?{raw:startup.metadata.libraries,partial:true}:{raw:await request('/home/libraries'),partial:false};
+    })().then(async answer=>{
+      // Full publication or revocation may occur between promise turns.
+      if(answer.partial&&!partialCurrent(u))answer={raw:await request('/home/libraries'),partial:false};
+      const list=libraryRegistryRows(answer.raw);
       if(identity!==registryIdentity()||owner!==currentToken()||registryPending!==pending)throw Error('Zmieniono sesję Jellyfin');
       const old=ownRegistryCurrent(),signature=JSON.stringify(list);
       const removed=new Set(old?.removed||[]),byId=new Map(list.map(lib=>[lib.id,lib]));
       for(const lib of old?.rows||[])if(!byId.has(lib.id))removed.add(lib.id);
       for(const lib of list)removed.delete(lib.id);
       registry={identity,rows:list,byId,removed,signature,at:Date.now()};
+      if(answer.partial)u.partialRegistry=true;
       // Establish the language generation before the first scoped card read,
       // including a direct deep link to an independent library.
       const revision=/:audio:(\d+)$/.exec(String(list[0]?.catalogRevision||''))?.[1];
@@ -6434,7 +6465,7 @@
   // A user may have rated/watched items in another tab; never keep that
   // personalized state after the document has been in the background.
   document.addEventListener('visibilitychange',()=>{
-    if(document.hidden){stopUnitedPartial(unitedState);unitedWasHidden=true;return;}
+    if(document.hidden){stopUnitedPartial(unitedState,false,true);unitedWasHidden=true;return;}
     if(!document.hidden){
       const u=typeof unitedRuntime==='function'?unitedRuntime():null;
       if(u&&!u.unsupported){if(!unitedWasHidden)return;unitedWasHidden=false;touchUnitedActivity();if(!u.store.ready()&&!u.pending){void ensureUnited(u,true).catch(()=>{});return;}
