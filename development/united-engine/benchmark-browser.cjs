@@ -6,11 +6,12 @@ const {chromium}=require('playwright');
 const {fixture,snapshot,packet,header,session}=require('./benchmark-startup.cjs');
 const web=path.resolve(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web');
 const assets=['united-catalog.js','united-views.js','diagnostics.js'];
-const sizes=process.argv.slice(2).map(Number);
+const compare=process.argv.includes('--compare-points');
+const sizes=process.argv.slice(2).filter(x=>x!=='--compare-points').map(Number);
 const counts=sizes.length?sizes:[2500,15000];
 assert.ok(counts.every(n=>Number.isSafeInteger(n)&&n>=100&&n<=30000));
 
-async function run(n){
+async function run(n,pointMode=false){
  const data=fixture(n),before=snapshot(data),after=snapshot(data.map((r,i)=>i<10?{...r,card:{...r.card,userRating:10}}:r));
  const responses={full:JSON.stringify(packet(before)),unchanged:JSON.stringify(packet(before,before)),delta:JSON.stringify(packet(after,before)),after:JSON.stringify(packet(after,after))};
  const prefix=data.filter(r=>r.anime).slice(-10).reverse(),key='library:'+header.libraries[0].id;
@@ -36,18 +37,24 @@ async function run(n){
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port,dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-f1b-'));
  let context,page;
- const result={rows:n,scenarios:{},memory:{},browser:null,storage:'production IndexedDB in persistent Chromium profile',transport:'loopback HTTP uncompressed synthetic packets'};
+ const result={rows:n,sharedReadMode:pointMode?'point-fallback':'bulk',scenarios:{},memory:{},browser:null,storage:'production IndexedDB in persistent Chromium profile',transport:'loopback HTTP uncompressed synthetic packets'};
  const errors=[];
  async function launch(){
   context=await chromium.launchPersistentContext(dir,{headless:true,viewport:{width:1280,height:800},args:['--enable-precise-memory-info']});
   page=context.pages()[0]||await context.newPage();page.on('pageerror',e=>errors.push(String(e)));
   await page.goto(origin);await page.waitForFunction(()=>window.MisioFlixUnited&&window.MisioFlixUnitedViews&&window.MisioFlixDiagnostics);
   result.browser=await page.evaluate(()=>navigator.userAgent);
-  await page.evaluate(({session,header})=>{
+  await page.evaluate(({session,header,pointMode})=>{
    const U=window.MisioFlixUnited,V=window.MisioFlixUnitedViews;
    let phases={},storageCalls={},active=null,release=null,persistence={},rowPuts=0,cycleStartPuts=0,cycleCalls={},cycleStart=0;
    const put=IDBObjectStore.prototype.put;
    IDBObjectStore.prototype.put=function(...args){if(this.name==='rows'&&this.transaction.db.name==='mf-f1b-real-idb')rowPuts++;return put.apply(this,args);};
+   const sharedReads={get:0,getAll:0,getAllKeys:0};
+   for(const name of Object.keys(sharedReads)){
+    const method=IDBObjectStore.prototype[name];
+    if(pointMode&&name==='getAllKeys'){IDBObjectStore.prototype[name]=undefined;continue;}
+    IDBObjectStore.prototype[name]=function(...args){if(this.name==='shared'&&this.transaction.db.name==='mf-f1b-real-idb')sharedReads[name]++;return method.apply(this,args);};
+   }
    const disk=U.indexedDBStorage({dbName:'mf-f1b-real-idb'}),storage={};
    for(const [name,fn] of Object.entries(disk))storage[name]=(...args)=>{storageCalls[name]=(storageCalls[name]||0)+1;cycleCalls[name]=(cycleCalls[name]||0)+1;return fn(...args);};
    window.MisioFlixDiagnosticSession={start(name){const bucket=phases,persistBucket=persistence,t=performance.now();return ()=>{const ms=performance.now()-t;bucket[name]=(bucket[name]||0)+ms;if(name.startsWith('united.persist'))persistBucket[name]=(persistBucket[name]||0)+ms;};}};
@@ -57,7 +64,7 @@ async function run(n){
    window.benchErrors=[];
    window.bench={
     async phase(name){
-     phases={};storageCalls={};const started=performance.now(),putsBefore=rowPuts;let info={};
+     phases={};storageCalls={};const started=performance.now(),putsBefore=rowPuts,readBefore={...sharedReads};let info={};
      if(name==='coldFull'||name==='delta10'){persistence={};cycleStartPuts=rowPuts;cycleCalls={};cycleStart=started;}
      if(name==='coldFull'){
       active=newStore();await Promise.all(Array.from({length:8},()=>active.open()));info=active.stats();check(info.full===1,'cold full');
@@ -90,11 +97,11 @@ async function run(n){
       active=newStore();let denied=false;try{await active.open();}catch(e){denied=/403/.test(e.message);}
       check(denied&&!active.ready(),'persisted access denied');
      }else throw Error('unknown phase');
-     return {ms:Math.round((performance.now()-started)*100)/100,phasesMs:Object.fromEntries(Object.entries(phases).map(([k,v])=>[k,Math.round(v*100)/100])),storageCalls:{...storageCalls},rowPuts:rowPuts-putsBefore,cycleRowPuts:rowPuts-cycleStartPuts,cycleStorageCalls:{...cycleCalls},cycleElapsedMs:Math.round((performance.now()-cycleStart)*100)/100,persistenceMs:Object.fromEntries(Object.entries(persistence).map(([k,v])=>[k,Math.round(v*100)/100])),heapUsedMiB:performance.memory?Math.round(performance.memory.usedJSHeapSize/1048576*10)/10:null,stats:info};
+     return {ms:Math.round((performance.now()-started)*100)/100,phasesMs:Object.fromEntries(Object.entries(phases).map(([k,v])=>[k,Math.round(v*100)/100])),storageCalls:{...storageCalls},sharedReads:Object.fromEntries(Object.keys(sharedReads).map(k=>[k,sharedReads[k]-readBefore[k]])),rowPuts:rowPuts-putsBefore,cycleRowPuts:rowPuts-cycleStartPuts,cycleStorageCalls:{...cycleCalls},cycleElapsedMs:Math.round((performance.now()-cycleStart)*100)/100,persistenceMs:Object.fromEntries(Object.entries(persistence).map(([k,v])=>[k,Math.round(v*100)/100])),heapUsedMiB:performance.memory?Math.round(performance.memory.usedJSHeapSize/1048576*10)/10:null,stats:info};
     },
     memory:()=>({heapUsedMiB:performance.memory?Math.round(performance.memory.usedJSHeapSize/1048576*10)/10:null,storageEstimate:navigator.storage.estimate()})
    };
-  },{session,header});
+  },{session,header,pointMode});
  }
  async function measure(name){
   const at=requests.length,r=await page.evaluate(name=>window.bench.phase(name),name);
@@ -115,6 +122,7 @@ async function run(n){
   assert.equal((await measure('prefix')).requests,1);assert.equal(result.scenarios.prefix.storageCalls.read||0,0);
   await close();await launch();
   const restored=await measure('persistedUnchanged');assert.equal(restored.requests,1);assert.equal(restored.storageCalls.read,1);assert.deepEqual(restored.packets,['unchanged']);assert.equal(restored.stats.rows,n);
+  if(pointMode)assert.equal(restored.sharedReads.get,n);else{assert.equal(restored.sharedReads.getAllKeys,1);assert.equal(restored.sharedReads.get+restored.sharedReads.getAll,Math.ceil(n/256));}
   await memory('restored');
   revision=after.revision;const delta=await measure('delta10');assert.equal(delta.requests,1);assert.deepEqual(delta.packets,['delta']);
   const deltaFlush=await measure('flushDelta');assert.equal(deltaFlush.cycleStorageCalls.writeDelta,1);assert.equal(deltaFlush.cycleStorageCalls.write||0,0);assert.equal(deltaFlush.cycleRowPuts,10,'physical row puts must be exactly the changed rows');
@@ -124,4 +132,4 @@ async function run(n){
   return result;
  }finally{await close();await new Promise(resolve=>server.close(resolve));fs.rmSync(dir,{recursive:true,force:true});}
 }
-(async()=>{console.log(JSON.stringify({kind:'chromium-real-indexeddb-synthetic-http',sizes:counts,processRestarts:true,runs:1,network:'loopback only',homeUI:false}));for(const n of counts)console.log('MF_BROWSER_BENCH '+JSON.stringify(await run(n)));})().catch(error=>{console.error(error);process.exitCode=1;});
+(async()=>{console.log(JSON.stringify({kind:'chromium-real-indexeddb-synthetic-http',sizes:counts,processRestarts:true,runs:1,network:'loopback only',homeUI:false}));for(const n of counts)console.log('MF_BROWSER_BENCH '+JSON.stringify(await run(n)));if(compare)console.log('MF_BROWSER_BENCH '+JSON.stringify(await run(Math.max(...counts),true)));})().catch(error=>{console.error(error);process.exitCode=1;});

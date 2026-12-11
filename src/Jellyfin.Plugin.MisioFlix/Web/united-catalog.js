@@ -242,6 +242,62 @@
     });}
     const range=key=>IDBKeyRange.bound([key,''],[key,'\uffff']);
     const readReq=(r,safe,fn)=>{r.onsuccess=safe(()=>fn(r.result));};
+    // Full restore only. Read a bounded key directory, then bulk-read exact
+    // contiguous runs of required shared keys. Never fetch another profile's
+    // unreferenced metadata merely because its hash lies between two keys.
+    // Small/sparse sets and older IDB implementations retain point reads.
+    function readSharedRows(s,key,rows,safe,done){
+      const server=key.split(':')[0],prefix=server+':',positions=new Map(),changed=new Array(rows.length);
+      need(rows.length<=MAX_ROWS,'United disk row count exceeded');
+      let bytes=0;
+      for(let i=0;i<rows.length;i++){
+        const row=rows[i];
+        need(row?.key===key&&guid(row.id)&&hash(row.hash)&&typeof row.sharedKey==='string'&&row.sharedKey.startsWith(prefix)&&hash(row.sharedKey.slice(prefix.length)),'Invalid United disk row');
+        let group=positions.get(row.sharedKey);if(!group){group=[];positions.set(row.sharedKey,group);}group.push(i);
+      }
+      const keys=[...positions.keys()].sort();
+      if(!keys.length){done(changed);return;}
+      function consume(k,entry){
+        need(entry?.key===k&&entry.refs>0&&typeof entry.json==='string'&&entry.json.length<=6*1024*1024+4096,'Missing United shared record');
+        const shared=JSON.parse(entry.json);
+        for(const i of positions.get(k)){
+          const {id,hash,layout}=rows[i],json=joinDiskObject(shared,layout);
+          bytes+=6*json.length+1024;need(bytes<=MAX_BYTES,'United data budget exceeded');
+          changed[i]={id,hash,json};rows[i]=null;
+        }
+      }
+      function dispatch(groups){
+        let cursor=0,left=groups.length;
+        const next=()=>{
+          if(cursor>=groups.length)return;
+          const group=groups[cursor++];
+          if(group.length===1)readReq(s.shared.get(group[0]),safe,entry=>{consume(group[0],entry);complete();});
+          else readReq(s.shared.getAll(IDBKeyRange.bound(group[0],group.at(-1)),group.length),safe,entries=>{
+            need(entries.length===group.length,'Missing United shared record');
+            for(let i=0;i<group.length;i++)consume(group[i],entries[i]);complete();
+          });
+        };
+        function complete(){if(!--left){done(changed);return;}next();}
+        for(let i=0;i<Math.min(4,groups.length);i++)next();
+      }
+      const point=()=>dispatch(keys.map(k=>[k]));
+      if(keys.length<128||typeof s.shared.getAllKeys!=='function'){point();return;}
+      // The listing is keys only, never raw metadata, bounded even if the
+      // database contains many profiles or orphaned records.
+      const cap=4*MAX_ROWS+1;
+      readReq(s.shared.getAllKeys(IDBKeyRange.bound(keys[0],keys.at(-1)),cap),safe,directory=>{
+        if(directory.length>=cap){point();return;}
+        const groups=[];let group=[],matched=0;
+        const flush=()=>{if(group.length){groups.push(group);group=[];}};
+        for(const k of directory){
+          if(!positions.has(k)){flush();continue;}
+          group.push(k);matched++;
+          if(group.length===256)flush();
+        }
+        flush();need(matched===keys.length,'Missing United shared record');
+        dispatch(groups);
+      });
+    }
     async function prepare(key,packet){
       const server=key.split(':')[0];need(guid(server)&&guid(key.split(':')[1])&&key.split(':').length===2,'Invalid United disk scope');
       const changed=[];
@@ -363,9 +419,12 @@
       read:key=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{
         if(!value){done(null);return;}need(value.format===3,'Invalid United disk format');
         readReq(s.rows.getAll(range(key)),safe,rows=>readReq(s.malEntries.getAll(range(key)),safe,mal=>{
-          const headerJson=joinDiskHeader(value.headerLayout,new Map(mal.map(x=>[x.part,x.value]))),common=new Map(),keys=[...new Set(rows.map(r=>r.sharedKey))];
-          function finish(){const changed=rows.map(({id,hash,sharedKey,layout})=>({id,hash,json:joinDiskObject(common.get(sharedKey),layout)}));const external=JSON.parse(headerJson).carouselIndexHash!==undefined;const carouselViews=external?mal.filter(x=>x.part.startsWith('carousel:')).map(x=>({key:x.part.slice(9),membersJson:x.value})):undefined;done({...value.packet,headerJson,changed,removed:[],carouselViews,removedCarouselViews:external?[]:undefined});}
-          if(!keys.length)finish();else{let left=keys.length;for(const k of keys)readReq(s.shared.get(k),safe,entry=>{need(entry&&entry.refs>0&&k.startsWith(key.split(':')[0]+':'),'Missing United shared record');common.set(k,JSON.parse(entry.json));if(!--left)finish();});}
+          const headerJson=joinDiskHeader(value.headerLayout,new Map(mal.map(x=>[x.part,x.value])));
+          readSharedRows(s,key,rows,safe,changed=>{
+            const external=JSON.parse(headerJson).carouselIndexHash!==undefined;
+            const carouselViews=external?mal.filter(x=>x.part.startsWith('carousel:')).map(x=>({key:x.part.slice(9),membersJson:x.value})):undefined;
+            done({...value.packet,headerJson,changed,removed:[],carouselViews,removedCarouselViews:external?[]:undefined});
+          });
         }));
       })),
       readViews:(key,revision)=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>done(value?.packet?.revision===revision?value.viewIndexes||[]:[]))),

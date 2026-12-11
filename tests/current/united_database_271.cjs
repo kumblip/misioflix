@@ -30,15 +30,16 @@ test('MAL header roundtrip including removals and changed account',()=>{
 // rollback, indexes, key ranges and transaction completion. This is a simulated
 // IndexedDB environment, not a real browser.
 function simulatedIDB(){
- const reads={count:0,sharedGet:0,point:[],all:[]};const dbs=new Map(),writes=[],clone=x=>x===undefined?undefined:structuredClone(x),keyOf=x=>JSON.stringify(x);
- const matches=(key,q)=>q?.range?Array.isArray(key)&&key[0]===q.lower[0]&&String(key[1])>=q.lower[1]&&String(key[1])<=q.upper[1]:keyOf(key)===keyOf(q);
+ const reads={count:0,sharedGet:0,point:[],all:[],keyRanges:[],bulkShared:[]};const dbs=new Map(),writes=[],clone=x=>x===undefined?undefined:structuredClone(x),keyOf=x=>JSON.stringify(x);
+ const matches=(key,q)=>q?.range?(Array.isArray(key)?key[0]===q.lower[0]&&String(key[1])>=q.lower[1]&&String(key[1])<=q.upper[1]:typeof key==='string'&&key>=q.lower&&key<=q.upper):keyOf(key)===keyOf(q);
  function objectStore(t,name){
   const schema=t.db.schemas.get(name),data=t.data.get(name);
   function key(value){return Array.isArray(schema.keyPath)?schema.keyPath.map(k=>value[k]):value[schema.keyPath];}
   return {name,
    count:()=>t.queue(()=>data.size),
    get:k=>{reads.point.push([name,clone(k)]);if(name==='shared')reads.sharedGet++;return t.queue(()=>clone(data.get(keyOf(k))?.value));},
-   getAll:q=>{reads.all.push(name);return t.queue(()=>[...data.values()].filter(x=>q===undefined||matches(x.key,q)).sort((a,b)=>keyOf(a.key).localeCompare(keyOf(b.key))).map(x=>clone(x.value)));},
+   getAll:(q,count)=>{reads.all.push(name);return t.queue(()=>{const list=[...data.values()].filter(x=>q===undefined||matches(x.key,q)).sort((a,b)=>keyOf(a.key)<keyOf(b.key)?-1:keyOf(a.key)>keyOf(b.key)?1:0).slice(0,count);if(name==='shared')reads.bulkShared.push(list.map(x=>x.key));return list.map(x=>clone(x.value));});},
+   getAllKeys:api.noBulk?undefined:(q,count)=>{reads.keyRanges.push([name,q,count]);return t.queue(()=>[...data.values()].filter(x=>q===undefined||matches(x.key,q)).sort((a,b)=>keyOf(a.key)<keyOf(b.key)?-1:keyOf(a.key)>keyOf(b.key)?1:0).slice(0,count).map(x=>clone(x.key)));},
    put:v=>{if(t.fail===name)throw Error('fixture write failed: '+name);return t.queue(()=>{const k=key(v);data.set(keyOf(k),{key:k,value:clone(v)});t.operations.push(['put',name,clone(k)]);return k;});},
    delete:q=>t.queue(()=>{for(const [k,v] of [...data])if(matches(v.key,q))data.delete(k);t.operations.push(['delete',name,clone(q)]);}),
    clear:()=>t.queue(()=>data.clear()),
@@ -224,5 +225,33 @@ test('E.2 partial IndexedDB reads only meta and selected row/shared keys, not ar
   delete f.dbs.get('mf-united-database-v1').data.get('meta').get(JSON.stringify(key)).value.startup;
   assert.equal(await storage.readPartial(key,c.revision),null);
   assert.equal((await storage.readPartial(key,c.revision,[I])).rows.length,1);
+ }finally{delete global.indexedDB;delete global.IDBKeyRange;}
+});
+
+test('F.2a bulk shared reads preserve exact profile scope, bytes and sparse fallback',async()=>{
+ const f=simulatedIDB();global.indexedDB=f.api;global.IDBKeyRange=f.range;
+ try{
+  const name='mf-united-database-v1',storage=U.indexedDBStorage(),key=S+':'+A,other=S+':'+B;
+  const rows=Array.from({length:530},(_,i)=>row(1,id(20000+i)));
+  const a=snapshot(header(A),rows),b=snapshot(header(B),[...rows.slice(0,20).map(r=>row(9,r.id)),...Array.from({length:37},(_,i)=>row(2,id(30000+i)))]);
+  await storage.write(key,packet(a),2000000);await storage.write(other,packet(b),200000);
+  f.reads.sharedGet=0;f.reads.point.length=0;f.reads.bulkShared.length=0;f.reads.keyRanges.length=0;
+  const disk=await storage.read(key);
+  assert.equal(disk.revision,a.revision);assert.deepEqual(disk.changed,[...a.entries.values()]);
+  assert.equal(f.reads.keyRanges.length,1);assert.equal(f.reads.keyRanges[0][0],'shared');
+  const required=new Set(f.records(name,'rows').filter(r=>r.key===key).map(r=>r.sharedKey));
+  const read=[...f.reads.bulkShared.flat(),...f.reads.point.filter(x=>x[0]==='shared').map(x=>x[1])];
+  assert.equal(read.length,required.size);assert.deepEqual(new Set(read),required);
+  assert.ok(f.reads.bulkShared.length>0&&f.reads.bulkShared.every(a=>a.length<=256));
+  assert.ok(f.reads.sharedGet+f.reads.bulkShared.length<required.size);
+  await U.decode(disk,null,{server:S,profile:A});
+  f.api.noBulk=true;f.reads.sharedGet=0;f.reads.bulkShared.length=0;
+  assert.deepEqual((await storage.read(key)).changed,disk.changed);assert.equal(f.reads.sharedGet,required.size);assert.equal(f.reads.bulkShared.length,0);
+  f.api.noBulk=false;
+  const shared=f.dbs.get(name).data.get('shared'),missing=[...required][0];
+  const saved=shared.get(JSON.stringify(missing));shared.delete(JSON.stringify(missing));
+  await assert.rejects(storage.read(key),/Missing United shared record/);
+  shared.set(JSON.stringify(missing),saved);
+  saved.value.json='{}';await assert.rejects(storage.read(key),/Missing United shared field/);
  }finally{delete global.indexedDB;delete global.IDBKeyRange;}
 });

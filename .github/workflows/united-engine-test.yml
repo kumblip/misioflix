@@ -1,4 +1,4 @@
-name: United — Chromium i SQLite F.1b
+name: United — grupowe odczyty IndexedDB F.2a
 
 on:
   push:
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Testy klienta United i IndexedDB F.1b
+      - name: Testy klienta United i IndexedDB F.2a
         run: |
           node --check src/Jellyfin.Plugin.MisioFlix/Web/home.js
           node --check src/Jellyfin.Plugin.MisioFlix/Web/united-views.js
@@ -35,7 +35,7 @@ jobs:
           "$RUNNER_TEMP/mf-browser/node_modules/.bin/playwright" install --with-deps chromium
       - name: Benchmark rzeczywistego Chromium i IndexedDB F.1b
         run: |
-          NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-browser.cjs
+          NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-browser.cjs --compare-points
       - name: Wersja SDK
         run: dotnet --info
       - name: Testy SQLite
