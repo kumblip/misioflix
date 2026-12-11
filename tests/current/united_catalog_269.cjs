@@ -281,7 +281,7 @@ test('E.3 partial shelf uses exact full-store ID tie break and rejects mismatche
 test('E.3 home preview is cleared on suspension and normal render resumes after full authorization',async()=>{
  const fs=require('node:fs'),vm=require('node:vm');
  const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
- const start=source.indexOf('  function stopUnitedPartial('),end=source.indexOf('  function partialCurrent(',start);
+ const start=source.indexOf('  function clearPartialProposalNodes('),end=source.indexOf('  function partialCurrent(',start);
  assert.ok(start>=0&&end>start);
  let invalidated=0,cleared=0,blocked=0,painted=0,registryRead=0;
  const row={partialPreview:true,loaded:true,offset:10,hasMore:true,mode:'latest',section:{isConnected:true},busy:false,
@@ -314,4 +314,73 @@ test('E.3b ranked library prefix is not a complete view and never advertises con
  assert.equal(V.partialShelf(startup,p,M,5),undefined);
  response={...response,nextOffset:10};await assert.rejects(reader.latest(key,a.revision),/Incomplete/);
  response={...response,nextOffset:null,rows:Array(11).fill(response.rows[0])};await assert.rejects(reader.latest(key,a.revision),/Incomplete/);
+});
+
+
+const proposalV=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js');
+const proposalRules=require('../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js');
+function proposalFixture(){
+ const key='genre:'+JSON.stringify([['fantasy'],false,true,[],[]]),custom='custom:'+id(999);
+ const definition={key:custom,name:'Moja',sort:'random',status:'started',audio:'pl',libraries:[]};
+ const prefs={genres:['Fantasy'],genreOrder:[key,custom],genreLanguages:{[key]:['pl_audio','other_subtitles']},customCarousels:[definition]};
+ const r=rows(4).map((x,i)=>({...x,nativeType:x.type,date_added:'2026-01-0'+(i+1),card:{id:x.id,type:x.type,anime:x.anime,title:x.title},
+   pl_audio:i===1,en_subtitles:i===0,other_audio:i===2,watch:{anime:x.anime,watchStatus:i===0?'started':'watched',localState:x.anime?'watched':null}}));
+ const a=snapshot(header(),r),common={server:S,profile:A,revision:a.revision,malAccount:42,reconciliationPending:false};
+ const startup={kind:'startup',...common,metadata:{...header(),carouselRules:structuredClone(prefs)}};
+ const page={kind:'view',...common,key,offset:0,nextOffset:null,rows:r};
+ const plans=proposalV.partialProposalPlans(startup,prefs);
+ const filters={anime:true,audio:'default',subtitles:'default',watch:'all'};
+ return {key,custom,definition,prefs,r,a,startup,page,plans,filters};
+}
+test('E.3c proposal plans use exact saved genre and custom predicate, layout order and supported mode',()=>{
+ const f=proposalFixture();assert.deepEqual(f.plans.map(p=>p.key),[f.key,f.custom]);
+ assert.equal(f.plans[0].label,'Fantasy');assert.equal(f.plans[1].label,'Moja');
+ const edited={...f.prefs,customCarousels:[{...f.definition,status:'completed'}]};
+ assert.deepEqual(proposalV.partialProposalPlans(f.startup,edited).map(x=>x.key),[f.key]);
+ assert.deepEqual(proposalV.partialProposalPlans(f.startup,{...f.prefs,genreOrder:[]}),[]);
+ assert.deepEqual(proposalV.partialProposalPlans(f.startup,f.prefs,new Map([[f.key,{mode:'recent'}],[f.custom,{scroll:20}]])),[]);
+ const hidden={...f.prefs,customCarousels:[{...f.definition,hidden:true}]};
+ assert.deepEqual(proposalV.partialProposalPlans(f.startup,hidden).map(x=>x.key),[f.key]);
+});
+test('E.3c default saved OR tracks and explicit global language override match full rules',()=>{
+ const f=proposalFixture(),order=(k,p)=>p.reverse(),read=filters=>proposalV.partialProposal(f.startup,f.page,f.plans[0],filters,proposalRules,order);
+ assert.deepEqual(read(f.filters).items.map(x=>x.id),[f.r[1].id,f.r[0].id]);
+ assert.deepEqual(read({...f.filters,audio:'all'}).items.map(x=>x.id),f.r.slice().reverse().map(x=>x.id));
+ assert.deepEqual(read({...f.filters,audio:'original',subtitles:'all'}).items.map(x=>x.id),[f.r[2].id]);
+ assert.deepEqual(read({...f.filters,anime:false}).items.map(x=>x.id),[f.r[0].id]);
+ assert.equal(read(f.filters).order.length,4);assert.equal(read(f.filters).hasMore,false);
+});
+test('E.3c native/local watch status uses shared frame rules; dependent MAL or unknown state falls back',()=>{
+ const f=proposalFixture(),filters={...f.filters,audio:'all',watch:'completed'},order=(k,p)=>p;
+ const read=(page=f.page)=>proposalV.partialProposal(f.startup,page,f.plans[0],filters,proposalRules,order);
+ assert.deepEqual(read().items.map(x=>x.id),f.r.slice(1).map(x=>x.id));
+ assert.equal(read({...f.page,rows:f.r.map((r,i)=>i===1?{...r,watch:{anime:true,watchStatus:'watched'}}:r)}),undefined);
+ assert.equal(read({...f.page,rows:f.r.map((r,i)=>i===2?{...r,watch:null}:r)}),undefined);
+});
+test('E.3c custom membership uses complete view and filtered random pool; reject partial or foreign page',()=>{
+ const f=proposalFixture(),page={...f.page,key:f.custom,rows:f.r.slice(0,2)},filters={...f.filters,audio:'pl'},order=(k,p)=>p;
+ const read=(p=page)=>proposalV.partialProposal(f.startup,p,f.plans[1],filters,proposalRules,order);
+ assert.deepEqual(read().items.map(x=>x.id),[f.r[1].id]);assert.deepEqual(read().order,[f.r[1].id]);
+ for(const p of [{...page,nextOffset:2},{...page,kind:'latest'},{...page,profile:B},{...page,revision:'f'.repeat(64)},
+  {...page,reconciliationPending:true},{...page,rows:[{...f.r[1],library_ids:[C]}]}])assert.equal(read(p),undefined);
+});
+test('E.3c latest preview defers ambiguous stable ties; exact random pool handoff preserves full order only',()=>{
+ const f=proposalFixture(),plan={...f.plans[0],mode:'latest'},order=(k,p)=>p,filters={...f.filters,audio:'all'};
+ const r=proposalV.partialProposal(f.startup,f.page,plan,filters,proposalRules,order);
+ assert.deepEqual(r.items.map(x=>x.id),f.r.slice().reverse().map(x=>x.id));
+ assert.equal(proposalV.partialProposal(f.startup,{...f.page,rows:f.r.map(x=>({...x,date_added:'same'}))},plan,filters,proposalRules,order),undefined);
+ const ids=f.r.slice().reverse().map(x=>x.id);
+ assert.deepEqual(proposalV.adoptProposalOrder(f.r,ids),f.r.slice().reverse());
+ assert.equal(proposalV.adoptProposalOrder(f.r.slice(1),ids),null);
+ assert.equal(proposalV.adoptProposalOrder(f.r,[...ids.slice(1),id(9999)]),null);
+});
+test('E.3c preview DOM and random order are removed on denial, only exact full handoff survives',()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  function clearPartialProposalNodes('),end=source.indexOf('  function stopUnitedPartial(',start);
+ assert.ok(start>=0&&end>start);
+ let removed=0;const ctx={};vm.runInNewContext(source.slice(start,end),ctx);
+ const state={partialProposalNodes:new Map([['a',{remove(){removed++}}]]),partialProposalOrders:{revision:'r',orders:new Map()}};
+ assert.equal(ctx.clearPartialProposalNodes(state,true),true);assert.equal(removed,1);assert.equal(state.partialProposalNodes,null);assert.ok(state.partialProposalOrders);
+ ctx.clearPartialProposalNodes(state);assert.equal(state.partialProposalOrders,null);
 });

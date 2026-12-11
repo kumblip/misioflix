@@ -124,5 +124,115 @@
     }
     return result;
   }
-  return Object.freeze({create,supports,required,partialShelf});
+  // Proposal views are complete bounded membership sets, not ranked prefixes.
+  // Match the exact current saved predicate and the same client residual rules.
+  // No second catalogue and no claiming that a prefix is a complete pool.
+  const proposalGenreKey=(genres,all=false)=>'genre:'+JSON.stringify([genres,all,true,[],[]]);
+  const normalized=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pl-PL').trim();
+  const same=(a,b)=>a===b||!!a&&!!b&&typeof a==='object'&&typeof b==='object'&&
+    Array.isArray(a)===Array.isArray(b)&&Object.keys(a).length===Object.keys(b).length&&
+    Object.keys(a).every(k=>Object.hasOwn(b,k)&&same(a[k],b[k]));
+  const predicate=d=>Object.fromEntries(Object.entries(d).filter(([k])=>!['name','sort','hidden'].includes(k)));
+  const tracks=value=>Array.isArray(value)?[...new Set(value.map(x=>x==='en_subtitles'?'other_subtitles':x))].sort():[];
+  function partialProposalPlans(startup,prefs,savedModes=new Map()){
+    const rules=startup?.metadata?.carouselRules;
+    if(startup?.kind!=='startup'||startup.reconciliationPending||!rules||!prefs||
+      !Array.isArray(prefs.genreOrder)||!Array.isArray(rules.genreOrder)||
+      !same(prefs.genreOrder,rules.genreOrder)||!same(prefs.genres,rules.genres))return [];
+    const names=new Map((prefs.genres||[]).filter(n=>typeof n==='string'&&normalized(n)).map(n=>[normalized(n),n.trim()]));
+    const configured=prefs.genreOrder.length?prefs.genreOrder:[...names.keys()].map(g=>proposalGenreKey([g]));
+    const plans=new Map();
+    function mode(key,defaultMode){
+      const saved=savedModes.get(key);
+      // A loaded/scrolling rail must be restored by the full catalogue.
+      if(saved?.ids?.length||saved?.scroll>0)return null;
+      const chosen=saved?.mode||defaultMode;
+      return ['latest','random'].includes(chosen)?chosen:null;
+    }
+    for(const key of configured){
+      if(typeof key!=='string'||!key.startsWith('genre:'))continue;
+      try{
+        const a=JSON.parse(key.slice(6));
+        if(!Array.isArray(a)||a.length!==5||!Array.isArray(a[0])||!a[0].length||a[0].length>64||
+          !a[0].every(g=>typeof g==='string'&&names.has(g))||typeof a[1]!=='boolean'||a[2]!==true||
+          !Array.isArray(a[3])||a[3].length||!Array.isArray(a[4])||a[4].length)continue;
+        const genres=[...new Set(a[0])].sort(),all=genres.length===1?false:a[1];
+        // Noncanonical older keys are resolved by the normal full adapter.
+        if(key!==proposalGenreKey(genres,all))continue;
+        const saved=tracks(prefs.genreLanguages?.[key]),actual=tracks(rules.genreLanguages?.[key]);
+        if(!same(saved,actual)||saved.length>4||saved.some(k=>!['pl_audio','pl_subtitles','other_audio','other_subtitles'].includes(k)))continue;
+        const m=mode(key,'random');if(!m)continue;
+        plans.set(key,{key,label:genres.map(g=>names.get(g)).join(all?' + ':' / '),mode:m,kind:'genre',savedTracks:saved});
+      }catch{/* malformed preference: no preview */}
+    }
+    for(const def of prefs.customCarousels||[]){
+      if(!def||def.hidden||typeof def.name!=='string'||!/^custom:[0-9a-f]{32}$/.test(def.key)||
+         def.pending==='yes'||Array.isArray(def.ranges?.days))continue;
+      const matches=(rules.customCarousels||[]).filter(x=>x?.key===def.key);
+      if(matches.length!==1||!same(predicate(matches[0]),predicate(def)))continue;
+      const m=mode(def.key,def.sort||'random');if(!m)continue;
+      plans.set(def.key,{key:def.key,label:def.name,mode:m,kind:'custom',savedTracks:[]});
+    }
+    const ranks=new Map(prefs.genreOrder.map((k,i)=>[k,i]));
+    return [...plans.values()].sort((a,b)=>(ranks.get(a.key)??Number.MAX_SAFE_INTEGER)-(ranks.get(b.key)??Number.MAX_SAFE_INTEGER));
+  }
+  function partialProposal(startup,page,plan,filters,rules,orderPool,limit=10){
+    if(startup?.kind!=='startup'||page?.kind!=='view'||startup.revision!==page.revision||
+      startup.server!==page.server||startup.profile!==page.profile||startup.malAccount!==page.malAccount||
+      startup.reconciliationPending||page.reconciliationPending||page.key!==plan?.key||
+      page.offset!==0||page.nextOffset!==null||!Array.isArray(page.rows)||page.rows.length>128||
+      !startup.metadata||!rules||typeof orderPool!=='function'||limit!==10||
+      !['genre','custom'].includes(plan.kind)||!['random','latest'].includes(plan.mode)||
+      typeof filters?.anime!=='boolean'||!['default','pl','original','all'].includes(filters.audio)||
+      !['default','pl','other','all'].includes(filters.subtitles)||
+      !['all','unwatched','started','completed'].includes(filters.watch))return undefined;
+    const h=startup.metadata,visible=new Set(h.libraries.map(l=>l.id)),animeIds=new Set(h.libraries.filter(l=>l.category==='anime').map(l=>l.id));
+    if(new Set(page.rows.map(r=>r.id)).size!==page.rows.length||
+      page.rows.some(r=>!guid(r.id)||!root(r)||!native(r)||r.card?.id!==r.id||r.card?.type!==r.type||
+        !Array.isArray(r.library_ids)||!r.library_ids.length||r.library_ids.some(id=>!visible.has(id))))return undefined;
+    const saved=plan.kind==='genre'&&filters.audio==='default'&&filters.subtitles==='default'&&
+      plan.savedTracks?.length<4?plan.savedTracks:[];
+    const eligible=[];
+    for(const row of page.rows){
+      if(!filters.anime&&rules.isAnime(row,animeIds))continue;
+      if(!rules.languageMatches(row,'audio',filters.audio)||!rules.languageMatches(row,'subtitles',filters.subtitles))continue;
+      if(filters.watch!=='all'){
+        // Same frame function as Home. Unknown or MAL-dependent status
+        // requires the full authenticated MAL frame, never guess from row.watch_status.
+        const input=row.watch;
+        if(!input||typeof input!=='object'||input.anime===true&&!rules.localWatchState(input.localState))return undefined;
+        const status=rules.normalizeWatchStatus(rules.recommendationFrameStatus(row.id,input,null),{caseInsensitive:true});
+        if(!['unwatched','started','completed','mixed'].includes(status))return undefined;
+        if(!rules.shelfWatchMatches(status,filters.watch))continue;
+      }
+      if(saved?.length&&!saved.some(k=>rules.trackMatches(row,k)))continue;
+      eligible.push(row);
+    }
+    // Genre random order is over its unfiltered pool; custom random order
+    // is over its already filtered membership, exactly as recommendationShelf.
+    const pool=plan.kind==='genre'?page.rows:eligible;
+    const random=orderPool(plan.key,pool.slice());
+    if(!Array.isArray(random)||random.length!==pool.length||
+      new Set(random.map(r=>r.id)).size!==pool.length||random.some(r=>!pool.includes(r)))return undefined;
+    const eligibleIds=new Set(eligible.map(r=>r.id));
+    let ordered;
+    if(plan.mode==='random')ordered=random.filter(r=>eligibleIds.has(r.id));
+    else{
+      // Full Home's latest comparator has a stable input-order tie break.
+      // Avoid changing it before that full pool is available.
+      const dates=eligible.map(r=>String(r.date_added||''));
+      if(new Set(dates).size!==dates.length)return undefined;
+      ordered=eligible.slice().sort((a,b)=>String(b.date_added||'').localeCompare(String(a.date_added||'')));
+    }
+    return {items:ordered.slice(0,limit).map(r=>r.card),order:random.map(r=>r.id),hasMore:false};
+  }
+  // Handoff is allowed only on exact pool equality; never resurrect a removed
+  // ID or replace a new full pool with the smaller preview.
+  function adoptProposalOrder(pool,ids){
+    if(!Array.isArray(ids)||ids.length!==pool.length||new Set(ids).size!==ids.length)return null;
+    const byId=new Map(pool.map(row=>[id(row.id),row]));
+    if(byId.size!==pool.length||ids.some(k=>!byId.has(k)))return null;
+    return ids.map(k=>byId.get(k));
+  }
+  return Object.freeze({create,supports,required,partialShelf,partialProposalPlans,partialProposal,adoptProposalOrder});
 });

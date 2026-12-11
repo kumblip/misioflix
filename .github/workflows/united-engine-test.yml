@@ -1,4 +1,4 @@
-name: United — ranking dużych bibliotek E.3b
+name: United — małe propozycje i filtry E.3c.1
 
 on:
   push:
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Testy klienta United i IndexedDB E.3b
+      - name: Testy klienta United i IndexedDB E.3c.1
         run: |
           node --check src/Jellyfin.Plugin.MisioFlix/Web/home.js
           node --test tests/current/united_catalog_269.cjs tests/current/united_database_271.cjs

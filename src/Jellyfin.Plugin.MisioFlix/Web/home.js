@@ -400,12 +400,20 @@
   }
   // Experimental, per-tab opt-in. No production activation or migration.
   function unitedPartialEnabled(){try{return sessionStorage.getItem('mf-united-partial-preview-v1')==='1';}catch{return false;}}
+  function clearPartialProposalNodes(state,keepOrder=false){
+    if(!state)return false;
+    const had=!!state.partialProposalNodes?.size;
+    for(const node of state.partialProposalNodes?.values()||[])node.remove();
+    state.partialProposalNodes=null;
+    if(!keepOrder)state.partialProposalOrders=null;
+    return had;
+  }
   function stopUnitedPartial(state,repaint=false,suspend=false){
     if(!state)return;
     const wasPartial=!!state.partial;
     if(wasPartial){state.partial.invalidate();state.partial=null;state.partialStart=null;}
     clearTimeout(state.partialTimer);state.partialTimer=0;
-    let hadPreview=false;
+    let hadPreview=clearPartialProposalNodes(state,repaint&&!state.dirty&&state.store.ready());
     for(const row of rows.values()){
       if(wasPartial&&row.partialPreview){
         hadPreview=true;row.partialPreview=false;row.partialReload=true;row.loaded=false;row.offset=0;row.hasMore=false;
@@ -456,6 +464,53 @@
       return window.MisioFlixUnitedViews.partialShelf(startup,p,scope,SHELF_LIMIT)||null;
     }catch(error){if(/^HTTP (401|403)$/.test(error.message))throw error;return null;}
     finally{state.partialInFlight--;}
+  }
+  // Temporary preview sections never enter recommendationRows, retained
+  // cards, search pools or the full catalogue. Normal render owns controls.
+  async function previewRecommendations(state,area,alive){
+    if(!partialCurrent(state)||!alive()||area.hidden)return;
+    const reader=state.partial,startup=await partialStartup(state);
+    if(!startup||!partialCurrent(state)||state.partial!==reader||!alive()||area.hidden)return;
+    const filters={anime:recommendationIncludeAnime,audio:recommendationAudioMode,subtitles:recommendationSubtitlesMode,watch:recommendationWatchMode};
+    const prefs=homePreferences;
+    const current=()=>partialCurrent(state)&&state.partial===reader&&alive()&&!area.hidden&&homePreferences===prefs&&
+      filters.anime===recommendationIncludeAnime&&filters.audio===recommendationAudioMode&&
+      filters.subtitles===recommendationSubtitlesMode&&filters.watch===recommendationWatchMode;
+    const adapter=window.MisioFlixUnitedViews,rules=window.MisioFlixCatalogRules;
+    // Keep the shared three-request cap. No scan or serial wait on the
+    // full sync. Later shelves still load through the regular observer.
+    const slots=Math.max(0,3-(state.partialInFlight||0));
+    const plans=adapter.partialProposalPlans(startup,prefs,homeViewSaved()?.rails||new Map()).slice(0,slots);
+    if(!plans.length)return;
+    state.partialProposalNodes=new Map();
+    state.partialProposalOrders={revision:startup.revision,orders:new Map()};
+    const rank=new Map(plans.map((p,i)=>[p.key,i]));
+    await Promise.allSettled(plans.map(async plan=>{
+      if(!current())return;
+      state.partialInFlight=(state.partialInFlight||0)+1;
+      try{
+        const page=await reader.view(plan.key,startup.revision);
+        if(!current())return;
+        const result=adapter.partialProposal(startup,page,plan,filters,rules,retainedRecommendationPool,SHELF_LIMIT);
+        if(!result?.items.length||!current())return;
+        const section=own('section','mf-home-shelf mf-home-genre-shelf');
+        section.dataset.mfPartialProposal=plan.key;
+        section.setAttribute('aria-label',plan.label+' — podgląd');
+        const top=own('div','mf-home-shelf-heading mf-home-standard-heading');
+        const heading=own('h2','',plan.label);top.appendChild(heading);
+        const scroll=nativeItemsContainer('mf-home-shelf-scroll');scroll.setAttribute('aria-label','Propozycje: '+plan.label);
+        for(const item of result.items){const card=makeCard(item);card.classList.add('mf-home-genre-card');scroll.appendChild(card);}
+        append(section,top,scroll);
+        if(!current())return;
+        state.partialProposalOrders.orders.set(plan.key,result.order);
+        state.partialProposalNodes.set(plan.key,section);
+        const next=[...area.children].find(n=>rank.has(n.dataset.mfPartialProposal)&&rank.get(n.dataset.mfPartialProposal)>rank.get(plan.key));
+        area.insertBefore(section,next||null);
+      }catch(error){
+        if(/^HTTP (401|403)$/.test(error.message))stopUnitedPartial(state,false,true);
+        // Missing/large/unprovable view: normal sync remains the only source.
+      }finally{state.partialInFlight--;}
+    }));
   }
   function unitedRuntime(){
     if(typeof window==='undefined'||!window.MisioFlixUnited||!window.MisioFlixUnitedViews||window.MisioFlixColdResetInProgress)return null;
@@ -1665,6 +1720,7 @@
       const verified=readHomePreferences(await request('/home/preferences','GET',undefined,10000));
       if(!isCurrent(serial))return false;
       if(!preferencesMatchEdit(verified,edit))throw Error('Odczyt nie potwierdził zapisu');
+      stopUnitedPartial(unitedState);
       homePreferences=verified;
       if(edit.action==='library-layout')applyLibraryLayout();
       else{applyPersonalGenres();paintRecommendationSets();if(recommendationPresets.length&&recommendationWatchMode!=='all'&&!recommendationWatchSnapshot)void refreshRecommendationWatchStatuses();}
@@ -4374,6 +4430,7 @@
       const libraries=homeRoot?.querySelector('#mf-home-rows');
       if(!recommendations||!libraries)return;
       const showProposals=mode==='recommendations';
+      if(!showProposals)stopUnitedPartial(unitedState);
       // Apply both in one synchronous event; never allow both kinds of shelves.
       recommendations.hidden=!showProposals;
       libraries.hidden=showProposals;
@@ -4419,6 +4476,7 @@
     const label=own('span','mf-home-libraries-label','Uwzględnij anime');
     append(button,track,label);
     button.addEventListener('click',()=>{
+      stopUnitedPartial(unitedState);
       recommendationIncludeAnime=!recommendationIncludeAnime;
       button.setAttribute('aria-checked',String(recommendationIncludeAnime));
       const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('filterChange');
@@ -4453,6 +4511,7 @@
     showState();
     button.addEventListener('click',()=>{
       const modes=['default','pl','original','all'];
+      stopUnitedPartial(unitedState);
       recommendationAudioMode=modes[(modes.indexOf(recommendationAudioMode)+1)%modes.length];
       showState();
       const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('filterChange');
@@ -4488,6 +4547,7 @@
     showState();
     button.addEventListener('click',()=>{
       const modes=['default','pl','other','all'];
+      stopUnitedPartial(unitedState);
       recommendationSubtitlesMode=modes[(modes.indexOf(recommendationSubtitlesMode)+1)%modes.length];
       showState();
       const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('filterChange');
@@ -4531,6 +4591,7 @@
     }
     showState();
     button.addEventListener('click',()=>{
+      stopUnitedPartial(unitedState);
       const previous=recommendationWatchMode;
       recommendationWatchMode=previous==='all'?'unwatched':
         previous==='unwatched'?'started':previous==='started'?'completed':'all';
@@ -5199,6 +5260,14 @@
     row.rail.hydrate(items,row.mode,row.renderedCards);row.retainedRail=null;restoreHomePositionSoon();return true;
   }
   function retainedRecommendationPool(key,pool){
+    const u=unitedState,preview=u?.partialProposalOrders;
+    if(preview&&u.store.ready()&&!u.dirty){
+      const ids=preview.orders.get(key);preview.orders.delete(key);
+      if(preview.revision===u.store.revision()&&ids){
+        const adopted=window.MisioFlixUnitedViews.adoptProposalOrder(pool,ids);
+        if(adopted)return adopted;
+      }
+    }
     const saved=retainedOrder;
     if(!saved||saved.identity!==registryIdentity()||saved.scope!==catalogFullKey('proposals'))return randomizeRecommendations(pool);
     const prior=saved.orders.get(key);if(!prior)return randomizeRecommendations(pool);
@@ -5393,16 +5462,20 @@
       if(homePreferencesPromise)await homePreferencesPromise;
       if(!alive())return;
       if(!homePreferencesReady)throw Error('Nie udało się odczytać preferencji');
+      const partial=unitedState;
+      if(partialCurrent(partial))void previewRecommendations(partial,area,alive).catch(()=>{});
       const data=await getRecommendationCatalog();
       if(!alive())return;
       if(recommendationWatchMode!=='all'&&watchIndexFresh())await refreshRecommendationWatchStatuses(true);
       if(!alive())return;
+      clearPartialProposalNodes(partial,true);
       applyRecommendationCatalog(data);
       if(recommendationWatchMode!=='all'&&!recommendationWatchSnapshot)void refreshRecommendationWatchStatuses();
       // Scoped search catalogs are loaded on demand.
       diagEnd?.();
     }catch(e){
       if(!alive())return;
+      clearPartialProposalNodes(unitedState);
       recommendationInitialized=false;recommendationCandidates=[];indexedCandidatePool=null;indexedCandidateMap=null;recommendationPresets=[];
       recommendationCatalogReady=false;syncPinButtons();
       area.replaceChildren(own('p','mf-home-empty','Nie udało się pobrać propozycji. Użyj przycisku 🎞️ Karuzele, aby spróbować jeszcze raz.'));
