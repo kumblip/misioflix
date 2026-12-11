@@ -267,18 +267,24 @@
         }
       }
       function dispatch(groups){
-        let cursor=0,left=groups.length;
-        const next=()=>{
-          if(cursor>=groups.length)return;
-          const group=groups[cursor++];
-          if(group.length===1)readReq(s.shared.get(group[0]),safe,entry=>{consume(group[0],entry);complete();});
-          else readReq(s.shared.getAll(IDBKeyRange.bound(group[0],group.at(-1)),group.length),safe,entries=>{
+        const points=groups.filter(g=>g.length===1),bulk=groups.filter(g=>g.length>1);
+        let pointCursor=0,bulkCursor=0,left=groups.length;
+        const complete=next=>{if(!--left){done(changed);return;}next();};
+        const nextPoint=()=>{
+          if(pointCursor>=points.length)return;
+          const k=points[pointCursor++][0];
+          readReq(s.shared.get(k),safe,entry=>{consume(k,entry);complete(nextPoint);});
+        };
+        const nextBulk=()=>{
+          if(bulkCursor>=bulk.length)return;
+          const group=bulk[bulkCursor++];
+          readReq(s.shared.getAll(IDBKeyRange.bound(group[0],group.at(-1)),group.length),safe,entries=>{
             need(entries.length===group.length,'Missing United shared record');
-            for(let i=0;i<group.length;i++)consume(group[i],entries[i]);complete();
+            for(let i=0;i<group.length;i++)consume(group[i],entries[i]);complete(nextBulk);
           });
         };
-        function complete(){if(!--left){done(changed);return;}next();}
-        for(let i=0;i<Math.min(4,groups.length);i++)next();
+        for(let i=0;i<Math.min(128,points.length);i++)nextPoint();
+        for(let i=0;i<Math.min(4,bulk.length);i++)nextBulk();
       }
       const point=()=>dispatch(keys.map(k=>[k]));
       if(keys.length<128||typeof s.shared.getAllKeys!=='function'){point();return;}

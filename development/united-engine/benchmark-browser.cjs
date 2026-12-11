@@ -11,7 +11,7 @@ const sizes=process.argv.slice(2).filter(x=>x!=='--compare-points').map(Number);
 const counts=sizes.length?sizes:[2500,15000];
 assert.ok(counts.every(n=>Number.isSafeInteger(n)&&n>=100&&n<=30000));
 
-async function run(n,pointMode=false){
+async function run(n,pointMode=false,referencePath=null){
  const data=fixture(n),before=snapshot(data),after=snapshot(data.map((r,i)=>i<10?{...r,card:{...r.card,userRating:10}}:r));
  const responses={full:JSON.stringify(packet(before)),unchanged:JSON.stringify(packet(before,before)),delta:JSON.stringify(packet(after,before)),after:JSON.stringify(packet(after,after))};
  const prefix=data.filter(r=>r.anime).slice(-10).reverse(),key='library:'+header.libraries[0].id;
@@ -22,7 +22,7 @@ async function run(n,pointMode=false){
  const server=http.createServer(async(req,res)=>{
   try{
    if(req.method==='GET'&&req.url==='/')return send(res,'<!doctype html><meta charset="utf-8"><title>United F.1b</title>'+assets.map(name=>'<script src="/'+name+'"></script>').join(''),200,'text/html');
-   if(req.method==='GET'&&assets.includes(req.url.slice(1)))return send(res,fs.readFileSync(path.join(web,req.url.slice(1)),'utf8'),200,'text/javascript');
+   if(req.method==='GET'&&assets.includes(req.url.slice(1)))return send(res,fs.readFileSync(referencePath&&req.url==='/united-catalog.js'?referencePath:path.join(web,req.url.slice(1)),'utf8'),200,'text/javascript');
    if(req.method!=='POST'||!['/sync','/partial'].includes(req.url))return send(res,'{}',404);
    let body='';for await(const chunk of req){body+=chunk;if(body.length>65536)throw Error('Request too large');}
    const r=JSON.parse(body);
@@ -37,7 +37,7 @@ async function run(n,pointMode=false){
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port,dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-f1b-'));
  let context,page;
- const result={rows:n,sharedReadMode:pointMode?'point-fallback':'bulk',scenarios:{},memory:{},browser:null,storage:'production IndexedDB in persistent Chromium profile',transport:'loopback HTTP uncompressed synthetic packets'};
+ const result={rows:n,sharedReadMode:referencePath?'F.1b-reference':pointMode?'point-fallback':'bulk',scenarios:{},memory:{},browser:null,storage:'production IndexedDB in persistent Chromium profile',transport:'loopback HTTP uncompressed synthetic packets'};
  const errors=[];
  async function launch(){
   context=await chromium.launchPersistentContext(dir,{headless:true,viewport:{width:1280,height:800},args:['--enable-precise-memory-info']});
@@ -122,7 +122,7 @@ async function run(n,pointMode=false){
   assert.equal((await measure('prefix')).requests,1);assert.equal(result.scenarios.prefix.storageCalls.read||0,0);
   await close();await launch();
   const restored=await measure('persistedUnchanged');assert.equal(restored.requests,1);assert.equal(restored.storageCalls.read,1);assert.deepEqual(restored.packets,['unchanged']);assert.equal(restored.stats.rows,n);
-  if(pointMode)assert.equal(restored.sharedReads.get,n);else{assert.equal(restored.sharedReads.getAllKeys,1);assert.equal(restored.sharedReads.get+restored.sharedReads.getAll,Math.ceil(n/256));}
+  if(pointMode||referencePath)assert.equal(restored.sharedReads.get,n);else{assert.equal(restored.sharedReads.getAllKeys,1);assert.equal(restored.sharedReads.get+restored.sharedReads.getAll,Math.ceil(n/256));}
   await memory('restored');
   revision=after.revision;const delta=await measure('delta10');assert.equal(delta.requests,1);assert.deepEqual(delta.packets,['delta']);
   const deltaFlush=await measure('flushDelta');assert.equal(deltaFlush.cycleStorageCalls.writeDelta,1);assert.equal(deltaFlush.cycleStorageCalls.write||0,0);assert.equal(deltaFlush.cycleRowPuts,10,'physical row puts must be exactly the changed rows');
@@ -132,4 +132,4 @@ async function run(n,pointMode=false){
   return result;
  }finally{await close();await new Promise(resolve=>server.close(resolve));fs.rmSync(dir,{recursive:true,force:true});}
 }
-(async()=>{console.log(JSON.stringify({kind:'chromium-real-indexeddb-synthetic-http',sizes:counts,processRestarts:true,runs:1,network:'loopback only',homeUI:false}));for(const n of counts)console.log('MF_BROWSER_BENCH '+JSON.stringify(await run(n)));if(compare)console.log('MF_BROWSER_BENCH '+JSON.stringify(await run(Math.max(...counts),true)));})().catch(error=>{console.error(error);process.exitCode=1;});
+(async()=>{console.log(JSON.stringify({kind:'chromium-real-indexeddb-synthetic-http',sizes:counts,processRestarts:true,runs:1,network:'loopback only',homeUI:false}));for(const n of counts)console.log('MF_BROWSER_BENCH '+JSON.stringify(await run(n)));if(compare)console.log('MF_BROWSER_BENCH '+JSON.stringify(await run(Math.max(...counts),true)));if(process.env.MF_BENCH_REFERENCE_CATALOG)console.log('MF_BROWSER_BENCH '+JSON.stringify(await run(Math.max(...counts),false,process.env.MF_BENCH_REFERENCE_CATALOG)));})().catch(error=>{console.error(error);process.exitCode=1;});

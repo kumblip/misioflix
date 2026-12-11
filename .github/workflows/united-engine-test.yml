@@ -35,7 +35,9 @@ jobs:
           "$RUNNER_TEMP/mf-browser/node_modules/.bin/playwright" install --with-deps chromium
       - name: Benchmark rzeczywistego Chromium i IndexedDB F.1b
         run: |
-          NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-browser.cjs --compare-points
+          git fetch --depth=1 origin f7d3eafde1cf0c8252c2099d1733006acc963d88
+          git show f7d3eafde1cf0c8252c2099d1733006acc963d88:src/Jellyfin.Plugin.MisioFlix/Web/united-catalog.js > "$RUNNER_TEMP/mf-f1b-catalog.js"
+          MF_BENCH_REFERENCE_CATALOG="$RUNNER_TEMP/mf-f1b-catalog.js" NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-browser.cjs --compare-points
       - name: Wersja SDK
         run: dotnet --info
       - name: Testy SQLite
