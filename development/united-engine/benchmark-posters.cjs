@@ -148,6 +148,8 @@ const server=http.createServer((req,res)=>{
     const initialAssigned=document.querySelectorAll('img[src]').length;
     return {mounted,settled,visible,initialAssigned,stats:gate.stats?.(),heap:performance.memory?.usedJSHeapSize??null};
    },{count,mode});
+   const cdp=await context.newCDPSession(page);
+   const startHeap=await cdp.send('Runtime.getHeapUsage');
    const initialRequests=requests.length-before;
    assert.equal(start.initialAssigned,start.visible,'stress initial sources equal visible posters');
    assert.equal(initialRequests,start.visible,'stress initial requests equal visible posters');
@@ -164,13 +166,21 @@ const server=http.createServer((req,res)=>{
    await page.mouse.wheel(0,-80);await page.waitForTimeout(150);
    const end=await page.evaluate(async()=>{
     const {surface,rails,wait}=window.__mfStress,gate=window.__mfBenchGate;
-    await wait();const stats=gate.stats?.(),assigned=document.querySelectorAll('img[src]').length;
+    await wait();
+    const beforeNoise=gate.stats?.();
+    const noise=document.createElement('img');surface.append(noise);
+    for(let i=0;i<8;i++){noise.dispatchEvent(new Event('load'));await new Promise(r=>requestAnimationFrame(r));}
+    noise.remove();
+    const stats=gate.stats?.(),assigned=document.querySelectorAll('img[src]').length;
     const heap=performance.memory?.usedJSHeapSize??null;
-    gate.stop();return {stats,assigned,heap,top:surface.scrollTop};
+    return {stats,assigned,heap,top:surface.scrollTop,noiseScans:stats.railScans-beforeNoise.railScans,noiseGeometryReads:stats.geometryReads-beforeNoise.geometryReads};
    });
    assert.ok(end.stats.active<=2,'shared speculative cap');
-   if(mode==='gated')assert.equal(end.stats.armed,true);
-   console.log('MF_POSTER_STRESS '+JSON.stringify({count,mode,start,initialRequests,jump,end,requests:requests.length-before,posterBytes:poster.length}));
+   if(mode==='gated'){assert.equal(end.stats.armed,true);assert.equal(end.noiseScans,0,'unrelated load events must not re-scan rails');}
+   const endHeap=await cdp.send('Runtime.getHeapUsage');
+   await page.evaluate(()=>window.__mfBenchGate.stop());
+   await cdp.detach();
+   console.log('MF_POSTER_STRESS '+JSON.stringify({count,mode,start,initialRequests,jump,end,requests:requests.length-before,posterBytes:poster.length,startHeapBytes:startHeap.usedSize,endHeapBytes:endHeap.usedSize}));
    await context.close();
   }
  }finally{await browser.close();await new Promise(r=>server.close(r));}

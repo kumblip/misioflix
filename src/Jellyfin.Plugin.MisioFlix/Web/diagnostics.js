@@ -100,9 +100,9 @@
   }
   // Geometry includes clipping scroll containers; never promotes an image
   // merely because the browser's lazy-loading distance includes it.
-  function posterAreaClip(win,area,viewport=null,verticalScroller=null){
+  function posterAreaClip(win,area,viewport=null,verticalScroller=null,bounds=null){
     if(!area?.isConnected||win.document?.hidden)return null;
-    const r=area.getBoundingClientRect();
+    const r=bounds||area.getBoundingClientRect();
     const v=viewport||{left:0,top:0,right:win.innerWidth,bottom:win.innerHeight};
     let clip={left:Math.max(r.left,v.left),top:Math.max(r.top,v.top),right:Math.min(r.right,v.right),bottom:Math.min(r.bottom,v.bottom)};
     if(area.clientWidth>0){clip.left=Math.max(clip.left,r.left+(area.clientLeft||0));clip.right=Math.min(clip.right,r.left+(area.clientLeft||0)+area.clientWidth);}
@@ -115,8 +115,8 @@
     }
     return clip.right<=clip.left||clip.bottom<=clip.top?null:clip;
   }
-  function visiblePosterCards(win,area){
-    const clip=posterAreaClip(win,area);if(!clip)return [];
+  function visiblePosterCards(win,area,knownClip=undefined){
+    const clip=knownClip===undefined?posterAreaClip(win,area):knownClip;if(!clip)return [];
     const visible=(r,c)=>r.width>0&&r.height>0&&Math.min(r.right,c.right)>Math.max(r.left,c.left)&&Math.min(r.bottom,c.bottom)>Math.max(r.top,c.top);
     const cards=[];
     for(const node of area.querySelectorAll('.mf-home-card,.mf-home-resume-card')){
@@ -138,7 +138,7 @@
     const pending=new WeakMap(),observed=new Set(),areas=new Set(),rails=new Set(),railState=new WeakMap(),verticalState=new WeakMap(),speculative=new Map();let frame=0,stopped=false,motion=null,lastInput=-Infinity,armed=false;
     const clock=()=>win.performance?.now?.()??Date.now();
     const inputEvents=['wheel','touchmove','pointerdown','keydown'];
-    const stats={visible:0,speculative:0,promoted:0,horizontal:0,vertical:0,railScans:0,geometryReads:0};
+    const stats={visible:0,speculative:0,promoted:0,horizontal:0,vertical:0,railScans:0,geometryReads:0,settledWakeups:0,ignoredSettled:0,visibleWaits:0,capacityWakeups:0};
     const scrollPosition=node=>node===doc?(win.scrollY??doc.scrollingElement?.scrollTop??0):(node?.scrollTop||0);
     function rememberVertical(node,reset=false){if(node&&(reset||!verticalState.has(node)))verticalState.set(node,{top:scrollPosition(node),at:null});}
     rememberVertical(doc);
@@ -148,6 +148,7 @@
     function release(img){
       const done=speculative.get(img);if(!done)return;
       speculative.delete(img);img.removeEventListener('load',done);img.removeEventListener('error',done);unwatch(img);
+      if(!stopped&&!doc.hidden&&motion?.waitingCapacity&&motion.remaining>0&&clock()-motion.at<=600){motion.waitingCapacity=false;stats.capacityWakeups++;schedule();}
     }
     function admit(img,ahead=false){
       const task=pending.get(img);
@@ -231,10 +232,18 @@
       motion={area,axis:'y',dir:Math.sign(dy),speed,at:now,remaining:2};schedule();
     }
     function onSettled(e){
-      if(!motion||clock()-motion.at>600)return;
-      if(motion.area!==doc&&!motion.area.contains?.(e.target))return;
+      if(!motion||clock()-motion.at>600||motion.remaining<=0)return;
+      // Only a poster actually blocking this motion may wake the selector.
+      // An unrelated image load must not scan every rail again.
+      if(!motion.waiting?.has(e.target)){stats.ignoredSettled++;return;}
+      motion.waiting.delete(e.target);stats.settledWakeups++;
       if(motion.axis==='x')areas.add(motion.area);
       schedule();
+    }
+    function waitForVisible(m,cards){
+      const blockers=cards.map(x=>x.img).filter(img=>img&&(pending.has(img)||!img.complete));
+      if(!blockers.length)return false;
+      m.waiting=new WeakSet(blockers);stats.visibleWaits++;return true;
     }
     function verticalCandidates(m,distance){
       const area=m.area,viewport=area===doc?{left:0,top:0,right:win.innerWidth,bottom:win.innerHeight}:posterAreaClip(win,area);
@@ -244,17 +253,17 @@
         if(!root.contains(rail)||area!==doc&&!area.contains?.(rail))continue;
         stats.geometryReads++;const r=rail.getBoundingClientRect();
         if(r.width<=0||r.height<=0||r.right<=viewport.left||r.left>=viewport.right)continue;
-        if(r.bottom>viewport.top&&r.top<viewport.bottom){visible.push(rail);continue;}
+        if(r.bottom>viewport.top&&r.top<viewport.bottom){visible.push({rail,bounds:r});continue;}
         const gap=m.dir>0?r.top-viewport.bottom:viewport.top-r.bottom;
-        if(gap>=0&&gap<=distance)near.push({rail,gap});
+        if(gap>=0&&gap<=distance)near.push({rail,gap,bounds:r});
       }
       // Never compete with a visible, already mounted poster in this scroll
       // surface. Only the nearest upcoming rail is inspected for candidates.
-      if(visible.some(r=>visiblePosterCards(win,r).some(({img})=>img&&(pending.has(img)||!img.complete))))return [];
+      if(waitForVisible(m,visible.flatMap(({rail,bounds})=>visiblePosterCards(win,rail,posterAreaClip(win,rail,null,null,bounds)))))return [];
       near.sort((a,b)=>a.gap-b.gap);
       const expanded={...viewport};if(m.dir>0)expanded.bottom+=distance;else expanded.top-=distance;
-      for(const {rail} of near){
-        const clip=posterAreaClip(win,rail,expanded,area===doc?doc.scrollingElement:area);if(!clip)continue;
+      for(const {rail,bounds} of near){
+        const clip=posterAreaClip(win,rail,expanded,area===doc?doc.scrollingElement:area,bounds);if(!clip)continue;
         const candidates=[];
         for(const img of rail.querySelectorAll(selector)){
           if(!pending.has(img)||!root.contains(img)||img.checkVisibility&&!img.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))continue;
@@ -268,12 +277,14 @@
       return [];
     }
     function aheadCandidates(m){
-      if(!m||m.remaining<=0||clock()-m.at>600||!networkAllows()||speculative.size>=2)return [];
+      if(!m||m.remaining<=0||clock()-m.at>600||!networkAllows())return [];
+      m.waiting=null;m.waitingCapacity=false;
+      if(speculative.size>=2){m.waitingCapacity=true;return [];}
       const distance=Math.min(320,Math.max(80,100+m.speed*120));
       if(m.axis==='y')return verticalCandidates(m,distance);
       const area=m.area,clip=posterAreaClip(win,area);if(!clip)return [];
-      const visible=visiblePosterCards(win,area);
-      if(!visible.length||visible.some(({img})=>img&&(pending.has(img)||!img.complete)))return [];
+      const visible=visiblePosterCards(win,area,clip);
+      if(!visible.length||waitForVisible(m,visible))return [];
       const candidates=[];
       for(const img of area.querySelectorAll(selector)){
         if(!pending.has(img)||!root.contains(img)||img.checkVisibility&&!img.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))continue;
@@ -301,6 +312,7 @@
       // Finish all reads before writes. Do not start speculation in a frame
       // that still needs to assign visible sources; load/error wakes it later.
       const ahead=ready.size?[]:aheadCandidates(motion);
+      if(ready.size&&motion&&motion.remaining>0&&clock()-motion.at<=600)motion.waiting=new WeakSet(ready);
       for(const img of ready)admit(img);
       for(const img of ahead)if(admit(img,true))motion.remaining--;
     }

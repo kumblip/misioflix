@@ -1,4 +1,4 @@
-name: United — widoczne plakaty F.2c.2d
+name: United — widoczne plakaty F.2c.2e
 
 on:
   push:
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Testy klienta United i IndexedDB F.2c.2d
+      - name: Testy klienta United i IndexedDB F.2c.2e
         run: |
           node --check src/Jellyfin.Plugin.MisioFlix/Web/home.js
           node --check src/Jellyfin.Plugin.MisioFlix/Web/united-views.js
@@ -41,11 +41,11 @@ jobs:
           git fetch --depth=1 origin 0367039e33b5154e5bc3119a229537305f041861
           git show 0367039e33b5154e5bc3119a229537305f041861:src/Jellyfin.Plugin.MisioFlix/Web/united-catalog.js > "$RUNNER_TEMP/mf-f2b1-catalog.js"
           MF_BENCH_REFERENCE_CATALOG="$RUNNER_TEMP/mf-f2b1-catalog.js" NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-browser.cjs --http-compare
-      - name: Benchmark widocznych plakatów F.2c.2d
+      - name: Benchmark widocznych plakatów F.2c.2e
         run: |
-          git fetch --depth=1 origin 634a1a2a3d8f7641ea8d2bf8e54bd0bc742b26bf
-          git show 634a1a2a3d8f7641ea8d2bf8e54bd0bc742b26bf:src/Jellyfin.Plugin.MisioFlix/Web/diagnostics.js > "$RUNNER_TEMP/mf-f2c2c-diagnostics.js"
-          MF_POSTER_REFERENCE="$RUNNER_TEMP/mf-f2c2c-diagnostics.js" MF_POSTER_SAMPLES=5 NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-posters.cjs
+          git fetch --depth=1 origin 85287870fef163ff6708e157f51476d2fddbd358
+          git show 85287870fef163ff6708e157f51476d2fddbd358:src/Jellyfin.Plugin.MisioFlix/Web/diagnostics.js > "$RUNNER_TEMP/mf-f2c2d-diagnostics.js"
+          MF_POSTER_REFERENCE="$RUNNER_TEMP/mf-f2c2d-diagnostics.js" MF_POSTER_SAMPLES=5 NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-posters.cjs
       - name: Wersja SDK
         run: dotnet --info
       - name: Testy SQLite

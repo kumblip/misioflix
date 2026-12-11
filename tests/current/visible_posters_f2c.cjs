@@ -64,7 +64,8 @@ console.log('PASS F.2c.2a: frame coalescing, read/write ordering, clipped geomet
  listeners.get('wheel')({isTrusted:true});now+=100;left=20;win3.navigator.connection.saveData=true;listeners.get('scroll')({target:area});flush();assert.equal(order.length,0);
  win3.navigator.connection.saveData=false;now+=100;left=30;allowed=false;listeners.get('scroll')({target:area});flush();assert.equal(order.length,0);
  allowed=true;now+=100;left=40;loaded.complete=false;listeners.get('scroll')({target:area});flush();assert.equal(order.length,0);
- loaded.complete=true;docListeners.get('load')({target:loaded});flush();assert.deepEqual(order,[next,next2]);assert.equal(next.fetchPriority,'low');assert.equal(l.stats().active,2);
+ for(let i=0;i<30;i++)docListeners.get('load')({target:img()});assert.equal(frames.size,0,'unrelated loads never wake speculation');assert.equal(l.stats().ignoredSettled,30);
+ loaded.complete=true;docListeners.get('load')({target:loaded});flush();assert.deepEqual(order,[next,next2]);assert.equal(l.stats().settledWakeups,1);assert.equal(next.fetchPriority,'low');assert.equal(l.stats().active,2);
  callback([entry(next)]);assert.equal(next.fetchPriority,'auto');assert.equal(l.stats().promoted,1);
  next.finish();next2.finish();assert.equal(l.stats().active,0);
  now+=100;left=35;listeners.get('scroll')({target:area});flush();assert.deepEqual(order,[next,next2,behind]);
@@ -96,3 +97,5 @@ console.log('PASS F.2c.2b: user motion, network/CPU holds, visible-first, two ah
 console.log('PASS F.2c.2c: vertical direction, no restoration speculation, visible-first, clipped upcoming rail, shared budget');
 
 console.log('PASS F.2c.2d: baseline-only passive scroll, no speculative load listeners before trusted interaction');
+
+console.log('PASS F.2c.2e: targeted completion wakeups, no speculative frames on unrelated loads');
