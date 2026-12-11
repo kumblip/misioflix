@@ -352,6 +352,17 @@
         if(!old||old.refs!==refs||old.json!==json)s.shared.put({key,json,refs});
       }));
     }
+    // Yield to the IDB request event loop without leaving the transaction.
+    // The next chunk is queued inside the previous chunk's last success.
+    function putChunks(values,put,safe,done){
+      const iterator=values[Symbol.iterator]();
+      function next(){
+        let last=null;
+        for(let i=0;i<256;i++){const value=iterator.next();if(value.done){if(last)readReq(last,safe,done);else done();return;}last=put(value.value);}
+        readReq(last,safe,next);
+      }
+      next();
+    }
     async function save(key,baseRevision,packet,bytes,full){
       if(bytes>limit)return false;const prepEnd=phase("persistPrepare");let prepared;try{prepared=await prepare(key,packet);}finally{prepEnd();}
       const transactionEnd=phase("persistTransaction");let result;try{result=await tx('readwrite',(s,done,safe)=>{
@@ -371,13 +382,8 @@
             function commit(){
               if(!delta){s.rows.delete(range(key));s.malEntries.delete(range(key));}
               for(const id of packet.removed)s.rows.delete([key,id]);
-              for(const {row} of prepared.changed)s.rows.put(row);
               for(const evict of evicted){s.snapshots.delete(evict);s.meta.delete(evict);s.rows.delete(range(evict));s.malEntries.delete(range(evict));}
-              if(emptyRows&&new Set(prepared.changed.map(x=>x.row.id)).size===prepared.changed.length){
-                // Entire rows store was empty inside this transaction.
-                const refs=new Map();for(const {row,json} of prepared.changed){const old=refs.get(row.sharedKey);need(!old||old.json===json,'Conflicting United shared metadata');refs.set(row.sharedKey,{key:row.sharedKey,json,refs:(old?.refs||0)+1});}
-                for(const value of refs.values())s.shared.put(value);
-              }else adjustReferences(s,oldRows,prepared.changed,safe);
+              function finish(){
               if(headerChanged){const before=new Map(previousParts.map(p=>[p.part,p.value]));
                 for(const part of before.keys())if(!prepared.header.parts.has(part))s.malEntries.delete([key,part]);
                 for(const [part,value] of prepared.header.parts)if(before.get(part)!==value)s.malEntries.put({key,part,value});
@@ -385,6 +391,17 @@
               const {changed,removed,headerJson,carouselViews,removedCarouselViews,...manifest}=packet;
               s.snapshots.put({key,format:3,headerHash:prepared.headerHash,headerLayout:prepared.header.layout,packet:{...manifest,mode:'full',baseRevision:null},viewIndexes:old?.packet?.revision===packet.revision?old.viewIndexes:undefined});
               s.meta.put({key,bytes,at:Date.now(),revision:packet.revision,startup:prepared.startup});done({full:!delta,changed:packet.changed.length,removed:packet.removed.length});
+              }
+              if(emptyRows&&new Set(prepared.changed.map(x=>x.row.id)).size===prepared.changed.length){
+                const refs=new Map();
+                putChunks(prepared.changed,({row,json})=>{
+                  const old=refs.get(row.sharedKey);need(!old||old.json===json,'Conflicting United shared metadata');refs.set(row.sharedKey,{key:row.sharedKey,json,refs:(old?.refs||0)+1});
+                  return s.rows.put(row);
+                },safe,()=>putChunks(refs.values(),value=>s.shared.put(value),safe,finish));
+              }else{
+                for(const {row} of prepared.changed)s.rows.put(row);
+                adjustReferences(s,oldRows,prepared.changed,safe);finish();
+              }
             }
             if(!requests.length)commit();else{let left=requests.length;for(const [request,consume] of requests)readReq(request,safe,value=>{consume(value);if(!--left)commit();});}
           });

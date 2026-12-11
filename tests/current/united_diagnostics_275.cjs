@@ -34,3 +34,8 @@ d.start();d.united('home-first-card',{mount:9,elapsedMs:15,railKind:1,id:'SECRET
 assert.ok(d.snapshot().markers.some(m=>m.event==='united-home-first-card'&&m.mount===9&&m.elapsedMs===15));
 assert.ok(!JSON.stringify(d.snapshot().markers).includes('SECRET'));d.stop();
 console.log('PASS F.1: startup layout milestones, visibility, preview vs complete, privacy');
+
+d.start();d.united('home-poster-rail-settled',{mount:9,elapsedMs:45,railKind:2,posters:4,loaded:2,missing:1,errors:1,url:'SECRET'});
+assert.ok(d.snapshot().markers.some(m=>m.event==='united-home-poster-rail-settled'&&m.posters===4&&m.loaded===2&&m.missing===1&&m.errors===1));
+assert.ok(!JSON.stringify(d.snapshot().markers).includes('SECRET'));d.stop();
+console.log('PASS F.2b.2: poster marker counts and privacy');

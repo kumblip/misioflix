@@ -1,4 +1,4 @@
-name: United — SHA-256 i rekonstrukcja F.2b.1
+name: United — plakaty i responsywność F.2b.2
 
 on:
   push:
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Testy klienta United i IndexedDB F.2b.1
+      - name: Testy klienta United i IndexedDB F.2b.2
         run: |
           node --check src/Jellyfin.Plugin.MisioFlix/Web/home.js
           node --check src/Jellyfin.Plugin.MisioFlix/Web/united-views.js
@@ -35,9 +35,11 @@ jobs:
           "$RUNNER_TEMP/mf-browser/node_modules/.bin/playwright" install --with-deps chromium
       - name: Benchmark Chromium secure i HTTP F.2b.1
         run: |
-          git fetch --depth=1 origin e524a36d75043c7a6350b013d67983c35fdf9d82
-          git show e524a36d75043c7a6350b013d67983c35fdf9d82:src/Jellyfin.Plugin.MisioFlix/Web/united-catalog.js > "$RUNNER_TEMP/mf-f2a-catalog.js"
-          MF_BENCH_REFERENCE_CATALOG="$RUNNER_TEMP/mf-f2a-catalog.js" NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-browser.cjs --http-compare
+          git fetch --depth=1 origin 0367039e33b5154e5bc3119a229537305f041861
+          git show 0367039e33b5154e5bc3119a229537305f041861:src/Jellyfin.Plugin.MisioFlix/Web/united-catalog.js > "$RUNNER_TEMP/mf-f2b1-catalog.js"
+          MF_BENCH_REFERENCE_CATALOG="$RUNNER_TEMP/mf-f2b1-catalog.js" NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-browser.cjs --http-compare
+      - name: Benchmark widocznych plakatów F.2b.2
+        run: NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-posters.cjs
       - name: Wersja SDK
         run: dotnet --info
       - name: Testy SQLite

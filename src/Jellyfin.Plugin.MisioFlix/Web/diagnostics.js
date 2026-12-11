@@ -98,6 +98,86 @@
     mark('home-mount');
     return {mark,note,stop(){stopped=true;if(frame)win.cancelAnimationFrame(frame);frame=0;pending.clear();}};
   }
+  // Geometry includes clipping scroll containers; never promotes an image
+  // merely because the browser's lazy-loading distance includes it.
+  function visiblePosterCards(win,area){
+    if(!area?.isConnected||win.document?.hidden)return [];
+    const intersect=(a,b)=>({left:Math.max(a.left,b.left),top:Math.max(a.top,b.top),right:Math.min(a.right,b.right),bottom:Math.min(a.bottom,b.bottom)});
+    const visible=(r,c)=>r.width>0&&r.height>0&&Math.min(r.right,c.right)>Math.max(r.left,c.left)&&Math.min(r.bottom,c.bottom)>Math.max(r.top,c.top);
+    let clip=intersect(area.getBoundingClientRect(),{left:0,top:0,right:win.innerWidth,bottom:win.innerHeight});
+    for(let n=area.parentElement;n&&n!==win.document?.documentElement;n=n.parentElement){
+      const style=win.getComputedStyle?.(n);if(!style)continue;
+      const r=n.getBoundingClientRect();
+      if(/^(auto|scroll|hidden|clip|overlay)$/.test(style.overflowX)){clip.left=Math.max(clip.left,r.left+n.clientLeft);clip.right=Math.min(clip.right,r.left+n.clientLeft+n.clientWidth);}
+      if(/^(auto|scroll|hidden|clip|overlay)$/.test(style.overflowY)){clip.top=Math.max(clip.top,r.top+n.clientTop);clip.bottom=Math.min(clip.bottom,r.top+n.clientTop+n.clientHeight);}
+    }
+    if(clip.right<=clip.left||clip.bottom<=clip.top)return [];
+    const cards=[];
+    for(const node of area.querySelectorAll('.mf-home-card,.mf-home-resume-card')){
+      if(!node.isConnected||!visible(node.getBoundingClientRect(),clip)||node.checkVisibility&&!node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))continue;
+      const img=node.querySelector('img.mf-home-cover,.mf-home-resume-poster img');
+      // Cards without a poster are counted as missing; collection mosaics
+      // and decorative images do not masquerade as a primary poster.
+      if(img&&!visible(img.getBoundingClientRect(),clip))continue;
+      cards.push({node,img});
+    }
+    return cards;
+  }
+  function createHomePosterPriority(win,valid=()=>true,max=4){
+    let frame=0,stopped=false,used=0;const pending=new Set(),promoted=new WeakSet();
+    const events=['wheel','touchstart','pointerdown','keydown'];
+    const stop=()=>{if(stopped)return;stopped=true;if(frame)win.cancelAnimationFrame(frame);pending.clear();for(const name of events)win.removeEventListener(name,stop,true);win.clearTimeout(timer);};
+    const timer=win.setTimeout(stop,5000);
+    for(const name of events)win.addEventListener(name,stop,true);
+    function check(){frame=0;if(stopped||!valid()){stop();return;}
+      for(const area of pending){for(const {img} of visiblePosterCards(win,area)){
+        if(!img||img.complete&&img.naturalWidth>0||promoted.has(img))continue;
+        promoted.add(img);img.fetchPriority='high';img.loading='eager';if(++used>=max){stop();return;}
+      }}pending.clear();
+    }
+    return {note(area){if(stopped||!valid()||!area)return;pending.add(area);if(!frame)frame=win.requestAnimationFrame(check);},stop};
+  }
+  function createPosterStartupProbe(win,mark,valid=()=>true){
+    const areas=new Map(),failed=new WeakSet();let frame=0,stopped=false,cohort=null,first=false,settled=false;
+    const interactions=['wheel','touchstart','pointerdown','keydown'];
+    function stop(){if(stopped)return;stopped=true;if(frame)win.cancelAnimationFrame(frame);areas.clear();cohort=null;
+      win.document.removeEventListener('load',event,true);win.document.removeEventListener('error',event,true);
+      for(const name of interactions)win.removeEventListener(name,stop,true);win.clearTimeout(timer);}
+    const timer=win.setTimeout(stop,15000);
+    function queue(){if(!stopped&&!frame)frame=win.requestAnimationFrame(check);}
+    function event(e){if(stopped||e.target?.tagName!=='IMG')return;if(e.type==='error')failed.add(e.target);
+      if(cohort?.cards.some(c=>c.img===e.target)||[...areas.keys()].some(a=>a.contains(e.target)))queue();}
+    function check(){
+      frame=0;if(stopped||!valid()){stop();return;}if(win.document.hidden)return;
+      if(cohort&&!cohort.area.isConnected){cohort=null;}
+      for(const [area,kind] of areas){
+        if(!area.isConnected){areas.delete(area);continue;}
+        const cards=visiblePosterCards(win,area);
+        if(!cards.length)continue;
+        if(!first&&cards.some(c=>c.img?.complete&&c.img.naturalWidth>0)){
+          first=true;mark('home-first-poster',{railKind:kind});
+        }
+        if(!settled&&!cohort&&kind===2)cohort={area,cards};
+      }
+      if(cohort&&!settled){
+        const {cards,area}=cohort;
+        // A replaced cohort is not a completed first page. Image errors
+        // may remove the img, but the original card must still belong here.
+        if(cards.some(c=>!c.node.isConnected||!area.contains(c.node))){cohort=null;queue();return;}
+        let loaded=0,missing=0,errors=0;
+        for(const {img} of cards){if(!img)missing++;else if(failed.has(img)||img.complete&&!img.naturalWidth)errors++;else if(img.complete&&img.naturalWidth>0)loaded++;}
+        if(loaded+missing+errors===cards.length){
+          settled=true;const counts={railKind:2,posters:cards.length,loaded,missing,errors};
+          mark('home-poster-rail-settled',counts);
+          if(loaded===cards.length)mark('home-first-complete-poster-rail',counts);
+        }
+      }
+      if(first&&settled)stop();
+    }
+    win.document.addEventListener('load',event,true);win.document.addEventListener('error',event,true);
+    for(const name of interactions)win.addEventListener(name,stop,true);
+    return {note(area,kind){if(stopped||!valid()||!area)return;areas.set(area,kind);queue();},stop};
+  }
   function createBrowserSampler(win,{valid=()=>true,onLimit=()=>{},capacity=720,interval=5000,onSample=()=>{}}={}) {
     const perf=win.performance, doc=win.document;
     const version=String(doc?.currentScript?.src||'').match(/[?&]v=(\d+\.\d+\.\d+\.\d+)(?:&|$)/)?.[1]||'0.4.269.0';
@@ -167,9 +247,9 @@
     function mark(label='checkpoint'){if(!active||!valid())return;const event=['checkpoint','scroll-start','lag','scroll-end','home','library','search','details','playback'].includes(label)?label:'checkpoint';keep(markers,{atMs:round(clock()-started),route:current,visit:routeSerial,event},128);sample(event);}
     // Fixed vocabulary + numeric counts only: no URL, item IDs, profile or revision hashes.
     function united(event,counts={}){
-      if(!active||!valid()||!['request-empty','request-disk','request-ram','request-candidate','response-full','response-delta','response-unchanged','published','request-failed','cleared','suspended','superseded','mutation','player-returned','media-playing','media-ended','media-pause','home-mount','home-shell','home-first-card','home-first-preview-rail','home-first-complete-rail','home-startup-tasks-settled'].includes(event))return;
+      if(!active||!valid()||!['request-empty','request-disk','request-ram','request-candidate','response-full','response-delta','response-unchanged','published','request-failed','cleared','suspended','superseded','mutation','player-returned','media-playing','media-ended','media-pause','home-mount','home-shell','home-first-card','home-first-preview-rail','home-first-complete-rail','home-startup-tasks-settled','home-first-poster','home-poster-rail-settled','home-first-complete-poster-rail'].includes(event))return;
       if(liveRoute()!==current)transition();
-      const safe={};for(const k of ['rows','changed','removed','headerEdits','carouselViews','force','fresh','fullCheck','startup','reasonCode','mount','elapsedMs','railKind'])if(Number.isSafeInteger(counts?.[k])&&counts[k]>=0)safe[k]=counts[k];
+      const safe={};for(const k of ['rows','changed','removed','headerEdits','carouselViews','force','fresh','fullCheck','startup','reasonCode','mount','elapsedMs','railKind','posters','loaded','missing','errors'])if(Number.isSafeInteger(counts?.[k])&&counts[k]>=0)safe[k]=counts[k];
       keep(markers,{atMs:round(clock()-started),route:current,visit:routeSerial,event:'united-'+event,...safe},128);
     }
     function transition(){if(!active||!valid())return;sample('route-end',false);current=liveRoute();routeSerial++;page().visits++;lastOffsets.clear();lastFrame=0;keep(markers,{atMs:round(clock()-started),route:current,visit:routeSerial,event:'route'},128);}
@@ -206,7 +286,7 @@
     }
     return Object.freeze({start,stop,clear,sample,mark,snapshot,observeWork,library,united,isActive:()=>active,generation:()=>generation});
   }
-  return Object.freeze({ createDiagnostics, createBrowserSampler, createHomeStartupProbe, routeKind, resourceKind });
+  return Object.freeze({ createDiagnostics, createBrowserSampler, createHomeStartupProbe, createPosterStartupProbe, createHomePosterPriority, visiblePosterCards, routeKind, resourceKind });
 });
 
 // Browser session: explicit opt-in, bounded same-tab checkpoints, no automatic upload.
@@ -339,7 +419,7 @@ if (typeof window !== 'undefined' && window.MisioFlixDiagnostics && !window.Misi
       library(event,offset,returned,appended){if(owner){guard();sampler.library(event,offset,returned,appended);}},
       mark(label){guard();sampler.mark(label);},
       united(event,counts){if(owner){guard();sampler.united(event,counts);}},
-      homeStartup(mount){if(!owner)return null;guard();if(!sampler.isActive())return null;const gen=sampler.generation();return window.MisioFlixDiagnostics.createHomeStartupProbe(window,mount,(event,counts)=>this.united(event,counts),()=>sampler.isActive()&&sampler.generation()===gen&&scope()===owner);},
+      homeStartup(mount){if(!owner)return null;guard();if(!sampler.isActive())return null;const gen=sampler.generation(),valid=()=>sampler.isActive()&&sampler.generation()===gen&&scope()===owner;const layout=window.MisioFlixDiagnostics.createHomeStartupProbe(window,mount,(event,counts)=>this.united(event,counts),valid);const posters=window.MisioFlixDiagnostics.createPosterStartupProbe(window,layout.mark,valid);return {mark:layout.mark,note(area,kind){layout.note(area,kind);posters.note(area,kind);},stop(){layout.stop();posters.stop();}};},
       pause(){guard();if(scope()===owner)pause();},
       resume(){guard();if(owner&&!sampler.isActive())this.setEnabled(true);},
       export(){guard();if(owner&&scope()===owner)download(this.snapshot(),'MisioFlix-browser-diagnostics.json');},

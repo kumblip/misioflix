@@ -2821,7 +2821,7 @@
     const details=nativeDetails(item.id,item.serverId); // series root, or movie root
     const link=own('div','mf-home-resume-poster');
     const image=imageFor(item);
-    if(image){const img=own('img','');img.src=image;img.loading='lazy';img.alt='';link.appendChild(img);}
+    if(image){const img=own('img','');img.loading='lazy';img.decoding='async';img.alt='';img.src=image;link.appendChild(img);}
     const body=own('div','mf-home-resume-content');
     append(body,own('div','mf-home-resume-title',item.title||''));
     const label=entry.season!=null&&entry.episode!=null?`S${entry.season}:E${entry.episode}`:entry.nextUp?'Następny odcinek':'Film';
@@ -7047,8 +7047,8 @@
     void load();return page;
   }
 
-  let startupProbe=null;
-  function noteStartupRail(area,kind){startupProbe?.note(area,kind);}
+  let startupProbe=null,startupPosterPriority=null;
+  function noteStartupRail(area,kind){startupProbe?.note(area,kind);startupPosterPriority?.note(area);}
   function mount(host){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.mount');try{
     if(mounting)return;
     mounting=true;
@@ -7056,6 +7056,7 @@
       epoch++;homeViewIdentity=registryIdentity();historyIndexCache=null;carouselFactsCache=null;clearFinishFacts();
       const serial=epoch;
       startupProbe?.stop();startupProbe=window.MisioFlixDiagnosticSession?.homeStartup?.(serial)||null;
+      startupPosterPriority?.stop();startupPosterPriority=window.MisioFlixDiagnostics?.createHomePosterPriority?.(window,()=>isCurrent(serial))||null;
       homePreferences={pins:[],genres:[],libraries:null,genreOrder:[]};homePreferencesReady=false;homePreferencesBusy=false;
       recommendationCatalogReady=false;defaultRecommendationPresets=[];recommendationGenreOptions.clear();closeGenrePicker();
       homeRoot=own('div','mf-home-0412');
@@ -7114,7 +7115,7 @@
     }finally{mounting=false;}
   }finally{mfPerfEnd243?.();}}
   function unmountHome(){
-    startupProbe?.stop();startupProbe=null;
+    startupProbe?.stop();startupProbe=null;startupPosterPriority?.stop();startupPosterPriority=null;
     if(homeRoot?.classList.contains('mf-collections-page-active'))rememberCollectionsView();else if(homeRoot)rememberHomeView();
     stopUnitedPartial(unitedState);
     stopHomePositionRestore();
