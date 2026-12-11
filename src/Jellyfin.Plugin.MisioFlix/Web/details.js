@@ -483,8 +483,9 @@
   // image, modify a BoxSet or move any Jellyfin-owned DOM node.
   async function showCollectionDetailPreview(page,item,id,serial){
     if(String(item?.Type)!=='BoxSet' || item?.ImageTags?.Primary || item?.PrimaryImageTag)return;
-    const uid=userId(),activeToken=token();
+    const uid=userId(),activeToken=token(),ownerServer=serverId();
     if(!valid(uid)||!activeToken || !valid(id))return;
+    const current=()=>serial===generation&&itemRoute()===id&&page.isConnected&&compact(userId())===compact(uid)&&token()===activeToken&&serverId()===ownerServer;
     const container=page.querySelector('.detailPagePrimaryContainer > .detailImageContainer');
     const host=container?.querySelector('.cardImageContainer')||container;
     if(!host || host.querySelector(':scope > .mf-detail-collection-preview'))return;
@@ -499,7 +500,7 @@
       const response=await fetch(url,{headers:headers(),signal:controller.signal});
       if(!response.ok)return;
       const data=await response.json();
-      if(serial!==generation || itemRoute()!==id || !page.isConnected || token()!==activeToken)return;
+      if(!current())return;
       const ids=(Array.isArray(data.Items)?data.Items:[])
         .filter(row=>valid(row?.Id)&&row?.ImageTags?.Primary)
         .slice(0,4).map(row=>compact(row.Id));
@@ -509,7 +510,7 @@
       ids.forEach(childId=>{
         const img=create('img');
         img.loading='lazy';img.decoding='async';img.alt='';
-        img.src='/Items/'+encodeURIComponent(childId)+'/Images/Primary?maxHeight=480&quality=82';
+        const assign=bounds=>{if(!current())return;const height=window.MisioFlixDiagnostics?.nativePosterSize?.(bounds,window.devicePixelRatio,'height',480)??480;img.src='/Items/'+encodeURIComponent(childId)+'/Images/Primary?maxHeight='+height+'&quality=82';};
         img.addEventListener('error',()=>{
           img.remove();
           if(!poster.childElementCount){
@@ -517,6 +518,7 @@
           }else poster.dataset.count=String(poster.childElementCount);
         },{once:true});
         poster.append(img);
+        if(!window.MisioFlixDiagnostics?.deferNativePoster?.(window,img,assign,current))assign();
       });
       poster.dataset.count=String(poster.childElementCount);
       host.classList.add('mf-detail-collection-preview-host');
@@ -601,12 +603,15 @@
       nativeCard.append(card);container.append(nativeCard);
     }
     card.setAttribute('aria-label', label+(subtitle?' — '+subtitle:''));
-    const imageUrl = image && valid(id) ? `/Items/${compact(id)}/Images/Primary?maxWidth=360&quality=78` : '';
-    if (imageUrl) {
+    const route=itemRoute(),renderUser=compact(userId()),renderServer=serverId(),renderToken=token();
+    if (image && valid(id)) {
       const picture=create('img','mf-detail-quick-thumb');
-      picture.alt=''; picture.loading='lazy';picture.src=imageUrl;
+      picture.alt='';picture.loading='lazy';picture.decoding='async';
+      const current=()=>serial===generation&&itemRoute()===route&&compact(userId())===renderUser&&serverId()===renderServer&&token()===renderToken&&!!renderToken&&card.isConnected;
+      const assign=bounds=>{const width=window.MisioFlixDiagnostics?.nativePosterSize?.(bounds,window.devicePixelRatio,'width',360)??360;picture.src=`/Items/${compact(id)}/Images/Primary?maxWidth=${width}&quality=78`;};
       picture.addEventListener('error',()=>{picture.remove();card.classList.add('mf-detail-quick-no-thumb');},{once:true});
       card.appendChild(picture);
+      if(!window.MisioFlixDiagnostics?.deferNativePoster?.(window,picture,assign,current))assign();
     }
     const body=create('span','mf-detail-quick-text');
     body.append(create('span','mf-detail-quick-label',label),create('span','mf-detail-quick-subtitle',subtitle||''));
@@ -618,7 +623,6 @@
     }
     const play=globalThis.MisioFlixMarks.playGlyph(create,{cls:'mf-detail-quick-icon',text:'▶'});
     card.append(body,play);
-    const route=itemRoute(),renderUser=compact(userId()),renderServer=serverId();
     card.addEventListener('click',event=>{
       const stop=()=>{event.preventDefault();event.stopImmediatePropagation();};
       const page=activeDetailsPage(itemRoute());

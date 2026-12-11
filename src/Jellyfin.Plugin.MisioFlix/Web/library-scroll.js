@@ -188,24 +188,25 @@
   // .cardContent > .cardImageContainer. Cloning a card and replacing the
   // container's background does NOT replace that image; a missing image leaves
   // a black box. Use the current item's Primary URL and rebuild only the media.
-  function imageUrl(item,kind){
+  function imageUrl(item,kind,bounds=null,dpr=1){
     const itemId=guid(item?.Id);
     if(!itemId)return '';
     const tag=item?.ImageTags?.[kind] || '';
-    let url='/Items/'+encodeURIComponent(itemId)+'/Images/'+encodeURIComponent(kind)+'?maxHeight=460&quality=90';
+    const height=globalThis.window?.MisioFlixDiagnostics?.nativePosterSize?.(bounds,dpr,kind==='Primary'?'height':'landscapeHeight',460)??460;
+    let url='/Items/'+encodeURIComponent(itemId)+'/Images/'+encodeURIComponent(kind)+'?maxHeight='+height+'&quality=90';
     if(tag)url+='&tag='+encodeURIComponent(tag);
     return url;
   }
-  function imageCandidates(item){
+  function imageCandidates(item,bounds=null,dpr=1){
     const result=[];
     // Try Primary even when the lightweight Items response omits ImageTags.
     // Jellyfin still resolves /Images/Primary for a real poster in that case.
     if(item?.ImageTags?.Primary || item?.HasPrimaryImage || item?.Type==='Series' || item?.Type==='Movie' || item?.Type==='BoxSet'){
-      result.push(imageUrl(item,'Primary'));
+      result.push(imageUrl(item,'Primary',bounds,dpr));
     }
-    if(item?.ImageTags?.Thumb)result.push(imageUrl(item,'Thumb'));
-    if(item?.ImageTags?.Backdrop?.length)result.push(imageUrl(item,'Backdrop'));
-    if(!result.length)result.push(imageUrl(item,'Primary'));
+    if(item?.ImageTags?.Thumb)result.push(imageUrl(item,'Thumb',bounds,dpr));
+    if(item?.ImageTags?.Backdrop?.length)result.push(imageUrl(item,'Backdrop',bounds,dpr));
+    if(!result.length)result.push(imageUrl(item,'Primary',bounds,dpr));
     return [...new Set(result.filter(Boolean))];
   }
   function installPoster(card,item){
@@ -224,16 +225,18 @@
     image.alt=String(item.Name||'');
     image.loading='lazy';
     image.decoding='async';
-    const urls=imageCandidates(item);
-    let index=0;
+    let urls=[],index=0;
+    const owner=cacheScope(api(),api()?.getCurrentUserId?.()),pageRoute=route()?.key,expected=guid(item.Id);
+    const current=()=>!!owner&&owner===cacheScope(api(),api()?.getCurrentUserId?.())&&pageRoute===route()?.key&&card.isConnected&&guid(card.getAttribute('data-id'))===expected&&card.contains(image);
     image.addEventListener('error',()=>{
       index++;
-      if(index<urls.length)image.src=urls[index];
+      if(current()&&index<urls.length)image.src=urls[index];
       else image.remove();
     });
-    if(urls.length)image.src=urls[0];
     cover.appendChild(image);
     surface.appendChild(cover);
+    const assign=bounds=>{urls=imageCandidates(item,bounds,window.devicePixelRatio);if(urls.length)image.src=urls[0];};
+    if(!window.MisioFlixDiagnostics?.deferNativePoster?.(window,image,assign,current))assign();
   }
   function makeCard(item,s){
     const template=s.template;

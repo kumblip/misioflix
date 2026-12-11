@@ -130,3 +130,23 @@ console.log('PASS F.2c.3b: reused node reports readiness without a speculative s
  off();b();c();assert.equal(wakes,1);assert.equal(budget.stats().active,0);
 }
 console.log('PASS F.2c.3d: shared budget, immediate release, idempotent leases and unsubscribe');
+
+{
+ const {nativePosterSize,createNativePosterLoader}=require('../../src/Jellyfin.Plugin.MisioFlix/Web/diagnostics.js');
+ assert.equal(nativePosterSize({width:69,height:59},1,'width',360),120);
+ assert.equal(nativePosterSize({width:69,height:59},2,'width',360),240);
+ assert.equal(nativePosterSize({width:80,height:120},1,'height',340),120);
+ assert.equal(nativePosterSize({width:320,height:180},1,'landscapeHeight',460),240);
+ assert.equal(nativePosterSize(null,1,'width',360),360);
+ const l=createNativePosterLoader(win),node=img(),stale=img(),off=img(),bounds={width:69,height:59};
+ let got;connected.add(node);connected.add(stale);
+ l.defer(node,b=>got=b,()=>true);l.defer(stale,()=>assert.fail('stale scope'),()=>false);
+ l.defer(off,()=>assert.fail('detached'),()=>true);
+ callback([entry(node,0),entry(stale)]);
+ assert.equal(got,undefined);assert.equal(l.stats().rejected,1);
+ callback([{...entry(node),boundingClientRect:bounds}]);assert.equal(got,bounds);
+ connected.add(off);mutation([{addedNodes:[off],removedNodes:[]}]);assert(watched.has(off));
+ connected.delete(off);mutation([{addedNodes:[],removedNodes:[off]}]);assert(!watched.has(off));
+ l.stop();assert.equal(l.stats().observed,0);
+}
+console.log('PASS F.2c.3f: native portrait/landscape sizing, real visibility, stale scope and detach cleanup');

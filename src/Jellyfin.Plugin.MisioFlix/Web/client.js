@@ -593,9 +593,16 @@
     if(!/\/Images\/(?:Thumb|Backdrop)(?:[?\"'\s)]|$)/i.test(raw))return;
     const id=String(card.getAttribute('data-id')||'').toLowerCase().replace(/-/g,'');
     if(!/^[0-9a-f]{32}$/.test(id))return;
-    const url=`/Items/${id}/Images/Primary?maxHeight=460&quality=86`;
-    image.style.backgroundImage=`url(\"${url}\")`;
-    card.setAttribute('data-mf-primary-image','1');
+    const scope=mfPosterScope();
+    const current=()=>card.isConnected&&card.querySelector('.cardImageContainer')===image&&mfCompact(card.getAttribute('data-id'))===id&&cardIsAnimePoster(card)&&String(image.style?.backgroundImage||'')===raw&&scope&&scope===mfPosterScope();
+    const assign=bounds=>{
+      if(!current())return;
+      const height=window.MisioFlixDiagnostics?.nativePosterSize?.(bounds,window.devicePixelRatio,'height',460)??460;
+      const url=`/Items/${id}/Images/Primary?maxHeight=${height}&quality=86`;
+      image.style.backgroundImage=`url(\"${url}\")`;
+      card.setAttribute('data-mf-primary-image','1');
+    };
+    if(scope&&!window.MisioFlixDiagnostics?.deferNativePoster?.(window,image,assign,current))assign();
   }finally{mfPerfEnd243?.();}}
   function resetCardIfReused(card){
     const id=String(card.getAttribute('data-id')||'').toLowerCase().replace(/-/g,'');
@@ -848,6 +855,10 @@
     }catch{}
     return '';
   }
+  function mfPosterScope(){
+    const api=mfApi(),uid=mfCompact(api?.getCurrentUserId?.()),server=mfServerId(),auth=typeof api?.accessToken==='function'?api.accessToken():api?.accessToken;
+    return mfValid(uid)&&typeof auth==='string'&&auth?JSON.stringify([server,uid,auth]):'';
+  }
   function mfLibraryRoute(){
     const hash=window.location?.hash||'';
     return /^#\/(?:list|mixed|movies|tv)\?/i.test(hash) && /[?&](?:parentId|topParentId)=[0-9a-f-]{32,36}/i.test(hash);
@@ -946,9 +957,10 @@
     if(!/^#\/list\?/i.test(window.location?.hash||''))return;
     const api=mfApi();
     const uid=typeof api?.getCurrentUserId==='function'?mfCompact(api.getCurrentUserId()):'';
-    if(folderPreviewUser!==uid){
-      folderPreviewUser=uid;folderPreviewCache.clear();folderLoading.clear();
-      document.querySelectorAll('.card[data-mf-folder-observed]').forEach(card=>card.removeAttribute('data-mf-folder-observed'));
+    const scope=mfPosterScope();
+    if(folderPreviewUser!==scope){
+      folderPreviewUser=scope;folderPreviewCache.clear();folderLoading.clear();
+      document.querySelectorAll('.card[data-mf-folder-observed]').forEach(card=>{folderIO?.unobserve(card);card.removeAttribute('data-mf-folder-observed');card.querySelector('.mf-collection-preview')?.remove();card.classList.remove('mf-collection-has-preview','mf-empty-folder');});
     }
     for(const card of document.querySelectorAll('.card[data-id]')){
       const type=mfFolderType(card);
@@ -963,7 +975,7 @@
         label.setAttribute('aria-hidden','true');surface.appendChild(label);
       }
       // Keep all native Jellyfin buttons, links, progress and item data intact.
-      if(!uid||!mfValid(uid)||!surface||folderPreviewCache.get(uid+':'+mfFolderId(card))==='no-image')continue;
+      if(!scope||!uid||!mfValid(uid)||!surface||folderPreviewCache.get(scope+':'+mfFolderId(card))==='no-image')continue;
       if(!folderIO && typeof IntersectionObserver==='function'){
         folderIO=new IntersectionObserver(entries=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('client.IntersectionObserver.2',entries);try{
           for(const entry of entries){
@@ -978,10 +990,10 @@
   }finally{mfPerfEnd243?.();}}
   async function mfLoadFolderPreview(card){
     const api=mfApi(),uid=typeof api?.getCurrentUserId==='function'?mfCompact(api.getCurrentUserId()):'';
-    const id=mfFolderId(card),type=mfFolderType(card),key=uid+':'+id;
-    if(!mfValid(uid)||!id||!type)return;
+    const id=mfFolderId(card),type=mfFolderType(card),scope=mfPosterScope(),key=scope+':'+id;
+    if(!scope||!mfValid(uid)||!id||!type||!card.isConnected||!/^#\/list\?/i.test(window.location?.hash||''))return;
     const cached=folderPreviewCache.get(key);
-    if(cached){mfPaintFolderPreview(card,cached);return;}
+    if(cached){mfPaintFolderPreview(card,cached,scope,id);return;}
     if(folderLoading.has(key))return;
     folderLoading.add(key);
     try{
@@ -994,6 +1006,7 @@
       });
       if(!response.ok)return;
       const data=await response.json();
+      if(scope!==mfPosterScope()||!card.isConnected||mfFolderId(card)!==id||!/^#\/list\?/i.test(window.location?.hash||''))return;
       const children=Array.isArray(data.Items)?data.Items:[];
       if(type==='folder' && children.length===0 && data.TotalRecordCount===0){
         card.classList.add('mf-empty-folder');
@@ -1005,13 +1018,14 @@
         .slice(0,4).map(item=>mfCompact(item.Id));
       // If no children have posters, retain native folder icon unchanged.
       folderPreviewCache.set(key,ids.length?ids:'no-image');
-      if(ids.length && card.isConnected && mfFolderId(card)===id)mfPaintFolderPreview(card,ids);
+      if(ids.length && card.isConnected && mfFolderId(card)===id)mfPaintFolderPreview(card,ids,scope,id);
     }catch{
       // Visual enhancement must never break opening the original folder.
     }finally{folderLoading.delete(key);}
   }
-  function mfPaintFolderPreview(card,ids){
-    if(!Array.isArray(ids)||!ids.length||!card.isConnected)return;
+  function mfPaintFolderPreview(card,ids,scope=mfPosterScope(),folderId=mfFolderId(card)){
+    const current=()=>!!scope&&scope===mfPosterScope()&&card.isConnected&&mfFolderId(card)===folderId&&/^#\/list\?/i.test(window.location?.hash||'');
+    if(!Array.isArray(ids)||!ids.length||!current())return;
     const image=card.querySelector('.cardImageContainer');
     if(!image||image.querySelector(':scope > .mf-collection-preview'))return;
     // Do not replace existing collection posters with a collage.
@@ -1021,8 +1035,9 @@
     grid.setAttribute('aria-hidden','true');
     ids.forEach(id=>{
       const poster=document.createElement('img');poster.loading='lazy';poster.alt='';
-      poster.src='/Items/'+encodeURIComponent(id)+'/Images/Primary?maxHeight=340&quality=82';
-      grid.appendChild(poster);
+      poster.decoding='async';grid.appendChild(poster);
+      const assign=bounds=>{if(!current())return;const height=window.MisioFlixDiagnostics?.nativePosterSize?.(bounds,window.devicePixelRatio,'height',340)??340;poster.src='/Items/'+encodeURIComponent(id)+'/Images/Primary?maxHeight='+height+'&quality=82';};
+      if(!window.MisioFlixDiagnostics?.deferNativePoster?.(window,poster,assign,current))assign();
     });
     image.appendChild(grid);card.classList.add('mf-collection-has-preview');
   }

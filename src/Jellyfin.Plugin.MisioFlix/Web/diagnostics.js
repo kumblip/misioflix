@@ -109,6 +109,48 @@
     const required=Math.ceil(Math.max(h,w*1.5)*density);
     return [120,160,240,320,480,640,720,800,960,1200,1440,1920].find(size=>size>=required)||1920;
   }
+  // Only MisioFlix-owned images/decorations, not Jellyfin's native artwork.
+  function nativePosterSize(bounds,dpr,mode='height',fallback=480){
+    const w=Number(bounds?.width),h=Number(bounds?.height),density=Number(dpr);
+    if(!(w>0&&h>0&&density>0&&Number.isFinite(w)&&Number.isFinite(h)&&Number.isFinite(density)))return fallback;
+    if(mode==='height')return primaryPosterHeight(bounds,density);
+    const required=Math.ceil((mode==='width'?Math.max(w,h*16/9):Math.max(h,w*9/16))*density);
+    return [120,160,240,320,480,640,720,800,960,1200,1440,1920].find(size=>size>=required)||1920;
+  }
+  const nativePosterLoaders=new WeakMap();
+  function createNativePosterLoader(win){
+    if(typeof win.IntersectionObserver!=='function'||typeof win.MutationObserver!=='function'||!win.document?.documentElement)return null;
+    const doc=win.document,root=doc.documentElement,selector='[data-mf-native-poster-pending]';
+    const tasks=new WeakMap(),observed=new Set();let stopped=false;
+    const stats={assigned:0,rejected:0,detached:0};
+    function unwatch(node){if(observed.delete(node))io.unobserve(node);}
+    function watch(node){if(tasks.has(node)&&root.contains(node)&&!observed.has(node)){observed.add(node);io.observe(node);}}
+    function visit(node,fn){if(node.nodeType!==1)return;if(tasks.has(node))fn(node);for(const n of node.querySelectorAll(selector))if(tasks.has(n))fn(n);}
+    const io=new win.IntersectionObserver(entries=>{
+      for(const entry of entries){
+        const node=entry.target,task=tasks.get(node);
+        if(!task||!root.contains(node)){unwatch(node);continue;}
+        if(!task.valid()){tasks.delete(node);delete node.dataset.mfNativePosterPending;unwatch(node);stats.rejected++;continue;}
+        if(doc.hidden||!entry.isIntersecting||entry.intersectionRect.width<=0||entry.intersectionRect.height<=0)continue;
+        if(node.checkVisibility&&!node.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))continue;
+        tasks.delete(node);delete node.dataset.mfNativePosterPending;unwatch(node);
+        task.assign(entry.boundingClientRect);stats.assigned++;
+      }
+    },{root:null,rootMargin:'0px',threshold:[0,0.00001]});
+    const mo=new win.MutationObserver(records=>{
+      for(const record of records)for(const node of record.removedNodes)visit(node,n=>{if(!root.contains(n)){unwatch(n);stats.detached++;}});
+      for(const record of records)for(const node of record.addedNodes)visit(node,watch);
+    });
+    mo.observe(root,{childList:true,subtree:true});
+    function resume(){if(!doc.hidden)for(const node of observed){io.unobserve(node);io.observe(node);}}
+    doc.addEventListener('visibilitychange',resume);
+    return {defer(node,assign,valid){if(stopped)return false;tasks.set(node,{assign,valid});node.dataset.mfNativePosterPending='1';watch(node);return true;},stats:()=>({...stats,observed:observed.size}),stop(){stopped=true;mo.disconnect();io.disconnect();observed.clear();doc.removeEventListener('visibilitychange',resume);}};
+  }
+  function deferNativePoster(win,node,assign,valid=()=>true){
+    let loader=nativePosterLoaders.get(win);
+    if(!loader){loader=createNativePosterLoader(win);if(loader)nativePosterLoaders.set(win,loader);}
+    return loader?loader.defer(node,assign,valid):false;
+  }
   function posterAreaClip(win,area,viewport=null,verticalScroller=null,bounds=null){
     if(!area?.isConnected||win.document?.hidden)return null;
     const r=bounds||area.getBoundingClientRect();
@@ -601,7 +643,7 @@
     }
     return Object.freeze({start,stop,clear,sample,mark,snapshot,observeWork,library,united,isActive:()=>active,generation:()=>generation});
   }
-  return Object.freeze({ createDiagnostics, createBrowserSampler, createHomeStartupProbe, createPosterStartupProbe, createHomePosterPriority, createVisiblePosterLoader, createPosterUpgradeLoader, createPosterBudget, visiblePosterCards, primaryPosterHeight, routeKind, resourceKind });
+  return Object.freeze({ createDiagnostics, createBrowserSampler, createHomeStartupProbe, createPosterStartupProbe, createHomePosterPriority, createVisiblePosterLoader, createPosterUpgradeLoader, createPosterBudget, visiblePosterCards, primaryPosterHeight, nativePosterSize, createNativePosterLoader, deferNativePoster, routeKind, resourceKind });
 });
 
 // Browser session: explicit opt-in, bounded same-tab checkpoints, no automatic upload.

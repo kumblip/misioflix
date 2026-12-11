@@ -213,7 +213,7 @@ const server=http.createServer((req,res)=>{
    console.log('MF_POSTER_STRESS '+JSON.stringify({count,mode,start,initialRequests,jump,end,requests:requests.length-before,posterBytes:poster.length,startHeapBytes:startHeap.usedSize,endHeapBytes:endHeap.usedSize}));
    await context.close();
   }
-  for(const device of [{name:'thumbnail',w:37,h:54,dpr:1,wanted:120,previous:240},{name:'resume-dpr2',w:50,h:72,dpr:2,wanted:160,previous:240},{name:'mosaic-cell',w:80,h:120,dpr:1,wanted:120,previous:240},{name:'desktop-small',w:160,h:240,dpr:1,wanted:240},{name:'desktop-default',w:172,h:258,dpr:1,wanted:320},{name:'phone-retina',w:160,h:240,dpr:2,wanted:480},{name:'phone-dpr3',w:160,h:240,dpr:3,wanted:720,previous:720},{name:'phone-dpr3-medium',w:172,h:258,dpr:3,wanted:800,previous:800},{name:'phone-dpr4',w:160,h:240,dpr:4,wanted:960,previous:960},{name:'landscape',w:320,h:180,dpr:1,wanted:480}]){
+  for(const device of [{name:'thumbnail',w:37,h:54,dpr:1,wanted:120,previous:120},{name:'resume-dpr2',w:50,h:72,dpr:2,wanted:160,previous:160},{name:'mosaic-cell',w:80,h:120,dpr:1,wanted:120,previous:120},{name:'desktop-small',w:160,h:240,dpr:1,wanted:240},{name:'desktop-default',w:172,h:258,dpr:1,wanted:320},{name:'phone-retina',w:160,h:240,dpr:2,wanted:480},{name:'phone-dpr3',w:160,h:240,dpr:3,wanted:720,previous:720},{name:'phone-dpr3-medium',w:172,h:258,dpr:3,wanted:800,previous:800},{name:'phone-dpr4',w:160,h:240,dpr:4,wanted:960,previous:960},{name:'landscape',w:320,h:180,dpr:1,wanted:480}]){
    for(const mode of (reference?['fixed','previous','adaptive']:['fixed','adaptive'])){
     const context=await browser.newContext({viewport:{width:800,height:600},deviceScaleFactor:device.dpr});
     const page=await context.newPage(),origin='http://127.0.0.1:'+server.address().port;await page.goto(origin+(mode==='previous'?'/reference':'/'));
@@ -422,6 +422,41 @@ const server=http.createServer((req,res)=>{
    for(const route of held)await route.abort().catch(()=>{});
    assert.deepEqual(result.initial,[120,120,120,120]);assert.deepEqual(result.enlarged,[240,240,240,240]);assert.ok(result.oldReplaced&&result.preserved);assert.equal(result.upgradeCount,4);assert.equal(result.budget.active,0);assert.equal(result.budget.peak,2);assert.equal(result.stats.failedOrSkipped,2);
    console.log('MF_POSTER_MOSAIC_UPGRADE '+JSON.stringify(result));await context.close();
+  }
+  // Native decoration paths share real visibility admission, preserving
+  // fallback dimensions when no layout is available and refusing stale tasks.
+  {
+   const context=await browser.newContext({viewport:{width:800,height:600},deviceScaleFactor:1});
+   const page=await context.newPage(),origin='http://127.0.0.1:'+server.address().port;await page.goto(origin);
+   const before=requests.length;
+   const result=await page.evaluate(async()=>{
+    const D=window.MisioFlixDiagnostics;document.body.replaceChildren();
+    const wait=async(fn,label)=>{const end=performance.now()+8000;while(!fn()){if(performance.now()>end)throw Error(label);await new Promise(r=>setTimeout(r,10));}};
+    const loader=D.createNativePosterLoader(window),sizes=[],assignments=[];
+    let scope='A';
+    function add(id,w,h,top,mode,background=false){
+      const n=document.createElement(background?'div':'img');n.style.cssText='position:absolute;left:0;top:'+top+'px;width:'+w+'px;height:'+h+'px';
+      const captured=scope;
+      loader.defer(n,bounds=>{
+        const size=D.nativePosterSize(bounds,devicePixelRatio,mode,480);sizes.push(size);assignments.push(id);
+        const url='/Items/'+id.repeat(32)+'/Images/Primary?maxHeight='+size+'&quality=82';
+        if(background)n.style.backgroundImage='url("'+url+'")';else n.src=url;
+      },()=>captured===scope);
+      document.body.append(n);return n;
+    }
+    const a=add('a',80,120,0,'height'),q=add('b',69,59,140,'width'),anime=add('c',160,240,230,'height',true),off=add('d',80,120,1200,'height');
+    await wait(()=>a.naturalWidth&&q.naturalWidth&&anime.style.backgroundImage,'visible native images');
+    const beforeScroll=assignments.slice(),offscreen=!off.hasAttribute('src');
+    off.scrollIntoView();await wait(()=>off.naturalWidth,'native offscreen admission');
+    const stale=add('e',80,120,2400,'height');scope='B';stale.scrollIntoView();
+    await wait(()=>loader.stats().rejected===1,'stale native identity rejected');
+    const removed=add('f',80,120,3600,'height');removed.remove();
+    await new Promise(r=>setTimeout(r,100));
+    const result={sizes,assignments,beforeScroll,offscreen,stale:!stale.hasAttribute('src'),detached:!removed.hasAttribute('src'),stats:loader.stats()};
+    loader.stop();return result;
+   });
+   assert.deepEqual(result.sizes.sort((a,b)=>a-b),[120,120,120,240]);assert.equal(result.beforeScroll.length,3);assert.ok(result.offscreen&&result.stale&&result.detached);assert.equal(result.stats.assigned,4);assert.equal(result.stats.observed,0);assert.equal(requests.length-before,4);
+   console.log('MF_NATIVE_POSTER '+JSON.stringify(result));await context.close();
   }
  }finally{await browser.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});
