@@ -21,12 +21,19 @@ internal sealed record ProjectionViewPage(Scope Scope,string Revision,int MalAcc
 // every returned row and sensitive reference, and the same request/account/
 // policy through publication. No global or ID-only permission check.
 internal sealed record ViewAuthorization(Scope Scope,
-    Func<ProjectionViewPage,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false,bool RequireAccessRelations=false,bool RequireWholeView=false);
+    Func<ProjectionViewPage,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false,bool RequireAccessRelations=false,bool RequireWholeView=false,bool LatestPreview=false);
 
 internal sealed partial class EngineStore
 {
     internal const int ViewIdBlockSize=256;
+    internal const int LatestPreviewLimit=25;
     internal const string ViewReadDdl="""
+CREATE TABLE IF NOT EXISTS united_view_latest(
+ server TEXT NOT NULL, profile TEXT NOT NULL, view_key TEXT NOT NULL, revision TEXT NOT NULL,
+ ids TEXT NOT NULL, receipt TEXT NOT NULL,
+ PRIMARY KEY(server,profile,view_key),
+ FOREIGN KEY(server,profile,view_key) REFERENCES profile_carousel_views(server,profile,view_key) ON DELETE CASCADE
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS united_view_read_state(
  server TEXT NOT NULL, profile TEXT NOT NULL, revision TEXT NOT NULL,
  manifest TEXT NOT NULL, universe TEXT NOT NULL, stamp_hash TEXT NOT NULL,
@@ -89,6 +96,82 @@ CREATE TABLE IF NOT EXISTS united_view_id_block(
         var stamp=new ViewReadStamp(header.Revision,manifest,universe);
         Run(db,tx,"INSERT INTO united_view_read_state(server,profile,revision,manifest,universe,stamp_hash) VALUES($s,$p,$r,$m,$u,$hash) ON CONFLICT(server,profile) DO UPDATE SET revision=excluded.revision,manifest=excluded.manifest,universe=excluded.universe,stamp_hash=excluded.stamp_hash",
             Args(scope,("$r",stamp.Revision),("$m",stamp.Manifest),("$u",stamp.Universe),("$hash",ViewStampHash(scope,stamp))));
+        PutLatestPreviews(db,tx,scope,header,doc.RootElement,manifest,ids,views);
+    }
+    // Only IDs, no media or private fields copied. Use a single narrow
+    // writer-side pass over committed row columns; no reconstruction of
+    // full rows or relation graphs, and no catalog scan in the reader.
+    // Unknown date formats disable this accelerator for the affected view.
+    private sealed record LatestFact(string Type,string? Date,bool Card,bool Anime,bool Movies);
+    private static bool RankedDate(string value)
+        =>value.Length==0||value.Length<=35&&System.Text.RegularExpressions.Regex.IsMatch(value,
+            @"\A[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z)?\z",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    private static string LatestReceipt(Scope scope,string revision,string key,string ids,string memberReceipt)
+        =>ProjectionRowCodec.Hash(scope.S+"\n"+scope.P+"\n"+revision+"\n"+ViewDigest(key)+"\n"+memberReceipt+"\n"+ids);
+    private static void PutLatestPreviews(SqliteConnection db,SqliteTransaction tx,Scope scope,HeaderWriteResult header,
+        JsonElement full,string manifest,string[] ids,IReadOnlyDictionary<string,string> views)
+    {
+        var facts=new Dictionary<string,LatestFact>(StringComparer.Ordinal);
+        // Shared technical date/type; personal anime variant flags. This
+        // matches card() and shelf() in united-views.js, including absent
+        // card/variant and actual boolean (not numeric/string) anime flags.
+        const string sql="""
+SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),json_extract(s.json,'$.date_added'),
+ json_type(p.personal_json,'$.card'),json_type(p.personal_json,'$.card.anime'),
+ json_type(p.personal_json,'$.cardVariants.anime'),json_type(p.personal_json,'$.cardVariants.anime.anime'),
+ json_type(p.personal_json,'$.cardVariants.movies'),json_type(p.personal_json,'$.cardVariants.movies.anime')
+ FROM profile_items p JOIN shared_items s ON s.server=p.server AND s.item=p.item AND s.content_hash=p.shared_hash
+ WHERE p.server=$s AND p.profile=$p
+""";
+        using(var c=Command(db,tx,sql,Args(scope)))
+        using(var r=c.ExecuteReader())while(r.Read())
+        {
+            string? T(int i)=>r.IsDBNull(i)?null:r.GetString(i);
+            string? date=T(2) switch {null or "null"=>"","text"=>T(3),_=>null};
+            if(date is not null&&!RankedDate(date))date=null;
+            bool card=T(4)=="object";
+            facts.Add(r.GetString(0),new(T(1)??"",date,card,
+                (T(6)=="object"?T(7):T(5))=="true",
+                (T(8)=="object"?T(9):T(5))=="false"));
+        }
+        if(facts.Count!=ids.Length)throw new InvalidDataException("Rank row count mismatch");
+        var categories=new Dictionary<string,string>(StringComparer.Ordinal){{"library:collections","collections"}};
+        foreach(var lib in CGet(full,"libraries").EnumerateArray())
+            categories["library:"+CText(lib,"id")]=CText(lib,"category");
+        // Clear obsolete or unsupported accelerators, not the primary view
+        // index. The whole update is in the projection seal transaction.
+        Run(db,tx,"DELETE FROM united_view_latest WHERE server=$s AND profile=$p",Args(scope));
+        foreach(var (key,category) in categories)
+        {
+            if(!views.TryGetValue(key,out var json))continue;
+            using var doc=JsonDocument.Parse(json);
+            var members=CarouselMembers(doc.RootElement,ids);
+            if(members is null||members.Distinct(StringComparer.Ordinal).Count()!=members.Length||
+               members.Any(id=>!facts.ContainsKey(id)))throw new InvalidDataException("Invalid ranked membership");
+            var eligible=members.Where(id=>{
+                var f=facts[id];
+                return f.Card&&(category=="collections"?f.Type=="BoxSet":
+                    (f.Type is "Movie" or "Series")&&(category=="anime"?f.Anime:f.Movies));
+            }).ToArray();
+            if(eligible.Any(id=>facts[id].Date is null))continue;
+            var packed=string.Concat(eligible.OrderByDescending(id=>facts[id].Date,StringComparer.Ordinal)
+                .ThenBy(id=>id,StringComparer.Ordinal).Take(LatestPreviewLimit));
+            var receipt=LatestReceipt(scope,header.Revision,key,packed,ViewReceipt(scope,manifest,key,json));
+            Run(db,tx,"INSERT INTO united_view_latest(server,profile,view_key,revision,ids,receipt) VALUES($s,$p,$key,$r,$ids,$hash)",
+                Args(scope,("$key",key),("$r",header.Revision),("$ids",packed),("$hash",receipt)));
+        }
+    }
+    private static Guid[]? ReadLatestPreview(SqliteConnection db,SqliteTransaction tx,Scope scope,ViewReadStamp stamp,string key,int limit)
+    {
+        using var c=Command(db,tx,"SELECT l.ids,l.receipt,h.receipt FROM united_view_latest l JOIN united_view_read_hash h ON h.server=l.server AND h.profile=l.profile AND h.view_key=l.view_key WHERE l.server=$s AND l.profile=$p AND l.view_key=$key AND l.revision=$r AND length(l.ids)<=$max",
+            Args(scope,("$key",key),("$r",stamp.Revision),("$max",LatestPreviewLimit*32)));
+        using var r=c.ExecuteReader();if(!r.Read())return null;
+        var packed=r.GetString(0);
+        if(packed.Length%32!=0||LatestReceipt(scope,stamp.Revision,key,packed,r.GetString(2))!=r.GetString(1))return null;
+        var ids=Enumerable.Range(0,packed.Length/32).Select(i=>packed.Substring(i*32,32)).ToArray();
+        if(ids.Any(id=>!GuidN(id))||ids.Distinct(StringComparer.Ordinal).Count()!=ids.Length)return null;
+        return ids.Take(limit).Select(id=>Guid.ParseExact(id,"N")).ToArray();
     }
     private static bool IsViewHash(string value)=>value.Length==64&&value.All(x=>x is >= '0' and <= '9' or >= 'a' and <= 'f');
     private static ViewReadStamp? ReadViewStamp(SqliteConnection db,SqliteTransaction tx,Scope scope,SliceStamp slice)
@@ -171,11 +254,13 @@ CREATE TABLE IF NOT EXISTS united_view_id_block(
         cancel.ThrowIfCancellationRequested();var scope=authorization.Scope;Validate(scope);
         if(scope.IsShared||string.IsNullOrEmpty(key)||key.Length>20064||offset<0||
            offset>FullProjectionCodec.MaxRows||limit is <1 or >SliceRowLimit||
-           offset>0&&expectedRevision is null)return null;
+           offset>0&&expectedRevision is null||
+           authorization.LatestPreview&&(authorization.RequireWholeView||offset!=0||limit>LatestPreviewLimit||
+               expectedRevision is null||!key.StartsWith("library:",StringComparison.Ordinal)))return null;
         try
         {
             if(!authorization.StillCurrent())return null;
-            var at=clock();SliceStamp slice;ViewReadStamp view;ProjectionViewPage candidate;string? contextHash=null;Guid[]? wholeIds=null;
+            var at=clock();SliceStamp slice;ViewReadStamp view;ProjectionViewPage candidate;string? contextHash=null;Guid[]? wholeIds=null,rankedIds=null;
             using(var db=OpenSliceRead())
             using(var tx=db.BeginTransaction(deferred:true))
             {
@@ -186,7 +271,14 @@ CREATE TABLE IF NOT EXISTS united_view_id_block(
                 IReadOnlyList<ReadProjectionRow>? wholeRows=null;
                 IReadOnlyList<ReadProjectionRow>? rows;
                 int? next;
-                if(authorization.RequireWholeView)
+                if(authorization.LatestPreview)
+                {
+                    if(SlicePending(slice,at))return null;
+                    rankedIds=ReadLatestPreview(db,tx,scope,view,key,limit);if(rankedIds is null)return null;
+                    rows=ReadSliceRows(db,tx,scope,rankedIds,cancel);if(rows is null)return null;
+                    next=null; // no total, no pagination for this preview
+                }
+                else if(authorization.RequireWholeView)
                 {
                     // One extra ID detects overflow without loading all media.
                     wholeIds=ReadViewIds(db,tx,scope,slice,view,key,0,SliceRowLimit+1,cancel);
@@ -225,9 +317,11 @@ CREATE TABLE IF NOT EXISTS united_view_id_block(
                 if(ReadSliceStamp(db,tx,scope)!=slice||ReadViewStamp(db,tx,scope,slice)!=view||
                     authorization.RequireAccessContext&&ReadStartupPayload(db,tx,scope,slice.Anchor.Revision)?.Hash!=contextHash||
                     authorization.RequireAccessRelations&&!AccessClosureCurrent(db,tx,scope,candidate.AccessRows,cancel)||
+                    authorization.LatestPreview&&(ReadLatestPreview(db,tx,scope,view,key,limit) is not { } latestIds||
+                        !latestIds.SequenceEqual(rankedIds!)||!AccessClosureCurrent(db,tx,scope,candidate.Rows,cancel))||
                     authorization.RequireWholeView&&(!ReadViewIds(db,tx,scope,slice,view,key,0,SliceRowLimit+1,cancel).SequenceEqual(wholeIds!)||
                     !AccessClosureCurrent(db,tx,scope,candidate.AccessViewRows,cancel)))return null;
-            var latest=clock();if(latest<at||!authorization.StillCurrent())return null;
+            var latest=clock();if(latest<at||!authorization.StillCurrent()||authorization.LatestPreview&&SlicePending(slice,latest))return null;
             cancel.ThrowIfCancellationRequested();
             return candidate with {AccessContext=null,AccessRows=null,AccessViewRows=null,ReconciliationPending=SlicePending(slice,latest)};
         }

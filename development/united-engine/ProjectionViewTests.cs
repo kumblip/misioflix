@@ -32,7 +32,8 @@ internal static class ProjectionViewTests
             id=id.ToString("N"),type,title,parent_series_id=type=="Season"?root.ToString("N"):null,
             library_ids=new[]{library.ToString("N")},shelf_ids=new[]{library.ToString("N")},
             collection_ids=boxes.Select(x=>x.ToString("N")).ToArray(),member_ids=type=="BoxSet"?members.Select(x=>x.ToString("N")).ToArray():null,
-            facts=new{watch_status="started",last_played=id==movie?"2026-01-01T00:00:00Z":null},card=new{title,progress=0}});
+            date_added=id==movie?"2026-01-01T00:00:00Z":id==root?"2025-01-01T00:00:00Z":"2024-01-01T00:00:00Z",
+            facts=new{watch_status="started",last_played=id==movie?"2026-01-01T00:00:00Z":null},card=new{title,progress=0,anime=false}});
         // Non-collections must not have a member_ids field at all.
         JsonElement Media(Guid id,string type,string title,Guid[] boxes)
         {
@@ -87,6 +88,23 @@ internal static class ProjectionViewTests
         var page=Read(auth,library);
         Check(page is not null&&page.Revision==revision&&page.Rows.Select(r=>r.Id).SequenceEqual(expected.Take(16))&&
             page.NextOffset==16&&!page.ReconciliationPending&&checks==1&&guards==2,"first dense page exact and bounded");
+        var rankedAuth=auth with {LatestPreview=true};
+        var top=Read(rankedAuth,library,0,10,revision);
+        var rankExpected=all.Where(r=>r.GetProperty("type").GetString() is "Movie" or "Series")
+            .OrderByDescending(r=>r.GetProperty("date_added").GetString(),StringComparer.Ordinal)
+            .ThenBy(r=>r.GetProperty("id").GetString(),StringComparer.Ordinal).Select(r=>Guid.ParseExact(r.GetProperty("id").GetString()!,"N")).Take(10);
+        Check(top is not null&&top.Rows.Select(r=>r.Id).SequenceEqual(rankExpected)&&top.NextOffset is null,"ranked top ten uses date then ID without continuation");
+        Check(Scalar("SELECT length(ids) FROM united_view_latest WHERE "+ScopeWhere(a)+" AND view_key='"+library+"'")=="800","rank cache stores only 25 IDs");
+        Check(Read(rankedAuth,library,0,10) is null&&Read(rankedAuth,library,1,10,revision) is null&&
+            Read(rankedAuth,library,0,26,revision) is null&&Read(rankedAuth,key,0,10,revision) is null,"ranked preview request bounds");
+        Check(Read(rankedAuth with {RequireWholeView=true},library,0,10,revision) is null,"rank mode cannot replace restricted whole view");
+        Check(Read(rankedAuth with {VerifyAsync=(p,c)=>Task.FromResult(false)},library,0,10,revision) is null,"rank preview requires authorization");
+        Check(Read(rankedAuth,library,0,10,revision,now.AddDays(2)) is null,"expired rank preview refused");
+        Sql("UPDATE united_view_latest SET receipt='bad' WHERE "+ScopeWhere(a)+" AND view_key='"+library+"'");
+        Check(Read(rankedAuth,library,0,10,revision) is null&&Read(auth,library) is not null,"rank corruption does not damage ordinary view");
+        Check(store.ReconcileProfile(Observe(a,all),()=>now).Status==CommitResult.Committed,"repair ranked cache");
+        Check(Read(rankedAuth with {VerifyAsync=(p,c)=>{Sql("UPDATE united_view_latest SET ids='' WHERE "+ScopeWhere(a)+" AND view_key='"+library+"'");return Task.FromResult(true);}},library,0,10,revision) is null,"rank mutation during authorization refused");
+        Check(store.ReconcileProfile(Observe(a,all),()=>now).Status==CommitResult.Committed,"repair rank after race");
         var second=Read(auth,library,16,16,revision);
         Check(second is not null&&second.Rows.Select(r=>r.Id).SequenceEqual(expected.Skip(16).Take(16))&&second.NextOffset==32,"second page pinned to revision");
         var crossing=Read(auth,library,250,32,revision);
@@ -138,6 +156,7 @@ internal static class ProjectionViewTests
         // requiring the block must fail closed.
         Sql("UPDATE united_view_id_block SET block_hash='bad' WHERE "+ScopeWhere(a)+" AND block_no=3");
         Check(Read(auth,library) is not null,"first page does not load unrelated ordinal block");
+        Check(Read(rankedAuth,library,0,10,revision) is not null,"ranked first page independent of ordinal blocks");
         Check(Read(auth,library,expected.Length-2,16,revision) is null,"corrupted requested block refused");
         Check(store.ReconcileProfile(Observe(a,all),()=>now).Status==CommitResult.Committed,"repair block");
         Sql("UPDATE profile_carousel_views SET members_json='[]' WHERE "+ScopeWhere(a)+" AND view_key='"+library+"'");
@@ -161,6 +180,7 @@ internal static class ProjectionViewTests
         Check(changed.Status==CommitResult.Committed&&changed.Header!.Revision!=oldRev&&Read(auth,library,16,16,oldRev) is null,"new universe invalidates old page continuation");
         Check(Read(auth,library) is {Rows.Count:2,NextOffset:null}&&
             Scalar("SELECT count(*) FROM united_view_id_block WHERE "+ScopeWhere(a))=="1","new small universe and obsolete blocks removed");
+        Check(Read(rankedAuth,library,0,10,oldRev) is null&&Read(rankedAuth,library,0,10,Rev(a)) is {Rows.Count:2},"rank atomically follows new universe and revision");
         Check(store.GetState(b)==bState&&Read(auth with {Scope=b,VerifyAsync=(p,c)=>Task.FromResult(p.Scope==b)},library)?.Rows.Count==3,"sibling unchanged after universe replacement");
         Sql("UPDATE united_view_read_state SET stamp_hash='bad' WHERE "+ScopeWhere(a));
         Check(Read(auth,library) is null,"corrupted view stamp refused");

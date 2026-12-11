@@ -390,7 +390,7 @@
       need(identity,'No authenticated United session');
       need(expectedRevision===null||hash(expectedRevision),'Invalid United partial revision');
       if(kind==='slice')need(partialIds(requested)&&requested.length>0,'Invalid United partial IDs');
-      if(kind==='view')need(hash(expectedRevision)&&typeof viewKey==='string'&&viewKey.length>0&&viewKey.length<=20064,'Invalid United partial view');
+      if(kind==='view'||kind==='latest')need(hash(expectedRevision)&&typeof viewKey==='string'&&viewKey.length>0&&viewKey.length<=20064,'Invalid United partial view');
       const ids=requested===null?null:requested.slice(),scope={server:session.server,profile:session.profile};
       const current=()=>epoch===gen&&sessionKey(getSession())===identity;
       const controller=new AbortController();controllers.add(controller);
@@ -405,7 +405,7 @@
         // Local read overlaps the authenticated request; a failure here
         // does not prevent a complete live partial response.
         let candidate=null;
-        if(kind!=='view'&&hint&&typeof storage?.readPartial==='function')try{
+        if(kind!=='view'&&kind!=='latest'&&hint&&typeof storage?.readPartial==='function')try{
           candidate=await storage.readPartial(diskKey(scope),hint,ids);
         }catch(e){if(current())onError(e);}
         const result=await reply;need(current(),'United partial session superseded');
@@ -435,8 +435,8 @@
             expectedIds=metadata.resumeItems.map(x=>x?.catalog_id);
           }
         }
-        if(kind==='view'){
-          need(p.key===viewKey&&p.offset===0&&p.nextOffset===null&&!p.reconciliationPending,'Incomplete United partial view');
+        if(kind==='view'||kind==='latest'){
+          need(p.key===viewKey&&p.offset===0&&p.nextOffset===null&&!p.reconciliationPending&&(kind!=='latest'||p.rows.length<=10),'Incomplete United partial view');
           expectedIds=p.rows.map(r=>r?.id);
         }
         need(partialIds(expectedIds)&&p.rows.length===expectedIds.length&&p.rows.every((r,i)=>plain(r)&&r.id===expectedIds[i]),
@@ -458,11 +458,11 @@
         need(current()&&!controller.signal.aborted,'United partial session superseded');
         // Not a full projection: no ready()/coverage or writes to full cache.
         return frozen({kind,server:scope.server,profile:scope.profile,revision:p.revision,malAccount:p.malAccount,
-          metadata,rows,...(kind==='view'?{key:viewKey,offset:0,nextOffset:null}:{}),resumeDeferred:kind==='startup'?p.resumeDeferred:false,reconciliationPending:p.reconciliationPending});
+          metadata,rows,...(['view','latest'].includes(kind)?{key:viewKey,offset:0,nextOffset:null}:{}),resumeDeferred:kind==='startup'?p.resumeDeferred:false,reconciliationPending:p.reconciliationPending});
       }finally{controllers.delete(controller);}
     }
     return Object.freeze({startup:(revision=null)=>read('startup',null,revision),
-      slice:(ids,revision=null)=>read('slice',ids,revision),view:(key,revision)=>read('view',null,revision,key),invalidate});
+      slice:(ids,revision=null)=>read('slice',ids,revision),view:(key,revision)=>read('view',null,revision,key),latest:(key,revision)=>read('latest',null,revision,key),invalidate});
   }
   function create({getSession,transport,storage=null,onError=()=>{},requireCoverage=[]}){
     need(typeof getSession==='function'&&typeof transport==='function','Missing United adapter');

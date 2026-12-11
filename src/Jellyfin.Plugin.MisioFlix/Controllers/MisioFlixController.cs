@@ -761,6 +761,14 @@ public sealed class MisioFlixController : ControllerBase
                     revision=p.Revision,malAccount=p.MalAccount,reconciliationPending=p.ReconciliationPending,
                     rows=p.Rows.Select(r=>new{id=r.Id.ToString("N"),json=r.Json}).ToArray()};
             }
+            else if(input.Kind=="latest"&&input.Ids is null&&input.Key is {Length:>0 and <=20064} latestKey&&input.Revision is not null)
+            {
+                var p=await _catalog.ReadUnitedEngineViewAsync(Request,latestKey,0,10,input.Revision,cancel,Capture,latestPreview:true).ConfigureAwait(false);
+                if(p is not null&&p.NextOffset is null&&!p.ReconciliationPending)
+                    payload=new{kind="latest",server=p.Scope.Server.ToString("N"),profile=p.Scope.Profile.ToString("N"),
+                        revision=p.Revision,malAccount=p.MalAccount,key=p.Key,offset=0,nextOffset=(int?)null,
+                        reconciliationPending=false,rows=p.Rows.Select(r=>new{id=r.Id.ToString("N"),json=r.Json}).ToArray()};
+            }
             else if(input.Kind=="view"&&input.Ids is null&&input.Key is {Length:>0 and <=20064} key&&input.Revision is not null)
             {
                 // Canonical ID order is not UI ranking. Only a complete

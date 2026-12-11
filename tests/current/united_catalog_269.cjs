@@ -298,3 +298,20 @@ test('E.3 home preview is cleared on suspension and normal render resumes after 
  ctx.stopUnitedPartial(state,true);await new Promise(r=>setImmediate(r));
  assert.equal(painted,1);assert.equal(registryRead,1);assert.equal(row.partialReload,false);assert.equal(state.partialRegistry,false);
 });
+
+
+test('E.3b ranked library prefix is not a complete view and never advertises continuation',async()=>{
+ const V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js'),I=id(1000),J=id(1001);
+ const r=[{...rows(2)[0],id:I,library_ids:[M],shelf_ids:[M],date_added:'2026-01-01T00:00:00Z',card:{id:I,type:'Movie',anime:false,title:'New'}},
+  {...rows(2)[0],id:J,library_ids:[M],shelf_ids:[M],date_added:'2025-01-01T00:00:00Z',card:{id:J,type:'Movie',anime:false,title:'Old'}}];
+ const a=snapshot(header(),r),{coverage,...meta}=header(),key='library:'+M,common={server:S,profile:A,revision:a.revision,malAccount:42,reconciliationPending:false};
+ let response={kind:'latest',...common,key,offset:0,nextOffset:null,rows:[...a.entries.values()]},request;
+ const reader=U.createPartialReader({getSession:()=>({server:S,profile:A,session:'A'}),transport:async req=>{request=req;return response;}});
+ const startup={kind:'startup',...common,metadata:meta};
+ const p=await reader.latest(key,a.revision),shelf=V.partialShelf(startup,p,M,10);
+ assert.equal(request.kind,'latest');assert.deepEqual(shelf.items.map(x=>x.id),[I,J]);assert.equal(shelf.hasMore,false);
+ assert.equal(V.partialShelf(startup,{...p,rows:[...p.rows].reverse()},M,10),undefined);
+ assert.equal(V.partialShelf(startup,p,M,5),undefined);
+ response={...response,nextOffset:10};await assert.rejects(reader.latest(key,a.revision),/Incomplete/);
+ response={...response,nextOffset:null,rows:Array(11).fill(response.rows[0])};await assert.rejects(reader.latest(key,a.revision),/Incomplete/);
+});

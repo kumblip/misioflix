@@ -443,7 +443,15 @@
     const reader=state.partial,scope=row.lib.id;
     state.partialInFlight=(state.partialInFlight||0)+1;
     try{
-      const p=await reader.view('library:'+scope,startup.revision);
+      let p;
+      try{p=await reader.latest('library:'+scope,startup.revision);}
+      catch(error){
+        if(/^HTTP (401|403)$/.test(error.message))throw error;
+        if(!partialCurrent(state)||state.partial!==reader)return null;
+        // Restricted profiles or unsupported rank/date/index: retain the
+        // E.3a whole-view proof only for bounded small shelves.
+        p=await reader.view('library:'+scope,startup.revision);
+      }
       if(!partialCurrent(state)||state.partial!==reader)return null;
       return window.MisioFlixUnitedViews.partialShelf(startup,p,scope,SHELF_LIMIT)||null;
     }catch(error){if(/^HTTP (401|403)$/.test(error.message))throw error;return null;}

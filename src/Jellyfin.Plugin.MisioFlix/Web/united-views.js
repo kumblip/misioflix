@@ -97,7 +97,7 @@
   // not canonical ID order masquerading as newest. Never supply coverage
   // or make a partial store available to other consumers.
   function partialShelf(startup,page,scope,limit=10){
-    if(startup?.kind!=='startup'||page?.kind!=='view'||startup.revision!==page.revision||
+    if(startup?.kind!=='startup'||!['view','latest'].includes(page?.kind)||startup.revision!==page.revision||
       startup.server!==page.server||startup.profile!==page.profile||startup.malAccount!==page.malAccount||
       startup.reconciliationPending||page.reconciliationPending||page.key!=='library:'+scope||
       page.offset!==0||page.nextOffset!==null||!Array.isArray(page.rows)||page.rows.length>128||
@@ -112,8 +112,17 @@
     // The full adapter filters out incompatible cards; do not silently
     // present a smaller view if the returned row set does not match.
     if(page.rows.some(r=>!adapter.card(r.id,scope)||scope!=='collections'&&!r.shelf_ids?.includes(scope)))return undefined;
-    return adapter.read(scope==='collections'?'/home/collections?limit='+limit:
+    const result=adapter.read(scope==='collections'?'/home/collections?limit='+limit:
       '/home/shelf?libraryId='+encodeURIComponent(scope)+'&limit='+limit);
+    if(page.kind==='latest'){
+      // Do not mistake a ranked prefix for the complete library, or silently
+      // repair an incorrectly ranked server prefix. No continuation until
+      // the full synchronized store takes over.
+      if(limit!==10||page.rows.length>10||!result||
+        !result.items.every((card,i)=>card.id===page.rows[i]?.id))return undefined;
+      return {...result,hasMore:false};
+    }
+    return result;
   }
   return Object.freeze({create,supports,required,partialShelf});
 });
