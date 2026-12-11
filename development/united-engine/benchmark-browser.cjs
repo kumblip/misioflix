@@ -20,7 +20,7 @@ async function run(n){
  const send=(res,body,status=200,type='application/json')=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','Content-Length':Buffer.byteLength(body)});res.end(body);};
  const server=http.createServer(async(req,res)=>{
   try{
-   if(req.method==='GET'&&req.url==='/')return send(res,'<!doctype html><meta charset="utf-8"><title>United F.1b</title>'+assets.map(name=>'<script src="/'+name+'"></script>').join(''),'200','text/html');
+   if(req.method==='GET'&&req.url==='/')return send(res,'<!doctype html><meta charset="utf-8"><title>United F.1b</title>'+assets.map(name=>'<script src="/'+name+'"></script>').join(''),200,'text/html');
    if(req.method==='GET'&&assets.includes(req.url.slice(1)))return send(res,fs.readFileSync(path.join(web,req.url.slice(1)),'utf8'),200,'text/javascript');
    if(req.method!=='POST'||!['/sync','/partial'].includes(req.url))return send(res,'{}',404);
    let body='';for await(const chunk of req){body+=chunk;if(body.length>65536)throw Error('Request too large');}
@@ -45,17 +45,20 @@ async function run(n){
   result.browser=await page.evaluate(()=>navigator.userAgent);
   await page.evaluate(({session,header})=>{
    const U=window.MisioFlixUnited,V=window.MisioFlixUnitedViews;
-   let phases={},storageCalls={},active=null,release=null;
+   let phases={},storageCalls={},active=null,release=null,persistence={},rowPuts=0;
+   const put=IDBObjectStore.prototype.put;
+   IDBObjectStore.prototype.put=function(...args){if(this.name==='rows'&&this.transaction.db.name==='mf-f1b-real-idb')rowPuts++;return put.apply(this,args);};
    const disk=U.indexedDBStorage({dbName:'mf-f1b-real-idb'}),storage={};
    for(const [name,fn] of Object.entries(disk))storage[name]=(...args)=>{storageCalls[name]=(storageCalls[name]||0)+1;return fn(...args);};
-   window.MisioFlixDiagnosticSession={start(name){const bucket=phases,t=performance.now();return ()=>{bucket[name]=(bucket[name]||0)+performance.now()-t;};}};
-   const transport=async(req,{signal})=>{const response=await fetch('/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(req),signal});if(!response.ok)throw Error('HTTP '+response.status);const json=await response.json();if(release)await release.promise;return json;};
+   window.MisioFlixDiagnosticSession={start(name){const bucket=phases,persistBucket=persistence,t=performance.now();return ()=>{const ms=performance.now()-t;bucket[name]=(bucket[name]||0)+ms;if(name.startsWith('united.persist'))persistBucket[name]=(persistBucket[name]||0)+ms;};}};
+   const transport=async(req,{signal})=>{const response=await fetch('/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(req),signal});if(!response.ok)throw Error('HTTP '+response.status);const json=await response.json(),gate=release;if(gate){gate.arrived();await gate.promise;}return json;};
    const newStore=()=>U.create({getSession:()=>session,transport,storage,requireCoverage:V.required,onError:error=>{window.benchErrors.push(String(error));}});
    const check=(v,label)=>{if(!v)throw Error(label);};
    window.benchErrors=[];
    window.bench={
     async phase(name){
-     phases={};storageCalls={};const started=performance.now();let info={};
+     phases={};storageCalls={};const started=performance.now(),putsBefore=rowPuts;let info={};
+     if(name==='coldFull'||name==='delta10')persistence={};
      if(name==='coldFull'){
       active=newStore();await Promise.all(Array.from({length:8},()=>active.open()));info=active.stats();check(info.full===1,'cold full');
      }else if(name==='firstShelf'){
@@ -65,8 +68,9 @@ async function run(n){
      }else if(name==='warmRam'){
       await Promise.all(Array.from({length:8},()=>active.open()));
      }else if(name==='persistedUnchanged'||name==='persistedDeltaUnchanged'){
-      active=newStore();let finish;release={promise:new Promise(r=>finish=r)};
+      active=newStore();let finish,arrived;const received=new Promise(r=>arrived=r);release={promise:new Promise(r=>finish=r),arrived};
       const job=active.open();
+      await Promise.race([received,job.then(()=>{throw Error('authorized before held response');})]);
       // The persisted rows cannot authorize reads before the transport is released.
       check(!active.ready(),'must be closed during authorization');
       let blocked=false;try{active.get('000000000000000000000000000003e8');}catch{blocked=true;}
@@ -86,7 +90,7 @@ async function run(n){
       active=newStore();let denied=false;try{await active.open();}catch(e){denied=/403/.test(e.message);}
       check(denied&&!active.ready(),'persisted access denied');
      }else throw Error('unknown phase');
-     return {ms:Math.round((performance.now()-started)*100)/100,phasesMs:Object.fromEntries(Object.entries(phases).map(([k,v])=>[k,Math.round(v*100)/100])),storageCalls:{...storageCalls},heapUsedMiB:performance.memory?Math.round(performance.memory.usedJSHeapSize/1048576*10)/10:null,stats:info};
+     return {ms:Math.round((performance.now()-started)*100)/100,phasesMs:Object.fromEntries(Object.entries(phases).map(([k,v])=>[k,Math.round(v*100)/100])),storageCalls:{...storageCalls},rowPuts:rowPuts-putsBefore,persistenceMs:Object.fromEntries(Object.entries(persistence).map(([k,v])=>[k,Math.round(v*100)/100])),heapUsedMiB:performance.memory?Math.round(performance.memory.usedJSHeapSize/1048576*10)/10:null,stats:info};
     },
     memory:()=>({heapUsedMiB:performance.memory?Math.round(performance.memory.usedJSHeapSize/1048576*10)/10:null,storageEstimate:navigator.storage.estimate()})
    };
@@ -100,11 +104,11 @@ async function run(n){
   return result.scenarios[name];
  }
  async function close(){if(context){await context.close();context=null;}}
- async function memory(name){result.memory[name]=await page.evaluate(async()=>{const m=window.bench.memory();return {...m,storageEstimate:await m.storageEstimate};});}
+ async function memory(name){const prior=await page.evaluate(async()=>{const m=window.bench.memory();return {...m,storageEstimate:await m.storageEstimate};});const cdp=await context.newCDPSession(page);try{await cdp.send('HeapProfiler.collectGarbage');const usage=await cdp.send('Runtime.getHeapUsage');result.memory[name]={...prior,afterGcMiB:Math.round(usage.usedSize/1048576*10)/10};}finally{await cdp.detach();}}
  try{
   await launch();await memory('empty');
   const cold=await measure('coldFull');assert.equal(cold.requests,1);assert.equal(cold.stats.rows,n);
-  const flushed=await measure('flushFull');assert.equal(cold.storageCalls.write||flushed.storageCalls.write||0,1);
+  const flushed=await measure('flushFull');assert.equal((cold.storageCalls.write||0)+(flushed.storageCalls.write||0),1);assert.equal(cold.rowPuts+flushed.rowPuts,n);
   // Persist completion is measured on its own; phases may start before flush.
   await memory('fullSaved');await measure('firstShelf');
   assert.equal((await measure('warmRam')).requests,0);
@@ -113,7 +117,7 @@ async function run(n){
   const restored=await measure('persistedUnchanged');assert.equal(restored.requests,1);assert.equal(restored.storageCalls.read,1);assert.deepEqual(restored.packets,['unchanged']);assert.equal(restored.stats.rows,n);
   await memory('restored');
   revision=after.revision;const delta=await measure('delta10');assert.equal(delta.requests,1);assert.deepEqual(delta.packets,['delta']);
-  const deltaFlush=await measure('flushDelta');assert.equal((delta.storageCalls.writeDelta||0)+(deltaFlush.storageCalls.writeDelta||0),1);assert.equal((delta.storageCalls.write||0)+(deltaFlush.storageCalls.write||0),0);
+  const deltaFlush=await measure('flushDelta');assert.equal((delta.storageCalls.writeDelta||0)+(deltaFlush.storageCalls.writeDelta||0),1);assert.equal((delta.storageCalls.write||0)+(deltaFlush.storageCalls.write||0),0);assert.equal(delta.rowPuts+deltaFlush.rowPuts,10,'physical row puts must be exactly the changed rows');
   await memory('deltaSaved');await close();await launch();
   const reloaded=await measure('persistedDeltaUnchanged');assert.deepEqual(reloaded.packets,['after']);assert.equal(reloaded.stats.rows,n);
   denied=true;await close();await launch();assert.deepEqual((await measure('denied')).packets,['denied']);
