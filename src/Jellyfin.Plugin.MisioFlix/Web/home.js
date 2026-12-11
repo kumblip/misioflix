@@ -1128,8 +1128,8 @@
     }finally{mfPerfEnd243?.();}},{rootMargin:'180px 0px',threshold:0.01});
   }
   function collectionPreviewKey(id){
-    const uid=currentUserId();
-    return validId(uid) && validId(id) ? uid+':'+compactId(id) : '';
+    const identity=registryIdentity();
+    return identity&&validId(id)?identity+':'+compactId(id):'';
   }
   function queueHomeCollectionPreview(link,id){
     if(!link || !validId(id))return;
@@ -1166,7 +1166,7 @@
     const uid=currentUserId();
     const activeToken=currentToken();
     if(!validId(uid)||!activeToken||!link?.isConnected||
-       link.dataset.mfCollectionPreviewId!==id||key!==uid+':'+id)return;
+       link.dataset.mfCollectionPreviewId!==id||key!==collectionPreviewKey(id))return;
     const u=typeof unitedRuntime==='function'?unitedRuntime():null;
     if(u&&!u.unsupported){try{if(!(u.store.ready()&&!u.dirty))await ensureUnited(u);}catch{return;}if(uid!==currentUserId()||activeToken!==currentToken()||u.identity!==registryIdentity())return;if(u.store.ready()){const collection=u.store.get(id);if(collection?.type==='BoxSet'){const ids=(collection.member_ids||[]).filter(key=>u.store.get(key)?.has_image).slice(0,4);if(link.isConnected)paintHomeCollectionPreview(link,ids);}return;}if(!u.unsupported)return;}
     const cached=homeCollectionPreviewCache.get(key);
@@ -1189,9 +1189,10 @@
       const ids=(Array.isArray(data.Items)?data.Items:[])
         .filter(item=>validId(item?.Id)&&item?.ImageTags?.Primary)
         .slice(0,4).map(item=>compactId(item.Id));
+      if(key!==collectionPreviewKey(id)||owner!==currentToken())return;
       // Short TTL: a newly added child/poster should eventually be picked up.
       homeCollectionPreviewCache.set(key,{ids:ids.length?ids:null,expires:Date.now()+(ids.length?300000:60000)});
-      if(ids.length && currentUserId()===uid && currentToken()===activeToken){
+      if(ids.length && currentUserId()===uid && currentToken()===activeToken&&key===collectionPreviewKey(id)){
         // A collection can appear in both the shelf and the directory. Update
         // all mounted instances, not only the card that initiated the request.
         for(const node of homeRoot?.querySelectorAll('[data-mf-collection-preview-id="'+id+'"]')||[])
@@ -1214,6 +1215,7 @@
         }else grid.dataset.count=String(grid.childElementCount);
       }});
     }
+    if(!grid.childElementCount)return;
     grid.dataset.count=String(grid.childElementCount);
     link.insertBefore(grid,link.firstChild);
     link.classList.add('mf-home-has-preview');
@@ -6667,7 +6669,7 @@
       const p=posters.get(id);if(!p)return null;
       if(p.dto!==dto||Date.now()-p.at>=POSTER_AGE||posterVariantHeight(dto,p.url)!==p.height||p.img.getAttribute('src')!==p.url||p.img.complete&&!p.img.naturalWidth){dropPoster(id);posterStats();return null;}
       if(p.height<libraryPosterHeight()){dropPoster(id,true);posterStats();return null;}
-      posters.delete(id);clearTimeout(p.timeout);p.img.onload=p.img.onerror=null;if(p.img.complete)p.release?.();posterReuse++;posterStats();return p.img;
+      posters.delete(id);clearTimeout(p.timeout);p.img.onload=p.img.onerror=null;if(p.img.complete)p.release?.();else p.leaseTimeout=setTimeout(()=>{if(!p.img.isConnected&&!p.img.complete)p.img.removeAttribute('src');p.release?.();},15000);posterReuse++;posterStats();return p.img;
     }
     function posterConstrained(){return navigator.connection?.saveData===true||latency>600||Date.now()<posterBlockedUntil;}
     function onPosterConnection(){if(posterConstrained())clearPosters();else schedulePosters();}
@@ -6708,9 +6710,9 @@
         const url=imageFor(dto,height);if(!url)continue;
         const lease=warmBudget?.acquire();if(warmBudget&&!lease){waitingPosterBudget=true;break;}
         const img=own('img','mf-home-cover');img.alt='';img.loading='eager';img.decoding='async';img.fetchPriority='low';
-        const release=()=>{img.removeEventListener('load',release);img.removeEventListener('error',release);lease?.();};
+        const release=()=>{clearTimeout(p.leaseTimeout);img.removeEventListener('load',release);img.removeEventListener('error',release);lease?.();};
         img.addEventListener('load',release,{once:true});img.addEventListener('error',release,{once:true});
-        const p={img,dto,url,height,bytes,at:Date.now(),timeout:0,release};posters.set(id,p);posterStarted++;active++;used+=bytes;
+        const p={img,dto,url,height,bytes,at:Date.now(),timeout:0,leaseTimeout:0,release};posters.set(id,p);posterStarted++;active++;used+=bytes;
         const done=(ok)=>{if(posters.get(id)!==p)return;clearTimeout(p.timeout);img.onload=img.onerror=null;const elapsed=Date.now()-p.at;posterLatency=posterLatency?posterLatency*.75+elapsed*.25:elapsed;if(posterLatency>1200)posterBlockedUntil=Date.now()+15000;if(!ok){dropPoster(id);posterFailures.add(id);while(posterFailures.size>24)posterFailures.delete(posterFailures.values().next().value);}prunePosters();schedulePosters();};
         img.onload=()=>done(true);img.onerror=()=>done(false);p.timeout=setTimeout(()=>done(false),10000);trackPoster(img,url);img.src=url;adaptiveMetrics.posterSrcAssignments++;
       }
