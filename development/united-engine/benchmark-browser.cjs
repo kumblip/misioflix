@@ -1,0 +1,123 @@
+"use strict";
+// Real Chromium and production IndexedDB adapter; loopback synthetic HTTP
+// server with deterministic packets, NOT Jellyfin or the full home UI.
+const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {chromium}=require('playwright');
+const {fixture,snapshot,packet,header,session}=require('./benchmark-startup.cjs');
+const web=path.resolve(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web');
+const assets=['united-catalog.js','united-views.js','diagnostics.js'];
+const sizes=process.argv.slice(2).map(Number);
+const counts=sizes.length?sizes:[2500,15000];
+assert.ok(counts.every(n=>Number.isSafeInteger(n)&&n>=100&&n<=30000));
+
+async function run(n){
+ const data=fixture(n),before=snapshot(data),after=snapshot(data.map((r,i)=>i<10?{...r,card:{...r.card,userRating:10}}:r));
+ const responses={full:JSON.stringify(packet(before)),unchanged:JSON.stringify(packet(before,before)),delta:JSON.stringify(packet(after,before)),after:JSON.stringify(packet(after,after))};
+ const prefix=data.filter(r=>r.anime).slice(-10).reverse(),key='library:'+header.libraries[0].id;
+ const common={server:session.server,profile:session.profile,revision:before.revision,malAccount:42,reconciliationPending:false};
+ responses.prefix=JSON.stringify({kind:'latest',...common,key,offset:0,nextOffset:null,rows:prefix.map(r=>before.entries.get(r.id))});
+ let revision=before.revision,denied=false,requests=[],badRequest=null;
+ const send=(res,body,status=200,type='application/json')=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','Content-Length':Buffer.byteLength(body)});res.end(body);};
+ const server=http.createServer(async(req,res)=>{
+  try{
+   if(req.method==='GET'&&req.url==='/')return send(res,'<!doctype html><meta charset="utf-8"><title>United F.1b</title>'+assets.map(name=>'<script src="/'+name+'"></script>').join(''),'200','text/html');
+   if(req.method==='GET'&&assets.includes(req.url.slice(1)))return send(res,fs.readFileSync(path.join(web,req.url.slice(1)),'utf8'),200,'text/javascript');
+   if(req.method!=='POST'||!['/sync','/partial'].includes(req.url))return send(res,'{}',404);
+   let body='';for await(const chunk of req){body+=chunk;if(body.length>65536)throw Error('Request too large');}
+   const r=JSON.parse(body);
+   if(denied){requests.push({kind:'denied',bytes:0});return send(res,'{}',403);}
+   let kind;
+   if(req.url==='/partial'){assert.equal(r.kind,'latest');assert.equal(r.key,key);assert.equal(r.revision,before.revision);kind='prefix';}
+   else if(revision===before.revision)kind=r.revision===before.revision?'unchanged':'full';
+   else {assert.ok([before.revision,after.revision].includes(r.revision));kind=r.revision===before.revision?'delta':'after';}
+   const raw=responses[kind];requests.push({kind,bytes:Buffer.byteLength(raw)});send(res,raw);
+  }catch(error){badRequest=error;send(res,'{}',500);}
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+server.address().port,dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-f1b-'));
+ let context,page;
+ const result={rows:n,scenarios:{},memory:{},browser:null,storage:'production IndexedDB in persistent Chromium profile',transport:'loopback HTTP uncompressed synthetic packets'};
+ const errors=[];
+ async function launch(){
+  context=await chromium.launchPersistentContext(dir,{headless:true,viewport:{width:1280,height:800},args:['--enable-precise-memory-info']});
+  page=context.pages()[0]||await context.newPage();page.on('pageerror',e=>errors.push(String(e)));
+  await page.goto(origin);await page.waitForFunction(()=>window.MisioFlixUnited&&window.MisioFlixUnitedViews&&window.MisioFlixDiagnostics);
+  result.browser=await page.evaluate(()=>navigator.userAgent);
+  await page.evaluate(({session,header})=>{
+   const U=window.MisioFlixUnited,V=window.MisioFlixUnitedViews;
+   let phases={},storageCalls={},active=null,release=null;
+   const disk=U.indexedDBStorage({dbName:'mf-f1b-real-idb'}),storage={};
+   for(const [name,fn] of Object.entries(disk))storage[name]=(...args)=>{storageCalls[name]=(storageCalls[name]||0)+1;return fn(...args);};
+   window.MisioFlixDiagnosticSession={start(name){const bucket=phases,t=performance.now();return ()=>{bucket[name]=(bucket[name]||0)+performance.now()-t;};}};
+   const transport=async(req,{signal})=>{const response=await fetch('/sync',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(req),signal});if(!response.ok)throw Error('HTTP '+response.status);const json=await response.json();if(release)await release.promise;return json;};
+   const newStore=()=>U.create({getSession:()=>session,transport,storage,requireCoverage:V.required,onError:error=>{window.benchErrors.push(String(error));}});
+   const check=(v,label)=>{if(!v)throw Error(label);};
+   window.benchErrors=[];
+   window.bench={
+    async phase(name){
+     phases={};storageCalls={};const started=performance.now();let info={};
+     if(name==='coldFull'){
+      active=newStore();await Promise.all(Array.from({length:8},()=>active.open()));info=active.stats();check(info.full===1,'cold full');
+     }else if(name==='firstShelf'){
+      const data=V.create(active).read('/home/shelf?libraryId='+header.libraries[0].id+'&limit=10');check(data.items.length===10,'shelf');
+     }else if(name==='flushFull'||name==='flushDelta'){
+      await active.flush();check(await storage.readRevision(session.server+':'+session.profile)===active.revision(),'durable revision');
+     }else if(name==='warmRam'){
+      await Promise.all(Array.from({length:8},()=>active.open()));
+     }else if(name==='persistedUnchanged'||name==='persistedDeltaUnchanged'){
+      active=newStore();let finish;release={promise:new Promise(r=>finish=r)};
+      const job=active.open();
+      // The persisted rows cannot authorize reads before the transport is released.
+      check(!active.ready(),'must be closed during authorization');
+      let blocked=false;try{active.get('000000000000000000000000000003e8');}catch{blocked=true;}
+      check(blocked,'private data before authorization');finish();release=null;
+      await job;info=active.stats();check(info.unchanged===1,'unchanged restore');
+      if(name==='persistedDeltaUnchanged')check(active.get('000000000000000000000000000003e8').card.userRating===10,'delta survived browser restart');
+     }else if(name==='delta10'){
+      const old=active.get('000000000000000000000000000003e8'),stable=active.get('000000000000000000000000000003fc');
+      await active.sync();info=active.stats();check(info.delta===1,'delta packet');
+      check(active.get(old.id)!==old&&active.get(old.id).card.userRating===10&&active.get(stable.id)===stable,'changed/stable identity');
+     }else if(name==='prefix'){
+      const reader=U.createPartialReader({getSession:()=>session,storage,transport:async(req,{signal})=>{const response=await fetch('/partial',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(req),signal});return response.json();}});
+      const revision=active.revision(),p=await reader.latest('library:'+header.libraries[0].id,revision);
+      const shelf=V.partialShelf({kind:'startup',server:session.server,profile:session.profile,revision,malAccount:42,reconciliationPending:false,metadata:header},p,header.libraries[0].id,10);
+      check(shelf?.items.length===10&&!shelf.hasMore,'bounded proof');reader.invalidate();
+     }else if(name==='denied'){
+      active=newStore();let denied=false;try{await active.open();}catch(e){denied=/403/.test(e.message);}
+      check(denied&&!active.ready(),'persisted access denied');
+     }else throw Error('unknown phase');
+     return {ms:Math.round((performance.now()-started)*100)/100,phasesMs:Object.fromEntries(Object.entries(phases).map(([k,v])=>[k,Math.round(v*100)/100])),storageCalls:{...storageCalls},heapUsedMiB:performance.memory?Math.round(performance.memory.usedJSHeapSize/1048576*10)/10:null,stats:info};
+    },
+    memory:()=>({heapUsedMiB:performance.memory?Math.round(performance.memory.usedJSHeapSize/1048576*10)/10:null,storageEstimate:navigator.storage.estimate()})
+   };
+  },{session,header});
+ }
+ async function measure(name){
+  const at=requests.length,r=await page.evaluate(name=>window.bench.phase(name),name);
+  const traffic=requests.slice(at);result.scenarios[name]={...r,requests:traffic.length,wireBytes:traffic.reduce((s,x)=>s+x.bytes,0),packets:traffic.map(x=>x.kind)};
+  assert.deepEqual(await page.evaluate(()=>window.benchErrors),[]);
+  assert.equal(errors.length,0);if(badRequest)throw badRequest;
+  return result.scenarios[name];
+ }
+ async function close(){if(context){await context.close();context=null;}}
+ async function memory(name){result.memory[name]=await page.evaluate(async()=>{const m=window.bench.memory();return {...m,storageEstimate:await m.storageEstimate};});}
+ try{
+  await launch();await memory('empty');
+  const cold=await measure('coldFull');assert.equal(cold.requests,1);assert.equal(cold.stats.rows,n);
+  const flushed=await measure('flushFull');assert.equal(cold.storageCalls.write||flushed.storageCalls.write||0,1);
+  // Persist completion is measured on its own; phases may start before flush.
+  await memory('fullSaved');await measure('firstShelf');
+  assert.equal((await measure('warmRam')).requests,0);
+  assert.equal((await measure('prefix')).requests,1);assert.equal(result.scenarios.prefix.storageCalls.read||0,0);
+  await close();await launch();
+  const restored=await measure('persistedUnchanged');assert.equal(restored.requests,1);assert.equal(restored.storageCalls.read,1);assert.deepEqual(restored.packets,['unchanged']);assert.equal(restored.stats.rows,n);
+  await memory('restored');
+  revision=after.revision;const delta=await measure('delta10');assert.equal(delta.requests,1);assert.deepEqual(delta.packets,['delta']);
+  const deltaFlush=await measure('flushDelta');assert.equal((delta.storageCalls.writeDelta||0)+(deltaFlush.storageCalls.writeDelta||0),1);assert.equal((delta.storageCalls.write||0)+(deltaFlush.storageCalls.write||0),0);
+  await memory('deltaSaved');await close();await launch();
+  const reloaded=await measure('persistedDeltaUnchanged');assert.deepEqual(reloaded.packets,['after']);assert.equal(reloaded.stats.rows,n);
+  denied=true;await close();await launch();assert.deepEqual((await measure('denied')).packets,['denied']);
+  return result;
+ }finally{await close();await new Promise(resolve=>server.close(resolve));fs.rmSync(dir,{recursive:true,force:true});}
+}
+(async()=>{console.log(JSON.stringify({kind:'chromium-real-indexeddb-synthetic-http',sizes:counts,processRestarts:true,runs:1,network:'loopback only',homeUI:false}));for(const n of counts)console.log('MF_BROWSER_BENCH '+JSON.stringify(await run(n)));})().catch(error=>{console.error(error);process.exitCode=1;});

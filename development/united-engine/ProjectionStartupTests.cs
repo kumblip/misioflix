@@ -154,6 +154,28 @@ internal static class ProjectionStartupTests
         Check(store.ReconcileProfile(WithResume(a,3,true),()=>now).Status==CommitResult.Committed&&Read(auth) is null,"oversized optional metadata disables startup without truncation");
         Check(store.ReconcileProfile(WithResume(a,4),()=>now).Status==CommitResult.Committed&&Read(auth) is not null,"bounded metadata restores fast path");
         Check(store.GetState(b)==bState&&Read(auth with {Scope=b,VerifyAsync=(p,c)=>Task.FromResult(p.Scope==b)})?.ResumeRows.Count==0,"sibling unchanged");
+        // Measure the persisted startup read using a new EngineStore instance,
+        // not an already prepared in-memory projection. The authorization
+        // callback is synthetic and SQLite/OS caches are not forcibly cleared.
+        var largeRows=all.Concat(Enumerable.Range(0,15000-all.Length).Select(i=>Media(Guid.NewGuid(),"Movie","Benchmark "+i,[]))).ToArray();
+        void BenchmarkRestart(int n,string expected)
+        {
+            var init=System.Diagnostics.Stopwatch.StartNew();
+            var reopened=new EngineStore(path,32);reopened.Initialize();init.Stop();
+            var timer=System.Diagnostics.Stopwatch.StartNew();
+            var full=reopened.ReadAuthorizedStartupAsync(auth,expected,()=>now).GetAwaiter().GetResult();timer.Stop();
+            Check(full is {ResumeRows.Count:16,ReconciliationPending:false}&&full.Revision==expected,"reopened SQLite startup");
+            var meta=System.Diagnostics.Stopwatch.StartNew();
+            var minimal=reopened.ReadAuthorizedStartupAsync(metaAuth,expected,()=>now).GetAwaiter().GetResult();meta.Stop();
+            Check(minimal is {ResumeDeferred:true,ResumeRows.Count:0}&&minimal.Revision==expected,"reopened SQLite metadata-only startup");
+            Console.WriteLine("MF_SERVER_STARTUP_BENCH "+JsonSerializer.Serialize(new{rows=n,initializeMs=init.Elapsed.TotalMilliseconds,startupMs=timer.Elapsed.TotalMilliseconds,metadataOnlyMs=meta.Elapsed.TotalMilliseconds,metadataBytes=System.Text.Encoding.UTF8.GetByteCount(full!.MetadataJson),resumeRows=full.ResumeRows.Count}));
+        }
+        BenchmarkRestart(all.Length,Rev(a));
+        var buildTimer=System.Diagnostics.Stopwatch.StartNew();
+        var large=store.ReconcileProfile(WithResume(a,4) with {Rows=largeRows},()=>now);buildTimer.Stop();
+        Check(large.Status==CommitResult.Committed&&Count(a)=="15000","large startup fixture persisted");
+        Console.WriteLine("MF_SERVER_BUILD_BENCH "+JsonSerializer.Serialize(new{rows=largeRows.Length,ms=buildTimer.Elapsed.TotalMilliseconds}));
+        BenchmarkRestart(largeRows.Length,Rev(a));
         Console.WriteLine("All C# projection startup tests passed.");
     }
 }

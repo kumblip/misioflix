@@ -48,6 +48,7 @@ async function run(n){
  await restored.flush();delete globalThis.MisioFlixDiagnosticSession;
  return result;
 }
-(async()=>{const sizes=process.argv.slice(2).map(Number);const list=sizes.length?sizes:[2500,15000];assert.ok(list.every(n=>Number.isSafeInteger(n)&&n>=100&&n<=U.MAX_ROWS));console.log(JSON.stringify({kind:'synthetic-node-memory-envelope',node:process.version,platform:process.platform,cpu:os.cpus()[0]?.model,network:'none',storage:'JSON in RAM; not IndexedDB',runs:1,sizes:list}));
+module.exports={fixture,snapshot,packet,header,session};
+if(require.main===module)(async()=>{const sizes=process.argv.slice(2).map(Number);const list=sizes.length?sizes:[2500,15000];assert.ok(list.every(n=>Number.isSafeInteger(n)&&n>=100&&n<=U.MAX_ROWS));console.log(JSON.stringify({kind:'synthetic-node-memory-envelope',node:process.version,platform:process.platform,cpu:os.cpus()[0]?.model,network:'none',storage:'JSON in RAM; not IndexedDB',runs:1,sizes:list}));
  for(const n of list){const r=await run(n);console.log('MF_STARTUP_BENCH '+JSON.stringify(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});
