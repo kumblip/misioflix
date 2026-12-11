@@ -84,7 +84,7 @@ const server=http.createServer((req,res)=>{
        return {visibleLoaded,prepared:before,loaded:!!following.naturalWidth,seconds:(performance.now()-t)/1000,stats};
       },device.visible);
       assert.ok(ahead.visibleLoaded&&ahead.loaded,'directional scroll reveals both posters');
-      assert.ok(ahead.stats.speculative<=2,'bounded speculation');assert.ok(ahead.prepared,'next poster prepared after visible work');
+      assert.ok(ahead.stats.speculative<=2,'bounded speculation');assert.ok(ahead.prepared,'next poster prepared after visible work: '+JSON.stringify({mode,sample,ahead}));
      }
      let verticalAhead=null;
      if(label===mode){
@@ -101,7 +101,7 @@ const server=http.createServer((req,res)=>{
        return {prepared,loaded:!!first.naturalWidth,seconds:(performance.now()-t)/1000,before,stats};
       });
       assert.ok(verticalAhead.loaded,'vertical reveal loads first poster');
-      assert.ok(verticalAhead.prepared,'next rail prepared');assert.ok(verticalAhead.before<=2,'bounded vertical budget');
+      assert.ok(verticalAhead.prepared,'next rail prepared: '+JSON.stringify({mode,sample,verticalAhead}));assert.ok(verticalAhead.before<=2,'bounded vertical budget');
      }
      scrolling=await page.evaluate(async count=>{
       const rail=document.querySelector('#rail'),lower=document.querySelector('#lower');

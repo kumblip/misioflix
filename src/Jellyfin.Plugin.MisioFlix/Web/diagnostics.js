@@ -141,6 +141,7 @@
     const stats={visible:0,speculative:0,promoted:0,horizontal:0,vertical:0,railScans:0,geometryReads:0};
     const scrollPosition=node=>node===doc?(win.scrollY??doc.scrollingElement?.scrollTop??0):(node?.scrollTop||0);
     function rememberVertical(node,reset=false){if(node&&(reset||!verticalState.has(node)))verticalState.set(node,{top:scrollPosition(node),at:null});}
+    rememberVertical(doc);
     function unwatch(img){if(observed.delete(img))io.unobserve(img);}
     function watch(img){if(pending.has(img)&&root.contains(img)&&!observed.has(img)){observed.add(img);io.observe(img);}}
     function visit(node,fn){if(node.nodeType!==1)return;if(pending.has(node))fn(node);for(const img of node.querySelectorAll(selector))if(pending.has(img))fn(img);}
@@ -196,20 +197,22 @@
       const first=!armed;
       if(first){
         armed=true;
-        // Restore offsets may have changed without user input. Establish a
-        // fresh baseline before enabling any speculative scroll/load work.
-        for(const rail of rails)railState.set(rail,{left:rail.scrollLeft||0,at:null});
-        rememberVertical(doc,true);
-        win.addEventListener?.('scroll',onScroll,{capture:true,passive:true});
+        // The compositor may already have moved the rail before wheel
+        // dispatch. Preserve baselines captured at note/passive scroll.
         doc.addEventListener('load',onSettled,true);doc.addEventListener('error',onSettled,true);
       }
       // Only register vertical ancestors of the actual interaction, not of
       // every rail during first paint. Existing baselines preserve velocity.
       rememberVertical(doc);
-      for(let n=e.target;n&&n!==doc;n=n.parentElement)rememberVertical(n,first);
+      for(let n=e.target;n&&n!==doc;n=n.parentElement)rememberVertical(n);
     }
     function onScroll(e){
       const area=e.target,hs=railState.get(area),now=clock();
+      if(!armed||doc.hidden){
+        if(hs){hs.left=area.scrollLeft;hs.at=now;}
+        if(area===doc||area?.scrollHeight>area?.clientHeight)verticalState.set(area,{top:scrollPosition(area),at:now});
+        return;
+      }
       if(hs){
         const left=area.scrollLeft,dx=left-hs.left,dt=hs.at===null?100:now-hs.at;hs.left=left;hs.at=now;
         if(dx){
@@ -281,6 +284,7 @@
       return candidates.sort((a,b)=>a.gap-b.gap).slice(0,Math.min(m.remaining,2-speculative.size)).map(x=>x.img);
     }
     for(const name of inputEvents)win.addEventListener?.(name,onInput,{capture:true,passive:true});
+    win.addEventListener?.('scroll',onScroll,{capture:true,passive:true});
     function flush(){
       frame=0;
       const batch=[...areas];areas.clear();
@@ -302,10 +306,10 @@
     }
     function note(area){
       if(stopped||doc.hidden||!area?.isConnected||typeof win.requestAnimationFrame!=='function')return;
-      if(armed&&!railState.has(area))railState.set(area,{left:area.scrollLeft||0,at:clock()});
+      if(!railState.has(area))railState.set(area,{left:area.scrollLeft||0,at:clock()});
       rails.add(area);areas.add(area);schedule();
     }
-    function resume(){motion=null;lastInput=-Infinity;if(armed){armed=false;win.removeEventListener?.('scroll',onScroll,true);doc.removeEventListener('load',onSettled,true);doc.removeEventListener('error',onSettled,true);}if(!doc.hidden)for(const img of observed){io.unobserve(img);io.observe(img);}}
+    function resume(){motion=null;lastInput=-Infinity;if(armed){armed=false;doc.removeEventListener('load',onSettled,true);doc.removeEventListener('error',onSettled,true);}if(!doc.hidden)for(const img of observed){io.unobserve(img);io.observe(img);}}
     doc.addEventListener('visibilitychange',resume);
     return {note,stats:()=>({...stats,active:speculative.size,armed,rails:rails.size}),defer(img,assign,valid=()=>true){if(stopped)return;pending.set(img,{assign,valid});img.dataset.mfPosterPending='1';watch(img);},stop(){
       stopped=true;motion=null;if(frame)win.cancelAnimationFrame(frame);frame=0;areas.clear();rails.clear();mo.disconnect();
