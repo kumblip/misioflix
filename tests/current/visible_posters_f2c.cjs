@@ -121,3 +121,12 @@ console.log('PASS F.2c.3a: DPR, landscape safety, canonical sizes, full unclippe
  l.stop();
 }
 console.log('PASS F.2c.3b: reused node reports readiness without a speculative slot');
+
+{
+ const {createPosterBudget}=require('../../src/Jellyfin.Plugin.MisioFlix/Web/diagnostics.js'),budget=createPosterBudget();
+ let wakes=0;const off=budget.subscribe(()=>wakes++);
+ const a=budget.acquire(),b=budget.acquire();assert.equal(budget.available(),0);assert.equal(budget.acquire(),null);assert.equal(budget.stats().peak,2);
+ a();a();assert.equal(wakes,1);const c=budget.acquire();assert(c);assert.equal(budget.stats().active,2);
+ off();b();c();assert.equal(wakes,1);assert.equal(budget.stats().active,0);
+}
+console.log('PASS F.2c.3d: shared budget, immediate release, idempotent leases and unsubscribe');
