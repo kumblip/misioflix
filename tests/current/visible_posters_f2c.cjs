@@ -18,3 +18,28 @@ connected.add(b);loader.defer(b,()=>assigned++,()=>false);callback([entry(b)]);a
 connected.add(c);loader.defer(c,()=>assigned++);callback([entry(c)]);assert.equal(assigned,2);loader.stop();assert.equal(watched.size,0);
 assert.equal(createVisiblePosterLoader({document:doc}),null);
 console.log('PASS F.2c.1: clipped visibility, hidden tab, detach/remount, scope rejection, fallback');
+
+{
+ // The fast path must not bypass clipping, scope checks, or the IO fallback.
+ const frames=new Map();let seq=0,reads=0,writes=0,valid=true;
+ const win2={...win,innerWidth:100,innerHeight:100,requestAnimationFrame:fn=>{frames.set(++seq,fn);return seq;},cancelAnimationFrame:id=>frames.delete(id)};
+ const rect=(left,top,right,bottom)=>({left,top,right,bottom,width:right-left,height:bottom-top});
+ const visible=img(),outside=img(),stale=img(),hidden=img(),unnoted=img();
+ for(const n of [visible,outside,stale,hidden,unnoted])connected.add(n);
+ const cards=[visible,outside,stale,hidden].map((n,i)=>{
+   const bounds=i===1?rect(100,0,150,50):rect(0,0,50,50);
+   n.getBoundingClientRect=()=>{reads++;assert.equal(writes,0,'layout reads precede assignments');return bounds;};
+   if(i===3)n.checkVisibility=()=>false;
+   return {isConnected:true,getBoundingClientRect:()=>bounds,querySelector:()=>n};
+ });
+ const area={isConnected:true,getBoundingClientRect:()=>rect(0,0,100,100),querySelectorAll:()=>cards};
+ const l=createVisiblePosterLoader(win2);
+ for(const n of [visible,outside,hidden,unnoted])l.defer(n,()=>writes++);
+ l.defer(stale,()=>writes++,()=>valid);
+ valid=false;l.note(area);l.note(area);assert.equal(frames.size,1);
+ for(const fn of frames.values())fn();frames.clear();
+ assert.equal(writes,1);assert(reads>0);assert(watched.has(outside));assert(watched.has(hidden));assert(watched.has(unnoted));assert(!watched.has(stale));
+ callback([entry(unnoted)]);assert.equal(writes,2);
+ l.note(area);l.stop();assert.equal(frames.size,0);
+}
+console.log('PASS F.2c.2a: frame coalescing, read/write ordering, clipped geometry, scope and IO fallback');

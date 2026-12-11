@@ -2795,6 +2795,7 @@
         else list.forEach(item=>{const card=makeCard(item);row.rail?.record(card,item,mode);row.scroll.appendChild(card);});
         if(row.rail)for(const child of Array.from(row.scroll.children))if(child.classList.contains('mf-home-empty'))child.remove();
         row.rail?.sync();
+        if(list.length)visiblePosterLoader?.note?.(row.scroll);
         row.offset=Number.isInteger(data.nextStartIndex)&&data.nextStartIndex>start
           ?data.nextStartIndex:start+list.length;
         row.hasMore=Boolean(data.hasMore)&&list.length>0;
@@ -7061,7 +7062,7 @@
   }
 
   let startupProbe=null,startupPosterPriority=null;
-  function noteStartupRail(area,kind){startupProbe?.note(area,kind);startupPosterPriority?.note(area);}
+  function noteStartupRail(area,kind){startupProbe?.note(area,kind);startupPosterPriority?.note(area);visiblePosterLoader?.note?.(area);}
   function mount(host){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.mount');try{
     if(mounting)return;
     mounting=true;

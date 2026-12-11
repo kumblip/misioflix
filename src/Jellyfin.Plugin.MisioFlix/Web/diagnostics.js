@@ -129,20 +129,23 @@
   function createVisiblePosterLoader(win){
     if(typeof win.IntersectionObserver!=='function'||typeof win.MutationObserver!=='function'||!win.document?.documentElement)return null;
     const doc=win.document,root=doc.documentElement,selector='[data-mf-poster-pending]';
-    const pending=new WeakMap(),observed=new Set();
+    const pending=new WeakMap(),observed=new Set(),areas=new Set();let frame=0,stopped=false;
     function unwatch(img){if(observed.delete(img))io.unobserve(img);}
     function watch(img){if(pending.has(img)&&root.contains(img)&&!observed.has(img)){observed.add(img);io.observe(img);}}
     function visit(node,fn){if(node.nodeType!==1)return;if(pending.has(node))fn(node);for(const img of node.querySelectorAll(selector))if(pending.has(img))fn(img);}
+    function admit(img){
+      const task=pending.get(img);
+      if(stopped||!task||!root.contains(img)||doc.hidden)return;
+      unwatch(img);pending.delete(img);delete img.dataset.mfPosterPending;
+      if(!task.valid())return;
+      img.loading='eager';task.assign();
+    }
     const io=new win.IntersectionObserver(entries=>{
       for(const entry of entries){
-        const img=entry.target,task=pending.get(img);
-        if(!task||!root.contains(img)){unwatch(img);continue;}
-        if(doc.hidden||!entry.isIntersecting||entry.intersectionRect.width<=0||entry.intersectionRect.height<=0)continue;
-        if(!task.valid()){unwatch(img);pending.delete(img);delete img.dataset.mfPosterPending;continue;}
-        // Preserve the startup high-priority hint; ordinary visible images
-        // are eager only AFTER the intersection gate has admitted them.
-        unwatch(img);pending.delete(img);delete img.dataset.mfPosterPending;
-        img.loading='eager';task.assign();
+        const img=entry.target;
+        if(!pending.has(img)||!root.contains(img)){unwatch(img);continue;}
+        if(!entry.isIntersecting||entry.intersectionRect.width<=0||entry.intersectionRect.height<=0)continue;
+        admit(img);
       }
     },{root:null,rootMargin:'0px',threshold:[0,0.00001]});
     const mo=new win.MutationObserver(records=>{
@@ -150,9 +153,31 @@
       for(const record of records)for(const node of record.addedNodes)visit(node,watch);
     });
     mo.observe(root,{childList:true,subtree:true});
+    // The existing home rail lifecycle knows when its cards have been
+    // mounted. Batch all geometry reads before source writes; IO remains the
+    // authority for every unnoted rail and for subsequent visibility changes.
+    function flush(){
+      frame=0;
+      const batch=[...areas];areas.clear();
+      if(stopped||doc.hidden)return;
+      const ready=new Set();
+      for(const area of batch){
+        if(!area.isConnected)continue;
+        for(const {img} of visiblePosterCards(win,area)){
+          if(!img||!pending.has(img)||!root.contains(img))continue;
+          if(img.checkVisibility&&!img.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))continue;
+          ready.add(img);
+        }
+      }
+      for(const img of ready)admit(img);
+    }
+    function note(area){
+      if(stopped||doc.hidden||!area?.isConnected||typeof win.requestAnimationFrame!=='function')return;
+      areas.add(area);if(!frame)frame=win.requestAnimationFrame(flush);
+    }
     function resume(){if(!doc.hidden)for(const img of observed){io.unobserve(img);io.observe(img);}}
     doc.addEventListener('visibilitychange',resume);
-    return {defer(img,assign,valid=()=>true){pending.set(img,{assign,valid});img.dataset.mfPosterPending='1';watch(img);},stop(){mo.disconnect();io.disconnect();observed.clear();doc.removeEventListener('visibilitychange',resume);}};
+    return {note,defer(img,assign,valid=()=>true){if(stopped)return;pending.set(img,{assign,valid});img.dataset.mfPosterPending='1';watch(img);},stop(){stopped=true;if(frame)win.cancelAnimationFrame(frame);frame=0;areas.clear();mo.disconnect();io.disconnect();observed.clear();doc.removeEventListener('visibilitychange',resume);}};
   }
   function createHomePosterPriority(win,valid=()=>true,max=4){
     let frame=0,stopped=false,used=0;const pending=new Set(),promoted=new WeakSet();
