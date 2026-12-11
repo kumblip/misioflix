@@ -1047,7 +1047,7 @@ test('F.2b SHA-256 exact padding boundaries, UTF-8 and independent deterministic
 });
 test('F.2b insecure HTTP cooperative verification still rejects corrupted data and never publishes early',async()=>{
  const vm=require('node:vm'),fs=require('node:fs');
- let ticks=0,yields=0;const ctx={module:{exports:{}},TextEncoder,Uint8Array,DataView,performance:{now:()=>++ticks*13},setTimeout:cb=>{yields++;queueMicrotask(cb);}};
+ let ticks=0,yields=0;const ctx={module:{exports:{}},TextEncoder,Uint8Array,DataView,AbortController,performance:{now:()=>++ticks*13},setTimeout:cb=>{yields++;queueMicrotask(cb);}};
  vm.runInNewContext(fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/united-catalog.js'),'utf8'),ctx);
  const V=ctx.module.exports,s=snapshot(header(),rows(260)),session={server:S,profile:A,session:'http'};
  const good=packet(s),u=V.create({getSession:()=>session,transport:async()=>good});
@@ -1055,4 +1055,16 @@ test('F.2b insecure HTTP cooperative verification still rejects corrupted data a
  const corrupted={...good,changed:good.changed.map((e,i)=>i===259?{...e,json:e.json.replace('Tytuł','Inny')}:e)};
  const bad=V.create({getSession:()=>session,transport:async()=>corrupted});
  await assert.rejects(bad.open(),/checksum mismatch/);assert.equal(bad.ready(),false);assert.throws(()=>bad.get(id(1000)),/not authorized/);
+});
+
+test('F.2b session change during a cooperative HTTP yield cannot publish the old catalogue',async()=>{
+ const vm=require('node:vm'),fs=require('node:fs');
+ let ticks=0,release,arrived;const yielded=new Promise(r=>arrived=r);
+ const ctx={module:{exports:{}},TextEncoder,Uint8Array,DataView,AbortController,performance:{now:()=>++ticks*13},setTimeout:cb=>{if(!release){release=cb;arrived();}else queueMicrotask(cb);}};
+ vm.runInNewContext(fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/united-catalog.js'),'utf8'),ctx);
+ const V=ctx.module.exports,s=snapshot(header(),rows(260));let session={server:S,profile:A,session:'http-A'};
+ const store=V.create({getSession:()=>session,transport:async()=>packet(s)});
+ const job=store.open();await yielded;session={server:S,profile:B,session:'http-B'};
+ assert.equal(store.ready(),false);release();await job.catch(()=>{});
+ assert.equal(store.ready(),false);assert.throws(()=>store.get(id(1000)),/not authorized/);
 });
