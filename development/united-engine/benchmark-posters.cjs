@@ -18,10 +18,22 @@ const crc32=buf=>{let c=0xffffffff;for(const byte of buf){c^=byte;for(let i=0;i<
 function chunk(name,data){const type=Buffer.from(name),b=Buffer.alloc(12+data.length);b.writeUInt32BE(data.length);type.copy(b,4);data.copy(b,8);b.writeUInt32BE(crc32(Buffer.concat([type,data])),8+data.length);return b;}
 const ihdr=Buffer.alloc(13);ihdr.writeUInt32BE(w);ihdr.writeUInt32BE(h,4);ihdr[8]=8;ihdr[9]=2;
 const poster=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',ihdr),chunk('IDAT',zlib.deflateSync(pixels)),chunk('IEND',Buffer.alloc(0))]);
+// Deterministic resized PNGs approximate the same kind of source texture.
+// Not Jellyfin's JPEG encoder: measure actual fixture transfer and decode size.
+const variants=new Map([[480,poster]]);
+function sizedPoster(height){
+ if(variants.has(height))return variants.get(height);
+ const width=Math.round(height*2/3),data=Buffer.alloc(height*(1+width*3));let rng=123456;
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++){rng=(Math.imul(rng,1664525)+1013904223)>>>0;const k=y*(1+width*3)+1+x*3,n=rng>>>28;data[k]=(x+y+n)&255;data[k+1]=(y+n*2)&255;data[k+2]=(Math.floor(x/16)*11+Math.floor(y/24)*9+n)&255;}
+ const header=Buffer.from(ihdr);header.writeUInt32BE(width);header.writeUInt32BE(height,4);
+ const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',header),chunk('IDAT',zlib.deflateSync(data)),chunk('IEND',Buffer.alloc(0))]);variants.set(height,png);return png;
+}
+for(const size of [240,320,640,960,1440,1920])sizedPoster(size);
 let requests=[];
 const server=http.createServer((req,res)=>{
  if(req.url==='/'||req.url==='/reference'){res.writeHead(200,{'Content-Type':'text/html'});return res.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}.rail{display:flex;width:min(640px,100vw);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;height:240px}.mf-home-card{flex:0 0 160px;height:240px}.mf-home-cover{width:160px;height:240px}.lower{margin-top:1100px}</style><script src="/diagnostics.js"></script><div id="rail" class="rail"></div><div id="lower" class="rail lower"></div>'.replace('/diagnostics.js',req.url==='/reference'?'/reference.js':'/diagnostics.js'));}
  if(req.url==='/diagnostics.js'||req.url==='/reference.js'){res.writeHead(200,{'Content-Type':'text/javascript'});return res.end(req.url==='/reference.js'?reference:source);}
+ if(req.url.startsWith('/sized/')){requests.push(req.url);const size=Number(req.url.split('/')[2]),png=variants.get(size);if(!png){res.writeHead(404);res.end();return;}setTimeout(()=>{res.writeHead(200,{'Content-Type':'image/png','Content-Length':png.length,'Cache-Control':'public,max-age=3600'});res.end(png);},80);return;}
  if(req.url.startsWith('/poster/')){requests.push(req.url);setTimeout(()=>{if(req.url.includes('broken')){res.writeHead(404);res.end();}else{res.writeHead(200,{'Content-Type':'image/png','Content-Length':poster.length,'Cache-Control':'public,max-age=3600'});res.end(poster);}},80);return;}
  res.writeHead(404);res.end();
 });
@@ -194,6 +206,33 @@ const server=http.createServer((req,res)=>{
    await cdp.detach();
    console.log('MF_POSTER_STRESS '+JSON.stringify({count,mode,start,initialRequests,jump,end,requests:requests.length-before,posterBytes:poster.length,startHeapBytes:startHeap.usedSize,endHeapBytes:endHeap.usedSize}));
    await context.close();
+  }
+  for(const device of [{name:'desktop-small',w:160,h:240,dpr:1,wanted:240},{name:'desktop-default',w:172,h:258,dpr:1,wanted:320},{name:'phone-retina',w:160,h:240,dpr:2,wanted:480},{name:'phone-dpr3',w:160,h:240,dpr:3,wanted:960},{name:'landscape',w:320,h:180,dpr:1,wanted:480}]){
+   for(const mode of ['fixed','adaptive']){
+    const context=await browser.newContext({viewport:{width:800,height:600},deviceScaleFactor:device.dpr});
+    const page=await context.newPage(),origin='http://127.0.0.1:'+server.address().port;await page.goto(origin);
+    const before=requests.length;
+    const result=await page.evaluate(async({device,mode})=>{
+     const D=window.MisioFlixDiagnostics,rail=document.querySelector('#rail');document.querySelector('#lower').remove();
+     rail.style.width=(device.w*2)+'px';rail.style.height=device.h+'px';
+     const gate=D.createVisiblePosterLoader(window),sizes=[],t=performance.now();
+     for(let i=0;i<5;i++){
+      const card=document.createElement('article');card.className='mf-home-card';card.style.cssText='flex:0 0 '+device.w+'px;height:'+device.h+'px';
+      const img=document.createElement('img');img.className='mf-home-cover';img.style.width=device.w+'px';img.style.height=device.h+'px';
+      gate.defer(img,bounds=>{const size=mode==='adaptive'?D.primaryPosterHeight(bounds,devicePixelRatio):480;sizes.push(size);img.src='/sized/'+size+'/'+device.name+'/'+mode+'/'+i;});
+      card.append(img);rail.append(card);
+     }
+     gate.note(rail);const deadline=performance.now()+8000;
+     const visible=()=>D.visiblePosterCards(window,rail).map(x=>x.img);
+     while(performance.now()<deadline&&!visible().every(i=>i.complete&&i.naturalWidth))await new Promise(r=>setTimeout(r,10));
+     const seconds=(performance.now()-t)/1000,shown=visible(),resources=performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname.startsWith('/sized/'));
+     const result={sizes,seconds,visible:shown.length,loaded:shown.filter(i=>i.naturalWidth>0).length,decodedBytes:shown.reduce((n,i)=>n+i.naturalWidth*i.naturalHeight*4,0),transferBytes:resources.reduce((n,e)=>n+e.transferSize,0),encodedBytes:resources.reduce((n,e)=>n+e.encodedBodySize,0)};
+     gate.stop();return result;
+    },{device,mode});
+    assert.equal(result.visible,2);assert.equal(result.loaded,2);assert.equal(requests.length-before,2);assert.deepEqual(result.sizes,[mode==='adaptive'?device.wanted:480,mode==='adaptive'?device.wanted:480]);
+    console.log('MF_POSTER_SIZE '+JSON.stringify({device:device.name,mode,dpr:device.dpr,...result,requests:requests.length-before}));
+    await context.close();
+   }
   }
  }finally{await browser.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});

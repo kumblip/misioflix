@@ -100,6 +100,15 @@
   }
   // Geometry includes clipping scroll containers; never promotes an image
   // merely because the browser's lazy-loading distance includes it.
+  // Use the full image box, not its visible fraction. Quantization keeps
+  // URLs stable across small layout/zoom differences; keep portrait width
+  // sufficient even when appearance switches to a landscape container.
+  function primaryPosterHeight(bounds,dpr){
+    const w=Number(bounds?.width),h=Number(bounds?.height),density=Number(dpr);
+    if(!(w>0&&h>0&&Number.isFinite(w)&&Number.isFinite(h)&&density>0&&Number.isFinite(density)))return 480;
+    const required=Math.ceil(Math.max(h,w*1.5)*density);
+    return [240,320,480,640,960,1440,1920].find(size=>size>=required)||1920;
+  }
   function posterAreaClip(win,area,viewport=null,verticalScroller=null,bounds=null){
     if(!area?.isConnected||win.document?.hidden)return null;
     const r=bounds||area.getBoundingClientRect();
@@ -124,8 +133,9 @@
       const img=node.querySelector('img.mf-home-cover,.mf-home-resume-poster img');
       // Cards without a poster are counted as missing; collection mosaics
       // and decorative images do not masquerade as a primary poster.
-      if(img&&!visible(img.getBoundingClientRect(),clip))continue;
-      cards.push({node,img});
+      const bounds=img?img.getBoundingClientRect():null;
+      if(img&&!visible(bounds,clip))continue;
+      cards.push({node,img,bounds});
     }
     return cards;
   }
@@ -150,7 +160,7 @@
       speculative.delete(img);img.removeEventListener('load',done);img.removeEventListener('error',done);unwatch(img);
       if(!stopped&&!doc.hidden&&motion?.waitingCapacity&&motion.remaining>0&&clock()-motion.at<=600){motion.waitingCapacity=false;stats.capacityWakeups++;schedule();}
     }
-    function admit(img,ahead=false){
+    function admit(img,ahead=false,bounds=null){
       const task=pending.get(img);
       if(stopped||!task||!root.contains(img)||doc.hidden)return false;
       pending.delete(img);delete img.dataset.mfPosterPending;
@@ -161,7 +171,7 @@
         img.addEventListener('load',done,{once:true});img.addEventListener('error',done,{once:true});stats.speculative++;stats[motion?.axis==='y'?'vertical':'horizontal']++;
         // Keep the existing observation until the image enters view or settles.
       }else{unwatch(img);stats.visible++;}
-      img.loading='eager';task.assign();return true;
+      img.loading='eager';task.assign(bounds);return true;
     }
     const io=new win.IntersectionObserver(entries=>{
       for(const entry of entries){
@@ -170,7 +180,7 @@
         if(!entry.isIntersecting||entry.intersectionRect.width<=0||entry.intersectionRect.height<=0)continue;
         if(speculative.has(img)){img.fetchPriority='auto';stats.promoted++;unwatch(img);continue;}
         if(!pending.has(img)){unwatch(img);continue;}
-        admit(img);
+        admit(img,false,entry.boundingClientRect);
       }
     },{root:null,rootMargin:'0px',threshold:[0,0.00001]});
     const mo=new win.MutationObserver(records=>{
@@ -269,7 +279,7 @@
           if(!pending.has(img)||!root.contains(img)||img.checkVisibility&&!img.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))continue;
           const r=img.getBoundingClientRect();
           if(r.width<=0||r.height<=0||r.right<=clip.left||r.left>=clip.right||r.bottom<=clip.top||r.top>=clip.bottom)continue;
-          candidates.push(img);
+          candidates.push({img,bounds:r});
           if(candidates.length>=Math.min(m.remaining,2-speculative.size))break;
         }
         if(candidates.length)return candidates;
@@ -290,9 +300,9 @@
         if(!pending.has(img)||!root.contains(img)||img.checkVisibility&&!img.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))continue;
         const r=img.getBoundingClientRect();if(r.width<=0||r.height<=0||r.bottom<=clip.top||r.top>=clip.bottom)continue;
         const gap=m.dir>0?r.left-clip.right:clip.left-r.right;
-        if(gap>=-.01&&gap<=distance)candidates.push({img,gap});
+        if(gap>=-.01&&gap<=distance)candidates.push({img,gap,bounds:r});
       }
-      return candidates.sort((a,b)=>a.gap-b.gap).slice(0,Math.min(m.remaining,2-speculative.size)).map(x=>x.img);
+      return candidates.sort((a,b)=>a.gap-b.gap).slice(0,Math.min(m.remaining,2-speculative.size));
     }
     for(const name of inputEvents)win.addEventListener?.(name,onInput,{capture:true,passive:true});
     win.addEventListener?.('scroll',onScroll,{capture:true,passive:true});
@@ -300,21 +310,21 @@
       frame=0;
       const batch=[...areas];areas.clear();
       if(stopped||doc.hidden)return;
-      const ready=new Set();
+      const ready=new Map();
       for(const area of batch){
         if(!area.isConnected)continue;
-        for(const {img} of visiblePosterCards(win,area)){
+        for(const {img,bounds} of visiblePosterCards(win,area)){
           if(!img||!pending.has(img)||!root.contains(img))continue;
           if(img.checkVisibility&&!img.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))continue;
-          ready.add(img);
+          ready.set(img,bounds);
         }
       }
       // Finish all reads before writes. Do not start speculation in a frame
       // that still needs to assign visible sources; load/error wakes it later.
       const ahead=ready.size?[]:aheadCandidates(motion);
-      if(ready.size&&motion&&motion.remaining>0&&clock()-motion.at<=600)motion.waiting=new WeakSet(ready);
-      for(const img of ready)admit(img);
-      for(const img of ahead)if(admit(img,true))motion.remaining--;
+      if(ready.size&&motion&&motion.remaining>0&&clock()-motion.at<=600)motion.waiting=new WeakSet(ready.keys());
+      for(const [img,bounds] of ready)admit(img,false,bounds);
+      for(const {img,bounds} of ahead)if(admit(img,true,bounds))motion.remaining--;
     }
     function note(area){
       if(stopped||doc.hidden||!area?.isConnected||typeof win.requestAnimationFrame!=='function')return;
@@ -493,7 +503,7 @@
     }
     return Object.freeze({start,stop,clear,sample,mark,snapshot,observeWork,library,united,isActive:()=>active,generation:()=>generation});
   }
-  return Object.freeze({ createDiagnostics, createBrowserSampler, createHomeStartupProbe, createPosterStartupProbe, createHomePosterPriority, createVisiblePosterLoader, visiblePosterCards, routeKind, resourceKind });
+  return Object.freeze({ createDiagnostics, createBrowserSampler, createHomeStartupProbe, createPosterStartupProbe, createHomePosterPriority, createVisiblePosterLoader, visiblePosterCards, primaryPosterHeight, routeKind, resourceKind });
 });
 
 // Browser session: explicit opt-in, bounded same-tab checkpoints, no automatic upload.

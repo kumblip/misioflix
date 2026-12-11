@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {createVisiblePosterLoader}=require('../../src/Jellyfin.Plugin.MisioFlix/Web/diagnostics.js');
+const {createVisiblePosterLoader,primaryPosterHeight}=require('../../src/Jellyfin.Plugin.MisioFlix/Web/diagnostics.js');
 let callback,mutation,visibility,assigned=0,connected=new Set(),watched=new Set();
 const img=()=>({nodeType:1,dataset:{},querySelectorAll:()=>[]});
 const doc={hidden:false,documentElement:{contains:n=>connected.has(n)},addEventListener:(n,fn)=>{if(n==='visibilitychange')visibility=fn;},removeEventListener(){}};
@@ -99,3 +99,14 @@ console.log('PASS F.2c.2c: vertical direction, no restoration speculation, visib
 console.log('PASS F.2c.2d: baseline-only passive scroll, no speculative load listeners before trusted interaction');
 
 console.log('PASS F.2c.2e: targeted completion wakeups, no speculative frames on unrelated loads');
+
+{
+ for(const [w,h,dpr,wanted] of [[120,180,1,240],[160,240,1,240],[172,258,1,320],[160,240,2,480],[160,240,3,960],[240,360,2,960],[320,180,1,480],[320,180,2,960],[400,600,3,1920],[0,0,1,480],[160,240,0,480]])assert.equal(primaryPosterHeight({width:w,height:h},dpr),wanted);
+ assert.equal(primaryPosterHeight(null,2),480);assert.equal(primaryPosterHeight({width:Infinity,height:240},2),480);
+ const loader=createVisiblePosterLoader(win),node=img(),bounds={width:160,height:240};let received;
+ connected.add(node);loader.defer(node,b=>received=b);
+ callback([{...entry(node,10,10),boundingClientRect:bounds}]);
+ assert.equal(received,bounds,'IO provides full box, not clipped intersection');
+ loader.stop();
+}
+console.log('PASS F.2c.3a: DPR, landscape safety, canonical sizes, full unclipped bounds, fallback');

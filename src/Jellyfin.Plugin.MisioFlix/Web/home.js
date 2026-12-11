@@ -1044,10 +1044,25 @@
     window.location.replace(window.location.pathname+window.location.search+target);
     return true;
   }
-  function imageFor(item){
+  function imageFor(item,height=480){
+    const size=[240,320,480,640,960,1440,1920].includes(height)?height:480;
     return validId(item?.id) && item?.hasPrimary
-      ? `/Items/${compactId(item.id)}/Images/Primary?maxHeight=480&quality=84`
+      ? `/Items/${compactId(item.id)}/Images/Primary?maxHeight=${size}&quality=84`
       : '';
+  }
+  function measuredPosterUrl(item,bounds){
+    const height=globalThis.window?.MisioFlixDiagnostics?.primaryPosterHeight?.(bounds,globalThis.window?.devicePixelRatio)??480;
+    const target=imageFor(item,height);
+    if(!target||!sharedPosters.size||!sharedPosterIdentity())return target;
+    pruneSharedPosters();
+    // Prefer a ready, adequate variant already in the identity-bound pool.
+    // Reusing its exact URL preserves browser cache keys without substituting
+    // a DOM node that startup/visibility observers are already tracking.
+    for(const size of [240,320,480,640,960,1440,1920]){
+      if(size<height)continue;
+      const url=imageFor(item,size);if(sharedPosters.has(url))return url;
+    }
+    return target;
   }
   // Shared primary-image pool across all five card surfaces. The current
   // authorised DTO must still be obtained by the destination's normal path.
@@ -1221,25 +1236,28 @@
     if(imgUrl){
       const ready=preparedImage||(!preview?takeSharedPoster(imgUrl):null);
       const img=ready||own('img','mf-home-cover');
+      let assignedUrl=ready?.getAttribute('src')||imgUrl;
       img.setAttribute('alt','');
       img.setAttribute('loading','lazy');
       img.setAttribute('decoding','async');
-      if(ready)img.fetchPriority='auto';else {
-        const assign=()=>{
-          img.src=imgUrl;
-          // Diagnostics are optional for the standalone poster renderer.
-          if(typeof adaptiveMetrics!=='undefined')adaptiveMetrics.posterSrcAssignments++;
-        };
-        // Preview samples and older engines keep native lazy loading.
-        if(preview||typeof deferPrimaryPoster!=='function'||!deferPrimaryPoster(img,assign))assign();
-      }
       const onError=()=>{
         img.remove();
         link.classList.add('mf-home-no-cover');
         if(item.type==='BoxSet' && validId(item.id))queueHomeCollectionPreview(link,item.id);
       };
       img.addEventListener('error',onError,{once:true});
-      if(!preview)trackPoster(img,imgUrl,onError);
+      if(ready){img.fetchPriority='auto';if(!preview)trackPoster(img,assignedUrl,onError);}
+      else{
+        const assign=bounds=>{
+          assignedUrl=!preview&&bounds?measuredPosterUrl(item,bounds):imgUrl;
+          if(!preview)trackPoster(img,assignedUrl,onError);
+          img.src=assignedUrl;
+          // Diagnostics are optional for the standalone poster renderer.
+          if(typeof adaptiveMetrics!=='undefined')adaptiveMetrics.posterSrcAssignments++;
+        };
+        // Preview samples and older engines keep native lazy loading.
+        if(preview||typeof deferPrimaryPoster!=='function'||!deferPrimaryPoster(img,assign))assign();
+      }
       link.appendChild(img);
     }else{
       link.classList.add('mf-home-no-cover');
