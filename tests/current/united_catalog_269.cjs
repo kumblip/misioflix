@@ -553,3 +553,38 @@ test('E.3c.3b transport binds exact MAL receipt set to selected authorized rows 
  response={...base,malFrames:null};assert.equal((await reader.view(f.key,a.revision)).malFrames,undefined);
  await assert.rejects(reader.slice([r[0].id],null,true),/MAL frame request/);
 });
+
+
+test('E.4c.1 keyed rail reconciliation preserves identical card entries, rejects stale content and removes absent IDs',()=>{
+ const V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js');
+ const a={id:id(5001),type:'Movie',title:'A',watchStatus:'unwatched'},b={id:id(5002),type:'Movie',title:'B'},c={id:id(5003),type:'Movie',title:'C'},d={id:id(5004),type:'Movie',title:'D'};
+ const previous=[a,b,c].map(item=>({item,mode:'latest',node:{id:item.id}}));
+ const updated={...a,watchStatus:'watched'};
+ const plan=V.reconcileRailEntries(previous,[{...b},updated,d],'latest');
+ assert.equal(plan.next[0].entry,previous[1]);assert.equal(plan.next[0].reused,true);
+ assert.equal(plan.next[1].reused,false);assert.equal(plan.next[1].entry.node,null);
+ assert.equal(plan.next[2].reused,false);assert.deepEqual(plan.removed,[previous[0],previous[2]]);
+ assert.equal(V.reconcileRailEntries(previous,[b,b],'latest'),null);
+ assert.equal(V.reconcileRailEntries(previous,[b],'random').next[0].reused,false);
+ assert.equal(V.reconcileRailEntries(previous,[],'latest').removed.length,3);
+});
+test('E.4c.1 short rail patches actual DOM identities without replacing unaffected nodes or resetting scroll',()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  function shelfWindow(row){'),end=source.indexOf('  function connectShelfNavigation(',start);
+ assert.ok(start>=0&&end>start);
+ let created=0,removed=0;
+ const scroll={children:[],dataset:{},isConnected:true,clientWidth:500,scrollLeft:123,addEventListener(){},
+  appendChild(n){this.insertBefore(n,null)},insertBefore(n,before){if(n.parentNode)n.remove(false);const at=before?this.children.indexOf(before):this.children.length;this.children.splice(at,0,n);n.parentNode=this;},
+  replaceChildren(){throw Error('must not replace whole rail')}};
+ function node(item){created++;return {item,parentNode:null,classList:{contains:k=>k==='mf-home-card',add(){}},remove(count=true){if(this.parentNode){this.parentNode.children.splice(this.parentNode.children.indexOf(this),1);this.parentNode=null;if(count)removed++;}}};}
+ const ctx={window:{MisioFlixUnitedViews:require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js')},compactId:x=>x,makeCard:node,historyCard:node,clearTimeout,cancelAnimationFrame(){},navigator:{}};
+ vm.runInNewContext(source.slice(start,end),ctx);
+ const row={scroll,mode:'latest'},rail=ctx.shelfWindow(row);
+ const a={id:id(6001),title:'A'},b={id:id(6002),title:'B'},c={id:id(6003),title:'C'};
+ const na=node(a),nb=node(b);scroll.appendChild(na);scroll.appendChild(nb);rail.record(na,a,'latest');rail.record(nb,b,'latest');
+ const result=rail.reconcile([b,{...a,title:'Changed'},c],'latest');
+ assert.equal(scroll.children[0],nb);assert.notEqual(scroll.children[1],na);assert.equal(created,4);assert.equal(removed,1);
+ assert.equal(result.get(b.id).node,nb);assert.equal(scroll.scrollLeft,123);
+ rail.reconcile([b,c],'latest');assert.equal(scroll.children[0],nb);assert.equal(created,4);
+});

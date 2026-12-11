@@ -359,5 +359,26 @@
     if(byId.size!==pool.length||ids.some(k=>!byId.has(k)))return null;
     return ids.map(k=>byId.get(k));
   }
-  return Object.freeze({create,supports,required,partialShelf,partialProposalPlans,partialProposal,partialProposalRankKey,partialRankedProposal,partialPrefixRequest,partialFilteredPrefix,seededProposalOrder,adoptSeededProposalOrder,adoptProposalOrder});
+  // Match only the latest authenticated card payload, not just its ID.
+  // Never reuse an old click closure for a card whose contents changed.
+  function reconcileRailEntries(previous,items,mode){
+    if(!Array.isArray(previous)||!Array.isArray(items))return null;
+    const before=new Map(),seen=new Set(),next=[];
+    for(const entry of previous){
+      const key=id(entry?.item?.id);
+      if(!guid(key)||before.has(key))return null;
+      before.set(key,entry);
+    }
+    for(const item of items){
+      const key=id(item?.id);
+      if(!guid(key)||seen.has(key))return null;
+      seen.add(key);
+      const old=before.get(key);
+      if(old&&old.mode===mode&&(old.item===item||JSON.stringify(old.item)===JSON.stringify(item))){
+        next.push({entry:old,item,reused:true});before.delete(key);
+      }else next.push({entry:{item,mode,node:null},item,reused:false});
+    }
+    return {next,removed:[...before.values()]};
+  }
+  return Object.freeze({create,supports,required,reconcileRailEntries,partialShelf,partialProposalPlans,partialProposal,partialProposalRankKey,partialRankedProposal,partialPrefixRequest,partialFilteredPrefix,seededProposalOrder,adoptSeededProposalOrder,adoptProposalOrder});
 });

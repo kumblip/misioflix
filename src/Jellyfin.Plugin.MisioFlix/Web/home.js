@@ -579,7 +579,7 @@
         if(event.kind!=='local')applyUnitedMal(state);
         if(typeof startupWatchlistForCatalog==='function'){const startup=startupWatchlistForCatalog();if(startup)finishStartupWatchlist(startup,state.views.watchlist());}
       }finally{unitedApplying=false;}
-      if((event.kind==='delta'||state.wasReady)&&(event.changed.length||event.removed.length||event.headerChanged||state.pendingIds?.size||state.pendingHeader))queueUnitedViewUpdate(state,event);
+      if((event.kind==='delta'||state.wasReady)&&(event.changed.length||event.removed.length||event.headerChanged||state.pendingIds?.size||state.pendingHeader||state.pendingPanels?.size))queueUnitedViewUpdate(state,event);
       if(!state.wasReady||event.changed.length||event.removed.length||event.headerChanged)window.dispatchEvent(new CustomEvent('misioflix-united-generation',{detail:{changed:event.changed,removed:event.removed,headerChanged:event.headerChanged,kind:event.kind,domains:event.domains}}));state.wasReady=true;
     });
     return state;
@@ -733,15 +733,17 @@
   function queueUnitedViewUpdate(state,event){
     // Merge overlapping refresh notifications; compare only committed rows.
     const ids=new Set([...(state.pendingIds||[]),...event.changed,...event.removed]);state.pendingIds=ids;state.pendingLibraries=new Set([...(state.pendingLibraries||[]),...(event.libraries||[])]);state.pendingHeader=state.pendingHeader||event.headerChanged;state.pendingWatch=state.pendingWatch||event.domains?.includes('watch')||event.domains?.includes('membership')||event.kind!=='local'&&!event.domains;
+    state.pendingPanels=new Set([...(state.pendingPanels||[]),...(Array.isArray(event.panels)?event.panels:['watchlist',...(event.headerChanged?['resume']:[])])]);
     if(state.updateQueued)return;state.updateQueued=true;
     setTimeout(()=>{
       state.updateQueued=false;if(state!==unitedState||state.identity!==registryIdentity()||!state.store.ready()||state.dirty)return;
       const affected=state.pendingIds||new Set(),libraries=state.pendingLibraries||new Set(),headerChanged=state.pendingHeader;const watchChanged=state.pendingWatch;state.pendingIds=null;state.pendingLibraries=null;state.pendingHeader=false;state.pendingWatch=false;
+      const panels=state.pendingPanels||new Set(['watchlist','resume']);state.pendingPanels=null;
       if(typeof ownRegistryCurrent==='function'&&!accessMatchesRegistry({libraries:state.store.header().libraries},ownRegistryCurrent()?.rows||[])){void (homeRoot?.isConnected&&isCurrent(epoch)?loadLibraries(epoch,true):readLibraryRegistry(true)).catch(()=>{});}
       if(affected.size||watchChanged)libraryFilterIndex=null;
       if(watchChanged){invalidateWatchIndex();recommendationWatchSnapshot=null;recommendationWatchPending=null;libraryFilterIndex=null;historyIndexCache=null;clearFinishFacts();
         if(recommendationWatchMode!=='all'){const snapshot=new Map(),malFrame=window.MisioFlixMalProposalFrames?.();for(const [id,value] of Object.entries(state.views.read('/home/recommendation-watch-status'))){const status=normalizeRecommendationWatchStatus(recommendationFrameStatus(id,value,malFrame));if(['unwatched','started','completed','mixed'].includes(status))snapshot.set(compactId(id),status);}recommendationWatchSnapshot=snapshot;}
-      }carouselFactsCache=null;watchlistCache=null;
+      }carouselFactsCache=null;if(panels.has('watchlist'))watchlistCache=null;
       // Existing virtual renderers own their visible windows. Never create a
       // second catalogue or request a card while applying this generation.
       if(homeRoot?.isConnected&&isCurrent(epoch)){
@@ -749,7 +751,7 @@
         try{if(recommendationInitialized){const data=state.views.catalog('proposals');if(data)applyRecommendationCatalog(data);}}finally{startupSyncApplying=false;}
         for(const row of rows.values())if(row.loaded&&row.retainedShelf&&(libraries.has(row.lib.id)||row.retainedShelf.data.items.some(x=>affected.has(compactId(x.id)))))refreshRetainedShelfLater(row,row.retainedShelf,epoch);
         if(watchChanged&&recommendationWatchMode==='all')scheduleWatchWarmup(epoch);
-        void paintWatchlistShelf(true);if(headerChanged)void loadResume(epoch);
+        if(panels.has('watchlist'))void paintWatchlistShelf(true);if(panels.has('resume'))void loadResume(epoch);
       }
       if(ownPage?.identity===state.identity)ownPage.applyUnitedGeneration?.(affected,watchChanged);
       if(activeSearch?.applyUnitedGeneration)void Promise.resolve(activeSearch.applyUnitedGeneration(affected,headerChanged)).catch(()=>{});else if(activeSearch?.reload)activeSearch.reload?.(false,false);
@@ -1551,7 +1553,48 @@
       active=true;observer=new ResizeObserver(()=>{layoutDirty=true;queue();});observer.observe(scroll);
       window.addEventListener('misioflix-appearance-changed',measureAgain);window.addEventListener('resize',measureAgain);navigator.connection?.addEventListener?.('change',queue);paint();
     }
-    return {record,sync,clear,hydrate};
+    // Reconcile a previously loaded logical rail in place. The complete
+    // authoritative target is supplied by the existing sorter; no new
+    // network request or retained card payload can authorize an entry.
+    function reconcile(items,mode){
+      const previous=active?entries.slice():cards().map(node=>byNode.get(node));
+      if(previous.some(e=>!e))return null;
+      const plan=window.MisioFlixUnitedViews.reconcileRailEntries(previous,items,mode);
+      if(!plan)return null;
+      let left=row.syncScroll??scroll.scrollLeft;
+      const oldIndex=active&&step>0?Math.min(previous.length-1,Math.floor(left/step)):-1;
+      const anchor=oldIndex>=0?compactId(previous[oldIndex]?.item?.id):null;
+      const next=plan.next.map(({entry,item})=>{entry.item=item;return entry;});
+      if(anchor&&step>0){
+        const index=next.findIndex(e=>compactId(e.item.id)===anchor);
+        if(index>=0)left=Math.max(0,left+(index-oldIndex)*step);
+      }
+      for(const e of plan.removed){e.node?.remove();e.node=null;}
+      for(const node of Array.from(scroll.children))if(node.classList.contains('mf-home-empty'))node.remove();
+      if(active&&next.length>=THRESHOLD){
+        entries=next;known=new Set(next);mounted=new Map();
+        next.forEach((e,i)=>{if(e.node?.parentNode===scroll)mounted.set(i,e);});
+        // paint needs a measuring node even when every old mounted card was
+        // replaced. Offscreen changed entries remain node-free until needed.
+        if(!mounted.size&&next.length){
+          const index=Math.min(next.length-1,Math.max(0,step?Math.floor(left/step):0)),e=next[index];
+          scroll.appendChild(e.node||build(e));mounted.set(index,e);
+        }
+        lastWindow='';layoutDirty=true;row.syncScroll=left;paint();
+      }else{
+        // For short rails (including a virtual rail becoming short), keep
+        // existing nodes and event handlers; never replace the whole scroll.
+        if(active)clear();
+        const nodes=next.map(e=>{const node=e.node||build(e);record(node,e.item,mode,e);return node;});
+        const keep=new Set(nodes);
+        for(const node of Array.from(scroll.children))if(!keep.has(node))node.remove();
+        nodes.forEach((node,i)=>{if(scroll.children[i]!==node)scroll.insertBefore(node,scroll.children[i]||null);});
+        row.syncScroll=left;sync();
+        if(row.syncScroll!==undefined&&scroll.clientWidth){scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}
+      }
+      return new Map(next.map(e=>[compactId(e.item.id),e]));
+    }
+    return {record,sync,clear,hydrate,reconcile};
   }
   function connectShelfNavigation(scroll,row,{pageWidth=false}={}){
     // Only the standard library/proposal adapters expose row.scroll. Resume
@@ -5196,8 +5239,12 @@
     };
     if(row.matching.length===matching.length&&row.matching.every((item,i)=>item===matching[i])&&
       !row.section.hidden&&Array.from(row.renderedCards).every(([id,entry])=>fresh(id,entry)))return;
+    const unified=typeof unitedRuntime==='function'?unitedRuntime():null;
+    const selective=typeof startupSyncApplying!=='undefined'&&startupSyncApplying&&unified?.store.ready()&&!unified.dirty&&
+      row.rail?.reconcile&&!row.busy&&!row.needsLoad&&!['recent','finish'].includes(row.mode);
+    const loadedDepth=row.offset;
     if(typeof startupSyncApplying!=='undefined'&&startupSyncApplying)row.syncScroll=row.scroll.scrollLeft;
-    row.rail?.clear();row.matching=matching;
+    row.matching=matching;
     row.generation++; // invalidate ANY in-flight page before touching its state
     row.busy=false;row.needsLoad=true;setShelfSortBusy(row,false);
     row.base=[...matching].sort((a,b)=>String(b.date_added||'').localeCompare(String(a.date_added||'')));
@@ -5209,6 +5256,18 @@
       row.randomPool.push(...randomizeRecommendations(matching.filter(item=>!known.has(compactId(item.id)))));
     }
     row.ordered=row.mode==='random'?row.randomPool.filter(item=>eligible.has(compactId(item.id))):row.customFacts?customOrdered(matching,row.mode,row.customFacts):row.mode==='recent'||row.mode==='finish'?row.ordered.filter(item=>eligible.has(compactId(item.id))):row.base;
+    if(selective){
+      const depth=Math.min(row.ordered.length,Math.max(SHELF_LIMIT,loadedDepth));
+      const cards=row.ordered.slice(0,depth).map(item=>unified.views.card(compactId(item.id)));
+      if(cards.every(Boolean)){
+        const rendered=row.rail.reconcile(cards,row.mode);
+        if(rendered){
+          row.renderedCards=rendered;row.offset=depth;row.hasMore=depth<row.ordered.length;
+          row.needsLoad=false;row.retainedRail=null;row.section.hidden=false;return;
+        }
+      }
+    }
+    row.rail?.clear();
     row.offset=0;row.hasMore=row.ordered.length>0;row.section.hidden=false;row.scroll.scrollLeft=0;
     const wanted=new Set(row.ordered.slice(0,SHELF_LIMIT).map(item=>compactId(item.id)));
     // Remove nonmatching and expired tiles synchronously, even for offscreen rows.
@@ -5418,7 +5477,10 @@
       const unified=typeof unitedRuntime==='function'?unitedRuntime():null;
       if(row.mode==='random'&&!row.filtered&&unified?.store.ready()&&!unified.dirty&&unified.views.compatible(entry.lib)){
         const data=unified.views.read((entry.lib==='collections'?'/home/collections?':'/home/shelf?libraryId='+encodeURIComponent(entry.lib)+'&')+'mode=random');
-        if(data){const changed=entry.unitedRevision?entry.unitedRevision!==unified.store.viewRevision()||JSON.stringify(data.items.map(x=>x.id))!==JSON.stringify(entry.data.items.map(x=>x.id)):JSON.stringify(data.items)!==JSON.stringify(entry.data.items);rememberInitialShelf(row,data,row.mode,0);if(changed){row.syncScroll=row.scroll.scrollLeft;row.offset=data.nextStartIndex;row.hasMore=data.hasMore;row.rail.hydrate(data.items,row.mode);}return;}
+        if(data){rememberInitialShelf(row,data,row.mode,0);row.offset=data.nextStartIndex;row.hasMore=data.hasMore;
+          if(!row.rail?.reconcile(data.items,row.mode)){row.syncScroll=row.scroll.scrollLeft;row.rail?.hydrate(data.items,row.mode);}
+          if(!data.items.length)row.scroll.appendChild(own('p','mf-home-empty','Brak pozycji w tej bibliotece.'));
+          return;}
       }
       if(entry.unitedRevision&&!(unified?.store.ready()&&!unified.dirty&&unified.views.compatible(entry.lib)))return;
       if(row.mode==='random'&&!row.filtered){
@@ -5437,7 +5499,9 @@
         }catch{/* existing authorized draw remains; next request may retry */}
         return;
       }
-      const mutation=startupSyncMutation,copy={...row,historyRows:null,finishOrder:null,filteredOrder:null};
+      const mutation=startupSyncMutation,revision=unified?.store.ready()?unified.store.viewRevision():null,copy={...row,historyRows:null,finishOrder:null,filteredOrder:null};
+      const current=()=>isCurrent(serial)&&row.section.isConnected&&row.retainedShelf===entry&&mutation===startupSyncMutation&&!row.busy&&row.mode===entry.mode&&
+        (!revision||unified?.store.ready()&&!unified.dirty&&unified.store.viewRevision()===revision);
       try{
         const items=[];let start=0,more=false;
         if(row.mode==='random'&&row.filtered){
@@ -5447,15 +5511,18 @@
         }
         do{
           const data=await fetchShelfData(copy,row.mode,start,start===0&&!(row.mode==='random'&&copy.filteredOrder),serial);
-          if(!data||!isCurrent(serial)||!row.section.isConnected||row.retainedShelf!==entry||mutation!==startupSyncMutation||row.busy||row.mode!==entry.mode)return;
+          if(!data||!current())return;
           items.push(...data.items);const next=Number.isInteger(data.nextStartIndex)&&data.nextStartIndex>start?data.nextStartIndex:start+data.items.length;
           more=!!data.hasMore&&next>start&&!!data.items.length;start=next;
         }while(more&&items.length<entry.data.items.length&&start<40000);
+        if(!current())return;
         const data={items,hasMore:more,nextStartIndex:start};
         if(row.mode==='finish')row.finishOrder=copy.finishOrder;else if(row.filtered){row.filteredOrder=copy.filteredOrder;row.filteredOrderMode=row.mode;}else if(row.mode==='recent')row.historyRows=copy.historyRows;
         const changed=entry.unitedRevision?entry.unitedRevision!==unified?.store.viewRevision()||JSON.stringify(data.items.map(x=>x.id))!==JSON.stringify(entry.data.items.map(x=>x.id))||data.hasMore!==entry.data.hasMore||data.nextStartIndex!==entry.data.nextStartIndex:JSON.stringify(data)!==JSON.stringify(entry.data);rememberInitialShelf(row,data,row.mode,0);
         if(!changed)return;
-        row.syncScroll=row.scroll.scrollLeft;row.offset=start;row.hasMore=more;row.rail.hydrate(items,row.mode);syncShelfSort(row);
+        row.offset=start;row.hasMore=more;
+        if(!revision||!row.rail?.reconcile(items,row.mode)){row.syncScroll=row.scroll.scrollLeft;row.rail?.hydrate(items,row.mode);}
+        syncShelfSort(row);
         if(!items.length)row.scroll.appendChild(own('p','mf-home-empty','Brak pozycji w tej bibliotece.'));
       }catch(error){if(isCurrent(serial)&&row.section.isConnected&&/^HTTP (401|403)$/.test(error.message)){dropRetainedShelf(entry.key);row.rail.clear();row.scroll.replaceChildren(own('p','mf-home-empty','Biblioteka niedostępna.'));row.hasMore=false;}}
     },500);

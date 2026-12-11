@@ -566,20 +566,35 @@
       }
     }
     function impact(previous,next,ids,headerChanged){
-      const libraries=new Set(),domains=new Set();
+      const libraries=new Set(),domains=new Set(),panels=new Set();
       const different=(a,b)=>a!==b&&JSON.stringify(a)!==JSON.stringify(b);
+      const oldHeader=headerOverlay||previous?.header,h=next.header;
+      const affectedIds=new Set(ids);
+      if(!oldHeader||different(oldHeader.resume,h.resume)||different(oldHeader.libraries,h.libraries)||
+        different(oldHeader.legacyLibraries,h.legacyLibraries)||oldHeader.languageRevision!==h.languageRevision||
+        different(oldHeader.malConnection,h.malConnection)||different(oldHeader.mal,h.mal))panels.add('resume');
+      if(!oldHeader||different(oldHeader.libraries,h.libraries)||different(oldHeader.legacyLibraries,h.legacyLibraries)||
+        oldHeader.languageRevision!==h.languageRevision||different(oldHeader.malConnection,h.malConnection)||
+        different(oldHeader.mal,h.mal))panels.add('watchlist');
+      for(const header of [oldHeader,h]){
+        for(const part of ['items','hidden']){
+          const entries=header?.resume?.[part];
+          if(!Array.isArray(entries)||entries.some(e=>affectedIds.has(e?.catalog_id)||affectedIds.has(e?.id)))panels.add('resume');
+        }
+      }
       for(const id of ids){
         const before=overlays.get(id)||previous?.entries.get(id)?.row,after=next.entries.get(id)?.row;
         for(const row of [before,after])if(row){for(const lib of row.library_ids)libraries.add(lib);if(row.type==='BoxSet'||row.collection_ids?.length)libraries.add('collections');}
         if(!before||!after||different(before.library_ids,after.library_ids)||different(before.shelf_ids,after.shelf_ids)||before.parent_series_id!==after.parent_series_id||different(before.member_ids,after.member_ids))domains.add('membership');
         if(!before||!after||['watch','localWatch','history','watch_status','facts'].some(k=>different(before[k],after[k])))domains.add('watch');
         if(before?.plannedAt!==after?.plannedAt)domains.add('watchlist');
+        if(typeof before?.plannedAt==='string'||typeof after?.plannedAt==='string')panels.add('watchlist');
       }
       if(headerChanged){const old=headerOverlay||previous?.header;const h=next.header;
         if(different(old?.libraries,h.libraries)||different(old?.legacyLibraries,h.legacyLibraries)||old?.languageRevision!==h.languageRevision)domains.add('membership');
         if(different(old?.mal,h.mal)||different(old?.resume,h.resume)||old?.malAccount!==h.malAccount||different(old?.malConnection,h.malConnection))domains.add('watch');
       }
-      return {libraries:[...libraries],domains:[...domains]};
+      return {libraries:[...libraries],domains:[...domains],panels:[...panels]};
     }
     function publish(next,key,gen,alreadyStored=false,signal=null){
       need(current(key,gen),'United session superseded');need(requireCoverage.every(c=>next.header.coverage.includes(c)),'United projection is incomplete');
