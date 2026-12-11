@@ -1206,7 +1206,7 @@
   function deferPrimaryPoster(img,assign){
     const identity=registryIdentity();
     if(!identity||owner!==currentToken())return false;
-    visiblePosterLoader??=window.MisioFlixDiagnostics?.createVisiblePosterLoader?.(window,{allowSpeculation:()=>adaptiveDelay()<=0});
+    visiblePosterLoader??=window.MisioFlixDiagnostics?.createVisiblePosterLoader?.(window,{allowSpeculation:()=>adaptiveDelay()<=0&&!recommendationCardInFlight.size&&![...rows.values(),...recommendationRows.values()].some(row=>row.busy)});
     if(!visiblePosterLoader)return false;
     visiblePosterLoader.defer(img,assign,()=>identity===registryIdentity()&&owner===currentToken());
     return true;

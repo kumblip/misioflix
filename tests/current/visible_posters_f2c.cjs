@@ -71,3 +71,26 @@ console.log('PASS F.2c.2a: frame coalescing, read/write ordering, clipped geomet
  l.stop();assert.equal(listeners.size,0);
 }
 console.log('PASS F.2c.2b: user motion, network/CPU holds, visible-first, two ahead, direction, promotion and cleanup');
+
+{
+ const listeners=new Map(),frames=new Map();let now=1000,seq=0,y=0;
+ const doc4={...doc,addEventListener(){},removeEventListener(){}};
+ const w={...win,document:doc4,innerWidth:100,innerHeight:100,get scrollY(){return y;},performance:{now:()=>now},navigator:{connection:{effectiveType:'4g'}},addEventListener:(n,fn)=>listeners.set(n,fn),removeEventListener:n=>listeners.delete(n),requestAnimationFrame:fn=>{frames.set(++seq,fn);return seq;},cancelAnimationFrame:id=>frames.delete(id)};
+ const rect=(l,t,r,b)=>({left:l,top:t,right:r,bottom:b,width:r-l,height:b-t});
+ const make=(l,t,r,b)=>{const n=img(),events=new Map();n.getBoundingClientRect=()=>rect(l,t-y,r,b-y);n.addEventListener=(k,f)=>events.set(k,f);n.removeEventListener=k=>events.delete(k);n.finish=()=>events.get('load')?.();connected.add(n);return n;};
+ const first=make(0,0,50,100),a=make(0,200,50,280),b=make(50,200,100,280),outside=make(100,200,150,280),far=make(0,600,50,680);
+ first.complete=true;
+ const rail=(t,b,imgs)=>{const n={isConnected:true,clientWidth:100,clientHeight:b-t,scrollLeft:0,scrollWidth:200,getBoundingClientRect:()=>rect(0,t-y,100,b-y),querySelectorAll:s=>s.includes('pending')?imgs.filter(i=>i.dataset.mfPosterPending):imgs.map(i=>({isConnected:true,getBoundingClientRect:i.getBoundingClientRect,querySelector:()=>i})),contains:i=>imgs.includes(i)};connected.add(n);return n;};
+ const top=rail(0,100,[first]),next=rail(200,280,[a,b,outside]),last=rail(600,680,[far]),order=[];
+ const l=createVisiblePosterLoader(w);
+ for(const n of [a,b,outside,far])l.defer(n,()=>order.push(n));
+ for(const r of [top,next,last])l.note(r);
+ const flush=()=>{const f=[...frames.values()];frames.clear();f.forEach(fn=>fn());};
+ flush();assert.equal(order.length,0);
+ now+=100;y=20;listeners.get('scroll')({target:doc4});flush();assert.equal(order.length,0,'restoration does not speculate');
+ listeners.get('wheel')({isTrusted:true});now+=100;y=40;first.complete=false;listeners.get('scroll')({target:doc4});flush();assert.equal(order.length,0,'visible poster blocks vertical speculation');
+ first.complete=true;now+=100;y=50;listeners.get('scroll')({target:doc4});flush();assert.deepEqual(order,[a,b]);assert.equal(l.stats().vertical,2);assert.equal(l.stats().active,2);
+ now+=100;y=60;listeners.get('scroll')({target:doc4});flush();assert.equal(order.length,2,'shared budget');
+ a.finish();b.finish();l.stop();assert.equal(listeners.size,0);
+}
+console.log('PASS F.2c.2c: vertical direction, no restoration speculation, visible-first, clipped upcoming rail, shared budget');
