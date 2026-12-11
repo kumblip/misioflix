@@ -531,7 +531,7 @@
       }
     },()=>partialPriority(section),()=>current()&&section.isConnected).then(shown=>{
       if(!shown){section.remove();if(state.partialProposalNodes?.get(plan.key)===section)state.partialProposalNodes.delete(plan.key);}
-    }))));
+    })));
   }
   function unitedRuntime(){
     if(typeof window==='undefined'||!window.MisioFlixUnited||!window.MisioFlixUnitedViews||window.MisioFlixColdResetInProgress)return null;

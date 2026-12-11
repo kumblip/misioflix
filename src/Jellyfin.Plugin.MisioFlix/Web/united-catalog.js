@@ -386,7 +386,7 @@
   // promote a waiting shelf. Closing settles waiting promises immediately.
   function createPreviewQueue(limit=3){
     need(Number.isInteger(limit)&&limit>=1&&limit<=8,'Invalid United preview concurrency');
-    const waiting=[];let active=0,closed=false,scheduled=false,sequence=0;
+    const waiting=[];let active=0,closed=false,scheduled=false;
     function schedule(){
       if(closed||scheduled)return;scheduled=true;
       queueMicrotask(()=>{scheduled=false;pump();});
@@ -406,14 +406,14 @@
         }
         const task=waiting.splice(best,1)[0];active++;
         Promise.resolve().then(()=>closed||!task.valid()?null:task.run())
-          .then(value=>task.resolve(closed?null:value),error=>closed?task.resolve(null):task.reject(error))
+          .then(value=>task.resolve(closed?null:value),error=>task.reject(error))
           .finally(()=>{active--;schedule();});
       }
     }
     return Object.freeze({
       enqueue:(run,priority=()=>0,valid=()=>true)=>new Promise((resolve,reject)=>{
         if(closed){resolve(null);return;}
-        waiting.push({run,priority,valid,resolve,reject,sequence:sequence++});schedule();
+        waiting.push({run,priority,valid,resolve,reject});schedule();
       }),
       close:()=>{closed=true;for(const task of waiting.splice(0))task.resolve(null);},
       stats:()=>({active,waiting:waiting.length,closed,limit})

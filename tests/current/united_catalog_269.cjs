@@ -404,9 +404,9 @@ test('E.3c.2 queue handles all twelve rails, refills immediately and reprioritiz
  const jobs=priorities.map((_,i)=>q.enqueue(()=>new Promise(resolve=>{started.push(i);peak=Math.max(peak,++active);finish.set(i,()=>{active--;resolve(i)});}),()=>priorities[i]));
  const tick=()=>new Promise(r=>setImmediate(r));await tick();
  assert.deepEqual(started,[0,1,2]);assert.equal(q.stats().waiting,9);
- priorities[11]=-1;finish.get(1)();await tick();
+ priorities[11]=-1;finish.get(1)();finish.delete(1);await tick();
  assert.deepEqual(started,[0,1,2,11]);assert.equal(peak,3);
- while(finish.size<12||active){
+ while(q.stats().active||q.stats().waiting){
   for(const [i,done] of [...finish]){finish.delete(i);done();}
   await tick();
   if(q.stats().active===0&&q.stats().waiting===0)break;
@@ -443,4 +443,14 @@ test('E.3c.2 large proposal latest requires no residual and never publishes a fu
  const saved={...page,key:'genre-lang:'+f.key,rows:[f.r[1],f.r[0]]};
  assert.equal(proposalV.partialRankedProposal(f.startup,saved,plan,f.filters,proposalRules).items.length,2);
  assert.equal(proposalV.partialRankedProposal(f.startup,{...saved,rows:[f.r[2],f.r[1]]},plan,f.filters,proposalRules),undefined);
+});
+
+
+test('E.3c.2 authorization denial survives queue closure; no normal fallback on denial',async()=>{
+ const q=U.createPreviewQueue(1);let deny;
+ const active=q.enqueue(()=>new Promise((_,reject)=>deny=()=>{q.close();reject(Error('HTTP 403'));}));
+ const rejection=assert.rejects(active,/403/);
+ const waiting=q.enqueue(()=>{throw Error('must not run')});
+ await new Promise(r=>setImmediate(r));deny();
+ await rejection;assert.equal(await waiting,null);
 });
