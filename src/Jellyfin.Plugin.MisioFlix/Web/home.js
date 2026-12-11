@@ -113,7 +113,7 @@
     if(typeof revision!=='string'||!/^\d+$/.test(revision)||languageIndexRevision===revision)return false;
     const committedUnited=typeof unitedState!=='undefined'&&unitedApplying&&unitedState?.store.ready();
     const oldScope=committedUnited?catalogFullKey('proposals'):null;
-    if(!committedUnited&&typeof clearRetainedHome==='function'&&typeof retainedShelves!=='undefined')clearRetainedHome();
+    if(!committedUnited&&typeof clearRetainedHome==='function'&&typeof retainedShelves!=='undefined')clearRetainedHome(true);
     languageIndexRevision=revision;
     if(committedUnited&&oldScope&&typeof retainedShelves!=='undefined'){
       const nextScope=catalogFullKey('proposals'),identity=registryIdentity();
@@ -3319,7 +3319,7 @@
     return {y,anchor:window.MisioFlixUnitedViews.captureViewAnchor(keys,i,0),offset:edge-rect.top};
   }
   function listingRestoreDepth(saved,keys,minimum){
-    const resolved=window.MisioFlixUnitedViews.resolveViewAnchor(saved?.position?.anchor,keys);
+    const resolved=window.MisioFlixUnitedViews.resolveViewAnchor(saved?.virtualPosition?.anchor||saved?.position?.anchor,keys);
     // Keep existing feed depth; bound additional prefix work on a distant
     // rank move. Virtual listings can jump directly without this budget.
     return Math.min(keys.length,Math.max(minimum,saved?.depth||0,Math.min((saved?.depth||minimum)+300,(resolved?.index??-1)+minimum)));
@@ -3333,6 +3333,15 @@
       const edge=scroller.getBoundingClientRect().top+(scroller.clientTop||0),rect=node.getBoundingClientRect();
       scroller.scrollTop+=rect.top-edge+(resolved.key===saved.anchor?.neighbors?.[0]?.key?saved.offset:0);
     }else scroller.scrollTop=saved.y||0;
+  }
+  function listingReturnPosition(saved){
+    const virtual=saved?.virtualPosition;
+    return virtual?{anchor:virtual.anchor||saved.position?.anchor,offset:virtual.offset,y:saved.position?.y||0}:saved?.position;
+  }
+  function listingVirtualPosition(saved){
+    if(saved?.virtualPosition)return saved.virtualPosition;
+    const p=saved?.position,key=p?.anchor?.neighbors?.[0]?.key;
+    return key?{id:key,offset:Math.max(0,p.offset||0),anchor:p.anchor}:null;
   }
   function closeListingForDetails(state,event){
     const link=event.target.closest?.('a[href^="#/details?"]');
@@ -3359,16 +3368,18 @@
       const u=unitedRuntime();if(!u||u.unsupported)return;
       if(!u.store.ready()||u.dirty)await ensureUnited(u);
       if(!current()||!u.store.ready()||u.dirty)return;
-      if(view.kind==='anime'||view.kind==='media'){retainedListing=null;openSearch(view.kind,'',view);return;}
+      if(view.kind==='anime'||view.kind==='media'){retainedListing=null;processedGenreLink=ticket.origin;openSearch(view.kind,'',view);return;}
       if(view.kind==='history'){retainedListing=null;openHistory(view);return;}
       if(view.kind==='proposal'){
         if(!recommendationInitialized)await prepareRecommendations(serial);
         if(!current()||!u.store.ready()||u.dirty)return;
         const source=recommendationRows.get(view.sourceKey);
-        if(!source||source.mode!==view.mode)return;
-        const ordered=authorizedProposalOrder(source,source.matching)??(!['recent','finish'].includes(view.mode)||!source.needsLoad?source.ordered:null);
+        if(!source)return;
+        const eligible=new Set(source.matching.map(item=>compactId(item.id)));
+        const ranked=authorizedProposalOrder({...source,mode:view.mode},source.matching);
+        const ordered=ranked??(view.mode==='random'?source.randomPool.filter(item=>eligible.has(compactId(item.id))):view.mode==='latest'?source.base:source.mode===view.mode&&!source.needsLoad?source.ordered:null);
         if(!Array.isArray(ordered))return;
-        retainedListing=null;openRecommendationListing({...source,ordered,needsLoad:false},view);return;
+        retainedListing=null;openRecommendationListing({...source,mode:view.mode,ordered,needsLoad:false},view);return;
       }
       if(view.kind==='library'){
         const lib=librariesCache.find(l=>compactId(l.id)===view.libId);
@@ -4180,6 +4191,7 @@
   function maybeOpenLinkedGenre(){
     const selected=linkedGenreRequest();
     if(!selected){processedGenreLink='';return;}
+    if(retainedListing?.phase==='return'&&retainedListing.origin===window.location.hash)return;
     if(!homeRoot?.isConnected || !librariesCache.length)return;
     const signature=window.location.hash;
     if(processedGenreLink===signature)return;
@@ -4661,7 +4673,7 @@
       box.appendChild(btn);
     }
     const history=own('button','mf-home-folder-button mf-home-history-launch','Historia');
-    history.type='button';history.setAttribute('aria-haspopup','dialog');history.addEventListener('click',openHistory);box.appendChild(history);
+    history.type='button';history.setAttribute('aria-haspopup','dialog');history.addEventListener('click',()=>openHistory());box.appendChild(history);
     const planned=own('button','mf-home-folder-button mf-home-watchlist-launch','Do obejrzenia');planned.type='button';planned.setAttribute('aria-haspopup','dialog');planned.addEventListener('click',openWatchlist);box.appendChild(planned);
     const pendingMal=own('button','mf-home-folder-button mf-home-pending-mal-launch','Aktualizuj MAL-a');pendingMal.type='button';pendingMal.setAttribute('aria-haspopup','dialog');pendingMal.addEventListener('click',openPendingMal);box.appendChild(pendingMal);
     const statistics=own('button','mf-home-folder-button mf-home-viewing-stats-launch','Moje statystyki');statistics.type='button';statistics.setAttribute('aria-haspopup','dialog');statistics.addEventListener('click',openViewingStatistics);box.appendChild(statistics);
@@ -5209,14 +5221,14 @@
     const status=own('p','mf-home-search-status','Ładowanie pozycji…');
     const more=own('button','mf-home-button','Wczytaj kolejne');more.type='button';
     append(scroller,summary,grid,status,more);
-    let ordered=[...row.ordered]; // Snapshot of the rail order when clicked.
+    let ordered=window.MisioFlixUnitedViews?.mergeListingOrder([...row.ordered],saved?.randomOrder)||[...row.ordered]; // Current authorized membership, prior random draw.
     const recentMode=row.mode==='recent',listingMode=row.mode,libraryId=row.libId||null,sourceKey=row.section?.dataset?.mfGenreKey;
     const listingCards=(ids,aliveCheck)=>{const u=typeof unitedRuntime==='function'?unitedRuntime():null;return libraryId&&u?.store.ready()&&!u.dirty&&u.views.compatible(libraryId)?Promise.resolve(ids.map(id=>u.views.card(id,libraryId)).filter(Boolean)):recommendationCards(ids,aliveCheck);};
     const serial=epoch;
     const state={kind:row.isLibrary?'library':'proposal',opener,overlay,cleanup:null};
     let offset=0,loading=false,observer=null,orderReady=!row.loadOrdered,finished=false,virtual=null,listingGeneration=0,listingEntries=[],listingUpdateJob=0,listingUpdating=false,pendingListingChange=null;
     const renderListingCard=item=>{const card=recentMode?historyCard(item,true):makeCard(item);card.classList.add('mf-home-genre-card');return card;};
-    state.returnView=()=>({kind:state.kind,sourceKey,libId:libraryId,filters:row.sourceRow?.filtered?{...row.sourceRow.filtered}:null,mode:listingMode,depth:offset,position:listingPosition(scroller,listingEntries),virtualPosition:virtual?.remember()||null});
+    state.returnView=()=>({kind:state.kind,sourceKey,libId:libraryId,filters:row.sourceRow?.filtered?{...row.sourceRow.filtered}:null,mode:listingMode,depth:offset,position:listingPosition(scroller,listingEntries),virtualPosition:virtual?.remember()||null,randomOrder:listingMode==='random'&&ordered.length<=30000?ordered.map(x=>compactId(x.id)):null});
     const alive=()=>activeSearch===state&&searchModal===overlay&&isCurrent(serial)&&overlay.isConnected;
     async function next(){
       if(!alive()||loading||finished||listingUpdating)return;
@@ -5241,10 +5253,10 @@
             {metric:'listing',maxAge:RECOMMENDATION_CARD_TTL_MS,
               render:(item,poster)=>{const card=recentMode?historyCard(item,true,poster):renderPreparedCard(item,false,poster);card.classList.add('mf-home-genre-card');return card;},
               afterMount:recentMode?()=>globalThis.window?.MisioFlixPaintSearchHistory?.():null});
-          virtual.reset(unique,saved?.virtualPosition||null);saved=null;return;
+          virtual.reset(unique,listingVirtualPosition(saved));saved=null;return;
         }
         if(saved&&u?.store.ready()&&!u.dirty){
-          const position=saved.position;
+          const position=listingReturnPosition(saved);
           const depth=listingRestoreDepth(saved,ordered.map(r=>compactId(r.id)),24);
           const entries=ordered.slice(0,depth).map(r=>u.views.card(r.id,libraryId)).filter(Boolean).map(item=>({key:compactId(item.id),item}));
           listingEntries=reconcileListingCards(grid,listingEntries,entries,renderListingCard);
@@ -5299,7 +5311,7 @@
         try{updated=await currentLibraryListingOrder(row.sourceRow,listingMode);}catch{return;}
         if(!alive()||updateJob!==listingUpdateJob||!u.store.ready()||u.dirty||u.store.viewRevision()!==revision)return;
       }else if(sourceKey){const source=recommendationRows.get(sourceKey);if(source?.mode===listingMode)updated=authorizedProposalOrder(source,source.matching)??(!source.needsLoad||!['recent','finish'].includes(listingMode)?source.ordered:null);else if(!source&&recommendationInitialized)updated=[];}
-      if(updated&&listingMode==='random'){const byId=new Map(updated.map(x=>[compactId(x.id),x]));const retained=[];for(const x of ordered){const id=compactId(x.id);if(byId.has(id)){retained.push(byId.get(id));byId.delete(id);}}updated=retained.concat([...byId.values()]);}
+      if(updated&&listingMode==='random')updated=window.MisioFlixUnitedViews.mergeListingOrder(updated,ordered.map(x=>compactId(x.id)));
       if(!alive()||updateJob!==listingUpdateJob||!u.store.ready()||u.dirty||u.store.viewRevision()!==revision)return;
       const visibleAffected=ordered.some(x=>change.ids.has(compactId(x.id)));if(!visibleAffected&&!change.headerChanged&&orderReady&&!loading&&(!updated||updated.length===ordered.length&&updated.every((x,i)=>compactId(x.id)===compactId(ordered[i].id)))){pendingListingChange=null;return;}
       const previousOffset=offset,position=listingPosition(scroller,listingEntries);
@@ -5785,7 +5797,7 @@
   const HOME_SHELF_BYTES=8*1024*1024; // bounded retained loaded pages; no navigation/idle eviction
   const retainedShelves=new Map();let retainedShelfBytes=0;
   function dropRetainedShelf(id){const old=retainedShelves.get(id);if(old){retainedShelfBytes-=old.bytes;retainedShelves.delete(id);}}
-  function clearRetainedHome(){stopHomePositionRestore();retainedListing=null;listingReturnJob++;retainedOrder=null;retainedView=null;retainedShelfAccess=null;retainedShelves.clear();retainedShelfBytes=0;}
+  function clearRetainedHome(preserveListing=false){stopHomePositionRestore();if(!preserveListing){retainedListing=null;listingReturnJob++;}retainedOrder=null;retainedView=null;retainedShelfAccess=null;retainedShelves.clear();retainedShelfBytes=0;}
   function trimRetainedHome(){
     const identity=registryIdentity(),scope=catalogFullKey('proposals');
     for(const [id,entry] of retainedShelves)if(entry.identity!==identity||entry.scope!==scope)dropRetainedShelf(id);
@@ -6263,7 +6275,7 @@
       const revision=/:audio:(\d+)$/.exec(String(list[0]?.catalogRevision||''))?.[1];
       if(revision!==undefined&&typeof setLanguageIndexRevision==='function')setLanguageIndexRevision(revision);
       if(old?.signature!==signature){
-        if(old){const united=typeof unitedRuntime==='function'?unitedRuntime():null;if(united?.store.ready()&&!accessMatchesRegistry({libraries:united.store.header().libraries},list))invalidateUnitedAccess(true);clearRetainedHome();clearWatchForChange();clearSharedMetadata();clearSharedPosters();libraryFilterIndex=null;clearRecommendationCardCache();clearFinishFacts();}
+        if(old){const united=typeof unitedRuntime==='function'?unitedRuntime():null;if(united?.store.ready()&&!accessMatchesRegistry({libraries:united.store.header().libraries},list))invalidateUnitedAccess(true);clearRetainedHome(true);clearWatchForChange();clearSharedMetadata();clearSharedPosters();libraryFilterIndex=null;clearRecommendationCardCache();clearFinishFacts();}
         if(ownPage?.identity===identity){
           const lib=byId.get(ownPage.spec.id);
           if(!lib||!ownLibraryKinds.has(lib.category))ownPage.deny('Biblioteka została usunięta lub nie jest już dostępna.');
@@ -6572,7 +6584,14 @@
       more.hidden=true;more.disabled=false;more.textContent='Spróbuj ponownie';grid.dataset.mfOwnLibraryTotal=String(rows.length);grid.dataset.mfOwnLibraryCached=String(cached.size);
       if(rows.length){top.hidden=true;bottom.hidden=true;if(top.parentNode!==grid)grid.prepend(top);if(bottom.parentNode!==grid)grid.append(bottom);resize?.observe(grid);if(!position){const v=viewport(),y=v.top-grid.getBoundingClientRect().top;if(y>0)adjust(v,-y);}queue();}else{resize?.unobserve(grid);status.textContent='Brak pozycji pasujących do filtrów.';}
     }
-    function remember(){return lastPosition;}
+    function remember(){
+      if(restore)return restore;
+      if(!lastPosition)return null;
+      const i=lastPosition.index,from=Math.max(0,i-8),to=Math.min(rows.length,i+9);
+      const anchor=window.MisioFlixUnitedViews?.captureViewAnchor?.(rows.slice(from,to).map(x=>compactId(x.id)),i-from,0);
+      if(anchor)anchor.index=i;
+      return {id:lastPosition.id,offset:lastPosition.offset,anchor};
+    }
     const itemKey=i=>compactId(rows[i]?.id);
     function readKnown(i){const id=itemKey(i);let value=cached.get(id);if(!value&&readRetained){value=readRetained(id,rows[i]);if(value)cached.set(id,value);}return value;}
     function need(i){const value=readKnown(i);return !value||Date.now()-value.at>=MAX_AGE;}
@@ -6801,10 +6820,7 @@
         // retained for changed row heights and restoring scroll position.
         if(targetY!==null){windowWork260.anchorReads++;adjust(v,grid.getBoundingClientRect().top+g.padding+targetY-v.top);queue();}
         const actualY=localTop,firstRow=rowAt(Math.max(0,actualY)),i=firstRow*layout.cols;
-        const from=Math.max(0,i-8),to=Math.min(rows.length,i+9);
-        const anchorHint=window.MisioFlixUnitedViews?.captureViewAnchor?.(rows.slice(from,to).map(x=>compactId(x.id)),i-from,0);
-        if(anchorHint)anchorHint.index=i;
-        lastPosition={id:itemKey(i),offset:Math.max(0,actualY-prefix[firstRow]),anchor:anchorHint};
+        lastPosition={id:itemKey(i),index:i,offset:Math.max(0,actualY-prefix[firstRow])};
         schedulePosters();
         }finally{const ms=performance.now()-commitStarted;windowWork260.commitCount++;windowWork260.commitMs+=ms;commitFinish?.(ms);if(!adaptiveObserver)adaptiveNoteCpu(readMs+ms,'paint');finish?.(readMs+ms);legacyFinish?.();}
         };

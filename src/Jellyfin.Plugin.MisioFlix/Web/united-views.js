@@ -477,5 +477,11 @@
     if(ticket.phase==='detail')return detail(from)===ticket.target&&to===ticket.origin?{...ticket,phase:'return'}:null;
     return null;
   }
-  return Object.freeze({create,supports,required,reconcileRailEntries,captureViewAnchor,resolveViewAnchor,listingReturnPhase,proposalGenreIndex,createProposalPredicateMemo,partialShelf,partialProposalPlans,partialProposal,partialProposalRankKey,partialRankedProposal,partialPrefixRequest,partialFilteredPrefix,seededProposalOrder,adoptSeededProposalOrder,adoptProposalOrder});
+  function mergeListingOrder(rows,prior){
+    if(!Array.isArray(prior)||!prior.length)return rows;
+    const available=new Map(rows.map(row=>[id(row.id),row])),retained=[];
+    for(const key of prior)if(available.has(key)){retained.push(available.get(key));available.delete(key);}
+    return retained.concat([...available.values()]);
+  }
+  return Object.freeze({create,supports,required,reconcileRailEntries,captureViewAnchor,resolveViewAnchor,listingReturnPhase,mergeListingOrder,proposalGenreIndex,createProposalPredicateMemo,partialShelf,partialProposalPlans,partialProposal,partialProposalRankKey,partialRankedProposal,partialPrefixRequest,partialFilteredPrefix,seededProposalOrder,adoptSeededProposalOrder,adoptProposalOrder});
 });

@@ -979,3 +979,21 @@ test('E.5b search snapshot retains filter values and no catalog or card payload'
  const saved=ctx.captureSearchReturn(state);
  assert.equal(saved.query,'test');assert.equal(saved.includeSeasons,true);assert.equal(saved.watchMin,4);assert.equal(saved.dates.yearFrom,'2005');assert.equal(saved.depth,90);assert.equal(saved.pool,undefined);assert.equal(saved.resultEntries,undefined);assert.equal(saved.genres[0][1],2);
 });
+
+test('E.5b random popout order keeps surviving authorized IDs only',()=>{
+ const V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js');
+ const a={id:id(12200)},b={id:id(12201)},c={id:id(12202)},d={id:id(12203)};
+ const prior=[c.id,id(12204),a.id,b.id,c.id];
+ assert.deepEqual(V.mergeListingOrder([d,b,c,a],prior),[c,a,b,d]);
+ assert.deepEqual(V.mergeListingOrder([d,b],prior),[b,d]);
+});
+test('E.5b switching between short and virtual popout preserves the same anchor',()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  function listingPosition('),end=source.indexOf('  function closeListingForDetails(',start);
+ const ctx={window:{MisioFlixUnitedViews:V},compactId:x=>x};vm.runInNewContext(source.slice(start,end),ctx);
+ const keys=Array.from({length:100},(_,i)=>id(12300+i)),anchor=V.captureViewAnchor(keys,60,0),saved={position:{anchor,offset:25,y:1000},depth:80};
+ const virtual=ctx.listingVirtualPosition(saved);assert.equal(virtual.id,keys[60]);assert.equal(virtual.anchor,anchor);assert.equal(virtual.offset,25);
+ const short={position:{y:1000},virtualPosition:virtual,depth:0};assert.equal(ctx.listingReturnPosition(short).anchor,anchor);
+ assert.equal(ctx.listingRestoreDepth(short,keys.slice(0,90),24),84);
+});
