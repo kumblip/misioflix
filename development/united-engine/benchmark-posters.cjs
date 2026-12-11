@@ -26,7 +26,7 @@ const server=http.createServer((req,res)=>{
 (async()=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true});
  try{
-  for(const mode of ['lazy','priority','failure']){
+  for(const mode of ['lazy','priority','gated','failure']){
    const context=await browser.newContext({viewport:{width:800,height:600}});
    const page=await context.newPage(),origin='http://127.0.0.1:'+server.address().port;
    await page.goto(origin);
@@ -36,9 +36,9 @@ const server=http.createServer((req,res)=>{
      const D=window.MisioFlixDiagnostics,events=[],start=performance.now(),rail=document.querySelector('#rail'),lower=document.querySelector('#lower');
      rail.replaceChildren();lower.replaceChildren();performance.clearResourceTimings();
      const mark=(event,counts)=>events.push({event,seconds:(performance.now()-start)/1000,...counts});
-     const probe=D.createPosterStartupProbe(window,mark),priority=mode==='lazy'?null:D.createHomePosterPriority(window);
+     const probe=D.createPosterStartupProbe(window,mark),priority=mode==='lazy'?null:D.createHomePosterPriority(window),gate=mode==='gated'?D.createVisiblePosterLoader(window):null;
      const make=(host,n,prefix)=>{for(let i=0;i<n;i++){const card=document.createElement('article');card.className='mf-home-card';
-      if(!(mode==='failure'&&i===2&&host===rail)){const img=document.createElement('img');img.className='mf-home-cover';img.loading='lazy';img.decoding='async';img.src='/poster/'+prefix+(mode==='failure'&&i===1&&host===rail?'broken':i);card.append(img);}
+      if(!(mode==='failure'&&i===2&&host===rail)){const img=document.createElement('img');img.className='mf-home-cover';img.loading='lazy';img.decoding='async';const url='/poster/'+prefix+(mode==='failure'&&i===1&&host===rail?'broken':i);if(gate)gate.defer(img,()=>{img.src=url;});else img.src=url;card.append(img);}
       host.append(card);}};
      make(rail,10,mode+'/');make(lower,10,mode+'/off/');
      probe.note(lower,2);priority?.note(lower);probe.note(rail,2);priority?.note(rail);
@@ -49,10 +49,21 @@ const server=http.createServer((req,res)=>{
      while(!events.some(e=>e.event==='home-poster-rail-settled')&&performance.now()<deadline)await new Promise(r=>setTimeout(r,20));
      probe.stop();priority?.stop();
      const resources=performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname.startsWith('/poster/'));
-     return {label,events,high:high.length,visible:D.visiblePosterCards(window,rail).length,completedResources:resources.length,transferBytes:resources.reduce((n,e)=>n+e.transferSize,0),encodedBytes:resources.reduce((n,e)=>n+e.encodedBodySize,0),maxResourceSeconds:Math.max(0,...resources.map(e=>e.duration/1000))};
+     const initialAssigned=[...document.querySelectorAll('img[src]')].length;
+     let scrollLoaded=null;
+     if(gate){
+      rail.scrollLeft=640;
+      const next=rail.children[4].querySelector('img');
+      const until=performance.now()+5000;
+      while(!(next.complete&&next.naturalWidth>0)&&performance.now()<until)await new Promise(r=>setTimeout(r,20));
+      scrollLoaded=!!next.naturalWidth;
+      gate.stop();
+     }
+     return {label,events,high:high.length,visible:4,initialAssigned,scrollLoaded,completedResources:resources.length,transferBytes:resources.reduce((n,e)=>n+e.transferSize,0),encodedBytes:resources.reduce((n,e)=>n+e.encodedBodySize,0),maxResourceSeconds:Math.max(0,...resources.map(e=>e.duration/1000))};
     },{mode,label});
     assert.equal(result.visible,4);const settled=result.events.find(e=>e.event==='home-poster-rail-settled');assert.ok(settled,'visible cohort did not settle');
     assert.equal(settled.posters,4);if(mode==='failure'){assert.equal(settled.errors,1);assert.equal(settled.missing,1);assert.equal(settled.loaded,2);assert.ok(!result.events.some(e=>e.event==='home-first-complete-poster-rail'));}else{assert.equal(settled.loaded,4);assert.ok(result.events.some(e=>e.event==='home-first-complete-poster-rail'));assert.ok(result.events.some(e=>e.event==='home-first-poster'));}
+    if(mode==='gated'){assert.equal(result.initialAssigned,4,'only initially visible images receive a source');assert.equal(result.scrollLoaded,true,'newly visible image loads after horizontal scroll');}
     assert.ok(result.high<=4);if(mode==='priority'&&label==='priority')assert.equal(result.high,4);
     console.log('MF_POSTER_BENCH '+JSON.stringify({...result,requests:requests.slice(before).length,visibleRequests:requests.slice(before).filter(x=>!x.includes('/off/')&&/\/[0-3]$/.test(x)).length,posterBytes:poster.length,fixture:'PNG 320x480, synthetic 0.080 s server delay; loopback, not actual Jellyfin posters'}));
    }

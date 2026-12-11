@@ -123,6 +123,37 @@
     }
     return cards;
   }
+  // Delay source assignment, not card creation. IntersectionObserver accounts
+  // for both horizontal shelf clipping and vertical scrolling. Weak metadata
+  // survives temporary detachment without retaining discarded card DOM.
+  function createVisiblePosterLoader(win){
+    if(typeof win.IntersectionObserver!=='function'||typeof win.MutationObserver!=='function'||!win.document?.documentElement)return null;
+    const doc=win.document,root=doc.documentElement,selector='[data-mf-poster-pending]';
+    const pending=new WeakMap(),observed=new Set();
+    function unwatch(img){if(observed.delete(img))io.unobserve(img);}
+    function watch(img){if(pending.has(img)&&root.contains(img)&&!observed.has(img)){observed.add(img);io.observe(img);}}
+    function visit(node,fn){if(node.nodeType!==1)return;if(pending.has(node))fn(node);for(const img of node.querySelectorAll(selector))if(pending.has(img))fn(img);}
+    const io=new win.IntersectionObserver(entries=>{
+      for(const entry of entries){
+        const img=entry.target,task=pending.get(img);
+        if(!task||!root.contains(img)){unwatch(img);continue;}
+        if(doc.hidden||!entry.isIntersecting||entry.intersectionRect.width<=0||entry.intersectionRect.height<=0)continue;
+        if(!task.valid()){unwatch(img);pending.delete(img);delete img.dataset.mfPosterPending;continue;}
+        // Preserve the startup high-priority hint; ordinary visible images
+        // are eager only AFTER the intersection gate has admitted them.
+        unwatch(img);pending.delete(img);delete img.dataset.mfPosterPending;
+        img.loading='eager';task.assign();
+      }
+    },{root:null,rootMargin:'0px',threshold:0});
+    const mo=new win.MutationObserver(records=>{
+      for(const record of records)for(const node of record.removedNodes)visit(node,img=>{if(!root.contains(img))unwatch(img);});
+      for(const record of records)for(const node of record.addedNodes)visit(node,watch);
+    });
+    mo.observe(root,{childList:true,subtree:true});
+    function resume(){if(!doc.hidden)for(const img of observed){io.unobserve(img);io.observe(img);}}
+    doc.addEventListener('visibilitychange',resume);
+    return {defer(img,assign,valid=()=>true){pending.set(img,{assign,valid});img.dataset.mfPosterPending='1';watch(img);},stop(){mo.disconnect();io.disconnect();observed.clear();doc.removeEventListener('visibilitychange',resume);}};
+  }
   function createHomePosterPriority(win,valid=()=>true,max=4){
     let frame=0,stopped=false,used=0;const pending=new Set(),promoted=new WeakSet();
     const events=['wheel','touchstart','pointerdown','keydown'];
@@ -165,7 +196,7 @@
         // may remove the img, but the original card must still belong here.
         if(cards.some(c=>!c.node.isConnected||!area.contains(c.node))){cohort=null;queue();return;}
         let loaded=0,missing=0,errors=0;
-        for(const {node,img} of cards){if(!img){if(failedCards.has(node))errors++;else missing++;}else if(failed.has(img)||img.complete&&!img.naturalWidth)errors++;else if(img.complete&&img.naturalWidth>0)loaded++;}
+        for(const {node,img} of cards){if(!img){if(failedCards.has(node))errors++;else missing++;}else if(failed.has(img)||img.dataset?.mfPosterPending!=='1'&&img.complete&&!img.naturalWidth)errors++;else if(img.complete&&img.naturalWidth>0)loaded++;}
         if(loaded+missing+errors===cards.length){
           settled=true;const counts={railKind:2,posters:cards.length,loaded,missing,errors};
           mark('home-poster-rail-settled',counts);
@@ -286,7 +317,7 @@
     }
     return Object.freeze({start,stop,clear,sample,mark,snapshot,observeWork,library,united,isActive:()=>active,generation:()=>generation});
   }
-  return Object.freeze({ createDiagnostics, createBrowserSampler, createHomeStartupProbe, createPosterStartupProbe, createHomePosterPriority, visiblePosterCards, routeKind, resourceKind });
+  return Object.freeze({ createDiagnostics, createBrowserSampler, createHomeStartupProbe, createPosterStartupProbe, createHomePosterPriority, createVisiblePosterLoader, visiblePosterCards, routeKind, resourceKind });
 });
 
 // Browser session: explicit opt-in, bounded same-tab checkpoints, no automatic upload.

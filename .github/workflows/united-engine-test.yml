@@ -1,4 +1,4 @@
-name: United — plakaty i responsywność F.2b.2
+name: United — widoczne plakaty F.2c.1
 
 on:
   push:
@@ -27,6 +27,9 @@ jobs:
           node --test tests/current/united_catalog_269.cjs tests/current/united_database_271.cjs
           node tests/current/player_back_087.cjs
           node tests/current/united_diagnostics_275.cjs
+          node tests/current/shared_posters_252.cjs
+          node tests/current/poster_queue_148.cjs
+          node tests/current/visible_posters_f2c.cjs
       - name: Benchmark syntetyczny F.1a (bez sieci i fizycznego IndexedDB)
         run: node development/united-engine/benchmark-startup.cjs
       - name: Instalacja przypiętego Playwright i Chromium

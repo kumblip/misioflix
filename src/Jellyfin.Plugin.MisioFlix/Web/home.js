@@ -1202,6 +1202,15 @@
     link.classList.add('mf-home-has-preview');
     link.classList.remove('mf-home-no-cover');
   }
+  let visiblePosterLoader;
+  function deferPrimaryPoster(img,assign){
+    const identity=registryIdentity();
+    if(!identity||owner!==currentToken())return false;
+    visiblePosterLoader??=window.MisioFlixDiagnostics?.createVisiblePosterLoader?.(window);
+    if(!visiblePosterLoader)return false;
+    visiblePosterLoader.defer(img,assign,()=>identity===registryIdentity()&&owner===currentToken());
+    return true;
+  }
   function makePoster(item,preview=false,preparedImage=null){
     const nonAnimeMedia=!item.anime&&['Movie','Series','Season'].includes(item.type);
     const link=set(own('a','mf-home-poster'+(nonAnimeMedia?' mf-local-media-poster':'')), 'href', nativeDetails(item.id,item.serverId));
@@ -1216,9 +1225,13 @@
       img.setAttribute('loading','lazy');
       img.setAttribute('decoding','async');
       if(ready)img.fetchPriority='auto';else {
-        img.src=imgUrl;
-        // Diagnostics are optional for the standalone poster renderer.
-        if(typeof adaptiveMetrics!=='undefined')adaptiveMetrics.posterSrcAssignments++;
+        const assign=()=>{
+          img.src=imgUrl;
+          // Diagnostics are optional for the standalone poster renderer.
+          if(typeof adaptiveMetrics!=='undefined')adaptiveMetrics.posterSrcAssignments++;
+        };
+        // Preview samples and older engines keep native lazy loading.
+        if(preview||typeof deferPrimaryPoster!=='function'||!deferPrimaryPoster(img,assign))assign();
       }
       const onError=()=>{
         img.remove();
@@ -6582,7 +6595,7 @@
       const first=rowAt(Math.max(0,v.top-origin)),last=Math.min(prefix.length-1,rowAt(Math.max(0,v.bottom-origin))+1),cols=layout.cols;
       for(let i=first*cols;i<Math.min(rows.length,last*cols);i++){
         const node=mounted.get(i);if(!node?.dataset.mfOwnLibraryItem)return;
-        const image=node.querySelector('.mf-home-cover');if(image&&!image.complete)return;
+        const image=node.querySelector('.mf-home-cover');if(image&&(!image.complete||image.dataset?.mfPosterPending==='1'))return;
       }
       const candidates=[];
       for(let i=Math.max(0,first-3)*cols;i<Math.min(rows.length,(last+3)*cols);i++){
