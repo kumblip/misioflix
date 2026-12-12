@@ -408,6 +408,31 @@
     if(!keepOrder)state.partialProposalOrders=null;
     return had;
   }
+  // Adopt only the authenticated generation that supplied this preview.
+  // reconcile compares complete card payloads (including action closures),
+  // never just IDs. The full view supplies the real continuation boundary.
+  function commitPartialShelf(state,row){
+    if(!row.partialPreview||row.busy||!row.section.isConnected||row.filtered||row.mode!=='latest'||
+      !row.rail||!state.views||!unitedSessionAlive(state)||state.dirty||state.reconciliationPending||
+      !state.store.ready()||row.partialRevision!==state.store.revision())return false;
+    const scope=row.lib.id;
+    const path=scope==='collections'?'/home/collections?':'/home/shelf?libraryId='+encodeURIComponent(scope)+'&';
+    try{
+      const data=state.views.read(path+'mode=latest&startIndex=0&limit='+SHELF_LIMIT);
+      if(!data||!Array.isArray(data.items)||!row.rail.reconcile(data.items,'latest'))return false;
+      const requested=row.partialPageRequested;
+      row.partialPreview=false;row.partialReload=false;delete row.partialRevision;delete row.partialPageRequested;
+      row.loaded=true;row.offset=Number.isInteger(data.nextStartIndex)&&data.nextStartIndex>0?data.nextStartIndex:data.items.length;
+      row.hasMore=!!data.hasMore&&data.items.length>0;
+      if(!data.items.length&&!row.scroll.childElementCount)row.scroll.appendChild(own('p','mf-home-empty','Brak pozycji w tej bibliotece.'));
+      rememberInitialShelf(row,data,'latest',0);syncShelfSort(row);noteStartupRail(row.scroll,2);
+      globalThis.window?.MisioFlixDiagnosticSession?.united?.('preview-shelf-adopted',{rows:data.items.length});
+      if(requested&&row.hasMore)queueMicrotask(()=>{
+        if(unitedSessionAlive(state)&&state.store.ready()&&!state.dirty&&row.section.isConnected&&row.loaded&&row.mode==='latest'&&shelfCanPage(row))void shelfNextPage(row);
+      });
+      return true;
+    }catch{return false;}
+  }
   function stopUnitedPartial(state,repaint=false,suspend=false){
     if(!state)return;
     const wasPartial=!!state.partial;
@@ -418,7 +443,10 @@
     let hadPreview=clearPartialProposalNodes(state,repaint&&!state.dirty&&state.store.ready());
     for(const row of rows.values()){
       if(wasPartial&&row.partialPreview){
-        hadPreview=true;row.partialPreview=false;row.partialReload=true;row.loaded=false;row.offset=0;row.hasMore=false;
+        hadPreview=true;
+        if(repaint&&commitPartialShelf(state,row))continue;
+        row.partialPreview=false;row.partialReload=true;row.loaded=false;row.offset=0;row.hasMore=false;
+        delete row.partialRevision;delete row.partialPageRequested;
         row.rail?.clear();row.scroll.replaceChildren(own('p','mf-home-empty','Ładowanie…'));
       }
       if(repaint&&row.partialReload&&!state.dirty&&row.section.isConnected&&!row.busy){
@@ -470,7 +498,8 @@
         p=await reader.view('library:'+scope,startup.revision);
       }
       if(!partialCurrent(state)||state.partial!==reader)return null;
-      return window.MisioFlixUnitedViews.partialShelf(startup,p,scope,SHELF_LIMIT)||null;
+      const shelf=window.MisioFlixUnitedViews.partialShelf(startup,p,scope,SHELF_LIMIT);
+      return shelf?{...shelf,previewRevision:startup.revision}:null;
     }catch(error){if(/^HTTP (401|403)$/.test(error.message)){stopUnitedPartial(state,false,true);throw error;}return null;}
     },()=>partialPriority(row.section),current);
   }
@@ -1573,9 +1602,14 @@
   function connectShelfSort(row,changeMode){
     for(const [key,mode] of shelfSortModes)row[key]?.addEventListener('click',()=>changeMode(mode));
   }
-  function shelfCanPage(row){return !row.busy&&row.hasMore&&(row.isGenre||['latest','recent','finish'].includes(row.mode));}
+  function shelfCanPage(row){return !row.busy&&(row.hasMore||row.partialPreview===true)&&(row.isGenre||['latest','recent','finish'].includes(row.mode));}
   function shelfNearEnd(scroll,threshold){return scroll.scrollLeft+scroll.clientWidth>=scroll.scrollWidth-threshold;}
-  function shelfNextPage(row){return row.isGenre?loadRecommendationPage(row,false):loadShelf(row,row.mode,false);}
+  function shelfNextPage(row){
+    // A ranked prefix has no verified continuation. Remember demand without
+    // pretending hasMore is known; the authoritative handoff may satisfy it.
+    if(row.partialPreview){row.partialPageRequested=true;return;}
+    return row.isGenre?loadRecommendationPage(row,false):loadShelf(row,row.mode,false);
+  }
   // Horizontal adapter: retain the existing paged source and direct-child
   // native play/appearance contract. Only fetched cards enter the logical rail.
   function shelfWindow(row){
@@ -2865,6 +2899,7 @@
     const serial=epoch;
     row.busy=true;row.unitedShuffle=reset&&row.loaded&&mode==='random';
     if(reset&&row.loaded){delete row.syncAnchor;delete row.syncScroll;row.retainedRail=null;}
+    if(reset&&row.partialPreview){row.partialPreview=false;delete row.partialRevision;delete row.partialPageRequested;}
     const stamp=shelfReadStamp(row),copy={...row};
     const superseded=()=>{if(shelfReadCurrent(row,stamp))return false;
       if(reset){row.loaded=false;row.mode=mode;row.retainedShelf=null;}
@@ -2878,9 +2913,10 @@
     try{
       const u=unitedState;let data=partialCurrent(u)?await partialInitialShelf(u,row,mode,reset):null;
       if(data&&partialCurrent(u)&&isCurrent(serial)&&row.section.isConnected){
-        row.partialPreview=true;acceptShelfResponse(row,{...data,hasMore:false},mode,start);return;
+        row.partialPreview=true;row.partialRevision=data.previewRevision;acceptShelfResponse(row,{...data,hasMore:false},mode,start);return;
       }
       if(row.partialPreview)row.partialPreview=false;
+      delete row.partialRevision;delete row.partialPageRequested;
       row.partialReload=false;
       data=await fetchShelfData(copy,mode,start,reset,serial);
       if(!isCurrent(serial)||!row.section.isConnected||superseded()||!data)return;

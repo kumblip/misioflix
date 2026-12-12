@@ -89,10 +89,10 @@ async function memoryRun(page,dir,operation){
   await cdp.detach();
  }
 }
-async function run(page,origin,label,{warm=false,preview=true,gated=false,worker=true,expectWorker=false,wireWorker=false,expectWire=false}={}){
+async function run(page,origin,label,{warm=false,preview=true,gated=false,worker=true,expectWorker=false,wireWorker=false,expectWire=false,reusePreview=!referenceCatalog}={}){
  const at=traffic.length;const errors=[];const listener=e=>errors.push(String(e));page.on('pageerror',listener);
  if(!warm)await page.goto(origin,{waitUntil:'domcontentloaded'});
- const result=await page.evaluate(async({warm,preview,gated,worker,wireWorker})=>{
+ const result=await page.evaluate(async({warm,preview,gated,worker,wireWorker,reusePreview})=>{
   const D=window.MisioFlixDiagnostics,U=window.MisioFlixUnited,V=window.MisioFlixUnitedViews,R=window.__mfRenderer,root=document.querySelector('#root');
   const begin=warm?performance.now():0,marks={},events=[],longTasks=[];
   const now=()=>Math.round((performance.now()-begin)*100)/100/1000;
@@ -120,15 +120,30 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
   const hero=document.createElement('div');hero.className='hero';hero.textContent='Synthetic home';root.append(hero);
   const rails=Array.from({length:12},(_,i)=>{const a=document.createElement('div');a.className='mf-home-shelf-scroll';root.append(a);return {area:a,lib:cfg.libraries[i%cfg.libraries.length]};});
   screen.setRoot(root);stamp('shell');
-  const paint=(row,items,kind)=>{const old=[...row.area.children];row.area.replaceChildren();for(const node of old)R.shareDiscardedPosters(node);
-    for(const item of items){const card=document.createElement('article');card.className='mf-home-card';card.append(R.makePoster(item));row.area.append(card);}
+  let previewCards=0,reusedCards=0,reusedPosters=0;
+  const make=(item)=>{const card=document.createElement('article');card.className='mf-home-card';card.append(R.makePoster(item));return card;};
+  const paint=(row,items,kind)=>{
+    if(reusePreview&&kind===2&&row.previewRevision===store.revision()&&row.entries){
+      const plan=V.reconcileRailEntries(row.entries,items,'latest');if(!plan)throw Error('preview reconciliation failed');
+      for(const entry of plan.removed){entry.node.remove();R.shareDiscardedPosters(entry.node);}
+      row.entries=plan.next.map(({entry,item,reused})=>{
+        if(reused){reusedCards++;if(entry.node.querySelector('img')?.complete&&entry.node.querySelector('img')?.naturalWidth>0)reusedPosters++;}
+        else entry.node=make(item);
+        entry.item=item;return entry;
+      });
+      row.entries.forEach((e,i)=>{if(row.area.children[i]!==e.node)row.area.insertBefore(e.node,row.area.children[i]||null);});
+    }else{
+      const old=[...row.area.children];row.area.replaceChildren();for(const node of old)R.shareDiscardedPosters(node);
+      row.entries=items.map(item=>{const node=make(item);row.area.append(node);return {item,node,mode:'latest'};});
+    }
+    if(kind===1)previewCards+=items.length;
     layout.note(row.area,kind);posters.note(row.area,kind);screen.note(row.area,kind);R.note(row.area);if(kind===1)gate?.watch(row.area);
   };
   let committed=false,partialError=null,peak=0,active=0;
   const reader=U.createPartialReader({getSession:()=>cfg.session,storage:disk,transport:transport('/partial')});
   const queue=U.createPreviewQueue(3);
   const opening=store.open().then(()=>{stamp('catalogReady');committed=true;});
-  const early=preview&&!warm?(async()=>{try{const startup=await reader.startup();stamp('partialAuthorized');await Promise.all(rails.slice(0,2).map((row,i)=>queue.enqueue(async()=>{active++;peak=Math.max(peak,active);try{const p=await reader.latest('library:'+row.lib.id,startup.revision);if(!committed){const shelf=V.partialShelf(startup,p,row.lib.id,10);if(shelf)paint(row,shelf.items,1);}}finally{active--; }},()=>i,()=>!committed)));}catch(e){partialError=String(e);}})():Promise.resolve();
+  const early=preview&&!warm?(async()=>{try{const startup=await reader.startup();stamp('partialAuthorized');await Promise.all(rails.slice(0,2).map((row,i)=>queue.enqueue(async()=>{active++;peak=Math.max(peak,active);try{const p=await reader.latest('library:'+row.lib.id,startup.revision);if(!committed){const shelf=V.partialShelf(startup,p,row.lib.id,10);if(shelf){row.previewRevision=startup.revision;paint(row,shelf.items,1);}}}finally{active--; }},()=>i,()=>!committed)));}catch(e){partialError=String(e);}})():Promise.resolve();
   await opening;
   const railPhases=[];
   for(const [i,row] of rails.entries()){
@@ -141,10 +156,13 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
   while(!marks['home-screen-all-posters']&&!marks['home-screen-timeout']&&performance.now()<deadline)await new Promise(r=>setTimeout(r,20));
   const settled=events.find(e=>e.event==='home-screen-settled');
   const resource=performance.getEntriesByType('resource').filter(e=>e.startTime>=begin&&new URL(e.name).pathname.startsWith('/Items/'));
-  const result={marks,phases,workerMetrics,railPhases,longTaskTimeline:longTasks.filter(x=>x.at>=begin).map(x=>({at:(x.at-begin)/1000,duration:x.duration/1000})),gateReason:gate?.reason(),settled,peakPartial:peak,partialError,stats:store.stats(),longTasks:longTasks.filter(x=>x.at>=begin).map(x=>x.duration/1000),posterResources:resource.length,posterTransferBytes:resource.reduce((s,e)=>s+e.transferSize,0),secure:isSecureContext,viewport:{w:innerWidth,h:innerHeight,dpr:devicePixelRatio}};
+  const result={marks,phases,workerMetrics,railPhases,previewCards,reusedCards,reusedPosters,longTaskTimeline:longTasks.filter(x=>x.at>=begin).map(x=>({at:(x.at-begin)/1000,duration:x.duration/1000})),gateReason:gate?.reason(),settled,peakPartial:peak,partialError,stats:store.stats(),longTasks:longTasks.filter(x=>x.at>=begin).map(x=>x.duration/1000),posterResources:resource.length,posterTransferBytes:resource.reduce((s,e)=>s+e.transferSize,0),secure:isSecureContext,viewport:{w:innerWidth,h:innerHeight,dpr:devicePixelRatio}};
   screen.stop();layout.stop();posters.stop();po.disconnect();await store.flush();result.durableSeconds=now();result.publishedRevision=store.revision();result.durableRevision=await disk.readRevision(cfg.session.server+':'+cfg.session.profile);return result;
- },{warm,preview,gated,worker,wireWorker});
+ },{warm,preview,gated,worker,wireWorker,reusePreview});
  page.off('pageerror',listener);assert.deepEqual(errors,[]);assert.ok(result.settled&&result.settled.loaded===result.settled.posters&&result.settled.rails===2,JSON.stringify(result));assert.ok(result.marks['home-screen-all-posters']>=result.marks.catalogReady);assert.ok(result.peakPartial<=3);assert.equal(result.partialError,null);
+ assert.ok(result.marks['home-screen-visible-all-posters']<=result.marks['home-screen-all-posters'],'visual marker missing or later than committed screen');
+ if(reusePreview&&result.previewCards)assert.equal(result.reusedCards,result.previewCards,'identical preview cards were rebuilt');
+ if(!reusePreview)assert.equal(result.reusedCards,0);
  const reqs=traffic.slice(at);const summary={label,...result,requests:reqs.reduce((a,x)=>(a[x.kind]=(a[x.kind]||0)+1,a),{}),wireBytes:reqs.reduce((s,x)=>s+x.bytes,0)};
  if(warm)assert.equal((summary.requests.full||0)+(summary.requests.unchanged||0),0);
  else assert.equal((summary.requests.full||0)+(summary.requests.unchanged||0),1);

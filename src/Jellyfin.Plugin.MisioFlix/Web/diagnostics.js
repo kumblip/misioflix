@@ -538,11 +538,11 @@
   // Opt-in diagnostics only. A preview is not a committed screen.
   function createHomeScreenProbe(win,mark,valid=()=>true){
     const doc=win.document,selector='.mf-home-shelf-scroll,.mf-home-resume-items',kinds=new WeakMap(),failed=new WeakSet();
-    let root=null,observer=null,frame=0,stopped=false,tasks=false,ready=false;
+    let root=null,observer=null,frame=0,stopped=false,tasks=false,ready=false,visibleReady=false;
     const interactions=['wheel','touchstart','pointerdown','keydown'];
     const timeout=win.setTimeout(()=>{if(!stopped&&valid())mark('home-screen-timeout');stop();},30000);
     function stop(){if(stopped)return;stopped=true;if(frame)win.cancelAnimationFrame(frame);win.clearTimeout(timeout);observer?.disconnect();root=null;doc.removeEventListener('load',event,true);doc.removeEventListener('error',event,true);for(const n of interactions)win.removeEventListener(n,stop,true);}
-    function queue(){if(!stopped&&tasks&&root&&!frame)frame=win.requestAnimationFrame(check);}
+    function queue(){if(!stopped&&(tasks||!visibleReady)&&root&&!frame)frame=win.requestAnimationFrame(check);}
     function event(e){if(!root?.contains(e.target)||e.target?.tagName!=='IMG')return;if(e.type==='error'){const card=e.target.closest?.('.mf-home-card,.mf-home-resume-card');if(card)failed.add(card);}queue();}
     function check(){
       frame=0;if(stopped||!valid()||!root?.isConnected){stop();return;}if(doc.hidden)return;
@@ -551,8 +551,8 @@
         if(area.checkVisibility&&!area.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))continue;
         const clip=posterAreaClip(win,area);if(!clip)continue;
         counts.rails++;const kind=kinds.get(area);
-        if(kind===1){counts.previewRails++;continue;}
-        if(kind!==0&&kind!==2){counts.unresolvedRails++;continue;}
+        if(kind===1)counts.previewRails++;
+        else if(kind!==0&&kind!==2){counts.unresolvedRails++;continue;}
         const cards=visiblePosterCards(win,area,clip);
         if(!cards.length&&area.querySelector('.mf-home-card,.mf-home-resume-card')){counts.unresolvedRails++;continue;}
         for(const {node,img} of cards){counts.posters++;
@@ -562,7 +562,11 @@
           else counts.pendingPosters++;
         }
       }
-      if(!counts.rails||!counts.posters||counts.previewRails||counts.unresolvedRails)return;
+      // Separate visual milestone; it is NOT a complete catalog or a
+      // committed screen. Preserve the existing strict completion metric.
+      if(!counts.rails||!counts.posters||counts.unresolvedRails)return;
+      if(!visibleReady&&counts.loaded===counts.posters){visibleReady=true;mark('home-screen-visible-all-posters',counts);}
+      if(!tasks||counts.previewRails)return;
       if(!ready){ready=true;mark('home-screen-data-ready',counts);}
       if(counts.pendingPosters)return;
       mark('home-screen-settled',counts);
@@ -642,7 +646,7 @@
     function mark(label='checkpoint'){if(!active||!valid())return;const event=['checkpoint','scroll-start','lag','scroll-end','home','library','search','details','playback'].includes(label)?label:'checkpoint';keep(markers,{atMs:round(clock()-started),route:current,visit:routeSerial,event},128);sample(event);}
     // Fixed vocabulary + numeric counts only: no URL, item IDs, profile or revision hashes.
     function united(event,counts={}){
-      if(!active||!valid()||!['disk-worker-first-batch','disk-worker-read','disk-worker-decode','disk-worker-pack','disk-worker-transfer','disk-worker-credit-wait','disk-worker-unpack-cpu','disk-worker-bytes','wire-worker-decoded','wire-worker-fallback','persist-worker-saved','disk-worker-restored','disk-worker-fallback','request-empty','request-disk','request-ram','request-candidate','response-full','response-delta','response-unchanged','published','request-failed','cleared','suspended','superseded','mutation','player-returned','media-playing','media-ended','media-pause','home-mount','home-shell','home-first-card','home-first-preview-rail','home-first-complete-rail','home-startup-tasks-settled','home-first-poster','home-poster-rail-settled','home-first-complete-poster-rail','home-screen-data-ready','home-screen-settled','home-screen-all-posters','home-screen-timeout'].includes(event))return;
+      if(!active||!valid()||!['disk-worker-first-batch','disk-worker-read','disk-worker-decode','disk-worker-pack','disk-worker-transfer','disk-worker-credit-wait','disk-worker-unpack-cpu','disk-worker-bytes','wire-worker-decoded','wire-worker-fallback','persist-worker-saved','disk-worker-restored','disk-worker-fallback','request-empty','request-disk','request-ram','request-candidate','response-full','response-delta','response-unchanged','published','request-failed','cleared','suspended','superseded','mutation','player-returned','media-playing','media-ended','media-pause','home-mount','home-shell','home-first-card','home-first-preview-rail','home-first-complete-rail','home-startup-tasks-settled','home-first-poster','home-poster-rail-settled','home-first-complete-poster-rail','preview-shelf-adopted','home-screen-visible-all-posters','home-screen-data-ready','home-screen-settled','home-screen-all-posters','home-screen-timeout'].includes(event))return;
       if(liveRoute()!==current)transition();
       const safe={};for(const k of ['rows','changed','removed','headerEdits','carouselViews','force','fresh','fullCheck','startup','reasonCode','mount','elapsedMs','bytes','railKind','posters','loaded','missing','errors','rails','previewRails','unresolvedRails','pendingPosters'])if(Number.isSafeInteger(counts?.[k])&&counts[k]>=0)safe[k]=counts[k];
       keep(markers,{atMs:round(clock()-started),route:current,visit:routeSerial,event:'united-'+event,...safe},128);

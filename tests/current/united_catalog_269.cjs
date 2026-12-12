@@ -1121,3 +1121,27 @@ test('F.3b.5 shelf scan avoids repeated authenticated store lookups while preser
  assert.equal(last.items[0].title,'Variant');assert.equal(last.hasMore,false);
  assert.equal(v.card(target.id,M),null);assert.equal(v.card(target.id,L).title,'Variant');
 });
+
+test('F.3b.6 same-revision preview handoff adopts exact cards and queues only verified continuation',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js');
+ const source=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=source.indexOf('  function clearPartialProposalNodes('),end=source.indexOf('  function partialCurrent(',start);
+ let removed=0,saved=0,noted=0,paged=0,painted=0;
+ const prior={id:id(12101),title:'same'},changed={id:id(12102),title:'old'},fresh=[{...prior},{...changed,title:'new'}];
+ const entries=[{item:prior,mode:'latest',node:{}},{item:changed,mode:'latest',node:{}}];
+ let plan;
+ const row={partialPreview:true,partialRevision:'r',partialPageRequested:true,loaded:true,offset:2,hasMore:false,mode:'latest',lib:{id:M},section:{isConnected:true},busy:false,
+  rail:{reconcile(items,mode){plan=V.reconcileRailEntries(entries,items,mode);return new Map(plan.next.map(x=>[x.item.id,x.entry]));},clear(){removed++;}},scroll:{childElementCount:2,replaceChildren(){removed++;}}};
+ const state={partial:{invalidate(){}},dirty:false,store:{ready:()=>true,revision:()=> 'r'},views:{read:()=>({items:fresh,nextStartIndex:2,hasMore:true})}};
+ const ctx={rows:new Map([[M,row]]),clearTimeout,queueMicrotask,own:()=>({}),blockUnitedPresentation(){},unitedSessionAlive:()=>true,
+  SHELF_LIMIT:10,rememberInitialShelf(){saved++;},syncShelfSort(){},noteStartupRail(_a,k){noted=k;},shelfCanPage:r=>r.hasMore,shelfNextPage(){paged++;},loadShelf(){painted++;}};
+ vm.runInNewContext(source.slice(start,end),ctx);
+ ctx.stopUnitedPartial(state,true);await new Promise(r=>setImmediate(r));
+ assert.equal(removed,0);assert.equal(saved,1);assert.equal(noted,2);assert.equal(paged,1);assert.equal(row.partialPreview,false);assert.equal(row.partialRevision,undefined);assert.equal(row.hasMore,true);
+ assert.equal(plan.next[0].entry,entries[0]);assert.equal(plan.next[1].reused,false);assert.deepEqual(plan.removed,[entries[1]]);
+ row.partialPreview=true;row.partialRevision='old';row.partialPageRequested=true;state.partial={invalidate(){}};
+ ctx.stopUnitedPartial(state,true);await new Promise(r=>setImmediate(r));
+ assert.equal(removed,2);assert.equal(saved,1);assert.equal(paged,1);assert.equal(painted,1);assert.equal(row.partialPageRequested,undefined);
+ row.partialPreview=true;row.partialRevision='r';state.partial={invalidate(){}};
+ ctx.stopUnitedPartial(state,false,true);assert.equal(removed,4);assert.equal(saved,1);
+});
