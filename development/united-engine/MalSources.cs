@@ -65,7 +65,7 @@ internal sealed partial class EngineStore
     {
         Validate(scope);
         if(scope.IsShared||account<=0||entry<=0||
-           !Guid.TryParseExact(expectedRevision,"N",out var expected)||expected==Guid.Empty)
+           (expectedRevision!="absent"&&(!Guid.TryParseExact(expectedRevision,"N",out var expected)||expected==Guid.Empty)))
             throw new ArgumentException("Invalid MAL write scope");
         var source=MalSourceKey.Encode(account,entry);
         ValidateMalEntry(entryJson,entry);var meta=ParseMeta(metaJson,account);
@@ -77,7 +77,20 @@ internal sealed partial class EngineStore
         using(var check=Command(db,tx,"SELECT 1 FROM source_migrations WHERE domain=$d",("$d",domain)))
             if(check.ExecuteScalar() is null)throw new InvalidOperationException("MAL archive migration not completed");
         string? oldJson=ReadArchiveRow(db,tx,domain,scope.P,"meta");
-        if(oldJson is null)return MalResult.Superseded; // initial/full archive path is separate
+        if(oldJson is null)
+        {
+            // A confirmed first manual edit may create one INCOMPLETE archive.
+            // Never replace a complete archive or invent a full observation.
+            if(expectedRevision!="absent")return MalResult.Superseded;
+            if(meta.Complete||meta.FullReadStarted!=DateTimeOffset.MinValue||meta.BaseAsOf!=meta.AsOf)
+                throw new ArgumentException("Invalid first partial MAL archive");
+            using(var existing=Command(db,tx,"SELECT 1 FROM source_records WHERE domain=$d AND owner=$p LIMIT 1",("$d",domain),("$p",scope.P)))
+                if(existing.ExecuteScalar() is not null)throw new InvalidOperationException("MAL archive missing metadata");
+            PutArchiveRow(db,tx,domain,scope.P,key,entryJson);
+            PutArchiveRow(db,tx,domain,scope.P,"meta",metaJson);
+            MarkGap(db,tx,scope,GapReason.Unknown);
+            tx.Commit();return MalResult.Gap;
+        }
         var old=ParseMeta(oldJson,account);
         if(!string.Equals(old.Revision,expectedRevision,StringComparison.Ordinal))return MalResult.Superseded;
         var oldEntry=ReadArchiveRow(db,tx,domain,scope.P,key);

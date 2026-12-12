@@ -109,6 +109,10 @@ CREATE TABLE IF NOT EXISTS source_records(domain TEXT NOT NULL, owner TEXT NOT N
 #endif
         WriteSource(domain,new[]{row});
     }
+#if UNITED_ENGINE_DEVELOPMENT
+    internal bool TryWriteMalSource(Guid profile,int account,string expectedRevision,string metaJson,IReadOnlyDictionary<int,string> entries,int? changedId)
+        =>MisioFlixUnitedChanges.TryWriteMalArchive(DatabasePath,profile,account,expectedRevision,metaJson,entries,changedId);
+#endif
     internal static SourceRow Source<T>(Guid owner,string key,T value)=>new(owner.ToString("N"),key,JsonSerializer.Serialize(value));
     internal static T ReadSourceValue<T>(SourceRow row)=>JsonSerializer.Deserialize<T>(row.Json)??throw new IOException("Invalid United source row");
     internal Dictionary<Guid,T> ReadProfileSource<T>(string domain,string legacyPath,Func<Dictionary<Guid,T>>? readLegacy=null)

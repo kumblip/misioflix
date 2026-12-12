@@ -83,6 +83,17 @@ internal static class MalSourceTests
         var last=new EventIngress(store,server);last.Start();Reconcile(a.Shared);Reconcile(a);
         Check(last.SaveMalEntry(a.Profile,account,entry,rev4,Entry(entry,5),Meta(otherAccount,Revision(),4),[first])==IngressResult.Faulted&&Read(a,otherAccount,"meta")==Meta(otherAccount,otherRev),"wrong account metadata rejected");
         last.Stop();
+        // Confirmed manual edit before the first full pull: incomplete only,
+        // compare-and-swap absence, private atomic gap and preserved other rows.
+        const int initialAccount=303;
+        Sql("INSERT INTO source_migrations VALUES('"+DomainName(a,initialAccount)+"');");
+        var firstPartial=new EventIngress(store,server);firstPartial.Start();
+        Reconcile(a.Shared);Reconcile(a);Reconcile(b);var untouched=store.GetState(b);
+        var initialRev=Revision();
+        var initialMeta=JsonSerializer.Serialize(new{Account=initialAccount,Complete=false,AsOf=at,Username="test",FullReadStarted=DateTimeOffset.MinValue,BaseAsOf=at,Revision=initialRev});
+        Check(firstPartial.SaveMalEntry(a.Profile,initialAccount,entry,"absent",Entry(entry,1),initialMeta)==IngressResult.Gap&&Read(a,initialAccount,"meta")==initialMeta&&Read(a,initialAccount,entry.ToString())==Entry(entry,1),"first confirmed partial creates incomplete archive plus gap");
+        Check(firstPartial.SaveMalEntry(a.Profile,initialAccount,entry,"absent",Entry(entry,2),initialMeta)==IngressResult.Superseded&&Read(a,initialAccount,entry.ToString())==Entry(entry,1)&&store.GetState(b)==untouched,"first partial compare and swap and isolation");
+        firstPartial.Stop();
         Check(Read(a,account,otherEntry.ToString())==Entry(otherEntry,7)&&Read(b,account,entry.ToString())==Entry(entry,1),"other entries and other profile survive all failure paths");
         Console.WriteLine("All C# MAL source tests passed.");
     }

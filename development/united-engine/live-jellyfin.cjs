@@ -237,6 +237,20 @@ async function liveWeb(user,label,context,first=false){
  assert.ok(beforeRestart.events.every(e=>afterRestart.events.some(x=>JSON.stringify(x)===JSON.stringify(e))),'restart lost native journal events');
  assert.ok(afterRestart.states.every(e=>e[1]===1&&e[2]===0),'restart must preserve continuity gap');
  console.log('MF_LIVE_JOURNAL_RESTART '+JSON.stringify({retainedNativeEvents:afterRestart.events.length,gap:true}));
+ // Actual file notification from a configured isolated watcher root.
+ const sharedProfile='0'.repeat(32);
+ const beforeNfo=ownedAudit(sharedProfile).state;
+ const nfoDir=path.join(process.env.MF_LIVE_WORK,'media','nfo-watch');
+ const nfoPath=path.join(nfoDir,'coverage.nfo');
+ require('node:fs').writeFileSync(nfoPath,'<movie><title>Coverage fixture</title></movie>');
+ const nfoAfter=await wait('NFO durable shared gap',async()=>{const x=ownedAudit(sharedProfile).state;return x&&x[0]>beforeNfo[0]&&x[3]===1&&x[4]===4?x:null;},15000);
+ require('node:fs').renameSync(nfoPath,path.join(nfoDir,'coverage.txt'));
+ await wait('NFO rename out of extension',async()=>{const x=ownedAudit(sharedProfile).state;return x&&x[0]>nfoAfter[0]&&x[3]===1?x:null;},15000);
+ const beforeLang=ownedAudit(sharedProfile).state;
+ await post('/MisioFlix/api/language-flags/refresh',undefined,admin.token);
+ const afterLang=ownedAudit(sharedProfile).state;
+ assert.ok(afterLang[0]>beforeLang[0]&&afterLang[3]===1,'language index must invalidate shared scope');
+ console.log('MF_LIVE_EXTERNAL '+JSON.stringify({nfo:true,rename:true,language:true,sharedGap:true}));
  const browser=await chromium.launch({headless:true});
  const context=await browser.newContext({viewport:{width:800,height:900},locale:'pl-PL'});
  try{

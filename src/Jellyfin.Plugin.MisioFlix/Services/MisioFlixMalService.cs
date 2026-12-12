@@ -149,9 +149,23 @@ public sealed class MisioFlixMalService
         lock(LocalArchiveGate)
         {
             var domain=EnsureArchiveMigrated(user,account);
-            if(changedId is int id&&ArchiveDb.ReadSourceRecord(domain,user,"meta") is not null)
-                ArchiveDb.WriteSource(domain,new[]{ArchiveRow(user,id.ToString(CultureInfo.InvariantCulture),snapshot.Entries[id]),ArchiveRow(user,"meta",Meta(snapshot))});
-            else ArchiveDb.WriteSource(domain,ArchiveRows(user,snapshot),replaceOwner:user);
+            var previousMeta=ArchiveDb.ReadSourceRecord(domain,user,"meta");
+#if UNITED_ENGINE_DEVELOPMENT
+            // The archive lock serializes writers, and SQLite additionally
+            // compares the observed revision in the atomic ingress transaction.
+            var expected=previousMeta is null?"absent":UnitedCatalogStore.ReadSourceValue<ArchiveMeta>(previousMeta).Revision;
+            if(changedId is not null&&previousMeta is null&&snapshot.Entries.Count!=1)
+                throw new IOException("Invalid initial partial MAL archive");
+            var entries=changedId is int changed
+                ?new Dictionary<int,string>{{changed,JsonSerializer.Serialize(snapshot.Entries[changed])}}
+                :snapshot.Entries.ToDictionary(x=>x.Key,x=>JsonSerializer.Serialize(x.Value));
+            if(!ArchiveDb.TryWriteMalSource(Guid.Parse(user),account,expected,JsonSerializer.Serialize(Meta(snapshot)),entries,changedId))
+#endif
+            {
+                if(changedId is int id&&previousMeta is not null)
+                    ArchiveDb.WriteSource(domain,new[]{ArchiveRow(user,id.ToString(CultureInfo.InvariantCulture),snapshot.Entries[id]),ArchiveRow(user,"meta",Meta(snapshot))});
+                else ArchiveDb.WriteSource(domain,ArchiveRows(user,snapshot),replaceOwner:user);
+            }
             LocalArchives.TryRemove(LocalArchivePath(user,account),out _);
         }
     }
@@ -315,11 +329,17 @@ public sealed class MisioFlixMalService
                 await gate.WaitAsync(cancel).ConfigureAwait(false);
                 try
                 {
+#if UNITED_ENGINE_DEVELOPMENT
+                    MisioFlixUnitedChanges.MalAccountChanged(Guid.Parse(pending.UserId));
+#endif
                     await WriteTokenAsync(pending.UserId, token with {
                         MalUserId = identity.Id, MalUsername = identity.Username
                     }, cancel).ConfigureAwait(false);
                 }
                 finally { gate.Release(); }
+#if UNITED_ENGINE_DEVELOPMENT
+                MisioFlixUnitedChanges.MalAccountChanged(Guid.Parse(pending.UserId));
+#endif
                 InvalidateLocalArchive(pending.UserId,identity.Id);UnitedSourceClock.NotifyProfile(Guid.Parse(pending.UserId),"mal-link");
             }
             finally { listGate.Release(); }
@@ -447,8 +467,14 @@ public sealed class MisioFlixMalService
             // Another OAuth callback may have connected a DIFFERENT account while /users/@me was in flight.
             if (latest.AccessToken != access && latest.MalUserId > 0)
                 return new MalConnection(true, latest.MalUserId, latest.MalUsername);
+#if UNITED_ENGINE_DEVELOPMENT
+            if(latest.MalUserId!=identity.Id)MisioFlixUnitedChanges.MalAccountChanged(Guid.Parse(user));
+#endif
             await WriteTokenAsync(user, latest with { MalUserId = identity.Id, MalUsername = identity.Username }, cancel)
                 .ConfigureAwait(false);
+#if UNITED_ENGINE_DEVELOPMENT
+            if(latest.MalUserId!=identity.Id)MisioFlixUnitedChanges.MalAccountChanged(Guid.Parse(user));
+#endif
         }
         finally { gate.Release(); }
         return new MalConnection(true, identity.Id, identity.Username);
@@ -466,7 +492,15 @@ public sealed class MisioFlixMalService
             try
             {
                 var path = TokenPath(user);
-                if (File.Exists(path)) {File.Delete(path);UnitedSourceClock.NotifyProfile(Guid.Parse(user),"mal-unlink");}
+                if (File.Exists(path)) {
+#if UNITED_ENGINE_DEVELOPMENT
+                    MisioFlixUnitedChanges.MalAccountChanged(Guid.Parse(user));
+#endif
+                    File.Delete(path);
+#if UNITED_ENGINE_DEVELOPMENT
+                    MisioFlixUnitedChanges.MalAccountChanged(Guid.Parse(user));
+#endif
+                    UnitedSourceClock.NotifyProfile(Guid.Parse(user),"mal-unlink");}
                 // Files are retained as backups, never used as a linked account after disconnect.
             }
             finally { gate.Release(); }

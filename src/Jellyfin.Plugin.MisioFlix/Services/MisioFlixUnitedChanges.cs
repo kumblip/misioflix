@@ -64,6 +64,31 @@ public sealed class MisioFlixUnitedChanges : IHostedService
             throw new IOException("United owned source transaction unavailable: "+result);
         return true;
     }
+    internal static bool TryWriteMalArchive(string databasePath,Guid profile,int account,string expectedRevision,
+        string metaJson,IReadOnlyDictionary<int,string> entries,int? changedId)
+    {
+        var binding=Volatile.Read(ref _engineBinding);
+        if(binding is null)return false;
+        if(!string.Equals(Path.GetFullPath(databasePath),binding.DatabasePath,
+                OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal))
+            throw new InvalidOperationException("Experimental MAL source database mismatch");
+        // No complete old/new authorized MAL-to-family mapping at this layer.
+        // Persist the precise archive change and a private reconciliation gap.
+        var result=changedId is int id
+            ?binding.Ingress.SaveMalEntry(profile,account,id,expectedRevision,entries[id],metaJson)
+            :binding.Ingress.SaveMalFull(profile,account,expectedRevision,metaJson,entries);
+        if(result is not (IngressResult.Recorded or IngressResult.Gap or IngressResult.Unchanged))
+            throw new IOException("United MAL archive transaction unavailable: "+result);
+        return true;
+    }
+    private CarouselClockObservation? _engineClock;
+    // Files/configuration are external sources, not part of SQLite's transaction.
+    // Mark uncertainty before and after a managed mutation under its existing
+    // owner lock. Do not claim a complete checkpoint or release a reader.
+    internal static void ExternalPrivateChanged(Guid profile)=>CurrentIngress?.Uncertain(profile);
+    internal static void MalAccountChanged(Guid profile)=>CurrentIngress?.MalAccountChanged(profile);
+    internal static void LanguageChanged()=>CurrentIngress?.LanguageIndexChanged();
+    private static void ExternalSharedChanged()=>CurrentIngress?.Uncertain();
     private static ItemAddress EngineAddress(BaseItem? item)=>item switch
     {
         Movie m=>new(ItemAddressKind.Movie,m.Id,Guid.Empty),
@@ -89,6 +114,7 @@ public sealed class MisioFlixUnitedChanges : IHostedService
                 throw new InvalidOperationException("Experimental ingress already attached");
             // Listeners already attached: earlier events covered by restart gap.
             ingress.Start();
+            _engineClock=new CarouselClockObservation(ingress);
             _engineLogger.LogInformation("MisioFlix experimental native journal active; reconciliation still required");
         }
         catch(OperationCanceledException) when(cancel.IsCancellationRequested)
@@ -125,6 +151,10 @@ public sealed class MisioFlixUnitedChanges : IHostedService
         var rebuild=Interlocked.Exchange(ref _rebuildNfoWatchers,0)!=0;
         if(!rebuild&&stamp==_configurationStamp)return;
         var changed=_configurationStamp is not null;_configurationStamp=stamp;
+#if UNITED_ENGINE_DEVELOPMENT
+        // Config updates and watcher coverage transitions are shared uncertainty.
+        CurrentIngress?.ConfigurationChanged();
+#endif
         DisposeNfoWatchers();
         var paths=(config.LibraryPathsConfigured?(config.LibraryPaths??new()).SelectMany(x=>(x.Paths??new()).Concat(x.JellyfinPaths??new())):new[]{config.AnimeRoot,config.AnimeOriginalRoot})
             .Where(x=>!string.IsNullOrWhiteSpace(x)&&Directory.Exists(x)).Distinct(OperatingSystem.IsWindows()?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal);
@@ -132,16 +162,41 @@ public sealed class MisioFlixUnitedChanges : IHostedService
         {
             try
             {
+#if UNITED_ENGINE_DEVELOPMENT
+                // Directory changes and renames into/out of .nfo may hide
+                // dependencies. No filename-to-item guesses or stored paths.
+                var watcher=new FileSystemWatcher(path,"*"){IncludeSubdirectories=true,NotifyFilter=NotifyFilters.FileName|NotifyFilters.DirectoryName|NotifyFilters.LastWrite|NotifyFilters.Size};
+                watcher.Changed+=(_,e)=>{if(Path.GetExtension(e.FullPath).Equals(".nfo",StringComparison.OrdinalIgnoreCase))NfoChanged(_,e);};
+                watcher.Created+=NfoChanged;watcher.Deleted+=NfoChanged;watcher.Renamed+=NfoChanged;
+#else
                 var watcher=new FileSystemWatcher(path,"*.nfo"){IncludeSubdirectories=true,NotifyFilter=NotifyFilters.FileName|NotifyFilters.LastWrite|NotifyFilters.Size};
                 watcher.Changed+=NfoChanged;watcher.Created+=NfoChanged;watcher.Deleted+=NfoChanged;watcher.Renamed+=NfoChanged;
-                watcher.Error+=(_,_)=>{Interlocked.Exchange(ref _rebuildNfoWatchers,1);UnitedSourceClock.TouchShared("nfo-watcher-error");};
+#endif
+                watcher.Error+=(_,_)=>{
+                    Interlocked.Exchange(ref _rebuildNfoWatchers,1);UnitedSourceClock.TouchShared("nfo-watcher-error");
+#if UNITED_ENGINE_DEVELOPMENT
+                    ExternalSharedChanged();
+#endif
+                };
                 _nfoWatchers.Add(watcher);watcher.EnableRaisingEvents=true;
             }
-            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or PlatformNotSupportedException or InvalidOperationException or System.ComponentModel.Win32Exception){/* periodic proof remains the fallback */}
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or PlatformNotSupportedException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+#if UNITED_ENGINE_DEVELOPMENT
+                ExternalSharedChanged();
+#endif
+                /* periodic proof remains the fallback */
+            }
         }
         if(changed)UnitedSourceClock.TouchShared();
     }
-    private static void NfoChanged(object sender,FileSystemEventArgs args)=>UnitedSourceClock.TouchShared("nfo-file");
+    private static void NfoChanged(object sender,FileSystemEventArgs args)
+    {
+        UnitedSourceClock.TouchShared("nfo-file");
+#if UNITED_ENGINE_DEVELOPMENT
+        ExternalSharedChanged();
+#endif
+    }
     public MisioFlixUnitedChanges(ILibraryManager library,IUserDataManager data,IUserManager users,ICollectionManager collections,IApplicationPaths paths
 #if UNITED_ENGINE_DEVELOPMENT
         ,IServerApplicationHost engineHost,MisioFlixBackupService engineBackup,ILogger<MisioFlixUnitedChanges> engineLogger
@@ -180,7 +235,16 @@ public sealed class MisioFlixUnitedChanges : IHostedService
     private async Task JournalLoopAsync(CancellationToken cancel)
     {
         using var timer=new PeriodicTimer(TimeSpan.FromSeconds(15));
-        try{while(await timer.WaitForNextTickAsync(cancel).ConfigureAwait(false)){try{WatchConfiguration();}catch(InvalidOperationException){_configurationStamp=null;UnitedSourceClock.TouchShared();}await FlushJournalAsync(cancel).ConfigureAwait(false);await _united.RefreshDueCarouselSnapshotsAsync(cancel).ConfigureAwait(false);}}
+        try{while(await timer.WaitForNextTickAsync(cancel).ConfigureAwait(false)){
+            try{WatchConfiguration();}catch(InvalidOperationException){_configurationStamp=null;UnitedSourceClock.TouchShared();
+#if UNITED_ENGINE_DEVELOPMENT
+                ExternalSharedChanged();
+#endif
+            }
+#if UNITED_ENGINE_DEVELOPMENT
+            _engineClock?.Observe(DateTimeOffset.UtcNow);
+#endif
+            await FlushJournalAsync(cancel).ConfigureAwait(false);await _united.RefreshDueCarouselSnapshotsAsync(cancel).ConfigureAwait(false);}}
         catch(OperationCanceledException) when(cancel.IsCancellationRequested){}
     }
     private static void LibraryChanged<T>(object? sender,T args)

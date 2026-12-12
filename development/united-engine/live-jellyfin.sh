@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 work="$(mktemp -d "$RUNNER_TEMP/mf-live.XXXXXXXX")"
-mkdir -p "$work/config" "$work/cache" "$work/media/A" "$work/media/B"
+mkdir -p "$work/config" "$work/cache" "$work/media/A" "$work/media/B" "$work/media/nfo-watch"
 # No real media, public metadata, personal accounts or server mounts.
 # Use the bundled FFmpeg from the exact server image; no runner package required.
 fixture_ffmpeg() {
@@ -29,6 +29,8 @@ cat > "$work/config/plugins/configurations/Jellyfin.Plugin.MisioFlix.xml" <<'XML
   <AutoCheckUpdates>false</AutoCheckUpdates>
   <AutoSyncNfoCollections>false</AutoSyncNfoCollections>
   <AutoRefreshLanguageFlags>false</AutoRefreshLanguageFlags>
+  <AnimeRoot>/media/nfo-watch</AnimeRoot>
+  <AnimeOriginalRoot>/media/nfo-watch</AnimeOriginalRoot>
   <JellyfinLoopbackUrl>http://127.0.0.1:8096</JellyfinLoopbackUrl>
 </PluginConfiguration>
 XML

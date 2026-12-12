@@ -312,7 +312,16 @@ public sealed partial class UnitedCatalogStore
                 if(saved is null||!CarouselDue(saved.HeaderJson,now))continue;
                 var cached=ReadBaseline(scope);if(cached?.Revision==saved.Revision)saved=saved with {Proof=cached.Proof};
                 var next=RefreshCarouselSnapshot(saved,cancel,now);
-                if(next.Revision==saved.Revision||!await SaveAsync(scope,next,cancel,saved).ConfigureAwait(false))continue;
+                if(next.Revision==saved.Revision)continue;
+#if UNITED_ENGINE_DEVELOPMENT
+                // Legacy derivative writer has no experimental generation lease.
+                // Keep the new scope unavailable until its own timed producer.
+                MisioFlixUnitedChanges.ExternalPrivateChanged(scope.Profile);
+#endif
+                if(!await SaveAsync(scope,next,cancel,saved).ConfigureAwait(false))continue;
+#if UNITED_ENGINE_DEVELOPMENT
+                MisioFlixUnitedChanges.ExternalPrivateChanged(scope.Profile);
+#endif
                 if(cached?.Revision==saved.Revision){RememberBaseline(scope,saved);RememberBaseline(scope,next);}
                 UnitedSourceClock.NotifyProfile(scope.Profile,"carousel-time");
             }

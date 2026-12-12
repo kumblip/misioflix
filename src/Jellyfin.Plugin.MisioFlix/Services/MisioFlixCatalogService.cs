@@ -2081,8 +2081,15 @@ public sealed partial class MisioFlixCatalogService
                     incomplete.Contains(key) || !union.AudioClassificationComplete, union.OtherAudio, union.OtherSubtitles);
             }
             var refreshedUtc = DateTimeOffset.UtcNow;
+#if UNITED_ENGINE_DEVELOPMENT
+            MisioFlixUnitedChanges.LanguageChanged();
+#endif
             await SaveLanguageIndexUnderGateAsync(cancel,fresh,refreshedUtc).ConfigureAwait(false);
-            _languageIndex = new LanguageIndexSnapshot(fresh, refreshedUtc);UnitedSourceClock.NotifyShared();
+            _languageIndex = new LanguageIndexSnapshot(fresh, refreshedUtc);
+#if UNITED_ENGINE_DEVELOPMENT
+            MisioFlixUnitedChanges.LanguageChanged();
+#endif
+            UnitedSourceClock.NotifyShared();
             return new LanguageFlagIndexStatus(fresh.Count,refreshedUtc);
         }
         finally { LanguageFlagsGate.Release(); }
@@ -2375,7 +2382,13 @@ public sealed partial class MisioFlixCatalogService
             try
             {
                 await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(all), cancel).ConfigureAwait(false);
+#if UNITED_ENGINE_DEVELOPMENT
+                MisioFlixUnitedChanges.ExternalPrivateChanged(Guid.Parse(userId));
+#endif
                 File.Move(temp, _hiddenResumePath, overwrite: true);
+#if UNITED_ENGINE_DEVELOPMENT
+                MisioFlixUnitedChanges.ExternalPrivateChanged(Guid.Parse(userId));
+#endif
                 UnitedSourceClock.TouchProfile(Guid.Parse(userId),catalogId);
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
@@ -2424,7 +2437,13 @@ public sealed partial class MisioFlixCatalogService
             try
             {
                 await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(removed), cancel).ConfigureAwait(false);
+#if UNITED_ENGINE_DEVELOPMENT
+                MisioFlixUnitedChanges.ExternalPrivateChanged(Guid.Parse(userId));
+#endif
                 File.Move(temp, _removedResumePath, overwrite:true);
+#if UNITED_ENGINE_DEVELOPMENT
+                MisioFlixUnitedChanges.ExternalPrivateChanged(Guid.Parse(userId));
+#endif
                 UnitedSourceClock.TouchProfile(Guid.Parse(userId),catalogId);
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
@@ -2435,7 +2454,13 @@ public sealed partial class MisioFlixCatalogService
                 try
                 {
                     await File.WriteAllTextAsync(tmp, JsonSerializer.Serialize(hidden), cancel).ConfigureAwait(false);
+#if UNITED_ENGINE_DEVELOPMENT
+                    MisioFlixUnitedChanges.ExternalPrivateChanged(Guid.Parse(userId));
+#endif
                     File.Move(tmp, _hiddenResumePath, overwrite:true);
+#if UNITED_ENGINE_DEVELOPMENT
+                    MisioFlixUnitedChanges.ExternalPrivateChanged(Guid.Parse(userId));
+#endif
                 }
                 finally { if (File.Exists(tmp)) File.Delete(tmp); }
             }
