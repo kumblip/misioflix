@@ -1,12 +1,73 @@
 using System.Text.Json;
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Data.Sqlite;
 
 namespace MisioFlix.United.Development;
+
+// Storage evidence for three migrated, plugin-owned domains only. Deliberately
+// a different type from Checkpoint / FullSourceObservation: a digest of SQLite
+// rows does not establish that a derived catalog consumed them, that native
+// data is complete, or that an authorized reader may publish it.
+internal sealed record OwnedSourceDigest(Domain Domain,int Records,string Fingerprint);
+internal sealed record OwnedSourceObservation(Scope Scope,IReadOnlyList<OwnedSourceDigest> Domains)
+{
+    internal bool Matches(OwnedSourceObservation? other)
+        =>other is not null&&Scope==other.Scope&&Domains.SequenceEqual(other.Domains);
+}
 
 // Prototype for the existing source_records/source_migrations tables.
 // Must replace, not follow, the old WriteSource transaction at integration.
 internal sealed partial class EngineStore
 {
+    // The caller supplies one SQLite snapshot for all domains. Read only:
+    // never import, initialize, acknowledge events or write checkpoints here.
+    internal static OwnedSourceObservation? ObserveOwnedSources(SqliteConnection db,SqliteTransaction tx,
+        Scope scope,CancellationToken cancel=default)
+    {
+        Validate(scope);cancel.ThrowIfCancellationRequested();
+        if(scope.IsShared)return null;
+        var result=new List<OwnedSourceDigest>(3);
+        foreach(var (domain,storage) in new[]{(Domain.History,"watch-history"),(Domain.Watchlist,"watchlist"),(Domain.Preferences,"home-preferences")})
+        {
+            cancel.ThrowIfCancellationRequested();
+            using(var marker=Command(db,tx,"SELECT 1 FROM source_migrations WHERE domain=$d",("$d",storage)))
+                if(marker.ExecuteScalar() is null)return null;
+            using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            void Field(string value)
+            {
+                var bytes=Encoding.UTF8.GetBytes(value);
+                Span<byte> size=stackalloc byte[4];
+                BinaryPrimitives.WriteInt32LittleEndian(size,bytes.Length);
+                hash.AppendData(size);hash.AppendData(bytes);
+            }
+            Field("mf-owned-source-v1");Field(scope.S);Field(scope.P);Field(storage);
+            int count=0;
+            using(var cmd=Command(db,tx,"SELECT record_key,json FROM source_records WHERE domain=$d AND owner=$p ORDER BY record_key COLLATE BINARY",("$d",storage),("$p",scope.P)))
+            using(var r=cmd.ExecuteReader())while(r.Read())
+            {
+                cancel.ThrowIfCancellationRequested();
+                var key=r.GetString(0);var json=r.GetString(1);
+                if(domain==Domain.History)
+                {
+                    if(!Guid.TryParseExact(key,"N",out var id)||id==Guid.Empty||key!=id.ToString("N"))return null;
+                }
+                else if(key!="state")return null;
+                try
+                {
+                    using var document=JsonDocument.Parse(json);
+                    if(document.RootElement.ValueKind!=JsonValueKind.Object)return null;
+                }
+                catch(JsonException){return null;}
+                Field(key);Field(json);count=checked(count+1);
+            }
+            result.Add(new(domain,count,Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant()));
+        }
+        cancel.ThrowIfCancellationRequested();
+        return new(scope,result.AsReadOnly());
+    }
+
     internal enum OwnResult { Unchanged, Recorded, Gap }
     internal OwnResult WriteOwned(Scope scope,Domain domain,Guid historyRoot,string json,
         IReadOnlyCollection<Guid>? completeWatchlistRoots=null)
