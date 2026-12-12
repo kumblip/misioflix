@@ -512,6 +512,46 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  const repaired=await post('/MisioFlix/api/catalog/united/prepare?refresh=false',undefined,admin.token);
  assert.ok(repaired.data.complete,JSON.stringify(repaired.data));
  console.log('MF_LIVE_EXTERNAL_CONTENT_RECOVERY '+JSON.stringify({corruptLanguageRefused:true,restored:true}));
+ // Exercise strict NFO consumption with actual authorized anime, not just
+ // ordinary movies whose candidate files are only tracked. Add them late
+ // to leave the existing cold/reload and ACL fixtures unchanged.
+ const fs=require('node:fs'),animeRoot=path.join(process.env.MF_LIVE_WORK,'media','nfo-watch','AnimeFixtures');
+ for(const name of ['MF NFO Present','MF NFO Absent']){
+  const dir=path.join(animeRoot,name);fs.mkdirSync(dir,{recursive:true});
+  fs.copyFileSync(path.join(process.env.MF_LIVE_WORK,'clip.mp4'),path.join(dir,name+'.mp4'));
+  fs.copyFileSync(path.join(process.env.MF_LIVE_WORK,'poster.jpg'),path.join(dir,'poster.jpg'));
+  if(name.endsWith('Present'))fs.writeFileSync(path.join(dir,name+'.nfo'),'<movie><title>MF NFO Present</title><originaltitle>MF NFO Original</originaltitle><year>2025</year><plot>Strict NFO fixture</plot><genre>Drama</genre><tag>Typ: Film</tag><tag>Lato 2025</tag><lockdata>true</lockdata></movie>');
+ }
+ const animeQuery=new URLSearchParams({name:'MF Fixture Anime',collectionType:'movies',paths:'/media/nfo-watch/AnimeFixtures',refreshLibrary:'false'});
+ await post('/Library/VirtualFolders?'+animeQuery,{LibraryOptions:{EnableRealtimeMonitor:false,EnableInternetProviders:false,MetadataFetchers:[],ImageFetchers:[],SaveLocalMetadata:false}},admin.token);
+ await post('/Library/Refresh',undefined,admin.token);
+ const animeMovies=await wait('two scanned anime movies',async()=>{
+  const r=await req('/Items?Recursive=true&IncludeItemTypes=Movie&UserId='+admin.id+'&Fields=Path',{token:admin.token});
+  const found=r.data?.Items?.filter(x=>x.Path?.startsWith('/media/nfo-watch/AnimeFixtures/'));
+  return found?.length===2?found:null;
+ },180000);
+ const presentId=compact(animeMovies.find(x=>x.Path.includes('MF NFO Present')).Id);
+ const absentId=compact(animeMovies.find(x=>x.Path.includes('MF NFO Absent')).Id);
+ assert.ok(!fs.existsSync(path.join(animeRoot,'MF NFO Absent','MF NFO Absent.nfo')));
+ const animePrepared=await wait('strict NFO projection preparation',async()=>{
+  const r=await post('/MisioFlix/api/catalog/united/prepare?refresh=false',undefined,admin.token);
+  if(!r.data?.complete){console.log('MF_LIVE_NFO_PREP_RETRY '+JSON.stringify({profiles:r.data?.results||r.data?.report,sharedFamilyError:r.data?.sharedFamilyError}));return null;}
+  return r.data;
+ },90000);
+ const nfoAudit=animePrepared.checkpointReadiness.nfoProjection;
+ assert.equal(nfoAudit.catalogRows,2);assert.equal(nfoAudit.cards,2);
+ assert.equal(nfoAudit.present,2);assert.equal(nfoAudit.missing,2);
+ assert.equal(animePrepared.checkpointReadiness.authoritative,false);
+ const animeState=(await sync(admin,server,null,{fresh:true,label:'anime-nfo'})).state;
+ const nfoRow=rows(animeState).find(r=>r.id===presentId),emptyRow=rows(animeState).find(r=>r.id===absentId);
+ assert.ok(nfoRow?.anime&&emptyRow?.anime);
+ assert.equal(nfoRow.title,'MF NFO Original');assert.deepEqual(nfoRow.search_titles,['MF NFO Original','MF NFO Present']);
+ assert.equal(nfoRow.plot,'Strict NFO fixture');assert.equal(nfoRow.kind,'Film');assert.equal(nfoRow.air_year,2025);assert.equal(nfoRow.air_season,'summer');
+ assert.equal(nfoRow.card.title,nfoRow.title);assert.deepEqual(nfoRow.card.genres,['Drama']);
+ assert.equal(emptyRow.title,'Brak tytułu w NFO');assert.deepEqual(emptyRow.genres,[]);assert.equal(emptyRow.card.title,emptyRow.title);
+ const animeRestricted=(await sync(limited,server,null,{fresh:true,label:'anime-nfo-restricted'})).state;
+ assert.ok(!rows(animeRestricted).some(r=>r.id===presentId||r.id===absentId),'restricted anime leaked');
+ console.log('MF_LIVE_NFO_PROJECTION '+JSON.stringify({...nfoAudit,restricted:true,authoritative:false}));
  console.log('MF_LIVE_COMPLETE '+JSON.stringify({partialReady,strictPartial:process.env.MF_REQUIRE_LIVE_PARTIAL==='1'}));
  if(!partialReady&&process.env.MF_REQUIRE_LIVE_PARTIAL==='1')throw Error('F.4c release gate: live bounded partial producer not integrated');
 })().then(()=>{scenarioComplete=true;},error=>{console.error(error.stack||error.message);process.exitCode=1;}).finally(()=>clearTimeout(scenarioDeadline));
