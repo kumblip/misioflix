@@ -437,11 +437,19 @@
           if(sent-acked<2)return;
           const start=performance.now();await new Promise(resolve=>{wake=resolve;});waitMs+=performance.now()-start;
         }
-        const decoded=raw?await decode(raw,null,scope,async batch=>{
+        async function sendBatch(batch){
           await waitCredit();
           const start=performance.now(),buffer=frameWorkerBatch(batch);packMs+=performance.now()-start;
           transferBytes+=buffer.byteLength;need(transferBytes<=MAX_BYTES,'United worker transfer budget exceeded');
           const index=sent++;globalThis.postMessage({protocol:DISK_WORKER_PROTOCOL,kind:'batch',index,buffer,sendAt:performance.now(),origin:performance.timeOrigin},[buffer]);
+        }
+        const decoded=raw?await decode(raw,null,scope,async verified=>{
+          let batch=[],chars=0;
+          for(const e of verified){
+            if(batch.length&&chars+e.json.length>WORKER_CHUNK_CHARS){await sendBatch(batch);batch=[];chars=0;}
+            batch.push(e);chars+=e.json.length;
+          }
+          if(batch.length)await sendBatch(batch);
         }):null;
         const decodeMs=performance.now()-at-readMs-packMs-waitMs,packAt=performance.now();
         const metadata=workerMetadata(decoded);packMs+=performance.now()-packAt;

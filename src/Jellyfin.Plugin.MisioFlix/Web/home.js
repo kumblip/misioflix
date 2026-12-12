@@ -550,8 +550,8 @@
     if(unitedState){stopUnitedPartial(unitedState);stopUnitedStream(unitedState);clearTimeout(unitedState.idleTimer);clearTimeout(unitedState.timer);clearTimeout(unitedState.mutationTimer);unitedState.mutationReject?.(Error('Zmieniono sesję Jellyfin'));unitedState.serial++;unitedState.store.invalidateAccess();}
     const state={identity,store:null,views:null,last:0,dirty:false,reconciliationPending:false,pending:null,timer:0,mutationTimer:0,serial:0,malGeneration:null,unsupported:false,retryAt:0,failures:0,mutationReads:new Map(),confirmedActions:new WeakMap(),verifyNext:false,malApplied:null,lastActivity:Date.now(),idleTimer:0,expired:false,sourceRevision:null,accessRevision:null,latestSignal:null,stream:null,streamConnected:false,streamRetry:0,signalTimer:0};
     const getSession=()=>{const current=registryIdentity();if(current!==identity||owner!==currentToken())return null;const [server,profile,session]=JSON.parse(current);return {server,profile,session};};
-    // Keep the worker experimental and on narrow screens only: the
-    // desktop comparison showed no benefit from copying the full catalog.
+    // Independent experimental choices: cold wire worker improves early
+    // rendering on wide screens too; disk restore remains narrow-only.
     const experimentalWireWorker=unitedPartialEnabled(),experimentalDiskWorker=experimentalWireWorker&&window.innerWidth<=768;
     const storage=window.MisioFlixUnited.indexedDBStorage({worker:experimentalDiskWorker,wireWorker:experimentalWireWorker});
     const store=window.MisioFlixUnited.create({

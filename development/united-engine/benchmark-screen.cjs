@@ -49,6 +49,45 @@ const server=http.createServer(async(req,res)=>{
  }catch(e){console.error(e);send(res,'{}','application/json','no-store',500);}
 });
 async function launch(dir,device){const ctx=await chromium.launchPersistentContext(dir,{headless:true,viewport:device.viewport,deviceScaleFactor:device.dpr,args:['--no-proxy-server','--host-resolver-rules=MAP mf-screen.test 127.0.0.1']});const page=ctx.pages()[0]||await ctx.newPage();if(device.cpu){const cdp=await ctx.newCDPSession(page);await cdp.send('Emulation.setCPUThrottlingRate',{rate:device.cpu});await cdp.send('Network.enable');await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:40,downloadThroughput:5000000,uploadThroughput:1000000});}return {ctx,page};}
+// Linux PSS includes the browser, renderer, GPU and all descendants,
+// avoiding the double counting of shared pages in summed RSS. Separate
+// memory-only samples keep this instrumentation out of timing comparisons.
+function processPss(dir){
+ if(process.platform!=='linux')return null;
+ const processes=new Map();let root;
+ for(const name of fs.readdirSync('/proc')){
+  if(!/^\d+$/.test(name))continue;
+  try{
+   const stat=fs.readFileSync('/proc/'+name+'/stat','utf8'),tail=stat.slice(stat.lastIndexOf(')')+2).split(' ');
+   processes.set(Number(name),Number(tail[1]));
+   if(root===undefined&&fs.readFileSync('/proc/'+name+'/cmdline','utf8').split('\0').includes('--user-data-dir='+dir))root=Number(name);
+  }catch{}
+ }
+ if(root===undefined)return null;
+ const pids=new Set([root]);let added=true;
+ while(added){added=false;for(const [pid,parent] of processes)if(!pids.has(pid)&&pids.has(parent)){pids.add(pid);added=true;}}
+ let bytes=0,read=0;
+ for(const pid of pids)try{const m=fs.readFileSync('/proc/'+pid+'/smaps_rollup','utf8').match(/^Pss:\s+(\d+) kB$/m);if(m){bytes+=Number(m[1])*1024;read++;}}catch{}
+ return read?{bytes,processes:read}:null;
+}
+async function memoryRun(page,dir,operation){
+ const cdp=await page.context().newCDPSession(page);let peakPss=0,peakHeap=0,peakBacking=0,peakPageTotal=0,samples=0,pending=null;
+ const baseline=processPss(dir)?.bytes??null;
+ async function sample(){
+  const p=processPss(dir);if(p){peakPss=Math.max(peakPss,p.bytes);samples++;}
+  try{const h=await cdp.send('Runtime.getHeapUsage');peakHeap=Math.max(peakHeap,h.usedSize);peakBacking=Math.max(peakBacking,h.backingStorageSize||0);peakPageTotal=Math.max(peakPageTotal,h.usedSize+(h.backingStorageSize||0));}catch{}
+ }
+ function tick(){if(!pending)pending=sample().finally(()=>{pending=null;});}
+ tick();const timer=setInterval(tick,200);
+ try{const result=await operation();return result;}
+ finally{
+  clearInterval(timer);if(pending)await pending;await sample();
+  const after=processPss(dir)?.bytes??null;
+  console.log('MF_COLD_PEAK '+JSON.stringify({baselinePss:baseline,peakPss,afterPss:after,peakPageHeap:peakHeap,peakPageBacking:peakBacking,peakPageTotal,samples}));
+  if(process.platform==='linux')assert.ok(samples>1&&peakPss>0,'missing browser PSS samples');
+  await cdp.detach();
+ }
+}
 async function run(page,origin,label,{warm=false,preview=true,gated=false,worker=true,expectWorker=false,wireWorker=false,expectWire=false}={}){
  const at=traffic.length;const errors=[];const listener=e=>errors.push(String(e));page.on('pageerror',listener);
  if(!warm)await page.goto(origin,{waitUntil:'domcontentloaded'});
@@ -155,6 +194,16 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
     }finally{referenceCatalog=null;if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
    }
   }
+  // Separate memory-only runs: full browser process tree PSS and page
+  // heap/backing storage. Sampled peaks are lower bounds, not exact maxima.
+  if(reference)for(const device of [desktop,mobile])for(const old of [true,false]){
+   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-f3b4c-memory-'));let browser;
+   try{
+    referenceCatalog=old?reference:null;browser=await launch(dir,device);
+    console.log('MF_COLD_PEAK_VARIANT '+JSON.stringify({label:old?'peak-reference':'peak-current',viewport:device.viewport}));
+    await memoryRun(browser.page,dir,()=>run(browser.page,origin,old?'peak-reference':'peak-current',{gated:!!device.cpu,wireWorker:true,expectWire:true}));
+   }finally{referenceCatalog=null;if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
+  }
   compressed=false;
   // Same saved format-3 database, same runner, alternating restore order.
   // Reference always seeds the data to verify backwards compatibility.
@@ -207,12 +256,16 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
      // Use an empty in-memory adapter to avoid reading the existing seed.
      const isolated=U.create({getSession:()=>cfg.session,storage:{read:async()=>null,decodeFull:wireDisk.decodeFull},transport:async()=>new Blob([JSON.stringify(full)])});
      try{await isolated.open();}catch(e){wireCorrupt=/checksum/.test(e.message)&&!isolated.ready();}
+     full.changed[full.changed.length-1].hash=candidate.entries.get(full.changed[full.changed.length-1].id).hash;
+     full.revision='a'.repeat(64);let wireManifest=false;
+     const manifestStore=U.create({getSession:()=>cfg.session,storage:{read:async()=>null,decodeFull:wireDisk.decodeFull},transport:async()=>new Blob([JSON.stringify(full)])});
+     try{await manifestStore.open();}catch(e){wireManifest=/manifest checksum/.test(e.message)&&!manifestStore.ready();}
      const wc=new AbortController(),pending=wireDisk.decodeFull(key,validBlob,wc.signal);wc.abort();let wireAbort=false;try{await pending;}catch(e){wireAbort=/superseded/.test(e.message);}
      let wireFallback=false;
      try{window.Worker=class{constructor(){throw Error('blocked worker');}};wireFallback=(await wireDisk.decodeFull(key,validBlob,new AbortController().signal))===undefined;}finally{window.Worker=Original;}
-     return {aborted,immutable,workerDenied,fallback,blockedReady,wireValid,wireCorrupt,wireAbort,wireFallback};
+     return {aborted,immutable,workerDenied,fallback,blockedReady,wireValid,wireCorrupt,wireManifest,wireAbort,wireFallback};
     });
-    assert.deepEqual(outcome,{aborted:true,immutable:true,workerDenied:true,fallback:true,blockedReady:true,wireValid:true,wireCorrupt:true,wireAbort:true,wireFallback:true});
+    assert.deepEqual(outcome,{aborted:true,immutable:true,workerDenied:true,fallback:true,blockedReady:true,wireValid:true,wireCorrupt:true,wireManifest:true,wireAbort:true,wireFallback:true});
     console.log('MF_WORKER_SAFETY '+JSON.stringify(outcome));
    }finally{if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
   }
