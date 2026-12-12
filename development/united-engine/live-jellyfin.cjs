@@ -595,6 +595,65 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  const animeRestricted=(await sync(limited,server,null,{fresh:true,label:'anime-nfo-restricted'})).state;
  assert.ok(!rows(animeRestricted).some(r=>r.id===presentId||r.id===absentId),'restricted anime leaked');
  console.log('MF_LIVE_NFO_PROJECTION '+JSON.stringify({...nfoAudit,restricted:true,authoritative:false}));
+ // Real authenticated Jellyfin playback reporting, on a separate CI
+ // session. Never insert a history row or manufacture a playback date.
+ const playbackAuth=token=>auth(token).replace('DeviceId="mf-live-test"','DeviceId="mf-live-playback"');
+ const playbackLogin=await req('/Users/AuthenticateByName',{method:'POST',body:{Username:username,Pw:password},headers:{Authorization:playbackAuth()}});
+ assert.equal(compact(playbackLogin.data.User.Id),admin.id);
+ const playbackToken=playbackLogin.data.AccessToken,playbackId=compact(hidden.Id);
+ const playbackSession=crypto.randomUUID().replace(/-/g,'');
+ const playbackBody={ItemId:playbackId,MediaSourceId:playbackId,PlaySessionId:playbackSession,PositionTicks:0,CanSeek:true,IsPaused:false,IsMuted:false,PlayMethod:'DirectPlay'};
+ const playbackPost=(route,body)=>req(route,{method:'POST',body,token:playbackToken,headers:{Authorization:playbackAuth(playbackToken)}});
+ await playbackPost('/Sessions/Playing',playbackBody);
+ await wait('real playback history',async()=>{
+   const saved=source(ownedAudit(admin.id),'watch-history',playbackId);
+   return saved?.Changes?.some(c=>c.Action==='start')&&saved.Rounds?.some(r=>r.LastPlayback)?saved:null;
+ },20000);
+ await playbackPost('/Sessions/Playing/Stopped',{ItemId:playbackId,MediaSourceId:playbackId,PlaySessionId:playbackSession,PositionTicks:0});
+ await wait('playback stop persisted',async()=>{
+   const saved=source(ownedAudit(admin.id),'watch-history',playbackId);
+   return saved?.Rounds?.some(r=>r.LastPlayback)?saved:null;
+ },20000);
+ const supportedKey='custom:'+crypto.randomUUID().replace(/-/g,''),unsupportedKey='custom:'+crypto.randomUUID().replace(/-/g,'');
+ const supported={key:supportedKey,name:'Verified custom',kind:'movie',sort:'latest'};
+ const unsupported={key:unsupportedKey,name:'Client-only custom',kind:'movie',sort:'latest',futureRule:true};
+ const savedPreferences=await post('/MisioFlix/api/home/preferences',{action:'genre-layout',genres:['Drama'],order:[supportedKey,unsupportedKey],
+     customCarousels:[supported,unsupported]},admin.token);
+ assert.equal(savedPreferences.data.customCarousels.length,2);
+ const playbackPrepared=(await prepareStable('history and preferences',true)).data;
+ const hp=playbackPrepared.checkpointReadiness.historyPreferencesProjection;
+ assert.ok(hp.historyRecords>=2);
+ assert.equal(hp.playbackRoots,1);assert.equal(hp.projectedHistory,1);
+ assert.equal(hp.supportedCarousels,1);assert.equal(hp.unsupportedCarousels,1);
+ assert.ok(playbackPrepared.checkpointReadiness.blockers.includes('unsupported-carousel-definitions'));
+ assert.equal(playbackPrepared.checkpointReadiness.authoritative,false);
+ const durableHistory=source(ownedAudit(admin.id),'watch-history',playbackId);
+ const actualDate=Math.max(...durableHistory.Rounds.filter(r=>r.LastPlayback).map(r=>Date.parse(r.LastPlayback)),
+   ...durableHistory.Changes.filter(c=>c.Action==='start'||c.Action==='complete').map(c=>Date.parse(c.At)));
+ assert.ok(Number.isFinite(actualDate));
+ const historyPreferenceAudit=JSON.parse(execFileSync('sudo',['python3','-c',[
+   'import glob,json,sqlite3,sys',
+   'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',
+   'assert len(files)==1',
+   'with sqlite3.connect("file:"+files[0]+"?mode=ro",uri=True) as db:',
+   ' out=[]',
+   ' for profile,header in db.execute("SELECT profile,header_json FROM profiles WHERE server=?",(sys.argv[2],)):',
+   '  args=(sys.argv[2],profile)',
+   '  rules=json.loads(header)["carouselRules"]',
+   '  history=[json.loads(raw)["history"] for (raw,) in db.execute("SELECT personal_json FROM profile_items WHERE server=? AND profile=?",args) if "history" in json.loads(raw)]',
+   '  receipt=json.loads(db.execute("SELECT payload FROM united_preparation_receipt WHERE server=? AND profile=?",args).fetchone()[0])["Consumption"]["HistoryPreferences"]',
+   '  out.append({"profile":profile,"custom":rules["customCarousels"],"history":history,"receipt":receipt})',
+   ' assert db.execute("SELECT count(*) FROM united_source_checkpoint WHERE server=?",(sys.argv[2],)).fetchone()[0]==0',
+   ' print(json.dumps(out))'
+ ].join('\n'),process.env.MF_LIVE_WORK,server],{encoding:'utf8'}));
+ const adminHistory=historyPreferenceAudit.find(x=>x.profile===admin.id),limitedHistory=historyPreferenceAudit.find(x=>x.profile===limited.id);
+ assert.deepEqual(adminHistory.custom,[supported]);assert.deepEqual(limitedHistory.custom,[]);
+ assert.equal(adminHistory.history.length,1);assert.equal(adminHistory.history[0].id,playbackId);
+ assert.equal(Date.parse(adminHistory.history[0].lastPlayed),actualDate);
+ assert.equal(limitedHistory.history.length,0);
+ assert.equal(adminHistory.receipt.PlaybackRoots,1);assert.equal(adminHistory.receipt.ProjectedHistory,1);
+ assert.equal(limitedHistory.receipt.PlaybackRoots,0);assert.equal(limitedHistory.receipt.ProjectedHistory,0);
+ console.log('MF_LIVE_HISTORY_PREFERENCES_POSITIVE '+JSON.stringify({...hp,restricted:true,manualNotPlayback:true,actualPlayback:true,authoritative:false}));
  console.log('MF_LIVE_COMPLETE '+JSON.stringify({partialReady,strictPartial:process.env.MF_REQUIRE_LIVE_PARTIAL==='1'}));
  if(!partialReady&&process.env.MF_REQUIRE_LIVE_PARTIAL==='1')throw Error('F.4c release gate: live bounded partial producer not integrated');
 })().then(()=>{scenarioComplete=true;},error=>{console.error(error.stack||error.message);process.exitCode=1;}).finally(()=>clearTimeout(scenarioDeadline));
