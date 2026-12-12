@@ -238,7 +238,7 @@
       startup.server!==page.server||startup.profile!==page.profile||startup.malAccount!==page.malAccount||
       startup.reconciliationPending||page.reconciliationPending||page.key!==plan?.key||
       page.offset!==0||page.nextOffset!==null||!Array.isArray(page.rows)||page.rows.length>128||
-      !startup.metadata||!rules||typeof orderPool!=='function'||limit!==10||
+      !startup.metadata||!rules||typeof orderPool!=='function'||![10,25].includes(limit)||
       !['genre','custom'].includes(plan.kind)||!['random','latest'].includes(plan.mode)&&!historyMode(plan)||
       typeof filters?.anime!=='boolean'||!['default','pl','original','all'].includes(filters.audio)||
       !['default','pl','other','all'].includes(filters.subtitles)||
@@ -340,8 +340,10 @@
     }
     return ranked.sort((a,b)=>a.rank<b.rank?-1:a.rank>b.rank?1:a.key<b.key?-1:a.key>b.key?1:0).map(x=>x.row);
   }
-  function partialFilteredPrefix(startup,page,plan,filters,rules,sha256){
+  function partialFilteredPrefix(startup,page,plan,filters,rules,sha256,depth=10){
+    if(![10,25].includes(depth))return undefined;
     const req=partialPrefixRequest(plan,filters);
+    if(req&&depth===25)req.limit=25;
     if(!req||page?.kind!==req.kind||page.key!==req.key||page.limit!==req.limit||
       !Array.isArray(page.rows)||page.rows.length>req.limit||page.nextOffset!==null)return undefined;
     if(req.kind==='random'){
@@ -355,18 +357,26 @@
       const dates=page.rows.map(r=>String(r.date_added||''));
       if(new Set(dates).size!==dates.length||dates.some((d,i)=>i>0&&dates[i-1].localeCompare(d)<0))return undefined;
     }
-    const result=partialProposal(startup,{...page,key:plan.key,kind:'view'},plan,filters,rules,(_k,p)=>p);
+    const result=partialProposal(startup,{...page,key:plan.key,kind:'view'},plan,filters,rules,(_k,p)=>p,depth);
     if(!result||result.items.length<10&&page.rows.length===req.limit)return undefined;
-    return {items:result.items,hasMore:false,...(req.kind==='random'?{seed:page.seed,prefix:result.items.map(r=>id(r.id))}:{})};
+    return {items:result.items,hasMore:false,...(req.kind==='random'?{seed:page.seed,prefix:result.items.map(r=>id(r.id)),...(depth===25?{depth:25}:{})}:{})};
+  }
+  function extendPartialProposal(startup,page,plan,filters,rules,sha256,previous){
+    if(!previous||!Array.isArray(previous.items)||!previous.items.length||previous.items.length>10||
+      page?.kind==='random'&&(!previous.seed||page.seed!==previous.seed))return undefined;
+    const next=partialFilteredPrefix(startup,page,plan,filters,rules,sha256,25);
+    if(!next||next.items.length<previous.items.length||
+      !previous.items.every((item,i)=>item===next.items[i]||JSON.stringify(item)===JSON.stringify(next.items[i])))return undefined;
+    return next;
   }
   // Recreate the full permutation only after full authorization. Require
   // the exact visible prefix to agree with the full eligible pool. This
   // also detects mismatches in server predicates or live MAL status.
   function adoptSeededProposalOrder(pool,eligible,proof,sha256){
-    if(!proof||!Array.isArray(eligible)||!Array.isArray(proof.prefix)||!proof.prefix.length||proof.prefix.length>10)return null;
+    if(!proof||!Array.isArray(eligible)||!Array.isArray(proof.prefix)||!proof.prefix.length||proof.prefix.length>(proof.depth===25?25:10))return null;
     const ordered=seededProposalOrder(pool,proof.seed,sha256);if(!ordered)return null;
     const allowed=new Set(eligible.map(r=>id(r.id)));
-    const actual=ordered.filter(r=>allowed.has(id(r.id))).slice(0,10).map(r=>id(r.id));
+    const actual=ordered.filter(r=>allowed.has(id(r.id))).slice(0,proof.depth===25?proof.prefix.length:10).map(r=>id(r.id));
     if(actual.length!==proof.prefix.length||actual.some((k,i)=>k!==proof.prefix[i]))return null;
     return ordered;
   }
@@ -520,5 +530,5 @@
     for(const key of prior)if(available.has(key)){retained.push(available.get(key));available.delete(key);}
     return retained.concat([...available.values()]);
   }
-  return Object.freeze({create,supports,required,reconcileRailEntries,captureViewAnchor,resolveViewAnchor,listingReturnPhase,mergeListingOrder,proposalGenreIndex,createProposalPredicateMemo,partialShelf,extendPartialShelf,partialProposalPlans,partialProposal,partialProposalRankKey,partialRankedProposal,partialPrefixRequest,partialFilteredPrefix,seededProposalOrder,adoptSeededProposalOrder,adoptProposalOrder});
+  return Object.freeze({create,supports,required,reconcileRailEntries,captureViewAnchor,resolveViewAnchor,listingReturnPhase,mergeListingOrder,proposalGenreIndex,createProposalPredicateMemo,partialShelf,extendPartialShelf,partialProposalPlans,partialProposal,partialProposalRankKey,partialRankedProposal,partialPrefixRequest,partialFilteredPrefix,extendPartialProposal,seededProposalOrder,adoptSeededProposalOrder,adoptProposalOrder});
 });

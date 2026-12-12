@@ -1181,3 +1181,42 @@ test('F.3b.6b extension deduplicates reads, never persists previews, preserves d
  const late=ctx.expandPartialShelf(state,row);await new Promise(r=>setImmediate(r));ctx.stopUnitedPartial(state,false,true);finish({});await late;
  assert.equal(painted,2);assert.equal(row.partialItems,undefined);assert.equal(denied,1);
 });
+
+test('F.3b.6c proposal rank extension preserves random seed and entire filtered prefix',()=>{
+ const f=proposalFixture(),filters={...f.filters,audio:'all',subtitles:'all'},seed=id(991);
+ const pool=Array.from({length:35},(_,i)=>({...f.r[0],id:id(17000+i),date_added:new Date(Date.UTC(2020,0,i+1)).toISOString(),card:{...f.r[0].card,id:id(17000+i),title:'Title '+i}}));
+ for(const mode of ['latest','random']){
+  const plan={...f.plans[0],mode},rank=proposalV.partialPrefixRequest(plan,filters),ranked=mode==='random'?proposalV.seededProposalOrder(pool,seed,U.sha256):pool.slice().reverse();
+  const p={...f.page,key:rank.key,kind:mode,limit:10,rows:ranked.slice(0,10),...(mode==='random'?{seed}:{})};
+  const first=proposalV.partialFilteredPrefix(f.startup,p,plan,filters,proposalRules,U.sha256);
+  const expanded={...p,limit:25,rows:ranked.slice(0,25)};
+  const next=proposalV.extendPartialProposal(f.startup,expanded,plan,filters,proposalRules,U.sha256,first);
+  assert.equal(next.items.length,25);assert.equal(next.hasMore,false);assert.deepEqual(next.items.slice(0,10),first.items);
+  if(mode==='random'){
+   assert.deepEqual(proposalV.adoptSeededProposalOrder(pool,pool,next,U.sha256),ranked);
+   assert.equal(proposalV.extendPartialProposal(f.startup,{...expanded,seed:id(992)},plan,filters,proposalRules,U.sha256,first),undefined);
+  }
+  assert.equal(proposalV.extendPartialProposal(f.startup,{...expanded,revision:'a'.repeat(64)},plan,filters,proposalRules,U.sha256,first),undefined);
+  assert.equal(proposalV.extendPartialProposal(f.startup,{...expanded,rows:expanded.rows.slice().reverse()},plan,filters,proposalRules,U.sha256,first),undefined);
+  assert.equal(proposalV.extendPartialProposal(f.startup,expanded,plan,filters,proposalRules,U.sha256,{...first,items:[{...first.items[0],title:'wrong'},...first.items.slice(1)]}),undefined);
+ }
+});
+test('F.3b.6c proposal DOM handoff checks scope, mode, exact prefix and continuation',()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const src=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=src.indexOf('  function canKeepPartialProposals('),end=src.indexOf('  // Adopt only the authenticated',start);
+ const cards=Array.from({length:30},(_,i)=>({id:id(17100+i),title:'Title '+i})),entries=cards.slice(0,25).map(item=>({item:{...item},node:{},mode:'latest'}));
+ let removed=0,moved=[],recorded=0;
+ const preview={plan:{mode:'latest'},section:{isConnected:true,remove(){removed++;}},scroll:{scrollLeft:123},entries,matches:()=>true,demand:true};
+ const state={store:{ready:()=>true,revision:()=> 'r'},views:{card:id=>cards.find(x=>x.id===id)},partialProposalCards:new Map([['p',preview]]),partialProposalOrders:{revision:'r'}};
+ const row={needsLoad:true,busy:false,offset:0,renderedCards:new Map(),mode:'latest',ordered:cards,matching:cards,scroll:{replaceChildren(...nodes){moved=nodes;}},rail:{record(){recorded++;}},section:{style:{}}};
+ const ctx={unitedSessionAlive:()=>true,authorizedProposalOrder:()=>null,compactId:x=>x,window:{MisioFlixUnitedViews:proposalV}};
+ vm.runInNewContext(src.slice(start,end),ctx);
+ assert.equal(ctx.commitPartialProposal({...state,dirty:true},row,'p'),false);
+ assert.equal(ctx.commitPartialProposal({...state,partialProposalOrders:{revision:'old'}},row,'p'),false);
+ assert.equal(ctx.commitPartialProposal(state,{...row,mode:'random'},'p'),false);
+ assert.equal(ctx.commitPartialProposal(state,{...row,ordered:cards.slice().reverse()},'p'),false);
+ assert.equal(ctx.commitPartialProposal(state,row,'p'),true);
+ assert.equal(removed,1);assert.equal(recorded,25);assert.equal(row.offset,25);assert.equal(row.hasMore,true);assert.equal(row.syncScroll,123);assert.equal(row.needsLoad,false);
+ assert.equal(row.partialProposalDemand,true);assert.equal(moved.length,25);assert.ok(moved.every((n,i)=>n===entries[i].node));assert.equal(state.partialProposalCards.size,0);
+});

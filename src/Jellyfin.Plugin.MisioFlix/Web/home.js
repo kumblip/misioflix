@@ -404,9 +404,39 @@
     if(!state)return false;
     const had=!!state.partialProposalNodes?.size;
     for(const node of state.partialProposalNodes?.values()||[])node.remove();
-    state.partialProposalNodes=null;
+    state.partialProposalNodes=null;state.partialProposalCards=null;
     if(!keepOrder)state.partialProposalOrders=null;
     return had;
+  }
+  function canKeepPartialProposals(state){
+    return !!state?.partialProposalCards?.size&&state.store.ready()&&!state.dirty&&!state.reconciliationPending&&
+      unitedSessionAlive(state)&&state.partialProposalOrders?.revision===state.store.revision();
+  }
+  // Keep the visible nodes only across the synchronous authorized handoff.
+  // Never turn a preview into a complete cached view.
+  function commitPartialProposal(state,row,key){
+    if(!canKeepPartialProposals(state)||!row.needsLoad||row.busy||row.offset||row.renderedCards.size||row.retainedRail)return false;
+    const preview=state.partialProposalCards.get(key);
+    if(!preview||preview.plan.mode!==row.mode||!preview.section.isConnected||!preview.matches())return false;
+    const ordered=authorizedProposalOrder(row,row.matching)||(!['recent','finish'].includes(row.mode)?row.ordered:null);
+    if(!Array.isArray(ordered))return false;
+    const entries=preview.entries,depth=entries.length;
+    if(!depth||depth<10&&ordered.length!==depth||depth>ordered.length)return false;
+    const cards=ordered.slice(0,depth).map(item=>state.views.card(compactId(item.id)));
+    if(cards.some(x=>!x))return false;
+    const plan=window.MisioFlixUnitedViews.reconcileRailEntries(entries,cards,row.mode);
+    // Exact prefix, including sort order and full payload. Otherwise use the
+    // normal full renderer; no preview node may grant new membership.
+    if(!plan||plan.removed.length||plan.next.some((p,i)=>!p.reused||p.entry!==entries[i]))return false;
+    row.syncScroll=preview.scroll.scrollLeft;
+    row.scroll.replaceChildren(...entries.map(e=>e.node));
+    row.renderedCards=new Map(plan.next.map(({entry,item})=>{
+      entry.item=item;row.rail?.record(entry.node,item,row.mode,entry);return [compactId(item.id),entry];
+    }));
+    row.ordered=ordered;row.offset=depth;row.hasMore=depth<ordered.length;row.needsLoad=false;row.section.hidden=false;row.section.style.minHeight='';
+    row.partialProposalAdopted=true;row.partialProposalDemand=preview.demand;
+    state.partialProposalCards.delete(key);preview.section.remove();state.partialProposalNodes?.delete(key);
+    return true;
   }
   // Adopt only the authenticated generation that supplied this preview.
   // reconcile compares complete card payloads (including action closures),
@@ -445,7 +475,8 @@
     state.partialQueue?.close();state.partialQueue=null;
     if(wasPartial){state.partial.invalidate();state.partial=null;state.partialStart=null;}
     clearTimeout(state.partialTimer);state.partialTimer=0;
-    let hadPreview=clearPartialProposalNodes(state,repaint&&!state.dirty&&state.store.ready());
+    const keepProposals=repaint&&canKeepPartialProposals(state);
+    let hadPreview=keepProposals||clearPartialProposalNodes(state,repaint&&!state.dirty&&state.store.ready());
     for(const row of rows.values()){
       if(wasPartial&&row.partialPreview){
         hadPreview=true;
@@ -546,13 +577,14 @@
     if(!startup||!partialCurrent(state)||state.partial!==reader||!alive()||area.hidden)return;
     const filters={anime:recommendationIncludeAnime,audio:recommendationAudioMode,subtitles:recommendationSubtitlesMode,watch:recommendationWatchMode};
     const prefs=homePreferences;
-    const current=()=>partialCurrent(state)&&state.partial===reader&&alive()&&!area.hidden&&homePreferences===prefs&&
+    const matches=()=>alive()&&!area.hidden&&homePreferences===prefs&&
       filters.anime===recommendationIncludeAnime&&filters.audio===recommendationAudioMode&&
       filters.subtitles===recommendationSubtitlesMode&&filters.watch===recommendationWatchMode;
+    const current=()=>partialCurrent(state)&&state.partial===reader&&matches();
     const adapter=window.MisioFlixUnitedViews,rules=window.MisioFlixCatalogRules;
     const queue=state.partialQueue,plans=adapter.partialProposalPlans(startup,prefs,homeViewSaved()?.rails||new Map());
     if(!queue||!plans.length)return;
-    state.partialProposalNodes=new Map();
+    state.partialProposalNodes=new Map();state.partialProposalCards=new Map();
     state.partialProposalOrders={revision:startup.revision,orders:new Map()};
     // Reserve all eligible headings in the actual personal order. This also
     // supplies real geometry for dispatch-time viewport priority.
@@ -569,7 +601,7 @@
       return {plan,section,scroll};
     });
     await Promise.allSettled(placeholders.map(({plan,section,scroll})=>queue.enqueue(async()=>{
-      let result;
+      let result,rankProof=null;
       try{
         const rank=adapter.partialPrefixRequest(plan,filters);
         // Existing retained orders must not be replaced by a new seed.
@@ -584,7 +616,7 @@
             }else if(rank.kind==='history')prefix=await reader.history(rank.key,startup.revision,rank.mode,rank.limit,filters.watch!=='all');
             else prefix=await reader.latest(rank.key,startup.revision,rank.limit,filters.watch!=='all');
             if(!current())return null;
-            if(prefix)result=adapter.partialFilteredPrefix(startup,prefix,plan,filters,rules,window.MisioFlixUnited.sha256);
+            if(prefix){result=adapter.partialFilteredPrefix(startup,prefix,plan,filters,rules,window.MisioFlixUnited.sha256);if(result)rankProof=prefix;}
           }catch(error){if(/^HTTP (401|403)$/.test(error.message))throw error;}
         }
         if(!result&&current()){
@@ -593,11 +625,50 @@
           result=adapter.partialProposal(startup,page,plan,filters,rules,retainedRecommendationPool,SHELF_LIMIT);
         }
         if(!result?.items.length||!current())return null;
+        const entryFor=item=>{const node=plan.mode==='recent'?historyCard(item):makeCard(item);node.classList.add('mf-home-genre-card');return {item,node,mode:plan.mode};};
         scroll.replaceChildren();
-        for(const item of result.items){const card=makeCard(item);card.classList.add('mf-home-genre-card');scroll.appendChild(card);}
+        const preview={plan,section,scroll,matches,entries:result.items.map(entryFor),demand:false};
+        for(const entry of preview.entries)scroll.appendChild(entry.node);
+        state.partialProposalCards.set(plan.key,preview);
         section.style.minHeight='';if(typeof noteStartupRail==='function')noteStartupRail(scroll,1);
-        if(result.seed)state.partialProposalOrders.orders.set(plan.key,{seed:result.seed,prefix:result.prefix});
-        else if(result.order)state.partialProposalOrders.orders.set(plan.key,result.order);
+        const rememberOrder=value=>{
+          if(value.seed)state.partialProposalOrders.orders.set(plan.key,{seed:value.seed,prefix:value.prefix,...(value.depth?{depth:value.depth}:{})});
+          else if(value.order)state.partialProposalOrders.orders.set(plan.key,value.order);
+        };
+        rememberOrder(result);
+        // Keep the original ranking seed. No duplicate ranking fetch for
+        // residual filters whose first response already contained 25 rows.
+        let expanded=false;
+        const live=()=>current()&&section.isConnected&&state.partialProposalCards?.get(plan.key)===preview;
+        async function expand(){
+          if(!live())return;
+          preview.demand=true;
+          if(expanded||!rankProof||!rank||preview.entries.length<10)return;
+          expanded=true;
+          try{
+            await queue.enqueue(async()=>{
+              if(!live())return;
+              const p=rankProof.limit===25?rankProof:rank.kind==='random'?
+                await reader.random(rank.key,startup.revision,rankProof.seed,25,filters.watch!=='all'):
+                rank.kind==='history'?await reader.history(rank.key,startup.revision,rank.mode,25,filters.watch!=='all'):
+                await reader.latest(rank.key,startup.revision,25,filters.watch!=='all');
+              if(!live())return;
+              const next=adapter.extendPartialProposal(startup,p,plan,filters,rules,window.MisioFlixUnited.sha256,result);
+              if(!next||next.items.length<=preview.entries.length)return;
+              const tail=next.items.slice(preview.entries.length).map(entryFor);
+              for(const entry of tail)scroll.appendChild(entry.node);
+              preview.entries.push(...tail);preview.demand=false;rememberOrder(next);
+              noteStartupRail(scroll,1);
+              globalThis.window?.MisioFlixDiagnosticSession?.united?.('preview-proposal-expanded',{rows:preview.entries.length});
+            },()=>-1,live);
+          }catch(error){if(live()&&/^HTTP (401|403|409)$/.test(error.message))stopUnitedPartial(state,false,true);}
+        }
+        // The temporary rail is not a full recommendationRow. Its controls
+        // cannot invoke ordinary paging with an unverified membership set.
+        const arrows=shelfArrows(plan.label);section.firstElementChild?.append(arrows.prev,arrows.next);
+        arrows.prev.addEventListener('click',()=>scroll.scrollBy({left:-scroll.clientWidth,behavior:'smooth'}));
+        arrows.next.addEventListener('click',async()=>{if(shelfNearEnd(scroll,220))await expand();if(live())scroll.scrollBy({left:scroll.clientWidth,behavior:'smooth'});});
+        scroll.addEventListener('scroll',()=>{if(scroll.clientWidth&&scroll.scrollWidth>scroll.clientWidth&&shelfNearEnd(scroll,220))void expand();},{passive:true});
         return true;
       }catch(error){
         if(/^HTTP (401|403)$/.test(error.message))stopUnitedPartial(state,false,true);
@@ -5835,6 +5906,7 @@
         if(row){const changed=row.customFacts!==facts;row.customFacts=facts;updateRecommendationRow(row,matching,changed);}
         else{row=recommendationShelf(definition.name,matching,matching,id);row.customSignature=signature;row.customFacts=facts;row.mode=(typeof homeViewSaved==='function'&&homeViewSaved()?.rails.get(id)?.mode)||definition.sort||'random';row.ordered=row.mode==='random'?row.randomPool:customOrdered(matching,row.mode,facts);row.hasMore=!!row.ordered.length;row.mfSyncSort?.();const edit=own('button','mf-home-button','✎');edit.type='button';edit.setAttribute('aria-label','Edytuj '+definition.name);edit.addEventListener('click',()=>{openGenrePicker(id);});row.finish?.parentNode?.insertBefore(edit,row.finish);row.customSort=own('select','mf-custom-sort');row.customSort.setAttribute('aria-label','Sortowanie '+definition.name);for(const [v,t] of customSortOptions){const opt=own('option','',t);opt.value=v;row.customSort.appendChild(opt);}row.customSort.value=row.mode;row.customSort.addEventListener('change',()=>row.mfSwap?.(row.customSort.value));row.finish?.parentNode?.insertBefore(row.customSort,row.finish);}
         if(['finish','recent','oldest-played'].includes(definition.sort)&&row.mode===definition.sort&&!row.ordered.length){row.generation++;row.section.remove();continue;}
+        commitPartialProposal(unitedState,row,id);
         row.section.dataset.mfGenreKey=id;nextRows.set(id,row);continue;
       }
       if(!selected.length)continue;
@@ -5872,6 +5944,7 @@
       let row=recommendationRows.get(id);
       if(row)updateRecommendationRow(row,matching);
       else row=recommendationShelf(heading,matching,preset.candidatePool,genrePinKey(preset));
+      commitPartialProposal(unitedState,row,genrePinKey(preset));
       row.section.dataset.mfGenreKey=id;
       nextRows.set(id,row);
     }
@@ -5886,6 +5959,15 @@
       const current=area.children[i];
       if(current!==section)area.insertBefore(section,current||null);
     });
+    for(const row of nextRows.values())if(row.partialProposalAdopted){
+      delete row.partialProposalAdopted;row.rail?.sync();
+      if(row.syncScroll!==undefined){row.scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}
+      noteStartupRail(row.scroll,2);
+      globalThis.window?.MisioFlixDiagnosticSession?.united?.('preview-proposal-adopted',{rows:row.offset});
+      const demand=row.partialProposalDemand;delete row.partialProposalDemand;
+      if(demand&&row.hasMore)queueMicrotask(()=>{if(unitedState?.store.ready()&&!unitedState.dirty&&row.section.isConnected&&!row.needsLoad&&shelfCanPage(row))void shelfNextPage(row);});
+    }
+    clearPartialProposalNodes(unitedState,true);
     syncPinButtons();if(typeof restoreHomePositionSoon==='function')restoreHomePositionSoon();
     if(!recommendationRows.size){
       if(customPresets.length){area.appendChild(own('p','mf-home-empty',!facts||needsPending&&facts.pending===null&&!carouselFactsCache?.pendingSettled?'Wczytywanie własnych karuzel…':needsPending&&facts.pending===null?'Brak dostępnego stanu MAL dla wybranych karuzel.':'Brak wyników dla aktywnych karuzel i filtrów.'));return;}
@@ -6308,8 +6390,8 @@
       if(!alive())return;
       if(recommendationWatchMode!=='all'&&watchIndexFresh())await refreshRecommendationWatchStatuses(true);
       if(!alive())return;
-      clearPartialProposalNodes(partial,true);
-      applyRecommendationCatalog(data);
+      if(!canKeepPartialProposals(partial))clearPartialProposalNodes(partial,true);
+      try{applyRecommendationCatalog(data);}finally{clearPartialProposalNodes(partial);}
       if(recommendationWatchMode!=='all'&&!recommendationWatchSnapshot)void refreshRecommendationWatchStatuses();
       // Scoped search catalogs are loaded on demand.
       diagEnd?.();

@@ -1,4 +1,4 @@
-name: United — rozszerzanie karuzel F.3b.6b
+name: United — propozycje F.3b.6c
 
 on:
   push:
@@ -53,12 +53,12 @@ jobs:
           git fetch --depth=1 origin b6292e6474333537ebdd32f151c6e8a8f8be357a
           git show b6292e6474333537ebdd32f151c6e8a8f8be357a:src/Jellyfin.Plugin.MisioFlix/Web/diagnostics.js > "$RUNNER_TEMP/mf-f2c3e-diagnostics.js"
           MF_POSTER_REFERENCE="$RUNNER_TEMP/mf-f2c3e-diagnostics.js" MF_POSTER_SAMPLES=5 NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-posters.cjs
-      - name: Zintegrowany benchmark F.3b.6b (rozszerzanie widocznych kart)
+      - name: Zintegrowany benchmark F.3b.6c (propozycje i regresje)
         run: |
           git fetch --depth=1 origin 593907d9f94e22aa9f9a7f9d5fd25d3ce2e404a2
-          git show 593907d9f94e22aa9f9a7f9d5fd25d3ce2e404a2:src/Jellyfin.Plugin.MisioFlix/Web/united-catalog.js > "$RUNNER_TEMP/mf-f3b6a-catalog.js"
-          git show 593907d9f94e22aa9f9a7f9d5fd25d3ce2e404a2:src/Jellyfin.Plugin.MisioFlix/Web/united-views.js > "$RUNNER_TEMP/mf-f3b6a-views.js"
-          MF_SCREEN_REFERENCE_VIEWS="$RUNNER_TEMP/mf-f3b6a-views.js" MF_SCREEN_REFERENCE_CATALOG="$RUNNER_TEMP/mf-f3b6a-catalog.js" NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-screen.cjs
+          git show 593907d9f94e22aa9f9a7f9d5fd25d3ce2e404a2:src/Jellyfin.Plugin.MisioFlix/Web/united-catalog.js > "$RUNNER_TEMP/mf-f3b6b-catalog.js"
+          git show 593907d9f94e22aa9f9a7f9d5fd25d3ce2e404a2:src/Jellyfin.Plugin.MisioFlix/Web/united-views.js > "$RUNNER_TEMP/mf-f3b6b-views.js"
+          MF_SCREEN_REFERENCE_VIEWS="$RUNNER_TEMP/mf-f3b6b-views.js" MF_SCREEN_REFERENCE_CATALOG="$RUNNER_TEMP/mf-f3b6b-catalog.js" NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-screen.cjs
       - name: Wersja SDK
         run: dotnet --info
       - name: Testy SQLite
