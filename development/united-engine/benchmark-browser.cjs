@@ -9,7 +9,7 @@ const assets=['united-catalog.js','united-views.js','diagnostics.js'];
 const compare=process.argv.includes('--compare-points'),httpCompare=process.argv.includes('--http-compare');
 const sizes=process.argv.slice(2).filter(x=>!['--compare-points','--http-compare'].includes(x)).map(Number);
 const counts=sizes.length?sizes:[2500,15000];
-assert.ok(counts.every(n=>Number.isSafeInteger(n)&&n>=100&&n<=30000));
+assert.ok(counts.every(n=>Number.isSafeInteger(n)&&n>=100&&n<=require(path.join(web,'united-catalog.js')).MAX_ROWS));
 
 async function run(n,pointMode=false,referencePath=null,insecure=false){
  const data=fixture(n),before=snapshot(data),after=snapshot(data.map((r,i)=>i<10?{...r,card:{...r.card,userRating:10}}:r));

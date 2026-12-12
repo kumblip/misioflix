@@ -16,8 +16,8 @@ internal static class FullProjectionCodec
     internal sealed record UnitedCatalogEntry(string Id,string Hash,string Json);
     internal sealed record Snapshot(string Revision,string HeaderJson,SortedDictionary<string,UnitedCatalogEntry> Entries,object? Proof=null,long WireBytes=0,IReadOnlyDictionary<string,string>? CarouselViews=null,string? ColdEvidence=null);
     public const int Schema = 1;
-    public const int MaxRows = 30_000;
-    public const long MaxSnapshotBytes = 64L * 1024 * 1024;
+    public const int MaxRows = 60_000;
+    public const long MaxSnapshotBytes = 128L * 1024 * 1024;
     internal const int MaxHeaderBytes = 4 * 1024 * 1024;
     private static string CanonicalNode(JsonNode? node)=>Canonical(JsonSerializer.SerializeToElement(node));
 

@@ -55,8 +55,8 @@ public sealed record UnitedCatalogPacket(int SchemaVersion, string Mode, string?
 public sealed partial class UnitedCatalogStore
 {
     public const int Schema = 1;
-    public const int MaxRows = 30_000;
-    public const long MaxSnapshotBytes = 64L * 1024 * 1024;
+    public const int MaxRows = 60_000;
+    public const long MaxSnapshotBytes = 128L * 1024 * 1024;
     internal const int MaxHeaderBytes = 4 * 1024 * 1024;
     // Advisory threshold only: this database also holds irreplaceable user history.
     public const long DatabaseWarningBytes = 512L * 1024 * 1024;

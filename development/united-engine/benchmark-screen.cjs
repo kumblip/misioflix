@@ -14,7 +14,9 @@ const rendererFixture=vm.runInNewContext(posters.slice(start,end)+'\nrendererFix
 const pngStart=posters.indexOf("const zlib=require('node:zlib');"),pngEnd=posters.indexOf('for(const size of [120,160',pngStart);
 const sizedPoster=vm.runInNewContext(posters.slice(pngStart,pngEnd)+'\nsizedPoster',{require,Buffer});
 const images=new Map([120,160,240,320,480,640,720,800,960,1200,1440,1920].map(n=>[n,sizedPoster(n)]));
-const n=15000,data=fixture(n),full=snapshot(data),fullBody=JSON.stringify(packet(full)),unchangedBody=JSON.stringify(packet(full,full));
+const scale=process.argv.includes('--scale'),n=scale?Number(process.argv[process.argv.indexOf('--scale')+1]):15000;
+assert.ok(!scale||[30000,60000].includes(n),'invalid scale size');
+const data=fixture(n),full=snapshot(data),fullBody=JSON.stringify(packet(full)),unchangedBody=JSON.stringify(packet(full,full));
 const assets=['united-catalog.js','united-views.js','diagnostics.js'];
 const common={server:session.server,profile:session.profile,revision:full.revision,malAccount:42,reconciliationPending:false};
 const proposalKey='genre:'+JSON.stringify([['genre 0'],false,true,[],[]]);
@@ -183,11 +185,11 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
   const result={marks,phases,workerMetrics,railPhases,posterLoader:R.stats(),previewCards,reusedCards,reusedPosters,expandedCards,expansionPreserved,longTaskTimeline:longTasks.filter(x=>x.at>=begin).map(x=>({at:(x.at-begin)/1000,duration:x.duration/1000})),gateReason:gate?.reason(),settled,peakPartial:peak,partialError,stats:store.stats(),longTasks:longTasks.filter(x=>x.at>=begin).map(x=>x.duration/1000),posterResources:resource.length,posterTransferBytes:resource.reduce((s,e)=>s+e.transferSize,0),secure:isSecureContext,viewport:{w:innerWidth,h:innerHeight,dpr:devicePixelRatio}};
   screen.stop();layout.stop();posters.stop();priority.stop();po.disconnect();await store.flush();result.durableSeconds=now();result.publishedRevision=store.revision();result.durableRevision=await disk.readRevision(cfg.session.server+':'+cfg.session.profile);return result;
  },{warm,preview,gated,worker,wireWorker,reusePreview,expandPreview});
- page.off('pageerror',listener);assert.deepEqual(errors,[]);assert.ok(result.settled&&result.settled.loaded===result.settled.posters&&result.settled.rails===2,JSON.stringify(result));assert.ok(result.marks['home-screen-all-posters']>=result.marks.catalogReady);assert.ok(result.peakPartial<=3);assert.equal(result.partialError,null);
+ page.off('pageerror',listener);assert.deepEqual(errors,[]);assert.equal(result.stats.rows,n,'all catalog records must be committed');assert.ok(result.settled&&result.settled.loaded===result.settled.posters&&result.settled.rails===2,JSON.stringify(result));assert.ok(result.marks['home-screen-all-posters']>=result.marks.catalogReady);assert.ok(result.peakPartial<=3);assert.equal(result.partialError,null);
  assert.ok(result.marks['home-screen-visible-all-posters']<=result.marks['home-screen-all-posters'],'visual marker missing or later than committed screen');
  if(reusePreview&&result.previewCards)assert.equal(result.reusedCards,result.previewCards,'identical preview cards were rebuilt');
  if(!reusePreview)assert.equal(result.reusedCards,0);
- const reqs=traffic.slice(at);const summary={label,...result,requests:reqs.reduce((a,x)=>(a[x.kind]=(a[x.kind]||0)+1,a),{}),wireBytes:reqs.reduce((s,x)=>s+x.bytes,0)};
+ const reqs=traffic.slice(at);const summary={label,rows:n,...result,requests:reqs.reduce((a,x)=>(a[x.kind]=(a[x.kind]||0)+1,a),{}),wireBytes:reqs.reduce((s,x)=>s+x.bytes,0)};
  if(warm)assert.equal((summary.requests.full||0)+(summary.requests.unchanged||0),0);
  else assert.equal((summary.requests.full||0)+(summary.requests.unchanged||0),1);
  // Offscreen rails repeat the two fixture libraries; no unique images beyond
@@ -263,6 +265,19 @@ async function proposalHandoff(page,mode){
  const desktop={viewport:{width:800,height:600},dpr:1},mobile={viewport:{width:320,height:600},dpr:2,cpu:4};
  const reference=process.env.MF_SCREEN_REFERENCE_CATALOG;
  try{
+  if(scale){
+   compressed=true;
+   for(const device of [desktop,mobile]){
+    const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-f4a-scale-'));let browser;
+    try{
+     browser=await launch(dir,device);
+     await memoryRun(browser.page,dir,()=>run(browser.page,origin,'scale-cold',{gated:!!device.cpu,wireWorker:true,expectWire:true}));
+     await run(browser.page,origin,'scale-ram',{warm:true});await browser.ctx.close();browser=null;
+     browser=await launch(dir,device);await run(browser.page,origin,'scale-restore',{expectWorker:true});
+    }finally{if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
+   }
+   return;
+  }
   for(const device of [desktop,mobile]){
    const samples=3;
    for(let i=0;i<samples;i++){

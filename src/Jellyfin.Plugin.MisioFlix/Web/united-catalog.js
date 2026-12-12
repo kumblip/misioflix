@@ -10,7 +10,7 @@
 })(globalThis,function(){'use strict';
   // Use the exact same versioned asset as the page, not a second codec.
   const workerAsset=globalThis.document?.currentScript?.src||null;
-  const SCHEMA=1,MAX_ROWS=30000,MAX_HEADER_BYTES=4*1024*1024,MAX_BYTES=168*1024*1024,MAX_VIEW_BYTES=8*1024*1024,MAX_CAROUSEL_BYTES=32*1024*1024,MAX_CAROUSEL_VIEWS=16384;
+  const SCHEMA=1,MAX_ROWS=60000,MAX_HEADER_BYTES=4*1024*1024,MAX_BYTES=512*1024*1024,MAX_VIEW_BYTES=8*1024*1024,MAX_CAROUSEL_BYTES=32*1024*1024,MAX_CAROUSEL_VIEWS=16384;
   const guid=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x)&&x!=='0'.repeat(32);
   const hash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
   const types=new Set(['Movie','Series','Season','BoxSet']);

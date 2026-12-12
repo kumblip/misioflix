@@ -118,6 +118,22 @@ try
     ProjectionStartupTests.Run(directory);
     StartupAccessInputTests.Run();
     WireEncodingTests.Run();
+    // F.4a: test the same canonicalization and row/byte bounds as production.
+    foreach(var scaleSize in new[]{30_000,60_000})
+    {
+        var scaleScope=new Scope(Guid.NewGuid(),Guid.NewGuid());var scaleLib=Guid.NewGuid().ToString("N");
+        var scaleHeader=System.Text.Json.JsonSerializer.SerializeToElement(new{schemaVersion=1,server=scaleScope.S,profile=scaleScope.P,malAccount=(int?)null,languageRevision="1",coverage=new[]{"media"},libraries=new[]{new{id=scaleLib,name="Scale",category="movies"}}});
+        var scaleRows=Enumerable.Range(1,scaleSize).Select(i=>System.Text.Json.JsonSerializer.SerializeToElement(new{id=i.ToString("x32"),type="Movie",title="Scale "+i,library_ids=new[]{scaleLib},shelf_ids=new[]{scaleLib},card=new{title="Scale "+i,description=new string('x',480)}})).ToArray();
+        var scaleClock=System.Diagnostics.Stopwatch.StartNew();
+        var scaleSnapshot=FullProjectionCodec.Prepare(scaleScope,scaleHeader,scaleRows,DateTimeOffset.UtcNow,CancellationToken.None);
+        Check(scaleSnapshot.Entries.Count==scaleSize,"F.4a canonical projection "+scaleSize);
+        Console.WriteLine("MF_SCALE_CSHARP "+System.Text.Json.JsonSerializer.Serialize(new{rows=scaleSize,seconds=scaleClock.Elapsed.TotalSeconds,wireBytes=scaleSnapshot.WireBytes}));
+        if(scaleSize==60_000)
+        {
+            try{FullProjectionCodec.Prepare(scaleScope,scaleHeader,scaleRows.Append(scaleRows[0]).ToArray(),DateTimeOffset.UtcNow,CancellationToken.None);throw new Exception("row budget accepted");}
+            catch(InvalidDataException ex) when(ex.Message=="United row limit exceeded"){}
+        }
+    }
     Console.WriteLine("All C# engine tests passed.");
 }
 finally{Directory.Delete(directory,true);}

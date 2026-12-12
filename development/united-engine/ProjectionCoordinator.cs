@@ -36,7 +36,7 @@ internal sealed partial class EngineStore
     private static void ValidateUnknowns(SqliteConnection db,SqliteTransaction tx,Scope scope,
         JsonElement header,IReadOnlyDictionary<Guid,int> unknown)
     {
-        if(unknown.Count>30_000||unknown.Any(x=>x.Key==Guid.Empty||x.Value<=0)||
+        if(unknown.Count>FullProjectionCodec.MaxRows||unknown.Any(x=>x.Key==Guid.Empty||x.Value<=0)||
            unknown.Values.Sum(x=>(long)x)!=PendingInt(CGet(header,"pendingMal"),"unknown"))
             throw new InvalidDataException("Pending unknown evidence mismatch");
         foreach(var root in unknown.Keys)
