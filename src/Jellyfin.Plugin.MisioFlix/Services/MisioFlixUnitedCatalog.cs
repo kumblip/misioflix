@@ -491,6 +491,10 @@ public sealed partial class MisioFlixCatalogService
             input.ExternalEvidence=new(new(scope.Server,scope.Profile),nfoEvidence,languageBefore,configurationBefore);
             input.NfoDependencies=new(new(scope.Server,scope.Profile),nfoEvidence,nfoObservation.VerifiedFiles(),nfoObservation.VerifiedFolders());
             input.NfoPaths=nfoObservation.VerifiedPaths();
+            var sourceFlags=observedLanguageSnapshot.Items.ToDictionary(x=>Guid.Parse(x.Key),x=>
+                new global::MisioFlix.United.Development.LanguageSourceRow(Guid.Parse(x.Key),x.Value.pl,x.Value.en,x.Value.partial,x.Value.other_audio,x.Value.other_subtitles));
+            input.LanguageConsumption=global::MisioFlix.United.Development.LanguageProjectionConsumption.Check(rows,sourceFlags,ct)
+                ??throw new IOException("United projected language values differ from observed source");
         }
 #endif
         var finalEpoch=UnitedSourceClock.Current(scope.Profile);

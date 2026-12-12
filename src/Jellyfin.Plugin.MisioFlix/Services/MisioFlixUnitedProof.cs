@@ -23,6 +23,7 @@ public sealed partial class MisioFlixCatalogService
         internal global::MisioFlix.United.Development.ExternalCatalogEvidence? ExternalEvidence;
         internal global::MisioFlix.United.Development.ProfileNfoObservation? NfoDependencies;
         internal string[]? NfoPaths;
+        internal global::MisioFlix.United.Development.LanguageProjectionAudit? LanguageConsumption;
 #endif
         internal Action<string,double>? Observe;
         internal Action<string,long>? Count;

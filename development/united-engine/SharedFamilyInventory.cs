@@ -38,6 +38,26 @@ internal sealed record SharedFamilyInventory(Scope Scope,SharedFamilyNode[] Node
         return new(scope,sorted,ProjectionRowCodec.Hash(JsonSerializer.Serialize(new{version="mf-shared-family-v1",server=scope.S,nodes=sorted})));
     }
 }
+// Diagnostic coverage of the selected native common fields. It is not a
+// complete metadata checkpoint (e.g. images, collection metadata and NFO
+// overrides have independent sources).
+internal sealed record SharedNativeMetadataAudit(int Records,string Fingerprint)
+{
+    internal static SharedNativeMetadataAudit? Compare(SharedFamilyInventory family,
+        IReadOnlyDictionary<Guid,string> first,IReadOnlyDictionary<Guid,string> second,CancellationToken cancel=default)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(first.Count!=family.Nodes.Length||second.Count!=family.Nodes.Length)return null;
+        foreach(var node in family.Nodes)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(!first.TryGetValue(node.Id,out var hash)||!SharedExternalInventory.Hash(hash)||
+               !second.TryGetValue(node.Id,out var repeated)||hash!=repeated)return null;
+        }
+        return new(first.Count,ProjectionRowCodec.Hash(JsonSerializer.Serialize(new{version="mf-native-common-fields-v1",
+            family=family.Fingerprint,rows=first.OrderBy(x=>x.Key)})));
+    }
+}
 internal sealed record SharedFamilyStageSummary(int Movies,int Series,int Seasons,int Episodes,int Profiles,int ProjectedNativeRows,int UnsupportedProjectedRows,int UnprojectedRoots);
 
 internal sealed partial class EngineStore

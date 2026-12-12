@@ -48,6 +48,19 @@ internal static class ExternalCatalogObservationTests
             Check(LanguageContentObservation.Observe("{",null,[]) is null&&LanguageContentObservation.Observe("{}",null,[]) is null,"malformed language file is not empty");
             Check(LanguageContentObservation.Observe(null,null,[]) is {Count:0,FilePresent:false},"absent initial empty index allowed");
             Check(LanguageContentObservation.Observe(Disk(),at,[row,row]) is null,"duplicate language IDs refused");
+            var emptyId=Guid.NewGuid();
+            var index=new Dictionary<Guid,LanguageSourceRow>{{id,row}};
+            JsonElement Project(Guid key,string? pl,bool partial,bool? audio,bool? subs,bool? otherSubs)
+                =>JsonSerializer.SerializeToElement(new{id=key.ToString("N"),nativeType="Movie",
+                    pl_audio=audio,pl_subtitles=subs,en_subtitles=subs,other_audio=(bool?)null,other_subtitles=otherSubs,
+                    flags=new{id=key.ToString("N"),pl,en=(string?)null,partial,other_audio=(bool?)null,other_subtitles=otherSubs}});
+            var projected=Project(id,"audio",true,true,null,false);
+            var unknown=Project(emptyId,null,true,null,null,null);
+            Check(LanguageProjectionConsumption.Check([projected,unknown],index) is {Rows:2,Indexed:1,Unknown:1},"projection consumes indexed and absent flags");
+            Check(LanguageProjectionConsumption.Check([Project(id,"audio",true,false,null,false)],index) is null,"incorrect derived audio rejected");
+            Check(LanguageProjectionConsumption.Check([Project(id,"both",true,true,null,false)],index) is null,"incorrect nested flags rejected");
+            Check(LanguageProjectionConsumption.Check([Project(emptyId,null,true,false,null,null)],index) is null,"unknown flag cannot become false");
+            Check(LanguageProjectionConsumption.Check([projected,projected],index) is null,"duplicate projected identity rejected");
             Console.WriteLine("All C# external catalog observation tests passed.");
         }
         finally{Directory.Delete(folder,true);}

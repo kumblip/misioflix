@@ -21,6 +21,15 @@ internal static class SharedFamilyInventoryTests
         Check(SharedFamilyInventory.Create(new(scope.Server,Guid.NewGuid()),4,nodes) is null,"private scope cannot attest server inventory");
         Check(SharedFamilyInventory.Create(scope,SharedFamilyInventory.Limit+1,[]) is null,"bounded inventory refuses overflow");
         Check(Make([]) is {Nodes.Length:0},"positively counted empty inventory accepted");
+        var hashes=nodes.ToDictionary(x=>x.Id,x=>new string('a',64));
+        var repeat=new Dictionary<Guid,string>(hashes);
+        Check(SharedNativeMetadataAudit.Compare(first!,hashes,repeat) is {Records:4},"native common metadata covers every global identity");
+        repeat[episode]=new string('b',64);
+        Check(SharedNativeMetadataAudit.Compare(first!,hashes,repeat) is null,"metadata-only mutation detected");
+        repeat.Remove(episode);repeat[Guid.NewGuid()]=new string('a',64);
+        Check(SharedNativeMetadataAudit.Compare(first!,hashes,repeat) is null,"same count with wrong metadata identity refused");
+        repeat.Remove(season);
+        Check(SharedNativeMetadataAudit.Compare(first!,hashes,repeat) is null,"incomplete metadata traversal refused");
         Console.WriteLine("All C# shared family inventory tests passed.");
     }
 }

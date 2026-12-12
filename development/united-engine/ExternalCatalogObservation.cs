@@ -210,3 +210,57 @@ internal static class LanguageContentObservation
     }
 }
 internal sealed record ExternalCatalogEvidence(Scope Scope,NfoContentEvidence Nfo,LanguageContentEvidence Language,string Configuration);
+
+ 
+// Checks the actual serialized projection, not merely the existence of an index.
+// Unknown, partial and positively absent flags must not be conflated.
+internal sealed record LanguageProjectionAudit(int Rows,int Indexed,int Unknown);
+internal static class LanguageProjectionConsumption
+{
+    internal static LanguageProjectionAudit? Check(IReadOnlyCollection<JsonElement> rows,
+        IReadOnlyDictionary<Guid,LanguageSourceRow> source,CancellationToken cancel=default)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var seen=new HashSet<Guid>();int indexed=0,unknown=0;
+        static bool Match(JsonElement obj,string name,object? expected)
+        {
+            if(!obj.TryGetProperty(name,out var actual))return false;
+            return expected switch
+            {
+                null=>actual.ValueKind==JsonValueKind.Null,
+                bool b=>actual.ValueKind==(b?JsonValueKind.True:JsonValueKind.False),
+                string s=>actual.ValueKind==JsonValueKind.String&&actual.GetString()==s,
+                _=>false
+            };
+        }
+        foreach(var row in rows)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(row.ValueKind!=JsonValueKind.Object||!row.TryGetProperty("nativeType",out var type)||type.ValueKind!=JsonValueKind.String||
+               !row.TryGetProperty("id",out var identity)||identity.ValueKind!=JsonValueKind.String||
+               !Guid.TryParseExact(identity.GetString(),"N",out var id)||id==Guid.Empty||!seen.Add(id))return null;
+            if(type.GetString() is not ("Movie" or "Series" or "Season"))
+            {
+                if(row.TryGetProperty("flags",out _))return null;
+                continue;
+            }
+            var found=source.TryGetValue(id,out var entry);
+            if(found&&(entry is null||entry.Id!=id))return null;
+            if(found)indexed++;else unknown++;
+            var flags=entry??new LanguageSourceRow(id,null,null,true,null,null);
+            if(!row.TryGetProperty("flags",out var nested)||nested.ValueKind!=JsonValueKind.Object||
+               !nested.TryGetProperty("id",out var flagId)||flagId.ValueKind!=JsonValueKind.String||
+               !Guid.TryParse(flagId.GetString(),out var actualId)||actualId!=id||
+               !Match(nested,"pl",flags.Pl)||!Match(nested,"en",flags.En)||!Match(nested,"partial",flags.Partial)||
+               !Match(nested,"other_audio",flags.OtherAudio)||!Match(nested,"other_subtitles",flags.OtherSubtitles))return null;
+            bool? Known(bool present)=>present?true:flags.Partial?null:false;
+            bool? otherAudio=flags.En is "audio" or "both"?true:flags.OtherAudio??(!flags.Partial&&flags.Pl is not ("audio" or "both")?true:(bool?)null);
+            bool? otherSubtitles=flags.En is "subtitles" or "both"?true:flags.OtherSubtitles;
+            if(!Match(row,"pl_audio",Known(flags.Pl is "audio" or "both"))||
+               !Match(row,"pl_subtitles",Known(flags.Pl is "subtitles" or "both"))||
+               !Match(row,"en_subtitles",Known(flags.En is "subtitles" or "both"))||
+               !Match(row,"other_audio",otherAudio)||!Match(row,"other_subtitles",otherSubtitles))return null;
+        }
+        return new(indexed+unknown,indexed,unknown);
+    }
+}
