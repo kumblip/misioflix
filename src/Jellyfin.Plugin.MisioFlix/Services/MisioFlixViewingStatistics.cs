@@ -79,6 +79,44 @@ public sealed partial class MisioFlixWatchHistoryService
         }
     }
 
+#if UNITED_ENGINE_DEVELOPMENT
+    internal static global::MisioFlix.United.Development.ViewingSummaryInput? ObserveViewingSummary(ViewingSummary? value)
+        =>value is null?null:new(value.state,value.count,value.round,value.watched,value.total,value.localActivity,value.cycle);
+    internal static global::MisioFlix.United.Development.SearchWatchInput? ObserveSearchSummary(SearchSummary? value)
+        =>value is null?null:new(value.State,value.Count,value.Round,value.HasLocalActivity,value.MalPending,value.MalStatus);
+    // Read one durable title per root under the preparation transaction. No
+    // live cache locks, native queries, history repair or remote calls.
+    internal static IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.StoredViewingInput> ObserveStoredViewing(
+        Guid root,string json,IReadOnlyCollection<global::MisioFlix.United.Development.ViewingScopeInput> scopes)
+    {
+        var title=JsonSerializer.Deserialize<Title>(json)??throw new IOException("Invalid stored viewing history");
+        var result=new Dictionary<Guid,global::MisioFlix.United.Development.StoredViewingInput>();
+        var summaries=title.SearchSummaries??BuildSearchSummaries(title,root);
+        var current=title.Rounds.LastOrDefault();
+        var seasons=current?.Items.ToLookup(x=>x.Value.Season);
+        var activity=title.Changes.Where(x=>x.Action!="mal-import").Select(x=>x.Item).ToHashSet();
+        foreach(var scope in scopes)
+        {
+            var entries=current is null?Array.Empty<KeyValuePair<Guid,Entry>>():scope.Type=="Season"?seasons![scope.Id].ToArray():
+                scope.Type=="Movie"?current.Items.Where(x=>x.Key==scope.Id).ToArray():current.Items.ToArray();
+            global::MisioFlix.United.Development.ViewingSummaryInput? viewing=null;
+            if(current is not null&&entries.Length>0)
+            {
+                int watched=entries.Count(x=>x.Value.State=="watched");
+                var state=watched==entries.Length?"watched":entries.Any(x=>x.Value.State!="unwatched")?"started":"unwatched";
+                var count=scope.Type=="Season"?title.SeasonCounts.GetValueOrDefault(scope.Id):scope.Type=="Movie"?entries[0].Value.Count:title.Count;
+                var credited=scope.Type=="Season"?current.CreditedSeasons.Contains(scope.Id):scope.Type=="Movie"?entries[0].Value.Credited:current.Completed.HasValue;
+                viewing=new(state,count,current.Number,watched,entries.Length,
+                    entries.Any(x=>activity.Contains(x.Key)||x.Value.LastStarted.HasValue),Math.Max(1,count+(credited?0:1)));
+            }
+            var search=ObserveSearchSummary(summaries.GetValueOrDefault(scope.Id));
+            result.Add(scope.Id,new(viewing,search,entries.Select(x=>new global::MisioFlix.United.Development.ViewingEntryInput(
+                x.Value.Season,x.Value.Number,x.Value.Count,x.Value.State)).ToArray()));
+        }
+        return result;
+    }
+#endif
+
     // Only persisted local activity is a candidate for reconciliation; never scan all titles on Home.
     public Guid[] ReadViewingCandidates(Guid userId,IReadOnlySet<Guid>? roots=null)
     {

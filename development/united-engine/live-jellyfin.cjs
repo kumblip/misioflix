@@ -237,6 +237,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.deepEqual(prepared.data.checkpointReadiness.nativeProjection,{profiles:2,rows:36,nativeMedia:36,folders:0,collections:0,cards:36,nativeCards:36,animeCards:0});
  assert.deepEqual(prepared.data.checkpointReadiness.collectionProjection,{profiles:2,roots:36,collections:0,edges:0,unprojectedEdges:0,countReads:0,badges:0,zeroCounts:0});
  assert.deepEqual(prepared.data.checkpointReadiness.recommendationProjection,{profiles:2,roots:36,durableSummaries:0,noHistory:36,legacyFallbacks:0,resuming:0});
+ assert.deepEqual(prepared.data.checkpointReadiness.viewingProjection,{profiles:2,rows:36,withViewingHistory:0,withSearchHistory:0,malMappings:0,malComparisons:0,unknownComparisons:0,unprojectedMappings:0,resumeOverrides:0,historicalArchiveProfiles:0});
  assert.deepEqual(prepared.data.checkpointReadiness.privateProjection,{profiles:2,watchlistEntries:0,projectedPlans:0,linkedMalRecords:0,historicalMalProfiles:0});
  assert.deepEqual(prepared.data.checkpointReadiness.historyPreferencesProjection,{profiles:2,historyRecords:0,playbackRoots:0,projectedHistory:0,preferenceRecords:1,supportedCarousels:0,unsupportedCarousels:0});
  const start=await post(partialPath,{kind:'startup'},admin.token,[200,409]);
@@ -665,6 +666,12 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(rec.profiles,2);assert.equal(rec.roots,39);assert.ok(rec.durableSummaries>=1);
  assert.equal(rec.roots,rec.durableSummaries+rec.noHistory+rec.legacyFallbacks);
  console.log('MF_LIVE_RECOMMENDATION_PROJECTION '+JSON.stringify({...rec,authoritative:false}));
+ const viewing=playbackPrepared.checkpointReadiness.viewingProjection;
+ assert.equal(viewing.profiles,2);assert.equal(viewing.rows,40);
+ assert.ok(viewing.withViewingHistory>=3);assert.ok(viewing.withSearchHistory>=3);
+ assert.equal(viewing.malMappings,2);assert.equal(viewing.malComparisons,0);
+ assert.equal(viewing.historicalArchiveProfiles,0);
+ console.log('MF_LIVE_VIEWING_PROJECTION '+JSON.stringify({...viewing,authoritative:false}));
  // Real collection with one item from an authorized library and one from a
  // library that the limited user cannot access. Do not seed derived indices.
  const collectionName='MF Verified Collection';

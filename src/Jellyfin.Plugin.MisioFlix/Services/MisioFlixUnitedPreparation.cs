@@ -108,6 +108,13 @@ public sealed partial class MisioFlixCatalogService
             "United consumed recommendation history differs from stored source"=>"recommendation-history",
             "United projected recommendation differs from source"=>"recommendation-projection",
             "United recommendation coverage differs from source"=>"recommendation-coverage",
+            "United consumed viewing history differs from stored source"=>"viewing-history",
+            "United consumed viewing archive differs from stored source"=>"viewing-archive",
+            "United consumed viewing MAL mapping differs from observed source"=>"viewing-mal-mapping",
+            "United consumed viewing comparisons differ from source"=>"viewing-comparisons",
+            "United projected viewing facts differ from source"=>"viewing-facts",
+            "United projected local watch differs from source"=>"local-watch",
+            "United projected viewing coverage differs from source"=>"viewing-coverage",
             "Missing United card"=>"missing-card",
             _=>null
         };
@@ -376,7 +383,18 @@ public sealed partial class MisioFlixCatalogService
                         durableSummaries=privateConsumption.Sum(x=>x.Recommendations?.DurableSummaries??0),noHistory=privateConsumption.Sum(x=>x.Recommendations?.NoHistory??0),
                         legacyFallbacks=privateConsumption.Sum(x=>x.Recommendations?.LegacyFallbacks??0),resuming=privateConsumption.Sum(x=>x.Recommendations?.Resuming??0)
                     },
+                    viewingProjection=sharedFamily is null?null:new
+                    {
+                        profiles=privateConsumption.Count(x=>x.Viewing is not null),rows=privateConsumption.Sum(x=>x.Viewing?.Rows??0),
+                        withViewingHistory=privateConsumption.Sum(x=>x.Viewing?.WithViewingHistory??0),
+                        withSearchHistory=privateConsumption.Sum(x=>x.Viewing?.WithSearchHistory??0),
+                        malMappings=privateConsumption.Sum(x=>x.Viewing?.MalMappings??0),malComparisons=privateConsumption.Sum(x=>x.Viewing?.MalComparisons??0),
+                        unknownComparisons=privateConsumption.Sum(x=>x.Viewing?.UnknownComparisons??0),unprojectedMappings=privateConsumption.Sum(x=>x.Viewing?.UnprojectedMappings??0),
+                        resumeOverrides=privateConsumption.Sum(x=>x.Viewing?.ResumeOverrides??0),historicalArchiveProfiles=privateConsumption.Count(x=>x.Viewing?.HistoricalArchive==true)
+                    },
                     blockers=(watcherCoverage?.AllCovered==true?Array.Empty<string>():new[]{"nfo-watcher-coverage"})
+                        .Concat(privateConsumption.Any(x=>x.Viewing is null)?new[]{"viewing-consumption"}:Array.Empty<string>())
+                        .Concat(privateConsumption.Any(x=>x.Viewing?.UnprojectedMappings>0)?new[]{"unprojected-viewing-mal-mappings"}:Array.Empty<string>())
                         .Concat(privateConsumption.Any(x=>x.Collections is null||x.Recommendations is null)?new[]{"derived-consumption"}:Array.Empty<string>())
                         .Concat(privateConsumption.Any(x=>x.Collections?.UnprojectedEdges>0||x.Collections?.ZeroCounts>0)?new[]{"unresolved-collection-projection"}:Array.Empty<string>())
                         .Concat(privateConsumption.Any(x=>x.Recommendations?.LegacyFallbacks>0)?new[]{"legacy-recommendation-history"}:Array.Empty<string>())

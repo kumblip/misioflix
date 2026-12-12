@@ -62,6 +62,15 @@ public sealed partial class MisioFlixCatalogService
         internal readonly Dictionary<Guid,int> PendingUnknowns=new();
 #if UNITED_ENGINE_DEVELOPMENT
         internal readonly Dictionary<Guid,global::MisioFlix.United.Development.RecommendationFrameSource> RecommendationInputs=new();
+        internal readonly Dictionary<Guid,global::MisioFlix.United.Development.ViewingFactSource> ViewingFactInputs=new();
+        internal readonly Dictionary<Guid,global::MisioFlix.United.Development.LocalWatchSource> LocalWatchInputs=new();
+        internal global::MisioFlix.United.Development.ViewingMalArchiveInput? ObserveViewingArchive(MisioFlixMalArchiveService service,string uid)
+        {
+            var a=Archive(service,uid);
+            return a is null?null:new(a.MalUserId,a.Complete,a.Scores,
+                a.Progress.ToDictionary(x=>x.Key,x=>new global::MisioFlix.United.Development.MalViewingProgress(
+                    x.Value.Count,x.Value.Episodes,x.Value.Rewatching,x.Value.Status)));
+        }
 #endif
         internal Dictionary<Guid,JsonElement> Native = new();
         private long bytes;
@@ -519,6 +528,15 @@ public sealed partial class MisioFlixCatalogService
             },ct,capture.Archive(_malArchive,uid)?.PremiereDates)??throw new IOException("United projected NFO values differ from observed source");
             input.NativeConsumption=global::MisioFlix.United.Development.NativeProjectionConsumption.Check(rows,capture.Native,ct)
                 ??throw new IOException("United projected native values differ from observed source");
+            foreach(var local in capture.LocalWatchInputs.Values)
+                foreach(var m in local.Mappings)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var target=_library.GetItemById(m.Target);
+                    if(target is null||!trace.Nfos.TryGetValue((target.Path??string.Empty,m.Type,true),out var nfo)||nfo?.MalId!=m.MalId||
+                       (m.Type=="Season"&&(target is not MediaBrowser.Controller.Entities.TV.Season season||season.SeriesId!=local.Root)))
+                        throw new IOException("United consumed viewing MAL mapping differs from observed source");
+                }
             var sourceFlags=observedLanguageSnapshot.Items.ToDictionary(x=>Guid.Parse(x.Key),x=>
                 new global::MisioFlix.United.Development.LanguageSourceRow(Guid.Parse(x.Key),x.Value.pl,x.Value.en,x.Value.partial,x.Value.other_audio,x.Value.other_subtitles));
             input.LanguageConsumption=global::MisioFlix.United.Development.LanguageProjectionConsumption.Check(rows,sourceFlags,ct)
@@ -557,7 +575,9 @@ public sealed partial class MisioFlixCatalogService
                             carouselRules,MisioFlixWatchHistoryService.ObserveStoredPlayback,ObserveStoredCarouselPreferences),
                         capture.Archive(_malArchive,uid)?.PremiereDates??new Dictionary<int,string>(),
                         new(memberships,observedCollectionCounts??throw new IOException("United collection count observation missing")),
-                        new(capture.RecommendationInputs,MisioFlixWatchHistoryService.ObserveStoredRecommendation))):null
+                        new(capture.RecommendationInputs,MisioFlixWatchHistoryService.ObserveStoredRecommendation),
+                        new(capture.ViewingFactInputs,capture.LocalWatchInputs,capture.ObserveViewingArchive(_malArchive,uid),
+                            MisioFlixWatchHistoryService.ObserveStoredViewing))):null
 #endif
         };
     }

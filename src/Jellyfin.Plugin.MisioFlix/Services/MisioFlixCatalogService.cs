@@ -1478,6 +1478,11 @@ public sealed partial class MisioFlixCatalogService
             var remoteSummaries=new List<MisioFlixWatchHistoryService.MalProgress>();
             var comparedPending=new List<bool?>();
             int expectedMappings=0;
+#if UNITED_ENGINE_DEVELOPMENT
+            var observeViewing=united?.Input?.NativeObservation is not null;
+            var observedMappings=observeViewing?new List<global::MisioFlix.United.Development.ViewingMalMapping>():null;
+            var observedComparisons=observeViewing?new List<global::MisioFlix.United.Development.ViewingMalComparison>():null;
+#endif
             var anime=AnimeSourceForItem(_library, local).Length != 0;
             if(anime) {
                 // MAL entries usually describe one anime season, not every season of a Jellyfin series.
@@ -1495,14 +1500,24 @@ public sealed partial class MisioFlixCatalogService
                     mapped.Add((local,ReadNfo(local.Path,"Series",requireMalId:true,copyGenres:false)?.MalId));
                 var mappings=mapped.Where(t=>t.MalId>0).GroupBy(t=>t.MalId!.Value).Where(g=>g.Count()==1).Select(g=>g.Single());
                 expectedMappings=mapped.Count;
+#if UNITED_ENGINE_DEVELOPMENT
+                if(observedMappings is not null)foreach(var m in mapped)
+                    observedMappings.Add(new(m.Item.Id,m.Item is MediaBrowser.Controller.Entities.TV.Season?"Season":type,m.MalId));
+#endif
                 foreach(var target in mappings) {
                     var mid=target.MalId!.Value;
                     if(!archiveRead){archive=united is null ? _malArchive.ReadWatchStatuses(userId) : united.Archive(_malArchive,userId);archiveRead=true;}
                     MisioFlixWatchHistoryService.MalProgress? remote=null;
                     if(archive is not null){ if(archive.Progress.TryGetValue(mid,out var saved))remote=saved;else if(archive.Complete&&!archive.Entries.ContainsKey(mid))remote=new(0,null,false,"not_in_list"); }
                     if(remote is not null) {
-                        if(summaryOnly)comparedPending.Add(ViewingPending(userGuid,target.Item,remote,united));
-                        if(summaryOnly){remoteSummaries.Add(remote);continue;}
+                        if(summaryOnly){
+                            var comparison=ViewingPending(userGuid,target.Item,remote,united);
+                            comparedPending.Add(comparison);
+#if UNITED_ENGINE_DEVELOPMENT
+                            observedComparisons?.Add(new(target.Item.Id,new(remote.Count,remote.Episodes,remote.Rewatching,remote.Status),comparison));
+#endif
+                            remoteSummaries.Add(remote);continue;
+                        }
                         // Search may examine thousands of unplayed titles. Do not initialize
                         // empty histories just to classify a title with no remote/local progress.
                         if(includeNative && remote.Count==0 && (remote.Episodes??0)==0 && !remote.Rewatching &&
@@ -1516,6 +1531,11 @@ public sealed partial class MisioFlixCatalogService
             var nativeItem=summaryOnly?nativeFallback.GetValueOrDefault(id):item;
             var native=summary?.State??WatchStatus(nativeItem);
             if(summaryOnly) {
+#if UNITED_ENGINE_DEVELOPMENT
+                if(observeViewing)united!.LocalWatchInputs.Add(id,new(rootId,type,anime,
+                    Get(Get(item,"UserData"),"Played").ValueKind==JsonValueKind.True,MisioFlixWatchHistoryService.ObserveSearchSummary(summary),
+                    observedMappings!,observedComparisons!));
+#endif
                 // No ImportMal, Ensure, episode lookup, resume scan or history write on search.
                 // Use the canonical local aggregate; read-only MAL fallback for previously
                 // unimported titles and a monotonic historical count floor for mapped seasons.

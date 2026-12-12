@@ -237,6 +237,53 @@ internal static class PreparationSourceReceiptTests
             "only visible actual resume decorates anime recommendation");
         Put("watch-history",movie.ToString("N"),JsonSerializer.Serialize(frameHistory with{Paused=null}));
         Check(Refused(()=>FrameAudit(frames,FrameHeader(),frameRows)),"stale recommendation summary rejected against durable history");
+        var viewingHistory=new ViewingSummaryInput("watched",1,2,1,1,true,1);
+        var searchHistory=new SearchWatchInput("watched",1,2,true,false,null);
+        var savedViewing=new StoredViewingInput(viewingHistory,searchHistory,[new(Guid.Empty,1,1,"watched")]);
+        Put("watch-history",movie.ToString("N"),JsonSerializer.Serialize(savedViewing));
+        var movieInputs=new ViewingProjectionInput(new Dictionary<Guid,ViewingFactSource>{{movie,new(viewingHistory,null)}},
+            new Dictionary<Guid,LocalWatchSource>{{movie,new(movie,"Movie",false,false,searchHistory,[],[])}},null,
+            (root,json,scopes)=>scopes.ToDictionary(x=>x.Id,x=>JsonSerializer.Deserialize<StoredViewingInput>(json)!));
+        JsonElement ViewingHeader(bool resume=false)=>JsonSerializer.SerializeToElement(new{schemaVersion=1,server=a.S,profile=a.P,
+            resume=new{items=resume?new[]{new{catalog_id=movie.ToString("N"),next_up=false,position_ticks=100L}}:Array.Empty<object>(),hidden=Array.Empty<object>()}});
+        JsonElement ViewingRow()
+        {
+            return JsonSerializer.SerializeToElement(new{id=movie.ToString("N"),nativeType="Movie",type="Movie",title="Fixture",year="2025",parent_series_id="",
+                anime=false,mal_id=(int?)null,season_count=(int?)null,episode_count=(int?)null,community_rating=7.0,duration_minutes=90.0,
+                favorite=false,rating=(double?)null,rating_known=true,last_played="",remaining=0,completed_count=(int?)null,cycle=(int?)null,watch_status="unwatched",
+                facts=new{id=movie.ToString("N"),type="Movie",title="Fixture",year="2025",parent_series_id="",season_count=(int?)null,
+                    episode_count=(int?)null,community_rating=7.0,duration_minutes=90.0,favorite=false,rating=(double?)null,rating_known=true,last_played="",
+                    remaining=(int?)null,completed_count=1,cycle=1,watch_status="watched"},
+                localWatch=new{id=movie.ToString("N"),type="Movie",watchStatus="watched",count=1,round=2,positionTicks=0L,malPending=false,malStatus=(string?)null,nextItem=(string?)null,nextPosition=0L,rootId=movie.ToString("N")}});
+        }
+        JsonElement AlterViewing(string group,string key,object? value)
+        {
+            var node=System.Text.Json.Nodes.JsonNode.Parse(ViewingRow().GetRawText())!.AsObject();
+            node[group]!.AsObject()[key]=JsonSerializer.SerializeToNode(value);return JsonSerializer.SerializeToElement(node);
+        }
+        ViewingProjectionAudit ViewingAudit(ViewingProjectionInput input,JsonElement row,bool resume=false,int linked=0)
+        {
+            using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+            return EngineStore.VerifyViewingConsumption(db,tx,a,ViewingHeader(resume),[row],input,linked,CancellationToken.None);
+        }
+        Check(ViewingAudit(movieInputs,ViewingRow()) is {Rows:1,WithViewingHistory:1,WithSearchHistory:1},"viewing facts and local watch match durable completed movie");
+        Check(Refused(()=>ViewingAudit(movieInputs,AlterViewing("facts","completed_count",2)))&&
+            Refused(()=>ViewingAudit(movieInputs,AlterViewing("facts","cycle",2)))&&
+            Refused(()=>ViewingAudit(movieInputs,AlterViewing("facts","remaining",0))),"incorrect completion cycle or movie remainder rejected");
+        Check(Refused(()=>ViewingAudit(movieInputs,AlterViewing("localWatch","watchStatus","unwatched")))&&
+            Refused(()=>ViewingAudit(movieInputs,AlterViewing("localWatch","round",0))),"local watch state and round must match history");
+        Check(ViewingAudit(movieInputs,ViewingRow(),true) is {ResumeOverrides:0},"resume cannot replace a recorded local round");
+        Check(Refused(()=>ViewingAudit(movieInputs with{Facts=new Dictionary<Guid,ViewingFactSource>{{movie,new(null,null)}}},ViewingRow())),
+            "stale consumed viewing summary rejected");
+        Check(Refused(()=>ViewingAudit(movieInputs,AlterViewing("facts","rating_known",false))),"native facts rating knowledge preserved");
+        var archiveMap=new ViewingMalArchiveInput(account,true,new Dictionary<int,int>{{entryId,7}},
+            new Dictionary<int,MalViewingProgress>{{entryId,new(2,3,true,"watching")}});
+        Check(ViewingAudit(movieInputs with{Archive=archiveMap},ViewingRow(),linked:account) is {Rows:1,HistoricalArchive:false},
+            "exact linked MAL progress and score maps verified");
+        Check(Refused(()=>ViewingAudit(movieInputs with{Archive=archiveMap with{Scores=new Dictionary<int,int>{{entryId,0}}}},ViewingRow(),linked:account))&&
+            Refused(()=>ViewingAudit(movieInputs with{Archive=archiveMap with{Progress=new Dictionary<int,MalViewingProgress>{{entryId,new(1,3,true,"watching")}}}},ViewingRow(),linked:account)),
+            "stale MAL score and completion progress rejected");
+        Check(ViewingAudit(movieInputs with{Archive=archiveMap},ViewingRow()) is {HistoricalArchive:true},"historical archive explicitly unresolved");
         Console.WriteLine("All C# preparation source receipt tests passed.");
     }
 }

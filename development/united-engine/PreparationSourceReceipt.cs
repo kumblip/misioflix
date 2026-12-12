@@ -12,7 +12,7 @@ internal sealed record ProducerSourceObservation(Scope Scope,NativeListingEviden
     NativeResumeEvidence Resume,ExternalCatalogEvidence External,string Policy,PrivateProjectionInput? Private=null);
 internal sealed record PrivateProjectionInput(IReadOnlyDictionary<Guid,DateTimeOffset> Watchlist,MalArchiveConsumed? Archive,
     HistoryPreferencesInput? HistoryPreferences=null,IReadOnlyDictionary<int,string>? PremiereDates=null,
-    CollectionProjectionInput? Collections=null,RecommendationProjectionInput? Recommendations=null);
+    CollectionProjectionInput? Collections=null,RecommendationProjectionInput? Recommendations=null,ViewingProjectionInput? Viewing=null);
 internal sealed record PrivateConsumptionAudit(int WatchlistEntries,int ProjectedPlans,int LinkedMalRecords,
     bool HistoricalMalUsed,string? MalInputFingerprint,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -20,7 +20,26 @@ internal sealed record PrivateConsumptionAudit(int WatchlistEntries,int Projecte
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     CollectionProjectionAudit? Collections=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    RecommendationProjectionAudit? Recommendations=null);
+    RecommendationProjectionAudit? Recommendations=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    ViewingProjectionAudit? Viewing=null);
+
+internal sealed record ViewingSummaryInput(string State,int Count,int Round,int Watched,int Total,bool Activity,int Cycle);
+internal sealed record SearchWatchInput(string State,int Count,int Round,bool Activity,bool Pending,string? Paused);
+internal sealed record ViewingEntryInput(Guid Season,int Number,int Count,string State);
+internal sealed record StoredViewingInput(ViewingSummaryInput? Viewing,SearchWatchInput? Search,ViewingEntryInput[] Entries);
+internal sealed record ViewingScopeInput(Guid Id,string Type);
+internal sealed record MalViewingProgress(int Count,int? Episodes,bool Rewatching,string Status);
+internal sealed record ViewingMalArchiveInput(int Account,bool Complete,IReadOnlyDictionary<int,int> Scores,IReadOnlyDictionary<int,MalViewingProgress> Progress);
+internal sealed record ViewingFactSource(ViewingSummaryInput? History,int? MalScore);
+internal sealed record ViewingMalMapping(Guid Target,string Type,int? MalId);
+internal sealed record ViewingMalComparison(Guid Target,MalViewingProgress Remote,bool? Pending);
+internal sealed record LocalWatchSource(Guid Root,string Type,bool Anime,bool NativePlayed,SearchWatchInput? History,
+    IReadOnlyList<ViewingMalMapping> Mappings,IReadOnlyList<ViewingMalComparison> Comparisons);
+internal sealed record ViewingProjectionInput(IReadOnlyDictionary<Guid,ViewingFactSource> Facts,IReadOnlyDictionary<Guid,LocalWatchSource> Local,
+    ViewingMalArchiveInput? Archive,Func<Guid,string,IReadOnlyCollection<ViewingScopeInput>,IReadOnlyDictionary<Guid,StoredViewingInput>> ReadStored);
+internal sealed record ViewingProjectionAudit(int Rows,int WithViewingHistory,int WithSearchHistory,int MalMappings,int MalComparisons,
+    int UnknownComparisons,int UnprojectedMappings,int ResumeOverrides,bool HistoricalArchive);
 
 // Capture the actual inputs to recommendation frames, not a copy of the
 // projected frame. Verify ordinary summaries against durable history.
@@ -97,7 +116,12 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
            (r.Consumption.Collections is not { } c||c.Roots>=0&&c.Collections>=0&&c.Roots+c.Collections<=r.Rows&&
             c.Edges>=0&&c.UnprojectedEdges>=0&&c.CountReads>=0&&c.CountReads<=c.Roots&&c.Badges>=0&&c.Badges<=c.Roots&&c.ZeroCounts>=0&&c.ZeroCounts<=c.CountReads)&&
            (r.Consumption.Recommendations is not { } f||f.Roots>=0&&f.Roots<=r.Rows&&f.DurableSummaries>=0&&f.NoHistory>=0&&f.LegacyFallbacks>=0&&
-            f.DurableSummaries+f.NoHistory+f.LegacyFallbacks==f.Roots&&f.Resuming>=0&&f.Resuming<=f.Roots));
+            f.DurableSummaries+f.NoHistory+f.LegacyFallbacks==f.Roots&&f.Resuming>=0&&f.Resuming<=f.Roots)&&
+           (r.Consumption.Viewing is not { } v||v.Rows>=0&&v.Rows<=r.Rows&&
+            v.WithViewingHistory>=0&&v.WithViewingHistory<=v.Rows&&v.WithSearchHistory>=0&&v.WithSearchHistory<=v.Rows&&
+            v.MalMappings>=0&&v.MalComparisons>=0&&v.MalComparisons<=v.MalMappings&&
+            v.UnknownComparisons>=0&&v.UnknownComparisons<=v.MalComparisons&&v.UnprojectedMappings>=0&&v.UnprojectedMappings<=v.MalMappings&&
+            v.ResumeOverrides>=0&&v.ResumeOverrides<=v.Rows&&v.HistoricalArchive==r.Consumption.HistoricalMalUsed));
 
     internal static PreparationSourceReceipt ComposePreparationReceipt(PreparationJournalState journal,string revision,int rows,
         OwnedSourceObservation owned,MalLinkObservation link,MalArchiveObservation mal,ProducerSourceObservation producer,
@@ -350,6 +374,203 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             throw new InvalidDataException("United recommendation coverage differs from source");
         return new(roots.Count,summary,absent,legacy,resuming);
     }
+    // Compare the archive maps actually used by facts and LocalWatch with
+    // raw durable MAL entries. Missing score != a known zero score.
+    private static bool ViewingArchiveMatches(SqliteConnection db,SqliteTransaction tx,Scope scope,int account,
+        ViewingMalArchiveInput? archive,CancellationToken cancel)
+    {
+        if(account==0)return archive is null||archive.Account>0; // historical input remains unresolved
+        if(archive is null||archive.Account!=account||!archive.Complete)return false;
+        var domain="mal-archive:"+scope.P+":"+account.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        int records=0,scores=0;
+        using var c=Command(db,tx,"SELECT record_key,json FROM source_records WHERE domain=$d AND owner=$p AND record_key<>'meta' ORDER BY record_key COLLATE BINARY",("$d",domain),("$p",scope.P));
+        using var r=c.ExecuteReader();
+        while(r.Read())
+        {
+            cancel.ThrowIfCancellationRequested();
+            int id=MalKey(r.GetString(0));using var doc=JsonDocument.Parse(r.GetString(1));var info=CGet(doc.RootElement,"list_status");
+            var status=CGet(info,"status");if(status.ValueKind!=JsonValueKind.String)return false;
+            int? Number(string field,int max=int.MaxValue)
+            {
+                var value=CGet(info,field);return value.ValueKind==JsonValueKind.Number&&value.TryGetInt32(out var n)&&n>=0&&n<=max?n:null;
+            }
+            var score=Number("score",10);
+            if(score.HasValue){scores++;if(!archive.Scores.TryGetValue(id,out var actual)||actual!=score.Value)return false;}
+            else if(archive.Scores.ContainsKey(id))return false;
+            var state=status.GetString()??"";var rw=CTrue(info,"is_rewatching");var rewatched=Number("num_times_rewatched");
+            var count=rewatched.HasValue?rewatched.Value+((rewatched.Value>0||state=="completed"||rw)?1:0):state=="completed"?1:rw?1:0;
+            if(!archive.Progress.TryGetValue(id,out var progress)||progress!=new MalViewingProgress(count,Number("num_episodes_watched"),rw,state))return false;
+            records++;
+        }
+        return records==archive.Progress.Count&&scores==archive.Scores.Count;
+    }
+
+    // The full facts and LocalWatch outputs have different precedence rules.
+    // Recompute both from source-side records, not from either output object.
+    // Reconciliation is a comparison, never a write/import/repair operation.
+    private static bool? ViewingPendingFromStored(StoredViewingInput? source,MalViewingProgress remote)
+    {
+        var local=source?.Viewing;
+        if(local is null||!local.Activity)return null;
+        if(remote.Status=="not_in_list"&&(local.State!="unwatched"||local.Count>0)||
+           local.Count>remote.Count||
+           local.State=="watched"&&local.Count>=remote.Count&&remote.Status!="completed"&&!remote.Rewatching||
+           local.State=="started"&&local.Count==0&&remote.Status=="plan_to_watch")return true;
+        var partial=remote.Rewatching||remote.Status is "watching" or "on_hold" or "dropped";
+        if(local.State=="unwatched"||local.Count<remote.Count)return false;
+        if(remote.Episodes is int n&&(partial||local.Count==0||local.State=="watched")&&local.Watched>n)return true;
+        return local.Count<=remote.Count&&source!.Entries.Any(e=>e.State=="watched"&&e.Count>remote.Count&&
+            !(e.Season!=Guid.Empty&&e.Count==remote.Count+1&&e.Number>0&&remote.Episodes>=e.Number&&partial));
+    }
+
+    internal static ViewingProjectionAudit VerifyViewingConsumption(SqliteConnection db,SqliteTransaction tx,Scope scope,
+        JsonElement header,IEnumerable<JsonElement> rows,ViewingProjectionInput input,int linked,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(scope.IsShared||!HeaderScope(header,scope)||!ViewingArchiveMatches(db,tx,scope,linked,input.Archive,cancel))
+            throw new InvalidDataException("United consumed viewing archive differs from stored source");
+        var rootScopes=new Dictionary<Guid,Dictionary<Guid,ViewingScopeInput>>();
+        void AddScope(Guid root,Guid id,string type)
+        {
+            if(root==Guid.Empty||id==Guid.Empty||type is not ("Movie" or "Series" or "Season")||
+               (type=="Season"?root==id:root!=id))throw new InvalidDataException("United viewing scope invalid");
+            if(!rootScopes.TryGetValue(root,out var scopes))rootScopes[root]=scopes=new();
+            if(scopes.TryGetValue(id,out var old)&&old.Type!=type)throw new InvalidDataException("United viewing scope invalid");
+            scopes[id]=new(id,type);
+        }
+        foreach(var (id,local) in input.Local)
+        {
+            cancel.ThrowIfCancellationRequested();
+            AddScope(local.Root,id,local.Type);
+            foreach(var m in local.Mappings)AddScope(m.Type=="Season"?local.Root:m.Target,m.Target,m.Type);
+        }
+        var durable=new Dictionary<Guid,StoredViewingInput>();
+        using(var c=Command(db,tx,"SELECT record_key,json FROM source_records WHERE domain='watch-history' AND owner=$p ORDER BY record_key",("$p",scope.P)))
+        using(var r=c.ExecuteReader())
+        {
+            int records=0;
+            while(r.Read())
+            {
+                cancel.ThrowIfCancellationRequested();
+                if(++records>PrivateDependencyInventory.Limit||!Guid.TryParseExact(r.GetString(0),"N",out var root)||root==Guid.Empty)
+                    throw new InvalidDataException("Invalid stored viewing identity");
+                if(!rootScopes.TryGetValue(root,out var scopes))continue;
+                foreach(var (id,value) in input.ReadStored(root,r.GetString(1),scopes.Values))
+                    if(!scopes.ContainsKey(id)||!durable.TryAdd(id,value))throw new InvalidDataException("United stored viewing scope invalid");
+            }
+        }
+        var activeRoots=new HashSet<Guid>();var activeSeasons=new HashSet<(Guid,int)>();
+        foreach(var kind in new[]{"items","hidden"})
+        {
+            var list=CGet(CGet(header,"resume"),kind);
+            if(list.ValueKind!=JsonValueKind.Array||list.GetArrayLength()>FullProjectionCodec.MaxRows)
+                throw new InvalidDataException("Invalid viewing resume input");
+            foreach(var entry in list.EnumerateArray())
+            {
+                cancel.ThrowIfCancellationRequested();
+                if(!Guid.TryParseExact(CText(entry,"catalog_id"),"N",out var id)||id==Guid.Empty||
+                   CGet(entry,"next_up").ValueKind is not (JsonValueKind.True or JsonValueKind.False)||
+                   CGet(entry,"position_ticks").ValueKind!=JsonValueKind.Number||!CGet(entry,"position_ticks").TryGetInt64(out var pos)||pos<0)
+                    throw new InvalidDataException("Invalid viewing resume input");
+                if(!CTrue(entry,"next_up")&&pos>0){activeRoots.Add(id);
+                    var season=CGet(entry,"season");if(season.ValueKind==JsonValueKind.Number&&season.TryGetInt32(out var n))activeSeasons.Add((id,n));}
+            }
+        }
+        static bool Match<T>(JsonElement obj,string key,T expected)=>obj.ValueKind==JsonValueKind.Object&&obj.TryGetProperty(key,out var v)&&JsonElement.DeepEquals(v,JsonSerializer.SerializeToElement(expected));
+        static int? Int(JsonElement obj,string key){var v=CGet(obj,key);return v.ValueKind==JsonValueKind.Number&&v.TryGetInt32(out var n)?n:null;}
+        var seen=new HashSet<Guid>();var media=new HashSet<Guid>();int withHistory=0,withSearch=0,mappings=0,comparisons=0,unknown=0,outside=0,overrides=0;
+        foreach(var row in rows)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(!Guid.TryParseExact(CText(row,"id"),"N",out var id)||id==Guid.Empty||!seen.Add(id)||seen.Count>FullProjectionCodec.MaxRows)
+                throw new InvalidDataException("Invalid viewing projection identity");
+            var type=CText(row,"nativeType");var facts=CGet(row,"facts");var watch=CGet(row,"localWatch");
+            if(type is not ("Movie" or "Series" or "Season"))
+            {
+                if(facts.ValueKind!=JsonValueKind.Undefined||watch.ValueKind!=JsonValueKind.Undefined)
+                    throw new InvalidDataException("United projected viewing coverage differs from source");
+                continue;
+            }
+            media.Add(id);
+            if(!input.Facts.TryGetValue(id,out var consumed)||!input.Local.TryGetValue(id,out var local)||local.Type!=type||
+               (type=="Season"?CText(row,"parent_series_id")!=local.Root.ToString("N"):local.Root!=id))
+                throw new InvalidDataException("United consumed viewing source missing");
+            var saved=durable.GetValueOrDefault(id);var history=saved?.Viewing;var search=saved?.Search;
+            if(history!=consumed.History||search!=local.History)throw new InvalidDataException("United consumed viewing history differs from stored source");
+            if(history is not null)withHistory++;if(search is not null)withSearch++;
+            var state=history?.State??CText(row,"watch_status");var remaining=Int(row,"remaining");var episodes=Int(row,"episode_count");
+            int? completed=history?.Count??Int(row,"completed_count");int? cycle=history?.Cycle??Int(row,"cycle");
+            if(history is not null&&type is ("Series" or "Season"))
+            {
+                episodes??=history.Total>0?history.Total:null;
+                remaining=history.Total>0?Math.Max(0,history.Total-history.Watched):null;
+            }
+            else if(history is null&&state=="unwatched")completed=0;
+            if(type=="Movie")remaining=null;
+            string lastPlayed=CText(row,"last_played");var played=CGet(CGet(row,"history"),"lastPlayed");
+            if(played.ValueKind==JsonValueKind.String&&played.TryGetDateTimeOffset(out var at))lastPlayed=at.ToString("O");
+            var anime=CTrue(row,"anime");int? score=null;
+            if(anime&&Int(row,"mal_id") is int mid&&mid>0&&input.Archive is { } archive)
+            {
+                if(archive.Scores.TryGetValue(mid,out var points))score=points;
+                else if(archive.Complete&&!archive.Progress.ContainsKey(mid))score=0;
+            }
+            if(consumed.MalScore!=score)throw new InvalidDataException("United consumed viewing rating differs from source");
+            bool sameFields=new[]{"id","type","title","year","parent_series_id","season_count","community_rating","duration_minutes","favorite"}
+                .All(k=>facts.ValueKind==JsonValueKind.Object&&row.TryGetProperty(k,out var value)&&facts.TryGetProperty(k,out var f)&&JsonElement.DeepEquals(value,f));
+            var ratingOk=anime?Match<double?>(facts,"rating",score is >0?score.Value:null)&&Match(facts,"rating_known",score.HasValue):
+                JsonElement.DeepEquals(CGet(row,"rating"),CGet(facts,"rating"))&&JsonElement.DeepEquals(CGet(row,"rating_known"),CGet(facts,"rating_known"));
+            if(!sameFields||!ratingOk||!Match(facts,"watch_status",state)||!Match(facts,"remaining",remaining)||!Match(facts,"episode_count",episodes)||
+               !Match(facts,"completed_count",completed)||!Match(facts,"cycle",cycle)||!Match(facts,"last_played",lastPlayed))
+                throw new InvalidDataException("United projected viewing facts differ from source");
+
+            if(!local.Anime&&local.Mappings.Count!=0||local.Mappings.Select(x=>x.Target).Distinct().Count()!=local.Mappings.Count||
+               local.Mappings.Any(m=>m.MalId is <=0||(type=="Series"?(m.Type is not ("Series" or "Season")||m.Type=="Series"&&m.Target!=id):m.Type!=type||m.Target!=id)))
+                throw new InvalidDataException("United viewing MAL mapping invalid");
+            mappings=checked(mappings+local.Mappings.Count);
+            outside=checked(outside+local.Mappings.Count(m=>!input.Local.ContainsKey(m.Target)));
+            var expectedRemotes=new Dictionary<Guid,MalViewingProgress>();
+            if(input.Archive is { } used)
+                foreach(var m in local.Mappings.Where(x=>x.MalId>0).GroupBy(x=>x.MalId!.Value).Where(g=>g.Count()==1).Select(g=>g.Single()))
+                {
+                    if(used.Progress.TryGetValue(m.MalId!.Value,out var remote))expectedRemotes.Add(m.Target,remote);
+                    else if(used.Complete)expectedRemotes.Add(m.Target,new(0,null,false,"not_in_list"));
+                }
+            if(expectedRemotes.Count!=local.Comparisons.Count||local.Comparisons.Select(x=>x.Target).Distinct().Count()!=local.Comparisons.Count)
+                throw new InvalidDataException("United consumed viewing comparisons differ from source");
+            var remotes=new List<MalViewingProgress>();var pendingValues=new List<bool?>();
+            foreach(var c in local.Comparisons)
+            {
+                if(!expectedRemotes.TryGetValue(c.Target,out var remote)||remote!=c.Remote||ViewingPendingFromStored(durable.GetValueOrDefault(c.Target),remote)!=c.Pending)
+                    throw new InvalidDataException("United consumed viewing comparisons differ from source");
+                remotes.Add(remote);pendingValues.Add(c.Pending);comparisons++;if(!c.Pending.HasValue)unknown++;
+            }
+            var native=search?.State??CText(row,"watch_status");
+            var count=search?.Count??(native=="watched"||local.NativePlayed?1:0);
+            state=search?.State??native;var paused=search?.Paused;var all=local.Mappings.Count>0&&remotes.Count==local.Mappings.Count;
+            if(all)count=Math.Max(count,remotes.Min(x=>x.Count));
+            if(search is null||!search.Activity)
+            {
+                var started=remotes.Any(x=>x.Rewatching||x.Status is "watching" or "on_hold" or "dropped"||x.Count>0||(x.Episodes??0)>0);
+                if(all&&remotes.All(x=>x.Count>0&&x.Status=="completed"&&!x.Rewatching)){state="watched";paused=null;}
+                else if(remotes.Any(x=>x.Rewatching)||state!="watched"&&started)state="started";
+                if(state!="watched"&&remotes.Count>0)paused=remotes.Any(x=>x.Status=="dropped")?"dropped":remotes.Any(x=>x.Status=="on_hold")?"on_hold":null;
+            }
+            var pending=(search?.Pending??false)||(all&&count>remotes.Min(x=>x.Count));
+            if(pendingValues.Any(x=>x==true))pending=true;
+            else if(all&&pendingValues.All(x=>x.HasValue))pending=false;
+            var round=search?.Round??0;
+            if(round==0&&(activeRoots.Contains(id)||type=="Season"&&Int(row,"season_number") is int seasonNumber&&activeSeasons.Contains((local.Root,seasonNumber))))
+            {if(state!="started")overrides++;state="started";}
+            var expected=JsonSerializer.SerializeToElement(new{id=id.ToString("N"),type,watchStatus=state,count,round,positionTicks=0L,
+                malPending=pending,malStatus=paused,nextItem=(string?)null,nextPosition=0L,rootId=local.Root.ToString("N")});
+            if(!JsonElement.DeepEquals(expected,watch))throw new InvalidDataException("United projected local watch differs from source");
+        }
+        if(!media.SetEquals(input.Facts.Keys)||!media.SetEquals(input.Local.Keys))
+            throw new InvalidDataException("United projected viewing coverage differs from source");
+        return new(media.Count,withHistory,withSearch,mappings,comparisons,unknown,outside,overrides,linked==0&&input.Archive is not null);
+    }
+
     // Same transaction as StageUnsealedReadIndices. No state/cursor mutation,
     // no actual checkpoint insertion and no authority to activate fast reads.
     internal static void WritePreparationReceipt(SqliteConnection db,SqliteTransaction tx,PreparationSourceReceipt receipt,
