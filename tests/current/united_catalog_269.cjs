@@ -1106,3 +1106,18 @@ test('HTTP synchronous decode verifies every row and rejects a corrupted row or 
   await assert.rejects(U.decode({...packet(s),revision:'a'.repeat(64)},null,scope),/manifest checksum mismatch/);
  }finally{if(original)Object.defineProperty(globalThis,'crypto',original);else delete globalThis.crypto;}
 });
+
+test('F.3b.5 shelf scan avoids repeated authenticated store lookups while preserving variants and paging',async()=>{
+ const V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js');
+ const r=rows(2000).map((x,i)=>({...x,nativeType:x.type,shelf_ids:x.library_ids,date_added:new Date(Date.UTC(2020,0,1)+i*86400000).toISOString(),card:{id:x.id,type:x.type,anime:x.anime,title:x.title}}));
+ const target=r[1];target.card={...target.card,anime:false};target.cardVariants={anime:{...target.card,anime:true,title:'Variant'}};
+ const s=snapshot(header(),r);let binds=0;
+ const u=U.create({getSession:()=>{binds++;return {server:S,profile:A,session:'A'};},transport:async()=>packet(s)});
+ await u.open();const v=V.create(u);binds=0;
+ const first=v.read('/home/shelf?libraryId='+L+'&limit=10');
+ assert.deepEqual(first.items.map(x=>x.id),r.filter(x=>x.anime).slice(-10).reverse().map(x=>x.id));
+ assert.ok(binds<50,'repeated scope check during shelf scan: '+binds);
+ const last=v.read('/home/shelf?libraryId='+L+'&startIndex=999&limit=1');
+ assert.equal(last.items[0].title,'Variant');assert.equal(last.hasMore,false);
+ assert.equal(v.card(target.id,M),null);assert.equal(v.card(target.id,L).title,'Variant');
+});

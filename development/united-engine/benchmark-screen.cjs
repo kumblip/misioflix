@@ -22,13 +22,14 @@ const fullGzip=gzipSync(fullBody,{level:4});
 assert.equal(gunzipSync(fullGzip).toString('utf8'),fullBody);
 console.log('MF_SCREEN_COMPRESSION '+JSON.stringify({rawBytes:Buffer.byteLength(fullBody),gzipBytes:fullGzip.length,level:4,synthetic:true}));
 let traffic=[],serverDelay=0,deny=false,compressed=false,referenceCatalog=null;
+const referenceViews=process.env.MF_SCREEN_REFERENCE_VIEWS;
 const send=(res,body,type='application/json',cache='no-store',status=200)=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':cache,'Content-Length':Buffer.byteLength(body)});res.end(body);};
 const html='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}.hero{height:40px}.mf-home-shelf-scroll{display:flex;width:100%;height:240px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;margin-bottom:44px}.mf-home-card{flex:0 0 160px;height:240px}.mf-home-poster{display:block;width:160px;height:240px;position:relative}.mf-home-cover{width:100%;height:100%;object-fit:cover}</style>'+assets.map(x=>'<script src="/'+x+'"></script>').join('')+'<script src="/renderer.js"></script><main id="root"></main>';
 const server=http.createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://fixture');
   if(url.pathname==='/')return send(res,html,'text/html');
-  if(assets.includes(url.pathname.slice(1)))return send(res,fs.readFileSync(referenceCatalog&&url.pathname==='/united-catalog.js'?referenceCatalog:path.join(web,url.pathname.slice(1))),'text/javascript');
+  if(assets.includes(url.pathname.slice(1)))return send(res,fs.readFileSync(referenceCatalog&&url.pathname==='/united-catalog.js'?referenceCatalog:referenceCatalog&&referenceViews&&url.pathname==='/united-views.js'?referenceViews:path.join(web,url.pathname.slice(1))),'text/javascript');
   if(url.pathname==='/renderer.js')return send(res,rendererFixture,'text/javascript');
   if(url.pathname==='/config'){traffic.push({kind:'config',bytes:0});return send(res,JSON.stringify({session,libraries:header.libraries}));}
   if(url.pathname.startsWith('/Items/')){const size=Number(url.searchParams.get('maxHeight')),img=images.get(size);assert.ok(img);traffic.push({kind:'poster',bytes:img.length,id:url.pathname.split('/')[2]});setTimeout(()=>send(res,img,'image/png','public,max-age=3600'),80);return;}
@@ -129,14 +130,18 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
   const opening=store.open().then(()=>{stamp('catalogReady');committed=true;});
   const early=preview&&!warm?(async()=>{try{const startup=await reader.startup();stamp('partialAuthorized');await Promise.all(rails.slice(0,2).map((row,i)=>queue.enqueue(async()=>{active++;peak=Math.max(peak,active);try{const p=await reader.latest('library:'+row.lib.id,startup.revision);if(!committed){const shelf=V.partialShelf(startup,p,row.lib.id,10);if(shelf)paint(row,shelf.items,1);}}finally{active--; }},()=>i,()=>!committed)));}catch(e){partialError=String(e);}})():Promise.resolve();
   await opening;
-  for(const row of rails){const shelf=views.read('/home/shelf?libraryId='+row.lib.id+'&limit=10');paint(row,shelf.items,2);}
+  const railPhases=[];
+  for(const [i,row] of rails.entries()){
+    const at=performance.now(),shelf=views.read('/home/shelf?libraryId='+row.lib.id+'&limit=10'),readEnd=performance.now();
+    paint(row,shelf.items,2);railPhases.push({i,at:(at-begin)/1000,read:(readEnd-at)/1000,paint:(performance.now()-readEnd)/1000});
+  }
   stamp('committedRails');screen.tasksSettled();
   await early;queue.close();reader.invalidate();gate?.release('finished');
   const deadline=performance.now()+40000;
   while(!marks['home-screen-all-posters']&&!marks['home-screen-timeout']&&performance.now()<deadline)await new Promise(r=>setTimeout(r,20));
   const settled=events.find(e=>e.event==='home-screen-settled');
   const resource=performance.getEntriesByType('resource').filter(e=>e.startTime>=begin&&new URL(e.name).pathname.startsWith('/Items/'));
-  const result={marks,phases,workerMetrics,gateReason:gate?.reason(),settled,peakPartial:peak,partialError,stats:store.stats(),longTasks:longTasks.filter(x=>x.at>=begin).map(x=>x.duration/1000),posterResources:resource.length,posterTransferBytes:resource.reduce((s,e)=>s+e.transferSize,0),secure:isSecureContext,viewport:{w:innerWidth,h:innerHeight,dpr:devicePixelRatio}};
+  const result={marks,phases,workerMetrics,railPhases,longTaskTimeline:longTasks.filter(x=>x.at>=begin).map(x=>({at:(x.at-begin)/1000,duration:x.duration/1000})),gateReason:gate?.reason(),settled,peakPartial:peak,partialError,stats:store.stats(),longTasks:longTasks.filter(x=>x.at>=begin).map(x=>x.duration/1000),posterResources:resource.length,posterTransferBytes:resource.reduce((s,e)=>s+e.transferSize,0),secure:isSecureContext,viewport:{w:innerWidth,h:innerHeight,dpr:devicePixelRatio}};
   screen.stop();layout.stop();posters.stop();po.disconnect();await store.flush();result.durableSeconds=now();result.publishedRevision=store.revision();result.durableRevision=await disk.readRevision(cfg.session.server+':'+cfg.session.profile);return result;
  },{warm,preview,gated,worker,wireWorker});
  page.off('pageerror',listener);assert.deepEqual(errors,[]);assert.ok(result.settled&&result.settled.loaded===result.settled.posters&&result.settled.rails===2,JSON.stringify(result));assert.ok(result.marks['home-screen-all-posters']>=result.marks.catalogReady);assert.ok(result.peakPartial<=3);assert.equal(result.partialError,null);

@@ -817,7 +817,7 @@ public sealed class MisioFlixController : ControllerBase
     }
 #endif
 
-    public sealed record UnitedSyncRequest(int SchemaVersion,string? Revision,bool Fresh=false,bool FullCheck=false,bool CompactHeader=false,bool HeaderDelta=false,bool Startup=false);
+    public sealed record UnitedSyncRequest(int SchemaVersion,string? Revision,bool Fresh=false,bool FullCheck=false,bool CompactHeader=false,bool HeaderDelta=false,bool Startup=false,bool AcceptGzip=false);
     [HttpPost("api/catalog/united/sync")]
     [Authorize]
     [RequestSizeLimit(4096)]
@@ -828,6 +828,15 @@ public sealed class MisioFlixController : ControllerBase
         try
         {
             var packet = await _catalog.ReadUnitedCatalogAsync(Request,input.SchemaVersion,input.Revision,cancel,input.Fresh,input.FullCheck,input.CompactHeader,input.HeaderDelta,input.Startup).ConfigureAwait(false);
+            // Only negotiated, explicitly opted-in, full cold snapshots.
+            // No compression of partial responses, deltas or other endpoints.
+            if (input.AcceptGzip && input.Startup && string.IsNullOrEmpty(input.Revision) && packet.Mode == "full")
+            {
+                Response.Headers.Append("Vary", "Accept-Encoding");
+                if (!Response.Headers.ContainsKey("Content-Encoding") &&
+                    UnitedWireEncoding.AcceptsGzip(Request.Headers.AcceptEncoding.ToString()))
+                    return new UnitedGzipResult(packet);
+            }
             return new JsonResult(packet, UnitedCatalogPacket.WireJson);
         }
         catch (UnauthorizedAccessException) { return Forbid(); }
@@ -836,6 +845,20 @@ public sealed class MisioFlixController : ControllerBase
         catch (InvalidOperationException) { return StatusCode(503); }
         catch (InvalidDataException) { return StatusCode(503); }
         catch (IOException) { return StatusCode(503); }
+    }
+
+    private sealed class UnitedGzipResult(UnitedCatalogPacket packet) : IActionResult
+    {
+        public async Task ExecuteResultAsync(ActionContext context)
+        {
+            var http = context.HttpContext;
+            var response = http.Response;
+            response.ContentType = "application/json; charset=utf-8";
+            response.Headers.CacheControl = "private, no-store";
+            response.Headers.ContentEncoding = "gzip";
+            response.ContentLength = null;
+            await UnitedWireEncoding.WriteGzipAsync(response.Body, packet, UnitedCatalogPacket.WireJson, http.RequestAborted).ConfigureAwait(false);
+        }
     }
 
     public sealed record CachedShelfAccessRequest(Dictionary<string,Dictionary<string,string>>? Groups, bool Hydrate = false);

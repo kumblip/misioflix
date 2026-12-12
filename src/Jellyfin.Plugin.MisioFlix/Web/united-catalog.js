@@ -1046,7 +1046,8 @@
       need(current(key,gen),'United session superseded');need(requireCoverage.every(c=>next.header.coverage.includes(c)),'United projection is incomplete');
       const previous=active||candidate,patched=[...overlays.keys()],patchedHeader=!!headerOverlay;
       const changed=[...new Set([...next.changed,...patched.filter(id=>next.entries.has(id))])],headerChanged=patchedHeader||previous?.headerJson!==next.headerJson;
-      const affected=impact(previous,next,[...changed,...next.removed],headerChanged);
+      const impactEnd=phase('publishImpact');let affected;
+      try{affected=impact(previous,next,[...changed,...next.removed],headerChanged);}finally{impactEnd();}
       const oldViewRev=previous?.revision+':'+localRevision;
       for(const v of views.values()){
         if(v.revision==='disk:'+next.revision&&!patched.length&&!patchedHeader){v.revision=next.revision+':'+(localRevision+(previous?.revision!==next.revision?1:0));continue;}
@@ -1056,7 +1057,8 @@
       }
       overlays.clear();headerOverlay=null;if(previous?.revision!==next.revision||patched.length||patchedHeader)localRevision++;
       active=next;candidate=null;if(!alreadyStored&&(previous?.revision!==next.revision||persistedRevision!==next.revision))persist(next,key,gen,previous,wireBlob);
-      tell({kind:previous?'delta':'ready',revision:next.revision,changed,removed:next.removed,headerChanged,...affected,sourceRevision:signal?.sourceRevision,accessRevision:signal?.accessRevision,reconciliationPending:signal?.reconciliationPending===true});
+      const listenerEnd=phase('publishListeners');
+      try{tell({kind:previous?'delta':'ready',revision:next.revision,changed,removed:next.removed,headerChanged,...affected,sourceRevision:signal?.sourceRevision,accessRevision:signal?.accessRevision,reconciliationPending:signal?.reconciliationPending===true});}finally{listenerEnd();}
     }
     function fetch(force=false,fresh=false,fullCheck=false){
       const key=bind();if(!key)return Promise.reject(Error('No authenticated United session'));
@@ -1135,7 +1137,10 @@
       else if(rowLocal&&!shuffle&&old?.version===version&&old.pendingTo===state.revision&&old.pendingIds&&!overlays.size&&!headerOverlay){
         const ids=new Set(old.ids);for(const id of old.pendingIds){ids.delete(id);const row=state.entries.get(id)?.row;if(row&&filter(row))ids.add(id);}
         matches=[...ids].map(id=>state.entries.get(id)?.row).filter(Boolean);
-      }else matches=[...state.entries.values()].map(e=>overlays.get(e.id)||e.row).filter(filter);
+      }else{
+        matches=[];
+        for(const e of state.entries.values()){const row=overlays.get(e.id)||e.row;if(filter(row))matches.push(row);}
+      }
       if(compare)matches.sort((a,b)=>compare(a,b)||(a.id<b.id?-1:a.id>b.id?1:0));
       let ids=matches.map(r=>r.id);
       if(random){const pool=new Set(ids);const retained=!shuffle&&old?.version===version?old.ids.filter(id=>pool.delete(id)):[];const rest=[...pool];for(let i=rest.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[rest[i],rest[j]]=[rest[j],rest[i]];}ids=retained.concat(rest);}

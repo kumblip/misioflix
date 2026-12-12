@@ -562,7 +562,8 @@
           await state.startupGate.wait(signal);
           if(signal.aborted||!unitedSessionAlive(state))throw Error('Zmieniono sesję Jellyfin');
         }
-        return requestUnshared('/catalog/united/sync','POST',body,120000,signal,experimentalWireWorker&&body.startup===true&&!body.revision);
+        const cold=experimentalWireWorker&&body.startup===true&&!body.revision;
+        return requestUnshared('/catalog/united/sync','POST',cold?{...body,acceptGzip:true}:body,120000,signal,cold);
       },
       storage,requireCoverage:window.MisioFlixUnitedViews.required
     });

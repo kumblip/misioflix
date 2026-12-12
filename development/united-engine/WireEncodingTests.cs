@@ -21,5 +21,22 @@ internal static class WireEncodingTests
             compact.Length >= baseline.Length)
             throw new Exception("United wire encoding changed canonical content or failed to reduce outer encoding");
         Console.WriteLine($"PASS United JSON envelope preserves exact canonical strings; baseline={baseline.Length}, compact={compact.Length}");
+        foreach (var yes in new[] { "gzip", "br, GZIP;q=0.5", "*;q=0.8", "gzip;q=1, *;q=0" })
+            if (!UnitedWireEncoding.AcceptsGzip(yes)) throw new Exception("Rejected valid gzip negotiation: " + yes);
+        foreach (var no in new[] { "", "br", "x-gzip", "gzip;q=0", "*;q=1, gzip;q=0", "gzip;q=invalid", "gzip, gzip;q=0" })
+            if (UnitedWireEncoding.AcceptsGzip(no)) throw new Exception("Accepted invalid gzip negotiation: " + no);
+        using var buffer = new MemoryStream();
+        UnitedWireEncoding.WriteGzipAsync(buffer, value, UnitedWireEncoding.Create(), CancellationToken.None).GetAwaiter().GetResult();
+        var gzipBytes = buffer.Length;
+        buffer.Position = 0;
+        using var unzip = new System.IO.Compression.GZipStream(buffer, System.IO.Compression.CompressionMode.Decompress, leaveOpen: true);
+        using var raw = new MemoryStream();
+        unzip.CopyTo(raw);
+        if (!raw.ToArray().SequenceEqual(compact)) throw new Exception("United gzip altered original JSON bytes");
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        try { UnitedWireEncoding.WriteGzipAsync(Stream.Null, value, UnitedWireEncoding.Create(), cancelled.Token).GetAwaiter().GetResult(); throw new Exception("Gzip ignored cancellation"); }
+        catch (OperationCanceledException) { }
+        Console.WriteLine($"PASS United negotiated streaming gzip; identity={compact.Length}, gzip={gzipBytes}");
     }
 }
