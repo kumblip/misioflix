@@ -35,9 +35,10 @@ function verifyTitles(state,allowed,forbidden=[]){
  for(const prefix of forbidden)assert.ok(!titles.some(t=>t.startsWith('MF Fixture '+prefix+' ')),'restricted title leaked');
 }
 async function liveWeb(user,label,context,first=false){
- const page=await context.newPage();const errors=[],syncs=[],network=[];
+ const page=await context.newPage();const errors=[],syncs=[],network=[],syncRequests=[];
  page.on('pageerror',e=>{const stack=String(e.stack||e).split('\n').slice(0,9).join('\n').replace(/https?:\/\/[^/\s]+/g,'[origin]').replace(/\?[^)\s]+/g,'');errors.push(stack.slice(0,1800));console.log('MF_LIVE_WEB_ERROR '+JSON.stringify({label,stack:stack.slice(0,1800)}));});
  page.on('response',r=>{const p=new URL(r.url()).pathname;if(p.endsWith(syncPath))syncs.push(r.status());if(p.includes('/MisioFlix/')||p.endsWith('/Users/Me')||p.endsWith('/System/Info/Public'))network.push({path:p,status:r.status()});});
+ page.on('request',r=>{if(new URL(r.url()).pathname===syncPath&&r.method()==='POST'){try{const b=r.postDataJSON();syncRequests.push({revision:typeof b.revision==='string'&&b.revision.length===64,startup:b.startup===true,fresh:b.fresh===true});}catch{syncRequests.push({invalid:true});}}});
  // Seed only Jellyfin's ordinary saved session using a real token issued
  // by AuthenticateByName. Do not stub the ApiClient, DOM or HTTP responses.
  await page.addInitScript(({first,origin,server,user})=>{
@@ -47,15 +48,38 @@ async function liveWeb(user,label,context,first=false){
  },{first,origin,server:user.server,user:{id:user.id,token:user.token}});
  await page.goto(origin+'/web/index.html#/home',{waitUntil:'domcontentloaded'});
  const diagnose=async()=>{const result=await page.evaluate(expected=>{const api=window.ApiClient||window.ConnectionManager?.getApiClient?.();return {route:location.hash.split('?')[0],scripts:[...document.querySelectorAll('script[data-misioflix]')].map(e=>e.getAttribute('data-misioflix')),stats:window.MisioFlixUnitedStats?.()??null,api:!!api,authenticated:String(api?.getCurrentUserId?.()||'').replace(/-/g,'').toLowerCase()===expected,root:!!document.querySelector('#mf-home-0412'),cards:document.querySelectorAll('.mf-home-card').length,loginFields:document.querySelectorAll('input[type=password]').length,locale:navigator.language,lang:document.documentElement.lang,sections:[...document.querySelectorAll('#mf-home-0412 section')].slice(0,15).map(e=>({class:e.className,title:e.querySelector('h2,h3')?.textContent?.slice(0,80),cards:e.querySelectorAll('.mf-home-card').length,text:e.textContent?.trim().slice(0,160)}))};},user.id);console.log('MF_LIVE_WEB_DIAGNOSTIC '+JSON.stringify({label,...result,network,errors:errors.map(e=>e.replace(/[A-Za-z0-9_-]{24,}/g,'[redacted]'))}));return result;};
- await sleep(5000);const firstState=await diagnose();
- if(!firstState.scripts.includes('home'))throw Error('Live index.html does not contain MisioFlix home script');
- try{await page.waitForFunction(()=>window.MisioFlixUnitedStats?.().ready&&document.querySelector('#mf-home-0412 .mf-home-card'),null,{timeout:45000});}catch(e){await diagnose();throw e;}
- await page.waitForFunction(()=>[...document.querySelectorAll('#mf-home-0412 img.mf-home-cover')].some(i=>i.complete&&i.naturalWidth>0),null,{timeout:60000});
- const result=await page.evaluate(()=>({seconds:performance.now()/1000,stats:window.MisioFlixUnitedStats(),cards:document.querySelectorAll('#mf-home-0412 .mf-home-card').length,posters:[...document.querySelectorAll('#mf-home-0412 img.mf-home-cover')].filter(i=>i.complete&&i.naturalWidth>0).length}));
- assert.ok(result.stats.rows>=24&&result.cards>0&&result.posters>0);
- assert.equal(await page.evaluate(()=>String((window.ApiClient||window.ConnectionManager?.getApiClient?.())?.getCurrentUserId?.()).replace(/-/g,'').toLowerCase()),user.id);
- assert.ok(syncs.every(s=>s===200),'native home sync failed');
- console.log('MF_LIVE_WEB '+JSON.stringify({label,...result,syncs,pageErrors:errors}));
+ try{
+  await page.waitForFunction(()=>window.MisioFlixUnitedStats?.().ready&&document.querySelector('#mf-home-0412'),null,{timeout:45000});
+  const readyAt=await page.evaluate(()=>performance.now()/1000);
+  const state=await diagnose();
+  assert.ok(state.scripts.includes('home')&&state.authenticated&&state.stats.rows===24);
+  assert.equal(state.locale,'pl-PL');
+  // Explicitly configured real Drama rail, not a fictional DOM or mock API.
+  const proposal=page.locator('#mf-home-recommendations .mf-home-card').first();
+  await proposal.waitFor({state:'visible',timeout:45000});
+  const firstCard=await page.evaluate(()=>performance.now()/1000);
+  await proposal.scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>[...document.querySelectorAll('#mf-home-recommendations img.mf-home-cover')].some(i=>i.complete&&i.naturalWidth>0),null,{timeout:30000});
+  const firstPoster=await page.evaluate(()=>performance.now()/1000);
+  const proposalCards=await page.locator('#mf-home-recommendations .mf-home-card').count();
+  assert.ok(proposalCards>=1);
+  // Exercise native UI switch and both libraries separately.
+  await page.locator('.mf-home-content-mode-toggle').click();
+  const libraryMarks=[];
+  for(const lib of user.libraries){
+   const section=page.locator('#mf-home-rows [data-mf-library="'+lib+'"]');
+   await section.waitFor({state:'visible',timeout:20000});await section.scrollIntoViewIfNeeded();
+   const card=section.locator('.mf-home-card').first();await card.waitFor({state:'visible',timeout:30000});await card.scrollIntoViewIfNeeded();
+   await page.waitForFunction(id=>[...document.querySelectorAll('#mf-home-rows [data-mf-library="'+id+'"] img.mf-home-cover')].some(i=>i.complete&&i.naturalWidth>0),lib,{timeout:30000});
+   libraryMarks.push(await section.locator('.mf-home-card').count());
+  }
+  assert.ok(libraryMarks.every(n=>n>0));assert.ok(syncs.length&&syncs.every(s=>s===200));
+  assert.ok(syncRequests.length&&!syncRequests.some(x=>x.invalid));
+  if(first)assert.equal(syncRequests[0].revision,false);
+  else assert.equal(syncRequests[0].revision,true,'reload must validate a persisted revision, not silently download a new full catalog');
+  assert.equal(errors.length,0,'unexpected browser exception');
+  console.log('MF_LIVE_WEB '+JSON.stringify({label,readyAt,firstCard,firstPoster,proposalCards,libraryCards:libraryMarks,stats:await page.evaluate(()=>window.MisioFlixUnitedStats()),syncs,syncRequests}));
+ }catch(e){await diagnose();throw e;}
  // Flush real IndexedDB writes before reloading the document.
  await page.evaluate(async()=>{if(window.MisioFlixSyncUnitedNow&&!await window.MisioFlixSyncUnitedNow())throw Error('durable sync failed');});
  await page.close();
@@ -78,6 +102,9 @@ async function liveWeb(user,label,context,first=false){
  const list=await wait('24 scanned movies',async()=>{const r=await req('/Items?Recursive=true&IncludeItemTypes=Movie&UserId='+admin.id,{token:admin.token});return r.data?.Items?.length===24?r.data.Items:null;},180000);
  const views=(await req('/Users/'+admin.id+'/Views',{token:admin.token})).data.Items;
  const a=views.find(v=>v.Name==='MF Fixture A'),b=views.find(v=>v.Name==='MF Fixture B');assert.ok(a&&b);
+ admin.libraries=[compact(a.Id),compact(b.Id)];
+ const pref=await post('/MisioFlix/api/home/preferences',{action:'genres',genres:['Drama']},admin.token);
+ assert.deepEqual(pref.data.genres,['Drama']);
  const other=(await post('/Users/New',{Name:limitedName,Password:password},admin.token)).data;
  const otherId=compact(other.Id);
  const current=(await req('/Users/'+otherId,{token:admin.token})).data;
@@ -144,7 +171,7 @@ async function liveWeb(user,label,context,first=false){
  const restart=await sync(admin,server,changed.state,{label:'after-server-restart'});
  verifyTitles(restart.state,['A','B']);assert.equal(restart.state.entries.get(id)?.row.watch_status,'watched');
  const browser=await chromium.launch({headless:true});
- const context=await browser.newContext({viewport:{width:800,height:900}});
+ const context=await browser.newContext({viewport:{width:800,height:900},locale:'pl-PL'});
  try{
   await liveWeb(admin,'native-first',context,true);
   // Same context preserves Jellyfin credentials, browser cache and IndexedDB.
