@@ -352,6 +352,9 @@ public sealed class MisioFlixMalArchiveService
         public Dictionary<int,DateTimeOffset> EntryConfirmedAt { get; init; } = new();
         // Release date (node), not the user's viewing start_date (list_status).
         public Dictionary<int,string> PremiereDates { get; init; } = new();
+#if UNITED_ENGINE_DEVELOPMENT
+        internal global::MisioFlix.United.Development.MalArchiveConsumed? ConsumedArchive {get;init;}
+#endif
     }
 
     internal string? UnitedArchiveStamp(string userId)
@@ -370,7 +373,11 @@ public sealed class MisioFlixMalArchiveService
     private static DateTimeOffset? LocalPlanDate(JsonElement row)
         =>LocalDate(row,"misioflix_plan_observed_at")??(row.TryGetProperty("list_status",out var status)&&status.ValueKind==JsonValueKind.Object?LocalDate(status,"updated_at"):null);
 
-    public ArchivedWatchStatuses? ReadWatchStatuses(string userId, bool watchlistOnly = false)
+    public ArchivedWatchStatuses? ReadWatchStatuses(string userId, bool watchlistOnly = false
+#if UNITED_ENGINE_DEVELOPMENT
+        ,bool observeUnitedSource=false
+#endif
+        )
     {
         var user = Normalize(userId);
         var linkedId = _mal.LinkedMalAccountId(user);
@@ -433,7 +440,21 @@ public sealed class MisioFlixMalArchiveService
             var currentLinked = _mal.LinkedMalAccountId(user);
             if (currentLinked != linkedId) return null;
             return new ArchivedWatchStatuses(accountId, snapshot.Username,
-                snapshot.AsOf.ToString("O", CultureInfo.InvariantCulture), statuses, completions) { Complete=snapshot.Complete&&statuses.Count==expected, Scores=scores, RewatchCounts=rewatchesRaw, ViewingDates=viewingDates, PremiereDates=premiereDates, PlanDates=planDates,ReadStartedAtUtc=readStarted,SnapshotAsOfUtc=snapshot.AsOf,EntryConfirmedAt=confirmedDates };
+                snapshot.AsOf.ToString("O", CultureInfo.InvariantCulture), statuses, completions) { Complete=snapshot.Complete&&statuses.Count==expected, Scores=scores, RewatchCounts=rewatchesRaw, ViewingDates=viewingDates, PremiereDates=premiereDates, PlanDates=planDates,ReadStartedAtUtc=readStarted,SnapshotAsOfUtc=snapshot.AsOf,EntryConfirmedAt=confirmedDates
+#if UNITED_ENGINE_DEVELOPMENT
+                ,ConsumedArchive=observeUnitedSource?ConsumedArchive():null
+#endif
+            };
+#if UNITED_ENGINE_DEVELOPMENT
+            global::MisioFlix.United.Development.MalArchiveConsumed ConsumedArchive()
+            {
+                using var digest=new global::MisioFlix.United.Development.MalArchiveContentHasher(Guid.Parse(user),snapshot.Account,
+                    snapshot.Complete,snapshot.AsOf,snapshot.Username,snapshot.FullReadStarted,snapshot.BaseAsOf);
+                foreach(var pair in entries.OrderBy(x=>x.Key.ToString(CultureInfo.InvariantCulture),StringComparer.Ordinal))
+                    digest.Entry(pair.Key.ToString(CultureInfo.InvariantCulture),pair.Value.GetRawText());
+                return digest.Finish();
+            }
+#endif
         }
         catch (JsonException) { return null; }
         catch (IOException) { return null; }

@@ -164,7 +164,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
    const r=await post('/MisioFlix/api/catalog/united/prepare?refresh=false',undefined,admin.token);
    const v=r.data, w=v?.checkpointReadiness?.nfoWatchers;
    if(v?.complete&&(!requireWatchers||w?.allCovered===true))return r;
-   const sharedTransient=typeof v?.sharedFamilyError==='string'&&/:(shared-family-stale-receipt|shared-family-superseded|private-dependency-superseded|shared-external-superseded|shared-observation-unavailable|shared-observation-changed|shared-external-changed|nfo-recheck-changed|profile-set-changed)$/.test(v.sharedFamilyError);
+   const sharedTransient=typeof v?.sharedFamilyError==='string'&&/:(shared-family-stale-receipt|shared-family-superseded|private-consumption-superseded|private-dependency-superseded|shared-external-superseded|shared-observation-unavailable|shared-observation-changed|shared-external-changed|nfo-recheck-changed|profile-set-changed)$/.test(v.sharedFamilyError);
    const profileErrors=(v?.results||[]).filter(x=>x.error).map(x=>x.error);
    const profileTransient=profileErrors.length>0&&profileErrors.every(x=>/:(private-generation|access-generation|source-generation|native-policy|external-observation-changed)$/.test(x));
    const coveragePending=v?.complete&&requireWatchers&&w?.allCovered!==true;
@@ -209,6 +209,9 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
    '  assert evidence["Version"]==1 and evidence["Rows"]==n and evidence["Revision"]==rev',
    '  assert evidence["Scope"]["Profile"].replace("-","")==p and evidence["Scope"]["Server"].replace("-","")==sys.argv[2]',
    '  assert [x["Kind"] for x in evidence["Sources"]]==list(range(1,12)) and all(len(x["Fingerprint"])==64 for x in evidence["Sources"])',
+   '  proof=evidence["Consumption"]',
+   '  assert proof["ProjectedPlans"]<=proof["WatchlistEntries"] and proof["LinkedMalRecords"]==0 and not proof["HistoricalMalUsed"]',
+   '  assert proof["MalInputFingerprint"] is None',
    '  for key,scope in [("Private",p),("Shared","0"*32)]:',
    '   journal=db.execute("SELECT generation,serial,head,cursor,gap,gap_reason,prepared,shared_generation FROM united_engine_state WHERE server=? AND scope=?",(sys.argv[2],scope)).fetchone()',
    '   saved=evidence["Journal"][key]',
@@ -227,6 +230,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(prepared.data.sharedFamily.projectedNativeRows,36);
  assert.equal(prepared.data.sharedFamily.unsupportedProjectedRows,0);
  assert.equal(prepared.data.sharedFamily.unprojectedRoots,0);
+ assert.deepEqual(prepared.data.checkpointReadiness.privateProjection,{profiles:2,watchlistEntries:0,projectedPlans:0,linkedMalRecords:0,historicalMalProfiles:0});
  const start=await post(partialPath,{kind:'startup'},admin.token,[200,409]);
  let partialReady=false;
  if(start.status===200){

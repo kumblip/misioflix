@@ -92,6 +92,11 @@ public sealed partial class MisioFlixCatalogService
             "Private dependency preparation superseded"=>"private-dependency-superseded",
             "United shared family preparation superseded"=>"shared-family-superseded",
             "United shared external preparation superseded"=>"shared-external-superseded",
+            "United private consumption receipt missing or superseded"=>"private-consumption-superseded",
+            "United consumed watchlist differs from stored source"=>"watchlist-consumption",
+            "United projected watchlist differs from stored source"=>"watchlist-projection",
+            "United consumed MAL archive differs from stored source"=>"mal-consumption",
+            "United projected MAL archive differs from stored source"=>"mal-projection",
             "Missing United card"=>"missing-card",
             _=>null
         };
@@ -147,6 +152,7 @@ public sealed partial class MisioFlixCatalogService
             var profileNfos=new List<ProfileNfoObservation>();
             var languageConsumption=new List<LanguageProjectionAudit>();
             var nfoConsumption=new List<NfoProjectionAudit>();
+            var privateConsumption=new List<PrivateConsumptionAudit>();
             var profileNfoPaths=new HashSet<string>(NfoWatcherCoverageCheck.PathComparer);
 #endif
             foreach(var profile in profiles)
@@ -278,6 +284,9 @@ public sealed partial class MisioFlixCatalogService
                     await VerifyUnitedAdministratorAsync(origin,auth,administrator,cancel).ConfigureAwait(false);
                     if(!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id)))throw new IOException("United profiles changed");
                     var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel).ConfigureAwait(false);
+                    foreach(var result in results)
+                        privateConsumption.Add(store.PrivatePreparationConsumption(new(server,result.Profile))
+                            ??throw new IOException("United private consumption receipt missing or superseded"));
                     sharedFamily=staged.Family;privateDependencies=staged.Private;sharedExternal=staged.External;
                 }
                 catch(Exception ex) when(ex is not OperationCanceledException){sharedFamilyError=PreparationFailure(ex);complete=false;}
@@ -318,7 +327,14 @@ public sealed partial class MisioFlixCatalogService
                         profiles=nfoConsumption.Count,catalogRows=nfoConsumption.Sum(x=>x.CatalogRows),
                         cards=nfoConsumption.Sum(x=>x.Cards),missing=nfoConsumption.Sum(x=>x.Missing),present=nfoConsumption.Sum(x=>x.Present)
                     },
+                    privateProjection=sharedFamily is null?null:new
+                    {
+                        profiles=privateConsumption.Count,watchlistEntries=privateConsumption.Sum(x=>x.WatchlistEntries),
+                        projectedPlans=privateConsumption.Sum(x=>x.ProjectedPlans),linkedMalRecords=privateConsumption.Sum(x=>x.LinkedMalRecords),
+                        historicalMalProfiles=privateConsumption.Count(x=>x.HistoricalMalUsed)
+                    },
                     blockers=(watcherCoverage?.AllCovered==true?Array.Empty<string>():new[]{"nfo-watcher-coverage"})
+                        .Concat(privateConsumption.Any(x=>x.HistoricalMalUsed)?new[]{"historical-mal-consumption"}:Array.Empty<string>())
                         .Concat(new[]{"source-consumption-proof","shared-metadata-coverage","authoritative-publication-not-integrated"}).ToArray(),
                     nfoWatchers=watcherCoverage is null?null:new
                     {

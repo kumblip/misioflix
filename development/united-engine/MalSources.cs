@@ -68,7 +68,34 @@ internal sealed record MalLinkObservation(int Account,string? Username)
 // Read-only storage evidence, not a projection checkpoint, remote freshness
 // proof or permission grant. No archive from a previously linked account is
 // used when the caller has independently established the disconnected state.
-internal sealed record MalArchiveObservation(Scope Scope,int Account,int Records,string Fingerprint);
+internal sealed record MalArchiveObservation(Scope Scope,int Account,int Records,string Fingerprint,MalArchiveConsumed? Content=null);
+
+// Exact content of the LocalArchive snapshot consumed by ReadWatchStatuses,
+// independently computed from the durable SQLite input. Revision is in the
+// existing storage receipt; this digest binds the actual cached snapshot.
+internal sealed record MalArchiveConsumed(Guid Profile,int Account,int Records,string Fingerprint);
+internal sealed class MalArchiveContentHasher : IDisposable
+{
+    private readonly IncrementalHash _hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+    private readonly Guid _profile;private readonly int _account;private int _records;
+    internal MalArchiveContentHasher(Guid profile,int account,bool complete,DateTimeOffset asOf,string username,
+        DateTimeOffset fullReadStarted,DateTimeOffset baseAsOf)
+    {
+        _profile=profile;_account=account;
+        Field("mf-consumed-mal-v1");Field(profile.ToString("N"));Field(account.ToString(CultureInfo.InvariantCulture));
+        Field(complete?"1":"0");Field(asOf.ToString("O",CultureInfo.InvariantCulture));Field(username);
+        Field(fullReadStarted.ToString("O",CultureInfo.InvariantCulture));Field(baseAsOf.ToString("O",CultureInfo.InvariantCulture));
+    }
+    private void Field(string value)
+    {
+        var bytes=Encoding.UTF8.GetBytes(value);
+        Span<byte> size=stackalloc byte[4];BinaryPrimitives.WriteInt32LittleEndian(size,bytes.Length);
+        _hash.AppendData(size);_hash.AppendData(bytes);
+    }
+    internal void Entry(string key,string json){Field(key);Field(json);_records=checked(_records+1);}
+    internal MalArchiveConsumed Finish()=>new(_profile,_account,_records,Convert.ToHexString(_hash.GetHashAndReset()).ToLowerInvariant());
+    public void Dispose()=>_hash.Dispose();
+}
 
 internal sealed partial class EngineStore
 {
@@ -97,6 +124,7 @@ internal sealed partial class EngineStore
         {
             var meta=ParseMeta(raw,account);
             if(!meta.Complete||meta.FullReadStarted==DateTimeOffset.MinValue||meta.FullReadStarted>meta.BaseAsOf)return null;
+            using var consumed=new MalArchiveContentHasher(scope.Profile,account,meta.Complete,meta.AsOf,meta.Username,meta.FullReadStarted,meta.BaseAsOf);
             Field("meta");Field(raw);int count=0;
             using(var cmd=Command(db,tx,"SELECT record_key,json FROM source_records WHERE domain=$d AND owner=$p AND record_key<>'meta' ORDER BY record_key COLLATE BINARY",("$d",domain),("$p",scope.P)))
             using(var r=cmd.ExecuteReader())while(r.Read())
@@ -105,9 +133,9 @@ internal sealed partial class EngineStore
                 var key=r.GetString(0);var json=r.GetString(1);
                 if(!int.TryParse(key,NumberStyles.None,CultureInfo.InvariantCulture,out int id)||id<=0||
                    key!=id.ToString(CultureInfo.InvariantCulture))return null;
-                ValidateMalEntry(json,id);Field(key);Field(json);count=checked(count+1);
+                ValidateMalEntry(json,id);Field(key);Field(json);consumed.Entry(key,json);count=checked(count+1);
             }
-            cancel.ThrowIfCancellationRequested();return Result(count);
+            cancel.ThrowIfCancellationRequested();return Result(count) with {Content=consumed.Finish()};
         }
         catch(Exception ex) when(ex is JsonException or ArgumentException or InvalidOperationException or
             KeyNotFoundException or FormatException or OverflowException){return null;}

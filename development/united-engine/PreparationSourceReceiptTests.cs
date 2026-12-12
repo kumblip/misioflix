@@ -1,4 +1,6 @@
 using Microsoft.Data.Sqlite;
+using System.Text.Json;
+using System.Security.Cryptography;
 namespace MisioFlix.United.Development;
 internal static class PreparationSourceReceiptTests
 {
@@ -80,6 +82,72 @@ internal static class PreparationSourceReceiptTests
         Check(store.ReadMatchingPreparationReceipt(a) is null,"changed durable projection refuses receipt");
         store.MarkServerRestart(a.Server);
         Check(store.ReadMatchingPreparationReceipt(b) is null,"restart invalidates matching receipt");
+        // Compare exact stored source values rather than trusting a producer
+        // hash or a self-consistent header. A legacy disconnected archive is
+        // an explicit unresolved condition, not an empty linked MAL archive.
+        Sql("CREATE TABLE source_records(domain TEXT NOT NULL,owner TEXT NOT NULL,record_key TEXT NOT NULL,json TEXT NOT NULL,PRIMARY KEY(domain,owner,record_key)); CREATE TABLE source_migrations(domain TEXT PRIMARY KEY);");
+        var date=new DateTimeOffset(2026,1,1,0,0,0,TimeSpan.Zero);var invisible=Guid.NewGuid();
+        var plans=new Dictionary<Guid,DateTimeOffset>{{movie,date},{invisible,date.AddDays(1)}};
+        void Put(string domain,string key,string json)
+        {
+            using var db=Open();using var cmd=db.CreateCommand();
+            cmd.CommandText="INSERT INTO source_records VALUES($domain,$owner,$key,$json) ON CONFLICT(domain,owner,record_key) DO UPDATE SET json=excluded.json";
+            cmd.Parameters.AddWithValue("$domain",domain);cmd.Parameters.AddWithValue("$owner",a.P);cmd.Parameters.AddWithValue("$key",key);cmd.Parameters.AddWithValue("$json",json);cmd.ExecuteNonQuery();
+        }
+        Put("watchlist","state",JsonSerializer.Serialize(new{Entries=plans}));
+        string Row(Guid id,DateTimeOffset? at=null)=>at is null?JsonSerializer.Serialize(new{id=id.ToString("N")}):
+            JsonSerializer.Serialize(new{id=id.ToString("N"),plannedAt=at});
+        JsonElement Header(int account,object mal)=>JsonSerializer.SerializeToElement(new{schemaVersion=1,server=a.S,profile=a.P,malAccount=account,
+            malConnection=new{connected=account>0,username=account>0?"fixture":null,malUserId=account>0?(int?)account:null},mal});
+        var disconnected=Header(0,new{account=0,complete=false});
+        var absent=new MalArchiveObservation(a,0,0,hash);
+        var actual=new PrivateProjectionInput(plans,null);
+        PrivateConsumptionAudit Audit(JsonElement header,IEnumerable<string> rows,PrivateProjectionInput consumed,MalArchiveObservation archive)
+        {
+            using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+            return EngineStore.VerifyPrivateProjectionConsumption(db,tx,a,header,rows,consumed,
+                new(archive.Account,archive.Account>0?"fixture":null),archive,CancellationToken.None);
+        }
+        Check(Audit(disconnected,[Row(movie,date),Row(series)],actual,absent) is {WatchlistEntries:2,ProjectedPlans:1,HistoricalMalUsed:false},
+            "watchlist verifies dates and permits unprojected authorized source keys");
+        Check(Refused(()=>Audit(disconnected,[Row(movie,date)],actual with{Watchlist=new Dictionary<Guid,DateTimeOffset>()},absent)),
+            "stale consumed watchlist rejected");
+        Check(Refused(()=>Audit(disconnected,[Row(movie,date.AddDays(1))],actual,absent))&&
+            Refused(()=>Audit(disconnected,[Row(movie)],actual,absent))&&Refused(()=>Audit(disconnected,[Row(series,date)],actual,absent)),
+            "wrong missing or invented projected watchlist dates rejected");
+        Check(Audit(disconnected,[Row(movie,date)],actual with{Archive=new(a.Profile,17,1,hash)},absent).HistoricalMalUsed,
+            "disconnected historical MAL is explicitly unresolved");
+        const int account=17;const int entryId=101;
+        var domain="mal-archive:"+a.P+":"+account;
+        Sql($"INSERT INTO source_migrations VALUES('{domain}');");
+        Put(domain,"meta",JsonSerializer.Serialize(new{Account=account,Complete=true,AsOf=date,Username="fixture",
+            FullReadStarted=date,BaseAsOf=date,Revision=Guid.NewGuid().ToString("N")}));
+        var rawEntry=JsonSerializer.Serialize(new{node=new{id=entryId,start_date="2020-04-01"},
+            list_status=new{status="watching",score=7,num_episodes_watched=3,num_times_rewatched=1,is_rewatching=true}});
+        Put(domain,"101",rawEntry);
+        MalArchiveObservation Observe(){using var db=Open();using var tx=db.BeginTransaction(deferred:true);return EngineStore.ObserveMalArchive(db,tx,a,account)!;}
+        var archive=Observe();
+        using var hasher=new MalArchiveContentHasher(a.Profile,account,true,date,"fixture",date,date);
+        hasher.Entry("101",rawEntry);
+        var consumedArchive=hasher.Finish();
+        Check(archive.Content==consumedArchive,"actual archive input digest matches durable archive");
+        JsonElement Linked(int episodes=3)
+        {
+            var e=new{mal_id=entryId,status="watching",score=7,episodes_watched=(int?)episodes,times_rewatched=(int?)1,is_rewatching=(bool?)true};
+            return Header(account,new{account,complete=true,full=true,asOf=date,count=1,entries=new Dictionary<string,object>{{"101",e}},
+                versions=new Dictionary<string,string>{{"101",Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(e)))}},removed=Array.Empty<int>()});
+        }
+        var linkedInput=actual with{Archive=consumedArchive};
+        Check(Audit(Linked(),[Row(movie,date)],linkedInput,archive) is {LinkedMalRecords:1,HistoricalMalUsed:false},
+            "linked archive snapshot and normalized MAL header verified");
+        Check(Refused(()=>Audit(Linked(4),[Row(movie,date)],linkedInput,archive)),
+            "self-consistent but wrong MAL header rejected");
+        Check(Refused(()=>Audit(Linked(),[Row(movie,date)],linkedInput with{Archive=consumedArchive with{Fingerprint=hash}},archive))&&
+            Refused(()=>Audit(Linked(),[Row(movie,date)],actual,archive)),
+            "stale or absent consumed MAL snapshot rejected");
+        Put(domain,"101",rawEntry.Replace("2020-04-01","2021-04-01"));
+        Check(Refused(()=>Audit(Linked(),[Row(movie,date)],linkedInput,Observe())),
+            "changed premiere date detected even with unchanged wire MAL entry");
         Console.WriteLine("All C# preparation source receipt tests passed.");
     }
 }

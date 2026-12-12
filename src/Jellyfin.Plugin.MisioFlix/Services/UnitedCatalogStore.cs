@@ -676,7 +676,10 @@ public sealed partial class UnitedCatalogStore
                         new global::MisioFlix.United.Development.Scope(scope.Server,scope.Profile),
                         saved.Revision,saved.HeaderJson,saved.Entries.Count,cancel);
                     var receipt=global::MisioFlix.United.Development.EngineStore.ComposePreparationReceipt(
-                        journal,saved.Revision,saved.Entries.Count,ownedBefore,malLink,malBefore,producer);
+                        journal,saved.Revision,saved.Entries.Count,ownedBefore,malLink,malBefore,producer,
+                        global::MisioFlix.United.Development.EngineStore.VerifyPrivateProjectionConsumption(db,tx,engineScope,
+                            JsonSerializer.Deserialize<JsonElement>(saved.HeaderJson),saved.Entries.Values.Select(x=>x.Json),
+                            producer.Private??throw new IOException("United private consumption missing"),malLink,malAfter!,cancel));
                     global::MisioFlix.United.Development.EngineStore.WritePreparationReceipt(db,tx,receipt,cancel,observation);
                     cancel.ThrowIfCancellationRequested();
                     if(!observation())throw new IOException("United experimental observation superseded");
@@ -691,6 +694,8 @@ public sealed partial class UnitedCatalogStore
         finally{gate.Release();}
     }
 #if UNITED_ENGINE_DEVELOPMENT
+    internal global::MisioFlix.United.Development.PrivateConsumptionAudit? PrivatePreparationConsumption(UnitedCatalogScope scope)
+        =>new global::MisioFlix.United.Development.EngineStore(DatabasePath).ReadMatchingPreparationReceipt(new(scope.Server,scope.Profile))?.Consumption;
     internal global::MisioFlix.United.Development.State SharedPreparationState(Guid server)
         =>new global::MisioFlix.United.Development.EngineStore(DatabasePath).GetState(new(server,Guid.Empty));
     internal async Task<(global::MisioFlix.United.Development.SharedFamilyStageSummary Family,global::MisioFlix.United.Development.PrivateDependencyStageSummary[] Private,global::MisioFlix.United.Development.SharedExternalSummary External)> StageSharedFamilyAsync(

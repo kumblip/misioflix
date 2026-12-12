@@ -24,7 +24,11 @@ public sealed partial class MisioFlixCatalogService
         internal MisioFlixMalArchiveService.ArchivedWatchStatuses? Archive(MisioFlixMalArchiveService service,string userId)
         {
             if(Guid.Parse(userId)!=Profile)throw new UnauthorizedAccessException("United archive profile changed");
-            if(!_archiveRead){_archive=service.ReadWatchStatuses(userId);_archiveRead=true;}
+            if(!_archiveRead){_archive=service.ReadWatchStatuses(userId
+#if UNITED_ENGINE_DEVELOPMENT
+                ,observeUnitedSource:Input?.NativeObservation is not null
+#endif
+                );_archiveRead=true;}
             return _archive;
         }
         internal void UseArchive(MisioFlixMalArchiveService.ArchivedWatchStatuses? archive)
@@ -531,7 +535,8 @@ public sealed partial class MisioFlixCatalogService
                     input.NativeFamilyEvidence??throw new InvalidOperationException("United family evidence missing"),
                     input.NativeResumeEvidence??throw new InvalidOperationException("United resume evidence missing"),
                     input.ExternalEvidence??throw new InvalidOperationException("United external evidence missing"),
-                    coldPolicyBefore??throw new InvalidOperationException("United access evidence missing")):null
+                    coldPolicyBefore??throw new InvalidOperationException("United access evidence missing"),
+                    new(watchlist,capture.Archive(_malArchive,uid)?.ConsumedArchive)):null
 #endif
         };
     }

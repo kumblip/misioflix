@@ -9,12 +9,17 @@ namespace MisioFlix.United.Development;
 // traversal cannot establish a server-wide source snapshot or dependency
 // coverage. No conversion to FullSourceObservation is provided here.
 internal sealed record ProducerSourceObservation(Scope Scope,NativeListingEvidence Listing,NativeFamilyEvidence Family,
-    NativeResumeEvidence Resume,ExternalCatalogEvidence External,string Policy);
+    NativeResumeEvidence Resume,ExternalCatalogEvidence External,string Policy,PrivateProjectionInput? Private=null);
+internal sealed record PrivateProjectionInput(IReadOnlyDictionary<Guid,DateTimeOffset> Watchlist,MalArchiveConsumed? Archive);
+internal sealed record PrivateConsumptionAudit(int WatchlistEntries,int ProjectedPlans,int LinkedMalRecords,
+    bool HistoricalMalUsed,string? MalInputFingerprint);
 internal sealed record PreparationJournalState(Scope Scope,State Private,State Shared);
 internal enum PreparationSourceKind { History=1,Watchlist=2,Preferences=3,MalArchive=4,NativeListing=5,NativeFamily=6,NativeResume=7,Nfo=8,Language=9,Configuration=10,AccessPolicy=11 }
 internal sealed record PreparationSourceDigest(PreparationSourceKind Kind,int Records,string Fingerprint);
 internal sealed record PreparationSourceReceipt(int Version,Scope Scope,string Revision,int Rows,PreparationJournalState Journal,
-    PreparationSourceDigest[] Sources);
+    PreparationSourceDigest[] Sources,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    PrivateConsumptionAudit? Consumption=null);
 
 internal sealed partial class EngineStore
 {
@@ -48,9 +53,16 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
           r.Journal.Private is {Prepared:false,Gap:true}&&r.Journal.Shared is not null&&
           ReceiptHash(r.Revision)&&r.Rows is >=0 and <=60000&&r.Sources is {Length:11}&&
           r.Sources.All(s=>s is not null&&s.Records>=0&&ReceiptHash(s.Fingerprint))&&
-          r.Sources.Select(s=>s.Kind).SequenceEqual(Enum.GetValues<PreparationSourceKind>());
+          r.Sources.Select(s=>s.Kind).SequenceEqual(Enum.GetValues<PreparationSourceKind>())&&
+          (r.Consumption is null||r.Consumption.WatchlistEntries>=0&&r.Consumption.ProjectedPlans>=0&&
+           r.Consumption.ProjectedPlans<=r.Rows&&r.Consumption.ProjectedPlans<=r.Consumption.WatchlistEntries&&
+           r.Consumption.LinkedMalRecords==r.Sources.Single(s=>s.Kind==PreparationSourceKind.MalArchive).Records&&
+           (!r.Consumption.HistoricalMalUsed||r.Consumption.LinkedMalRecords==0)&&
+           (r.Consumption.MalInputFingerprint is null?!r.Consumption.HistoricalMalUsed&&r.Consumption.LinkedMalRecords==0:
+               ReceiptHash(r.Consumption.MalInputFingerprint)));
     internal static PreparationSourceReceipt ComposePreparationReceipt(PreparationJournalState journal,string revision,int rows,
-        OwnedSourceObservation owned,MalLinkObservation link,MalArchiveObservation mal,ProducerSourceObservation producer)
+        OwnedSourceObservation owned,MalLinkObservation link,MalArchiveObservation mal,ProducerSourceObservation producer,
+        PrivateConsumptionAudit? consumption=null)
     {
         var scope=journal.Scope;
         if(owned.Scope!=scope||mal.Scope!=scope||producer.Scope!=scope||producer.Listing.Scope!=scope||
@@ -80,9 +92,91 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         };
         if(!ReceiptHash(mal.Fingerprint)||link.Account<0||mal.Records<0||link.Account==0&&mal.Records!=0)
             throw new InvalidDataException("Invalid MAL preparation evidence");
-        var receipt=new PreparationSourceReceipt(1,scope,revision,rows,journal,digests);
+        var receipt=new PreparationSourceReceipt(1,scope,revision,rows,journal,digests,consumption);
         if(!ValidReceipt(receipt))throw new InvalidDataException("Invalid preparation receipt");
         return receipt;
+    }
+    // Compare the actual request-local watchlist with the durable source,
+    // then verify every stored projected date, including its absence.
+    // MAL must match BOTH the exact archive consumed by the producer and
+    // the normalized wire entry hashes derived from that same stored archive.
+    // A disconnected historical archive is explicitly unresolved, not proof
+    // of an empty MAL domain. Never upgrade these diagnostics to checkpoints.
+    internal static PrivateConsumptionAudit VerifyPrivateProjectionConsumption(SqliteConnection db,SqliteTransaction tx,
+        Scope scope,JsonElement header,IEnumerable<string> rows,PrivateProjectionInput input,
+        MalLinkObservation link,MalArchiveObservation mal,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(scope.IsShared||mal.Scope!=scope||mal.Account!=link.Account||!link.MatchesHeader(header)||!HeaderScope(header,scope))
+            throw new InvalidDataException("Private projection consumption scope mismatch");
+        var planned=new Dictionary<Guid,DateTimeOffset>();
+        using(var c=Command(db,tx,"SELECT json FROM source_records WHERE domain='watchlist' AND owner=$p AND record_key='state'",("$p",scope.P)))
+            if(c.ExecuteScalar() is string raw)
+            {
+                using var doc=JsonDocument.Parse(raw);var entries=CGet(doc.RootElement,"Entries");
+                if(entries.ValueKind!=JsonValueKind.Object)throw new InvalidDataException("Invalid stored watchlist entries");
+                foreach(var e in entries.EnumerateObject())
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    if(!Guid.TryParse(e.Name,out var id)||id==Guid.Empty||e.Value.ValueKind!=JsonValueKind.String||
+                       !e.Value.TryGetDateTimeOffset(out var at)||!planned.TryAdd(id,at)||planned.Count>PrivateDependencyInventory.Limit)
+                        throw new InvalidDataException("Invalid stored watchlist entries");
+                }
+            }
+        if(planned.Count!=input.Watchlist.Count||planned.Any(x=>!input.Watchlist.TryGetValue(x.Key,out var at)||at!=x.Value))
+            throw new InvalidDataException("United consumed watchlist differs from stored source");
+        int projected=0;var seen=new HashSet<Guid>();
+        foreach(var json in rows)
+        {
+            cancel.ThrowIfCancellationRequested();using var doc=JsonDocument.Parse(json);var row=doc.RootElement;
+            if(!Guid.TryParseExact(CText(row,"id"),"N",out var id)||id==Guid.Empty||!seen.Add(id)||seen.Count>FullProjectionCodec.MaxRows)
+                throw new InvalidDataException("Invalid watchlist projection identity");
+            var date=CGet(row,"plannedAt");
+            if(planned.TryGetValue(id,out var expected))
+            {
+                if(date.ValueKind!=JsonValueKind.String||!date.TryGetDateTimeOffset(out var actual)||actual!=expected)
+                    throw new InvalidDataException("United projected watchlist differs from stored source");
+                projected++;
+            }
+            else if(date.ValueKind!=JsonValueKind.Undefined)
+                throw new InvalidDataException("United projected watchlist differs from stored source");
+        }
+        try
+        {
+            var checkedMal=CheckMalHeader(CGet(header,"mal"),link.Account,cancel);
+            if(link.Account==0)
+            {
+                if(checkedMal.Complete||mal.Records!=0||mal.Content is not null||
+                   input.Archive is { } legacy&&(legacy.Profile!=scope.Profile||legacy.Account<=0||!ReceiptHash(legacy.Fingerprint)))
+                    throw new InvalidDataException("Invalid disconnected MAL consumption");
+                return new(planned.Count,projected,0,input.Archive is not null,input.Archive?.Fingerprint);
+            }
+            if(mal.Content is null||input.Archive!=mal.Content||!checkedMal.Complete||checkedMal.Versions.Count!=mal.Records)
+                throw new InvalidDataException("United consumed MAL archive differs from stored source");
+            var domain="mal-archive:"+scope.P+":"+link.Account.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var meta=ParseMeta(ReadArchiveRow(db,tx,domain,scope.P,"meta")??throw new InvalidDataException("Missing MAL dependency archive"),link.Account);
+            if(checkedMal.AsOf!=meta.AsOf)throw new InvalidDataException("United projected MAL archive differs from stored source");
+            int count=0;
+            using(var cmd=Command(db,tx,"SELECT record_key,json FROM source_records WHERE domain=$d AND owner=$p AND record_key<>'meta' ORDER BY record_key COLLATE BINARY",("$d",domain),("$p",scope.P)))
+            using(var r=cmd.ExecuteReader())while(r.Read())
+            {
+                cancel.ThrowIfCancellationRequested();int id=MalKey(r.GetString(0));using var doc=JsonDocument.Parse(r.GetString(1));
+                var info=CGet(doc.RootElement,"list_status");
+                int? Number(string field,int max=int.MaxValue)
+                {
+                    var v=CGet(info,field);return v.ValueKind==JsonValueKind.Number&&v.TryGetInt32(out int n)&&n>=0&&n<=max?n:null;
+                }
+                var entry=new WireMalEntry(id,CText(info,"status"),Number("score",10)??0,Number("num_episodes_watched"),
+                    Number("num_times_rewatched"),CTrue(info,"is_rewatching"));
+                var digest=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(entry)));
+                if(!checkedMal.Versions.TryGetValue(id,out var version)||version!=digest)
+                    throw new InvalidDataException("United projected MAL archive differs from stored source");
+                count++;
+            }
+            if(count!=mal.Records)throw new InvalidDataException("United projected MAL archive differs from stored source");
+            return new(planned.Count,projected,mal.Records,false,mal.Content.Fingerprint);
+        }
+        catch(PlanCoverageException){throw new InvalidDataException("United projected MAL archive differs from stored source");}
     }
     // Same transaction as StageUnsealedReadIndices. No state/cursor mutation,
     // no actual checkpoint insertion and no authority to activate fast reads.
