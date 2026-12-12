@@ -19,7 +19,8 @@ jobs:
       - name: Kompilacja eksperymentalnego pluginu
         run: dotnet build src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj --configuration Release -p:UnitedEngineDevelopment=true
       - name: Pobranie Jellyfin 12.4.0
-        run: docker pull jellyfin/jellyfin:12.4
+        run: |
+          docker pull jellyfin/jellyfin:12.4
           docker image inspect jellyfin/jellyfin:12.4 --format '{{json .RepoDigests}}'
       - name: Chromium
         run: |
