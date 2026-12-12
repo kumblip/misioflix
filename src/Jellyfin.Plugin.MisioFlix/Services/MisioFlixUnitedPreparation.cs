@@ -89,6 +89,9 @@ public sealed partial class MisioFlixCatalogService
             "United external source observation changed"=>"external-observation-changed",
             "United profiles changed"=>"profile-set-changed",
             "Shared family preparation superseded"=>"shared-family-superseded",
+            "Private dependency preparation superseded"=>"private-dependency-superseded",
+            "United shared family preparation superseded"=>"shared-family-superseded",
+            "United shared external preparation superseded"=>"shared-external-superseded",
             "Missing United card"=>"missing-card",
             _=>null
         };
