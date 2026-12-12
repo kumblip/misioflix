@@ -138,20 +138,20 @@ internal static class FullReconciliationTests
         Check(store.GetState(a)==beforeReset&&store.ReadSharedChanges(a).Status==PlanStatus.Reconcile&&store.ReadProjectionSeal(a) is null,"shared reset cannot be replayed as empty delta");
         // A separate server starts with a shared gap and two unprepared
         // profiles. The host capture must not require shared publication first.
-        var c=new Scope(Guid.NewGuid(),Guid.NewGuid());var d=new Scope(c.Server,Guid.NewGuid());
-        store.Register(c);store.Register(d);
+        var serverA=new Scope(Guid.NewGuid(),Guid.NewGuid());var serverB=new Scope(serverA.Server,Guid.NewGuid());
+        store.Register(serverA);store.Register(serverB);
         FullServerObservation CaptureServer()
         {
-            var batch=store.CaptureFullServer(c.Server,[c.Profile,d.Profile])!;
-            FullSourceObservation Source(Batch b)=>new(b,true,cps,
+            var batch=store.CaptureFullServer(serverA.Server,[serverA.Profile,serverB.Profile])!;
+            FullSourceObservation Source(Batch capturedScope)=>new(capturedScope,true,cps,
                 [new(Domain.Metadata,source,root,new string('b',64))],[new(DependencyKind.Family,source,root,false)]);
-            return new(batch,Source(batch.Shared),batch.Profiles.Select(b=>new FullProfileObservation(Source(b),Header(b.Scope),rows,new Dictionary<Guid,int>{{movie,1}})).ToArray());
+            return new(batch,Source(batch.Shared),batch.Profiles.Select(capturedScope=>new FullProfileObservation(Source(capturedScope),Header(capturedScope.Scope),rows,new Dictionary<Guid,int>{{movie,1}})).ToArray());
         }
-        long CheckpointCount()=>long.Parse(Scalar("SELECT count(*) FROM united_source_checkpoint WHERE server='"+c.S+"'"));
-        var captured=CaptureServer();var cBefore=store.GetState(c);var dBefore=store.GetState(d);var globalBefore=store.GetState(c.Shared);
-        Check(captured.Batch.Shared.Base.Gap&&captured.Batch.Profiles.Count==2&&store.Capture(c,true) is null,
+        long CheckpointCount()=>long.Parse(Scalar("SELECT count(*) FROM united_source_checkpoint WHERE server='"+serverA.S+"'"));
+        var captured=CaptureServer();var cBefore=store.GetState(serverA);var dBefore=store.GetState(serverB);var globalBefore=store.GetState(serverA.Shared);
+        Check(captured.Batch.Shared.Base.Gap&&captured.Batch.Profiles.Count==2&&store.Capture(serverA,true) is null,
             "server capture includes all private states behind shared gap");
-        Check(store.CaptureFullServer(c.Server,[c.Profile,c.Profile]) is null&&store.CaptureFullServer(c.Server,[Guid.NewGuid()]) is null,
+        Check(store.CaptureFullServer(serverA.Server,[serverA.Profile,serverA.Profile]) is null&&store.CaptureFullServer(serverA.Server,[Guid.NewGuid()]) is null,
             "server capture refuses duplicate or unknown profiles");
         Check(store.ReconcileFullServer(captured with {Profiles=[captured.Profiles[0]]},()=>now,()=>true)==CommitResult.Ineligible&&CheckpointCount()==0,
             "missing profile refuses entire server publication");
@@ -161,24 +161,33 @@ internal static class FullReconciliationTests
         var wrongDomain=captured.Shared with {Checkpoints=cps[..^1]};
         Check(store.ReconcileFullServer(captured with {Shared=wrongDomain},()=>now,()=>true)==CommitResult.Ineligible&&CheckpointCount()==0,
             "missing authoritative domain refuses entire server");
-        store.MarkGap(d,GapReason.Unknown);
+        store.MarkGap(serverB,GapReason.Unknown);
         Check(store.ReconcileFullServer(captured,()=>now,()=>true)==CommitResult.Superseded&&CheckpointCount()==0,
             "stale private state refuses shared checkpoint");
-        captured=CaptureServer();dBefore=store.GetState(d);
-        Sql("CREATE TRIGGER reject_server_second BEFORE INSERT ON profile_validation WHEN NEW.server='"+c.S+"' AND NEW.profile='"+captured.Batch.Profiles[1].Scope.P+"' BEGIN SELECT RAISE(ABORT,'server seal fault'); END;");
+        captured=CaptureServer();dBefore=store.GetState(serverB);
+        Sql("CREATE TRIGGER reject_server_second BEFORE INSERT ON profile_validation WHEN NEW.server='"+serverA.S+"' AND NEW.profile='"+captured.Batch.Profiles[1].Scope.P+"' BEGIN SELECT RAISE(ABORT,'server seal fault'); END;");
         failed=false;try{store.ReconcileFullServer(captured,()=>now,()=>true);}catch(SqliteException){failed=true;}
-        Check(failed&&CheckpointCount()==0&&store.GetState(c)==cBefore&&store.GetState(d)==dBefore&&store.GetState(c.Shared)==globalBefore&&Rev(c)==""&&Rev(d)=="",
+        Check(failed&&CheckpointCount()==0&&store.GetState(serverA)==cBefore&&store.GetState(serverB)==dBefore&&store.GetState(serverA.Shared)==globalBefore&&Rev(serverA)==""&&Rev(serverB)=="",
             "second profile seal fault rolls back shared and first profile");
         Sql("DROP TRIGGER reject_server_second;");
         // Fail specifically in the second private writer, after shared and
         // first private writes, without inspecting SQLite under the guard.
         int guardCalls=0;
-        var lost=store.ReconcileFullServer(captured,()=>now,()=>++guardCalls<9);
-        Check(lost==CommitResult.Superseded&&CheckpointCount()==0&&Rev(c)==""&&Rev(d)==""&&store.GetState(c.Shared)==globalBefore,
+        var lost=store.ReconcileFullServer(captured,()=>now,()=>++guardCalls<12);
+        Check(lost==CommitResult.Superseded&&CheckpointCount()==0&&Rev(serverA)==""&&Rev(serverB)==""&&store.GetState(serverA.Shared)==globalBefore,
             "observation loss rolls back entire server publication");
+        guardCalls=0;
+        Check(store.ReconcileFullServer(captured,()=>now,()=>++guardCalls<17)==CommitResult.Superseded&&CheckpointCount()==0&&
+            Rev(serverA)==""&&Rev(serverB)==""&&store.GetState(serverA.Shared)==globalBefore,
+            "final observation loss after both seals rolls back all writes");
+        int atomicClockCalls=0;failed=false;
+        try{store.ReconcileFullServer(captured,()=>++atomicClockCalls>=8?now.AddDays(3):now,()=>true);}
+        catch(InvalidDataException){failed=true;}
+        Check(failed&&CheckpointCount()==0&&Rev(serverA)==""&&Rev(serverB)==""&&store.GetState(serverA.Shared)==globalBefore,
+            "earlier profile temporal boundary rechecked before server commit");
         Check(store.ReconcileFullServer(captured,()=>now,()=>true)==CommitResult.Committed&&CheckpointCount()==27&&
-            store.ReadProjectionSeal(c) is not null&&store.ReadProjectionSeal(d) is not null&&
-            store.GetState(c).SharedGeneration==store.GetState(c.Shared).Generation&&store.GetState(d).SharedGeneration==store.GetState(c.Shared).Generation,
+            store.ReadProjectionSeal(serverA) is not null&&store.ReadProjectionSeal(serverB) is not null&&
+            store.GetState(serverA).SharedGeneration==store.GetState(serverA.Shared).Generation&&store.GetState(serverB).SharedGeneration==store.GetState(serverA.Shared).Generation,
             "shared and two private scopes publish twenty-seven checkpoints atomically");
         Check(store.ReconcileFullServer(captured,()=>now,()=>true)==CommitResult.Superseded&&CheckpointCount()==27,
             "consumed server batch cannot be replayed");
