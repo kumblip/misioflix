@@ -35,9 +35,9 @@ function verifyTitles(state,allowed,forbidden=[]){
  for(const prefix of forbidden)assert.ok(!titles.some(t=>t.startsWith('MF Fixture '+prefix+' ')),'restricted title leaked');
 }
 async function liveWeb(user,label,context,first=false){
- const page=await context.newPage();const errors=[],syncs=[];
+ const page=await context.newPage();const errors=[],syncs=[],network=[];
  page.on('pageerror',e=>errors.push(String(e).slice(0,180)));
- page.on('response',r=>{if(r.url().endsWith(syncPath))syncs.push(r.status());});
+ page.on('response',r=>{const p=new URL(r.url()).pathname;if(p.endsWith(syncPath))syncs.push(r.status());if(p.includes('/MisioFlix/')||p.endsWith('/Users/Me')||p.endsWith('/System/Info/Public'))network.push({path:p,status:r.status()});});
  // Seed only Jellyfin's ordinary saved session using a real token issued
  // by AuthenticateByName. Do not stub the ApiClient, DOM or HTTP responses.
  await page.addInitScript(({first,origin,server,user})=>{
@@ -46,7 +46,10 @@ async function liveWeb(user,label,context,first=false){
   if(first&&!localStorage.getItem('jellyfin_credentials'))localStorage.setItem('jellyfin_credentials',JSON.stringify({Servers:[{Id:server,Name:'MF CI',ManualAddress:origin,LocalAddress:origin,LastConnectionMode:2,manualAddressOnly:true,UserId:user.id,AccessToken:user.token,DateLastAccessed:Date.now()}]}));
  },{first,origin,server:user.server,user:{id:user.id,token:user.token}});
  await page.goto(origin+'/web/index.html#/home',{waitUntil:'domcontentloaded'});
- await page.waitForFunction(()=>window.MisioFlixUnitedStats?.().ready&&document.querySelector('#mf-home-0412 .mf-home-card'),null,{timeout:120000});
+ const diagnose=async()=>{const result=await page.evaluate(expected=>{const api=window.ApiClient||window.ConnectionManager?.getApiClient?.();return {route:location.hash.split('?')[0],scripts:[...document.querySelectorAll('script[data-misioflix]')].map(e=>e.getAttribute('data-misioflix')),stats:window.MisioFlixUnitedStats?.()??null,api:!!api,authenticated:String(api?.getCurrentUserId?.()||'').replace(/-/g,'').toLowerCase()===expected,root:!!document.querySelector('#mf-home-0412'),cards:document.querySelectorAll('.mf-home-card').length,loginFields:document.querySelectorAll('input[type=password]').length};},user.id);console.log('MF_LIVE_WEB_DIAGNOSTIC '+JSON.stringify({label,...result,network,errors:errors.map(e=>e.replace(/[A-Za-z0-9_-]{24,}/g,'[redacted]'))}));return result;};
+ await sleep(5000);const firstState=await diagnose();
+ if(!firstState.scripts.includes('home'))throw Error('Live index.html does not contain MisioFlix home script');
+ try{await page.waitForFunction(()=>window.MisioFlixUnitedStats?.().ready&&document.querySelector('#mf-home-0412 .mf-home-card'),null,{timeout:45000});}catch(e){await diagnose();throw e;}
  await page.waitForFunction(()=>[...document.querySelectorAll('#mf-home-0412 img.mf-home-cover')].some(i=>i.complete&&i.naturalWidth>0),null,{timeout:60000});
  const result=await page.evaluate(()=>({seconds:performance.now()/1000,stats:window.MisioFlixUnitedStats(),cards:document.querySelectorAll('#mf-home-0412 .mf-home-card').length,posters:[...document.querySelectorAll('#mf-home-0412 img.mf-home-cover')].filter(i=>i.complete&&i.naturalWidth>0).length}));
  assert.ok(result.stats.rows>=24&&result.cards>0&&result.posters>0);
