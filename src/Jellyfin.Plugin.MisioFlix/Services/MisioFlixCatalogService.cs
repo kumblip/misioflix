@@ -2229,11 +2229,62 @@ public sealed partial class MisioFlixCatalogService
     // Callers already authenticated by this service reuse that identity for this
     // request only. No cross-request cache of playback positions or credentials.
     private async Task<ResumeResponse> ReadResumeAsync(Uri origin, string auth, string userId,
-        CancellationToken cancel, bool includeRemoved=false, bool actualOnly=false)
+        CancellationToken cancel, bool includeRemoved=false, bool actualOnly=false
+#if UNITED_ENGINE_DEVELOPMENT
+        ,global::MisioFlix.United.Development.NativeResumeObservation? observation=null
+#endif
+        )
     {
         var result = new List<ResumeItem>();
         var byCatalog = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+#if UNITED_ENGINE_DEVELOPMENT
+        if(observation is not null)
+        {
+            if(includeRemoved||actualOnly)throw new ArgumentException("United resume observation requires the full private read");
+            var profile=Guid.Parse(userId);
+            async Task ReadObservedPages(global::MisioFlix.United.Development.NativeResumeKind kind,string query,bool isNextUp,bool legacyResumeFallback=false)
+            {
+                int offset=0;
+                while(true)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    JsonDocument doc;
+                    var suffix=$"&EnableTotalRecordCount=true&StartIndex={offset}&Limit=200";
+                    try{doc=await GetJsonAsync(origin,query+suffix,auth,cancel).ConfigureAwait(false);}
+                    catch(HttpRequestException ex) when(legacyResumeFallback&&offset==0&&ex.StatusCode==HttpStatusCode.NotFound)
+                    {
+                        query=query.Replace("UserItems/Resume",$"Users/{Uri.EscapeDataString(userId)}/Items/Resume",StringComparison.Ordinal);
+                        doc=await GetJsonAsync(origin,query+suffix,auth,cancel).ConfigureAwait(false);
+                    }
+                    using(doc)
+                    {
+                        var rows=Get(doc.RootElement,"Items");
+                        if(!observation.Page(profile,kind,offset,rows,Get(doc.RootElement,"TotalRecordCount"),cancel))
+                            throw new HttpRequestException("Incomplete United resume observation");
+                        if(rows.GetArrayLength()==0)break;
+                        foreach(var item in rows.EnumerateArray())
+                        {
+                            var entry=ToResumeItem(item,isNextUp);
+                            if(entry is not null&&byCatalog.Add(entry.catalog_id))result.Add(entry);
+                        }
+                        offset=checked(offset+rows.GetArrayLength());
+                    }
+                }
+            }
+            var user=Uri.EscapeDataString(userId);
+            await ReadObservedPages(global::MisioFlix.United.Development.NativeResumeKind.Resume,
+                $"UserItems/Resume?UserId={user}&MediaTypes=Video&Recursive=true&IncludeItemTypes=Movie,Episode&EnableUserData=true",false,true).ConfigureAwait(false);
+            if(!observation.RequireFallback(profile,result.Count==0))throw new InvalidOperationException("United resume fallback observation missing");
+            if(result.Count==0)
+                await ReadObservedPages(global::MisioFlix.United.Development.NativeResumeKind.ResumableFallback,
+                    $"Items?UserId={user}&Recursive=true&Filters=IsResumable&IncludeItemTypes=Movie,Episode&MediaTypes=Video&EnableUserData=true&SortBy=DatePlayed&SortOrder=Descending",false).ConfigureAwait(false);
+            await ReadObservedPages(global::MisioFlix.United.Development.NativeResumeKind.NextUp,
+                $"Shows/NextUp?UserId={user}&EnableUserData=true",true).ConfigureAwait(false);
+        }
+        else
+#endif
+        {
         // Jellyfin 12 uses UserItems/Resume. The older endpoint is a fallback for installations
         // still exposing it. Paginate so that the banner is NOT limited to 12 or 3 entries.
         try
@@ -2307,6 +2358,7 @@ public sealed partial class MisioFlixCatalogService
             }
         }
 
+        }
         // A rewatch may have no native NextUp because all episodes are already marked Played.
         // Resolve every candidate through the authenticated Items API before adding it.
         // ResumeCandidates yields at most one candidate per catalogue root.
@@ -2315,11 +2367,29 @@ public sealed partial class MisioFlixCatalogService
         // Still resolve zero-position candidates that can replace native
         // entries: skipping those would resurrect an obsolete resume point.
         var nativeResumeRoots = actualOnly ? result.Select(x => Guid.TryParse(x.catalog_id, out var root) ? root : Guid.Empty).ToHashSet() : null;
-        foreach(var batch in _history.ResumeCandidates(Guid.Parse(userId))
-            .Where(x => !actualOnly || x.Position > 0 || nativeResumeRoots!.Contains(x.Catalog)).Chunk(80)) {
+        var historyCandidates=_history.ResumeCandidates(Guid.Parse(userId)
+#if UNITED_ENGINE_DEVELOPMENT
+            ,requireComplete:observation is not null
+#endif
+            ).Where(x => !actualOnly || x.Position > 0 || nativeResumeRoots!.Contains(x.Catalog)).ToArray();
+#if UNITED_ENGINE_DEVELOPMENT
+        if(observation is not null&&!observation.SetHistory(Guid.Parse(userId),historyCandidates.Select(x=>
+            new global::MisioFlix.United.Development.ResumeHistoryInput(x.Catalog,x.Item,x.Position,x.LastPlayback)).ToArray(),cancel))
+            throw new InvalidOperationException("United resume history observation incomplete");
+#endif
+        foreach(var batch in historyCandidates.Chunk(80)) {
             var candidates=batch.ToDictionary(x=>x.Item);
-            using var page=await GetJsonAsync(origin,$"Items?UserId={Uri.EscapeDataString(userId)}&Ids={Uri.EscapeDataString(string.Join(',',candidates.Keys.Select(id=>id.ToString("N"))))}&EnableUserData=true&Limit={batch.Length}",auth,cancel).ConfigureAwait(false);
-            var items=Get(page.RootElement,"Items");if(items.ValueKind!=JsonValueKind.Array)continue;
+            var path=$"Items?UserId={Uri.EscapeDataString(userId)}&Ids={Uri.EscapeDataString(string.Join(',',candidates.Keys.Select(id=>id.ToString("N"))))}&EnableUserData=true&Limit={batch.Length}";
+#if UNITED_ENGINE_DEVELOPMENT
+            if(observation is not null)path+="&EnableTotalRecordCount=true";
+#endif
+            using var page=await GetJsonAsync(origin,path,auth,cancel).ConfigureAwait(false);
+            var items=Get(page.RootElement,"Items");
+#if UNITED_ENGINE_DEVELOPMENT
+            if(observation is not null&&!observation.HistoryBatch(Guid.Parse(userId),candidates.Keys.ToArray(),items,Get(page.RootElement,"TotalRecordCount"),cancel))
+                throw new HttpRequestException("Incomplete United resume history authorization");
+#endif
+            if(items.ValueKind!=JsonValueKind.Array)continue;
             foreach(var item in items.EnumerateArray()) {
                 if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||!candidates.TryGetValue(id,out var candidate))continue;
                 var entry=ToResumeItem(item,isNextUp:true);
@@ -2334,12 +2404,20 @@ public sealed partial class MisioFlixCatalogService
         }
         // A finale can credit skipped episodes locally. Native Jellyfin may still
         // advertise their old resume points. Keep unknown/new episodes eligible.
-        result.RemoveAll(x=>Guid.TryParse(x.id,out var id) && _library.GetItemById(id) is BaseItem media && _history.IsLocallyWatched(Guid.Parse(userId),media));
+        result.RemoveAll(x=>Guid.TryParse(x.id,out var id) && _library.GetItemById(id) is BaseItem media && _history.IsLocallyWatched(Guid.Parse(userId),media
+#if UNITED_ENGINE_DEVELOPMENT
+            ,requireComplete:observation is not null
+#endif
+            ));
         // Apply after local round candidates have replaced native entries.
         // A local NextUp can supersede an obsolete native resume; filtering it
         // earlier would incorrectly resurrect the old position.
         if (actualOnly) result.RemoveAll(x => x.next_up || x.position_ticks <= 0);
-        if (result.Count == 0) return new ResumeResponse(new List<ResumeItem>(), new List<ResumeItem>());
+        if (result.Count == 0
+#if UNITED_ENGINE_DEVELOPMENT
+            &&observation is null
+#endif
+            ) return new ResumeResponse(new List<ResumeItem>(), new List<ResumeItem>());
         HashSet<string> hidden;
         Dictionary<string, RemovedResume> removed;
         await HiddenGate.WaitAsync(cancel).ConfigureAwait(false);
@@ -2347,11 +2425,40 @@ public sealed partial class MisioFlixCatalogService
         {
             // Both documents form one user-specific visibility snapshot. Read in
             // parallel under the same gate; no cached preferences or stale positions.
-            var hiddenRead = ReadHiddenForUserAsync(userId, cancel, gateHeld: true);
-            var removedRead = ReadRemovedForUserAsync(userId, cancel, gateHeld: true);
-            await Task.WhenAll(hiddenRead, removedRead).ConfigureAwait(false);
-            hidden = await hiddenRead.ConfigureAwait(false);
-            removed = await removedRead.ConfigureAwait(false);
+#if UNITED_ENGINE_DEVELOPMENT
+            if(observation is not null)
+            {
+                // Missing is distinguished from inaccessible or malformed.
+                // Both files are read under the same owner gate used by writes.
+                async Task<string?> ReadDocument(string path)
+                {
+                    try
+                    {
+                        using var stream=File.OpenRead(path);
+                        if(stream.Length>128L*1024*1024)throw new IOException("United resume visibility budget exceeded");
+                        using var reader=new StreamReader(stream);
+                        return await reader.ReadToEndAsync(cancel).ConfigureAwait(false);
+                    }
+                    catch(FileNotFoundException){return null;}
+                    catch(DirectoryNotFoundException){return null;}
+                }
+                var hiddenRaw=await ReadDocument(_hiddenResumePath).ConfigureAwait(false);
+                var removedRaw=await ReadDocument(_removedResumePath).ConfigureAwait(false);
+                var snapshot=global::MisioFlix.United.Development.ResumeVisibilityInput.Parse(Guid.Parse(userId),hiddenRaw,removedRaw)
+                    ??throw new IOException("Invalid United resume visibility source");
+                if(!observation.Visibility(Guid.Parse(userId),snapshot))throw new IOException("Incomplete United resume visibility observation");
+                hidden=snapshot.Hidden.Select(id=>id.ToString("N")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                removed=snapshot.Removed.ToDictionary(x=>x.Key.ToString("N"),x=>new RemovedResume(x.Value.ResumeId.ToString("N"),x.Value.RemovedAtUtc),StringComparer.OrdinalIgnoreCase);
+            }
+            else
+#endif
+            {
+                var hiddenRead = ReadHiddenForUserAsync(userId, cancel, gateHeld: true);
+                var removedRead = ReadRemovedForUserAsync(userId, cancel, gateHeld: true);
+                await Task.WhenAll(hiddenRead, removedRead).ConfigureAwait(false);
+                hidden = await hiddenRead.ConfigureAwait(false);
+                removed = await removedRead.ConfigureAwait(false);
+            }
         }
         finally { HiddenGate.Release(); }
         // A removed series stays out even when other unfinished episodes exist.

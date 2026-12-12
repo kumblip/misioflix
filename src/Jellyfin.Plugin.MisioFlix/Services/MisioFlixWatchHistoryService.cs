@@ -708,10 +708,10 @@ public sealed partial class MisioFlixWatchHistoryService : IHostedService
                 state=="started" && next.Episode is not null?next.Id:null,next.Episode is not null?next.Entry.Position:0,localActivity);
         }
     }
-    public bool IsLocallyWatched(Guid userId, BaseItem item)
-    { try{return Read(userId,item,false)?.State=="watched";}catch(Exception ex){_log.LogWarning(ex,"MisioFlix watch history unavailable for native resume filtering");return false;} }
+    public bool IsLocallyWatched(Guid userId, BaseItem item,bool requireComplete=false)
+    { try{return Read(userId,item,false)?.State=="watched";}catch(Exception ex) when(!requireComplete){_log.LogWarning(ex,"MisioFlix watch history unavailable for native resume filtering");return false;} }
     public sealed record ResumeCandidate(Guid Catalog,Guid Item,long Position,DateTimeOffset LastPlayback);
-    public ResumeCandidate[] ResumeCandidates(Guid userId)
+    public ResumeCandidate[] ResumeCandidates(Guid userId,bool requireComplete=false)
     {
         try { lock(_gate) {
             if(!Db.TryGetValue(userId,out var titles))return Array.Empty<ResumeCandidate>();
@@ -727,7 +727,7 @@ public sealed partial class MisioFlixWatchHistoryService : IHostedService
                 if(next.Item is not null)result.Add(new(id,next.Item.Id,next.Entry.Position,last));
             }
             return result.OrderByDescending(x=>x.LastPlayback).ToArray();
-        }}catch(Exception ex){_log.LogWarning(ex,"MisioFlix watch history resume unavailable");return Array.Empty<ResumeCandidate>();}
+        }}catch(Exception ex) when(!requireComplete){_log.LogWarning(ex,"MisioFlix watch history resume unavailable");return Array.Empty<ResumeCandidate>();}
     }
     public void ImportMal(Guid userId, BaseItem item,MalProgress progress)
     {

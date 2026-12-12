@@ -353,6 +353,17 @@ async function liveWeb(user,label,context,first=false){
  assert.equal(familyAdmin.episodes,2);assert.equal(familyLimited.episodes,0);
  assert.equal(familyAdmin.collectionRoots,25);assert.equal(familyLimited.collectionRoots,12);
  console.log('MF_LIVE_NATIVE_FAMILIES '+JSON.stringify({adminEpisodes:familyAdmin.episodes,limitedEpisodes:familyLimited.episodes,adminRoots:familyAdmin.collectionRoots,limitedRoots:familyLimited.collectionRoots}));
+ const resumeAdmin=familyPrepared.nativeResume.find(x=>compact(x.profile)===admin.id),resumeLimited=familyPrepared.nativeResume.find(x=>compact(x.profile)===limited.id);
+ assert.ok(resumeAdmin&&resumeLimited);
+ assert.equal(resumeLimited.nextUpRows,0);
+ assert.equal(resumeLimited.resumeRows,0);
+ assert.equal(resumeLimited.fallbackRows,0);
+ assert.equal(resumeLimited.historyAuthorized,0);
+ // Compare the prepared receipts to a fresh native, authorized NextUp query.
+ // No assumed hard-coded count: server policy may exclude an episode.
+ const nativeNext=(await req('/Shows/NextUp?UserId='+admin.id+'&EnableUserData=true&EnableTotalRecordCount=true&StartIndex=0&Limit=200',{token:admin.token})).data;
+ assert.equal(resumeAdmin.nextUpRows,nativeNext.TotalRecordCount);
+ console.log('MF_LIVE_NATIVE_RESUME '+JSON.stringify({admin:{...resumeAdmin,profile:undefined},limited:{...resumeLimited,profile:undefined}}));
  console.log('MF_LIVE_COMPLETE '+JSON.stringify({partialReady,strictPartial:process.env.MF_REQUIRE_LIVE_PARTIAL==='1'}));
  if(!partialReady&&process.env.MF_REQUIRE_LIVE_PARTIAL==='1')throw Error('F.4c release gate: live bounded partial producer not integrated');
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

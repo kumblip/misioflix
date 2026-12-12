@@ -67,7 +67,7 @@ public sealed partial class MisioFlixCatalogService
             var store=UnitedStore();var results=new List<(Guid Profile,string? Revision,int Records,string? Error)>();
             var malRefreshed=0;var malErrors=0;var sharedInput=new UnitedSharedInput();
 #if UNITED_ENGINE_DEVELOPMENT
-            var nativeFamilies=new List<object>();
+            var nativeFamilies=new List<object>();var nativeResume=new List<object>();
 #endif
             foreach(var profile in profiles)
             {
@@ -93,9 +93,10 @@ public sealed partial class MisioFlixCatalogService
 #endif
                         ).ConfigureAwait(false);
 #if UNITED_ENGINE_DEVELOPMENT
-                    if(input.NativeEvidence is null||input.NativeFamilyEvidence is not { } family)
-                        throw new IOException("United native listing or family evidence missing");
+                    if(input.NativeEvidence is null||input.NativeFamilyEvidence is not { } family||input.NativeResumeEvidence is not { } resume)
+                        throw new IOException("United native listing, family or resume evidence missing");
                     nativeFamilies.Add(new{profile,episodes=family.Episodes,collectionRoots=family.CollectionRoots,collectionEdges=family.CollectionEdges});
+                    nativeResume.Add(new{profile,resumeRows=resume.ResumeRows,fallbackRows=resume.FallbackRows,nextUpRows=resume.NextUpRows,historyCandidates=resume.HistoryCandidates,historyAuthorized=resume.HistoryAuthorized,hiddenRoots=resume.HiddenRoots,removedRoots=resume.RemovedRoots});
 #endif
                     sharedInput.Reuse=true;
                     // A change of linked account during preparation must not mark the new account ready.
@@ -114,7 +115,7 @@ public sealed partial class MisioFlixCatalogService
             var profileSetChanged=!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id));
             return new{background=new{configured=UnitedBackgroundState.Authorization() is not null,freshProfiles=profiles.Count(p=>UnitedBackgroundState.IsFresh(new(server,p),UnitedSourceClock.BackgroundTicket(p)))},complete=!profileSetChanged&&report.Length>0&&report.All(x=>x.ready&&x.error is null),profileSetChanged,profiles=report.Length,prepared=report.Count(x=>x.ready),malRefreshed,malErrors,sharedMetadata=new {fullPages=sharedInput.FullPages,lightPages=sharedInput.LightPages,targetedPages=sharedInput.TargetedPages,reusedRows=sharedInput.ReusedRows,uniqueRows=sharedInput.UniqueRows},database=store.DatabaseSummary(server),
 #if UNITED_ENGINE_DEVELOPMENT
-                nativeFamilies,
+                nativeFamilies,nativeResume,
 #endif
                 results=report};
         }

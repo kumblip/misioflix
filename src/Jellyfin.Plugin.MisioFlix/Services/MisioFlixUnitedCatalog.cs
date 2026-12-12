@@ -313,7 +313,17 @@ public sealed partial class MisioFlixCatalogService
         var factsCatalog=catalog with { items=source.Values.Where(x=>x.type!="BoxSet"&&Text(Get(capture.Native[Guid.Parse(x.id)],"Type"))!="Folder").Select(x=>x.CopyForFacts()).ToList() };
         var factsResponse=JsonSerializer.SerializeToElement(await ReadCarouselFactsAsync(caller,ct,factsCatalog,capture,watchlist,historyRoots).ConfigureAwait(false));
         var facts=Get(factsResponse,"items").EnumerateArray().ToDictionary(x=>Text(Get(x,"id")),x=>x,StringComparer.Ordinal);
+#if UNITED_ENGINE_DEVELOPMENT
+        global::MisioFlix.United.Development.NativeResumeObservation? resumeObservation=input.NativeObservation is null?null:new(new(scope.Server,scope.Profile));
+        var resume=resumeObservation is null
+            ?input.Resume??await ReadResumeAsync(origin,auth,uid,ct).ConfigureAwait(false)
+            :await ReadResumeAsync(origin,auth,uid,ct,observation:resumeObservation).ConfigureAwait(false);
+        if(resumeObservation is not null)
+            input.NativeResumeEvidence=resumeObservation.Seal()??throw new InvalidOperationException("Incomplete United resume observation");
+        input.Resume=null;
+#else
         var resume=input.Resume??await ReadResumeAsync(origin,auth,uid,ct).ConfigureAwait(false);input.Resume=null;
+#endif
         var watch=await ReadRecommendationWatchStatusesAsync(caller,ct,united:capture,sharedResume:resume).ConfigureAwait(false);
         var localWatch=(await ReadLocalWatchStatusesAsync(caller,"",ct,includeNative:true,summaryOnly:true,united:capture).ConfigureAwait(false)).ToDictionary(x=>x.id,StringComparer.Ordinal);
         if(historyEpoch!=UnitedSourceClock.Current(scope.Profile))throw new InvalidOperationException("United private generation changed during projection");

@@ -97,6 +97,7 @@ try
     OwnedSourceTests.Run(directory);
     NativeListingObservationTests.Run();
     NativeFamilyObservationTests.Run();
+    NativeResumeObservationTests.Run();
     MalSourceTests.Run(directory);
     MalFullTests.Run(directory);
     NfoSourceTests.Run(directory);
