@@ -138,15 +138,16 @@ async function liveWeb(user,label,context,first=false){
  // Native user-data mutation; verify the exact changed row and the other user's unchanged history.
  const item=list.find(i=>i.Name.startsWith('MF Fixture A '));const id=compact(item.Id);
  await post('/Users/'+admin.id+'/PlayedItems/'+id,undefined,admin.token);
- const changed=await wait('played update',async()=>{const next=await sync(admin,server,unchanged.state,{fresh:true,label:'played'});return next.state.entries.get(id)?.row.watch_status==='completed'?next:null;},60000);
+ const changed=await wait('played update',async()=>{const next=await sync(admin,server,unchanged.state,{fresh:true,label:'played'});return next.state.entries.get(id)?.row.watch_status==='watched'?next:null;},60000);
  assert.notEqual(changed.state.revision,unchanged.state.revision);
+ assert.equal(changed.reply.data.mode,'delta');assert.deepEqual(changed.reply.data.changed.map(r=>r.id),[id]);
  const otherAfter=await sync(limited,server,limitedState.state,{label:'limited-after-play'});
- assert.notEqual(otherAfter.state.entries.get(id)?.row.watch_status,'completed');
+ assert.equal(otherAfter.state.entries.get(id)?.row.watch_status,limitedState.state.entries.get(id)?.row.watch_status);assert.equal(otherAfter.reply.data.mode,'unchanged');
  // Restart the actual server without deleting its config or SQLite storage.
  execFileSync('docker',['restart','mf-united-live'],{stdio:'ignore'});
  await wait('Jellyfin restart',async()=>{const r=await req('/MisioFlix/api/health',{token:admin.token});return r.data?.enabled;});
  const restart=await sync(admin,server,changed.state,{label:'after-server-restart'});
- verifyTitles(restart.state,['A','B']);assert.equal(restart.state.entries.get(id)?.row.watch_status,'completed');
+ verifyTitles(restart.state,['A','B']);assert.equal(restart.state.entries.get(id)?.row.watch_status,'watched');
  const browser=await chromium.launch({headless:true});
  const context=await browser.newContext({viewport:{width:800,height:900}});
  try{
