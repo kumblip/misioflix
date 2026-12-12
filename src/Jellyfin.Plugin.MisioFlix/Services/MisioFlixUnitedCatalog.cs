@@ -490,6 +490,7 @@ public sealed partial class MisioFlixCatalogService
                 throw new IOException("United external source observation changed");
             input.ExternalEvidence=new(new(scope.Server,scope.Profile),nfoEvidence,languageBefore,configurationBefore);
             input.NfoDependencies=new(new(scope.Server,scope.Profile),nfoEvidence,nfoObservation.VerifiedFiles(),nfoObservation.VerifiedFolders());
+            input.NfoPaths=nfoObservation.VerifiedPaths();
         }
 #endif
         var finalEpoch=UnitedSourceClock.Current(scope.Profile);

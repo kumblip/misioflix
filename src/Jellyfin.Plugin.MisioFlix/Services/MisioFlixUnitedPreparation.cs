@@ -105,6 +105,7 @@ public sealed partial class MisioFlixCatalogService
 #if UNITED_ENGINE_DEVELOPMENT
             var nativeFamilies=new List<object>();var nativeResume=new List<object>();var externalSources=new List<object>();
             var profileNfos=new List<ProfileNfoObservation>();
+            var profileNfoPaths=new HashSet<string>(NfoWatcherCoverageCheck.PathComparer);
 #endif
             foreach(var profile in profiles)
             {
@@ -133,6 +134,8 @@ public sealed partial class MisioFlixCatalogService
                     if(input.NativeEvidence is null||input.NativeFamilyEvidence is not { } family||input.NativeResumeEvidence is not { } resume||input.ExternalEvidence is not { } external)
                         throw new IOException("United native or external source evidence missing");
                     profileNfos.Add(input.NfoDependencies??throw new IOException("United profile NFO dependencies missing"));
+                    profileNfoPaths.UnionWith(input.NfoPaths??throw new IOException("United profile NFO paths missing"));
+                    if(profileNfoPaths.Count>SharedExternalInventory.Limit)throw new IOException("United NFO path budget exceeded");
                     externalSources.Add(new{profile,nfoCandidates=external.Nfo.Candidates,nfoPresent=external.Nfo.Present,languageRecords=external.Language.Count,languageFilePresent=external.Language.FilePresent});
                     nativeFamilies.Add(new{profile,episodes=family.Episodes,collectionRoots=family.CollectionRoots,collectionEdges=family.CollectionEdges});
                     nativeResume.Add(new{profile,resumeRows=resume.ResumeRows,fallbackRows=resume.FallbackRows,nextUpRows=resume.NextUpRows,historyCandidates=resume.HistoryCandidates,historyAuthorized=resume.HistoryAuthorized,hiddenRoots=resume.HiddenRoots,removedRoots=resume.RemovedRoots});
@@ -156,6 +159,7 @@ public sealed partial class MisioFlixCatalogService
 #if UNITED_ENGINE_DEVELOPMENT
             SharedFamilyStageSummary? sharedFamily=null;string? sharedFamilyError=null;
             PrivateDependencyStageSummary[] privateDependencies=[];SharedExternalSummary? sharedExternal=null;
+            NfoWatcherCoverage? watcherCoverage=null;
             if(complete)
             {
                 try
@@ -194,6 +198,17 @@ public sealed partial class MisioFlixCatalogService
                     var languageRows=languageSnapshot.Items.Select(x=>new LanguageSourceRow(Guid.Parse(x.Key),x.Value.pl,x.Value.en,x.Value.partial,x.Value.other_audio,x.Value.other_subtitles)).ToArray();
                     var externalInventory=SharedExternalInventory.Build(inventory,candidates,nfos.VerifiedFiles(),profileNfos,
                         language,languageRows,config,missing,cancel);
+                    profileNfoPaths.UnionWith(nfos.VerifiedPaths());
+                    if(profileNfoPaths.Count>SharedExternalInventory.Limit)throw new IOException("United NFO path budget exceeded");
+                    // Recheck the union, including profile-only folder
+                    // classifier inputs that may not be native family paths.
+                    var expectedFiles=externalInventory.Edges.Where(e=>e.Kind==SharedExternalKind.Nfo)
+                        .Select(e=>new NfoObservedFile(e.Source,e.Content)).Distinct().ToArray();
+                    if(!new NfoContentObservation(cancel).RecheckFiles(expectedFiles,profileNfoPaths)||!current())
+                        throw new IOException("United NFO source changed after profile preparation");
+                    watcherCoverage=MisioFlixUnitedChanges.AuditNfoWatchers(config,profileNfoPaths,cancel);
+                    if(watcherCoverage.Candidates!=externalInventory.Summary.NfoCandidates)
+                        throw new IOException("United NFO watcher coverage count differs");
                     await VerifyUnitedAdministratorAsync(origin,auth,administrator,cancel).ConfigureAwait(false);
                     if(!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id)))throw new IOException("United profiles changed");
                     var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel).ConfigureAwait(false);
@@ -217,6 +232,21 @@ public sealed partial class MisioFlixCatalogService
                     unmappedNfo=sharedExternal.UnmappedNfo,languageRecords=sharedExternal.LanguageRecords,languageEdges=sharedExternal.LanguageEdges,
                     unmappedLanguage=sharedExternal.UnmappedLanguage,nativeWithoutPath=sharedExternal.NativeWithoutPath,
                     folderChecks=sharedExternal.FolderChecks,folderSources=sharedExternal.FolderSources,unattributedNfo=sharedExternal.UnattributedNfo
+                },checkpointReadiness=new
+                {
+                    authoritative=false,
+                    // Coverage and source observation are not proof that
+                    // every authoritative field was consumed by the producer.
+                    nfoContentRechecked=sharedExternal is not null,
+                    blockers=(watcherCoverage?.AllCovered==true?Array.Empty<string>():new[]{"nfo-watcher-coverage"})
+                        .Concat(new[]{"source-consumption-proof","shared-metadata-coverage","authoritative-publication-not-integrated"}).ToArray(),
+                    nfoWatchers=watcherCoverage is null?null:new
+                    {
+                        registrationCurrent=watcherCoverage.RegistrationCurrent,roots=watcherCoverage.Roots,
+                        missingRoots=watcherCoverage.MissingRoots,failedRoots=watcherCoverage.FailedRoots,
+                        candidates=watcherCoverage.Candidates,covered=watcherCoverage.Covered,outside=watcherCoverage.Outside,
+                        uncertainPaths=watcherCoverage.UncertainPaths,allCovered=watcherCoverage.AllCovered
+                    }
                 },privateDependencies=privateDependencies.Select(x=>new{profile=x.Profile,history=x.History,watchlist=x.Watchlist,mal=x.Mal,collections=x.Collections,unresolved=x.Unresolved}),
 #endif
                 results=report};

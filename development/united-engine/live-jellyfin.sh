@@ -49,4 +49,5 @@ MF_LIVE_WORK="$work" MF_LIVE_ORIGIN=http://127.0.0.1:18096 node development/unit
 grep -q '^MF_LIVE_SHARED_FAMILY ' "$work/live-result.log"
 grep -q '^MF_LIVE_SHARED_EXTERNAL ' "$work/live-result.log"
 grep -q '^MF_LIVE_FOLDER_NFO ' "$work/live-result.log"
+grep -q '^MF_LIVE_CHECKPOINT_READINESS ' "$work/live-result.log"
 grep -q '^MF_LIVE_COMPLETE ' "$work/live-result.log"

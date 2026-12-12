@@ -157,26 +157,75 @@ public sealed class MisioFlixUnitedChanges : IHostedService
     private string? _configurationStamp;
     private int _rebuildNfoWatchers;
     private readonly List<FileSystemWatcher> _nfoWatchers=new();
-    private void DisposeNfoWatchers(){foreach(var watcher in _nfoWatchers)watcher.Dispose();_nfoWatchers.Clear();}
+#if UNITED_ENGINE_DEVELOPMENT
+    private string? _watchRootStamp;
+    private static NfoWatcherRegistration? _watchRegistration;
+    internal static NfoWatcherCoverage AuditNfoWatchers(string configuration,IReadOnlyCollection<string> candidates,CancellationToken cancel)
+    {
+        var registration=Volatile.Read(ref _watchRegistration);
+        return NfoWatcherCoverageCheck.Audit(registration,configuration,candidates,cancel,
+            ()=>ReferenceEquals(Volatile.Read(ref _watchRegistration),registration));
+    }
+#endif
+    private void DisposeNfoWatchers()
+    {
+#if UNITED_ENGINE_DEVELOPMENT
+        Volatile.Write(ref _watchRegistration,null);
+#endif
+        foreach(var watcher in _nfoWatchers)watcher.Dispose();_nfoWatchers.Clear();
+    }
     private void WatchConfiguration()
     {
-        var config=Plugin.Instance?.Configuration;if(config is null)return;
+        var config=Plugin.Instance?.Configuration;
+        if(config is null)
+        {
+#if UNITED_ENGINE_DEVELOPMENT
+            if(Volatile.Read(ref _watchRegistration) is not null)
+            {DisposeNfoWatchers();ExternalSharedChanged();_configurationStamp=null;_watchRootStamp=null;}
+#endif
+            return;
+        }
         // Fingerprint only catalog-relevant configuration, not token/secret fields.
 #if UNITED_ENGINE_DEVELOPMENT
         var stamp=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(config.UnitedCatalogSourceBytes()));
 #else
         var stamp=JsonSerializer.Serialize(new{config.Enabled,config.LibraryPathsConfigured,config.LibraryPathsRevision,config.LibraryPaths,config.AnimeRoot,config.AnimeOriginalRoot,config.JellyfinLoopbackUrl,config.RecommendationSets,config.RecommendationGenres,config.HomeCarouselOrder,config.HiddenHomeCarousels});
 #endif
+#if UNITED_ENGINE_DEVELOPMENT
+        // Native library roots are authoritative for all media categories,
+        // not just configured anime paths. Sample the small virtual-folder
+        // list, never the media library, on the existing configuration tick.
+        var configured=(config.LibraryPathsConfigured?(config.LibraryPaths??new()).SelectMany(x=>(x.Paths??new()).Concat(x.JellyfinPaths??new())):new[]{config.AnimeRoot,config.AnimeOriginalRoot});
+        var requested=configured.Concat(_library.GetVirtualFolders().Where(v=>v.Locations is not null).SelectMany(v=>v.Locations!))
+            .Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct(NfoWatcherCoverageCheck.PathComparer).ToArray();
+        var normalized=requested.Select(NfoWatcherCoverageCheck.Normalize).ToArray();
+        var rootCandidates=normalized.Where(x=>x is not null).Select(x=>x!).Distinct(NfoWatcherCoverageCheck.PathComparer).OrderBy(x=>x,NfoWatcherCoverageCheck.PathComparer).ToArray();
+        var existing=rootCandidates.Where(Directory.Exists).ToArray();
+        int missing=normalized.Count(x=>x is null)+rootCandidates.Length-existing.Length;
+        var rootStamp=JsonSerializer.Serialize(new{roots=rootCandidates,existing,missing});
+#endif
         var rebuild=Interlocked.Exchange(ref _rebuildNfoWatchers,0)!=0;
+#if UNITED_ENGINE_DEVELOPMENT
+        if(!rebuild&&stamp==_configurationStamp&&rootStamp==_watchRootStamp&&Volatile.Read(ref _watchRegistration) is {Ready:true})return;
+        _watchRootStamp=rootStamp;
+#else
         if(!rebuild&&stamp==_configurationStamp)return;
+#endif
         var changed=_configurationStamp is not null;_configurationStamp=stamp;
 #if UNITED_ENGINE_DEVELOPMENT
         // Config updates and watcher coverage transitions are shared uncertainty.
         CurrentIngress?.ConfigurationChanged();
 #endif
         DisposeNfoWatchers();
+#if UNITED_ENGINE_DEVELOPMENT
+        var paths=existing;
+        var registering=new NfoWatcherRegistration(stamp,[],missing,0,false);
+        Volatile.Write(ref _watchRegistration,registering);
+        var installed=new List<string>();int failed=0;
+#else
         var paths=(config.LibraryPathsConfigured?(config.LibraryPaths??new()).SelectMany(x=>(x.Paths??new()).Concat(x.JellyfinPaths??new())):new[]{config.AnimeRoot,config.AnimeOriginalRoot})
             .Where(x=>!string.IsNullOrWhiteSpace(x)&&Directory.Exists(x)).Distinct(OperatingSystem.IsWindows()?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal);
+#endif
         foreach(var path in paths)
         {
             try
@@ -194,19 +243,28 @@ public sealed class MisioFlixUnitedChanges : IHostedService
                 watcher.Error+=(_,_)=>{
                     Interlocked.Exchange(ref _rebuildNfoWatchers,1);UnitedSourceClock.TouchShared("nfo-watcher-error");
 #if UNITED_ENGINE_DEVELOPMENT
+                    Volatile.Write(ref _watchRegistration,null);
                     ExternalSharedChanged();
 #endif
                 };
                 _nfoWatchers.Add(watcher);watcher.EnableRaisingEvents=true;
+#if UNITED_ENGINE_DEVELOPMENT
+                installed.Add(path);
+#endif
             }
             catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or ArgumentException or PlatformNotSupportedException or InvalidOperationException or System.ComponentModel.Win32Exception)
             {
 #if UNITED_ENGINE_DEVELOPMENT
-                ExternalSharedChanged();
+                failed++;ExternalSharedChanged();
 #endif
                 /* periodic proof remains the fallback */
             }
         }
+#if UNITED_ENGINE_DEVELOPMENT
+        // If a watcher reported an error while being installed, do not
+        // overwrite its invalidation with a seemingly complete snapshot.
+        Interlocked.CompareExchange(ref _watchRegistration,new NfoWatcherRegistration(stamp,installed.ToArray(),missing,failed,true),registering);
+#endif
         if(changed)UnitedSourceClock.TouchShared();
     }
     private static void NfoChanged(object sender,FileSystemEventArgs args)
@@ -257,7 +315,7 @@ public sealed class MisioFlixUnitedChanges : IHostedService
         try{while(await timer.WaitForNextTickAsync(cancel).ConfigureAwait(false)){
             try{WatchConfiguration();}catch(InvalidOperationException){_configurationStamp=null;UnitedSourceClock.TouchShared();
 #if UNITED_ENGINE_DEVELOPMENT
-                ExternalSharedChanged();
+                Volatile.Write(ref _watchRegistration,null);ExternalSharedChanged();
 #endif
             }
 #if UNITED_ENGINE_DEVELOPMENT

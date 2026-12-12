@@ -88,6 +88,13 @@ internal sealed class NfoContentObservation(CancellationToken cancel)
         _verified=true;
         return Evidence(VerifiedFiles(),VerifiedFolders());
     }
+    // Raw paths are returned only to this administrative request for a
+    // watcher audit and final content comparison; never serialize them.
+    internal string[] VerifiedPaths()
+    {
+        if(!_verified)throw new InvalidOperationException("United NFO observation not verified");
+        return _files.Keys.ToArray();
+    }
     internal FolderNfoCheck[] VerifiedFolders()
     {
         if(!_verified)throw new InvalidOperationException("United NFO observation not verified");
@@ -97,6 +104,22 @@ internal sealed class NfoContentObservation(CancellationToken cancel)
     {
         if(!_verified)throw new InvalidOperationException("United NFO observation not verified");
         return _files.Select(x=>new NfoObservedFile(PathDigest(x.Key),x.Value)).OrderBy(x=>x.Key,StringComparer.Ordinal).ToArray();
+    }
+    internal bool RecheckFiles(IReadOnlyCollection<NfoObservedFile> expected,IReadOnlyCollection<string> paths)
+    {
+        if(_sealed)throw new InvalidOperationException("United NFO recheck sealed");
+        var byKey=expected.ToDictionary(x=>x.Key,StringComparer.Ordinal);
+        var seen=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var path in paths)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var key=PathDigest(path);
+            if(!seen.Add(key))continue;
+            if(!byKey.TryGetValue(key,out var file))return false;
+            var bytes=Load(path);
+            if(file.Content!=(bytes is null?null:Digest(bytes)))return false;
+        }
+        return seen.Count==byKey.Count;
     }
     internal static NfoContentEvidence Evidence(IReadOnlyCollection<NfoObservedFile> files,IReadOnlyCollection<FolderNfoCheck>? folders=null)
     {

@@ -36,6 +36,7 @@
     <Compile Include="../../development/united-engine/SharedFamilyInventory.cs" Link="SharedFamilyInventory.cs" />
     <Compile Include="../../development/united-engine/PrivateDependencyInventory.cs" Link="PrivateDependencyInventory.cs" />
     <Compile Include="../../development/united-engine/SharedExternalInventory.cs" Link="SharedExternalInventory.cs" />
+    <Compile Include="../../development/united-engine/NfoWatcherCoverage.cs" Link="NfoWatcherCoverage.cs" />
     <Compile Include="../../development/united-engine/MalSources.cs" Link="MalSources.cs" />
     <Compile Include="../../development/united-engine/MalFull.cs" Link="MalFull.cs" />
     <Compile Include="../../development/united-engine/NfoSources.cs" Link="NfoSources.cs" />

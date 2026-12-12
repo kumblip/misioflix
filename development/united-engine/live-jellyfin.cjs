@@ -367,7 +367,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  // treat a partial report as success.
  const familyPrepared=await wait('verified native family preparation',async()=>{
    const r=await post('/MisioFlix/api/catalog/united/prepare?refresh=false',undefined,admin.token);
-   return r.data?.complete?r.data:null;
+   return r.data?.complete&&r.data.checkpointReadiness?.nfoWatchers?.outside===0?r.data:null;
  },60000);
  const familyAdmin=familyPrepared.nativeFamilies.find(x=>compact(x.profile)===admin.id),familyLimited=familyPrepared.nativeFamilies.find(x=>compact(x.profile)===limited.id);
  assert.equal(familyAdmin.episodes,2);assert.equal(familyLimited.episodes,0);
@@ -459,6 +459,13 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(folderAudit.unmapped,externalMap.unmappedNfo);assert.ok(externalMap.unattributedNfo>=folderAudit.unexplainedAtLeast);
  assert.ok(folderAudit.checks>0&&folderAudit.negative>0,'Expected actual negative folder classifier observations');
  console.log('MF_LIVE_FOLDER_NFO '+JSON.stringify({...folderAudit,unattributed:externalMap.unattributedNfo}));
+ const readiness=familyPrepared.checkpointReadiness,watches=readiness.nfoWatchers;
+ assert.equal(readiness.authoritative,false);assert.equal(readiness.nfoContentRechecked,true);
+ assert.equal(watches.registrationCurrent,true);assert.equal(watches.candidates,externalMap.nfoCandidates);
+ assert.equal(watches.outside,0);assert.equal(watches.covered+watches.uncertainPaths,watches.candidates);
+ assert.ok(watches.roots>=4,'native A/B/C libraries plus configured watcher root');
+ assert.ok(readiness.blockers.includes('source-consumption-proof')&&readiness.blockers.includes('shared-metadata-coverage'));
+ console.log('MF_LIVE_CHECKPOINT_READINESS '+JSON.stringify(readiness));
  const resumeAdmin=familyPrepared.nativeResume.find(x=>compact(x.profile)===admin.id),resumeLimited=familyPrepared.nativeResume.find(x=>compact(x.profile)===limited.id);
  assert.ok(resumeAdmin&&resumeLimited);
  assert.equal(resumeLimited.nextUpRows,0);

@@ -103,6 +103,7 @@ try
     SharedFamilyInventoryTests.Run();
     PrivateDependencyInventoryTests.Run();
     SharedExternalInventoryTests.Run();
+    NfoWatcherCoverageTests.Run(directory);
     MalSourceTests.Run(directory);
     MalFullTests.Run(directory);
     NfoSourceTests.Run(directory);

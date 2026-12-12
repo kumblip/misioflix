@@ -22,6 +22,13 @@ internal static class ExternalCatalogObservationTests
             var created=New();created.Track(absent);File.WriteAllText(absent,"<season/>");
             Check(created.Seal() is null,"new fallback candidate detected");
             var deleted=New();deleted.Track(absent);File.Delete(absent);Check(deleted.Seal() is null,"removed candidate detected");
+            var recheck=New();recheck.Track(path);recheck.Track(absent);Check(recheck.Seal() is not null,"recheck fixture sealed");
+            var verifiedFiles=recheck.VerifiedFiles();var verifiedPaths=recheck.VerifiedPaths();
+            Check(New().RecheckFiles(verifiedFiles,verifiedPaths),"all candidate contents rechecked");
+            Check(!New().RecheckFiles(verifiedFiles,[path]),"missing candidate path refused");
+            File.WriteAllText(absent,"<season/>");
+            Check(!New().RecheckFiles(verifiedFiles,verifiedPaths),"profile-only candidate creation refused");
+            File.Delete(absent);
             var folderId=Guid.NewGuid();var folderPath=Path.Combine(folder,"classified");Directory.CreateDirectory(folderPath);
             var negative=New();Check(negative.ClassifyFolder(folderId,folderPath)==""&&negative.Seal() is {Candidates:2,Present:0}&&
                 negative.VerifiedFolders().Single().Type=="","absent files yield observed negative folder classification");
