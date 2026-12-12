@@ -36,7 +36,7 @@ function simulatedIDB(){
   const schema=t.db.schemas.get(name),data=t.data.get(name);
   function key(value){return Array.isArray(schema.keyPath)?schema.keyPath.map(k=>value[k]):value[schema.keyPath];}
   return {name,
-   count:()=>t.queue(()=>data.size),
+   count:q=>t.queue(()=>q===undefined?data.size:[...data.values()].filter(x=>matches(x.key,q)).length),
    get:k=>{reads.point.push([name,clone(k)]);if(name==='shared')reads.sharedGet++;return t.queue(()=>clone(data.get(keyOf(k))?.value));},
    getAll:(q,count)=>{reads.all.push(name);return t.queue(()=>{const list=[...data.values()].filter(x=>q===undefined||matches(x.key,q)).sort((a,b)=>keyOf(a.key)<keyOf(b.key)?-1:keyOf(a.key)>keyOf(b.key)?1:0).slice(0,count);if(name==='shared')reads.bulkShared.push(list.map(x=>x.key));return list.map(x=>clone(x.value));});},
    getAllKeys:api.noBulk?undefined:(q,count)=>{reads.keyRanges.push([name,q,count]);return t.queue(()=>[...data.values()].filter(x=>q===undefined||matches(x.key,q)).sort((a,b)=>keyOf(a.key)<keyOf(b.key)?-1:keyOf(a.key)>keyOf(b.key)?1:0).slice(0,count).map(x=>clone(x.key)));},
@@ -375,4 +375,28 @@ test('F.3b.4c framed verified batches preserve canonical strings, reject gaps, d
  const special=createWorkerReceiver(scope);special.consume(0,frameWorkerBatch([raw]));
  const meta=new TextEncoder().encode(JSON.stringify({revision:state.revision,headerHash:state.headerHash,headerJson:state.headerJson,count:1,bytes:state.bytes})).buffer;
  assert.equal(special.finish(meta,1).entries.get(raw.id).json,raw.json);
+});
+
+test('F.3b.7c full replacement proves exclusive row ownership, rebuilds references and rolls back atomically',async()=>{
+ const f=simulatedIDB();global.indexedDB=f.api;global.IDBKeyRange=f.range;
+ const name='mf-f3b7c-exclusive-test',storage=U.indexedDBStorage({dbName:name}),key=S+':'+A,other=S+':'+B;
+ const a=snapshot(header(A),[row(),row(1,J)]),b=snapshot(header(A,9),[row(8,J)]),c=snapshot(header(B),[row(9),row(9,J)]);
+ try{
+  await storage.write(key,packet(a),2000);
+  f.reads.count=f.reads.sharedGet=0;f.reads.all.length=0;
+  await storage.write(key,packet(b),1000);
+  assert.equal(f.reads.count,0);assert.equal(f.reads.sharedGet,0);assert.ok(!f.reads.all.includes('rows'));
+  assert.equal(f.records(name,'shared').length,1);assert.equal(f.records(name,'shared')[0].refs,1);
+  assert.equal((await storage.read(key)).revision,b.revision);
+  f.api.failAfter={name:'shared',count:0};
+  await assert.rejects(storage.write(key,packet(a),2000),/fixture delayed write failed/);
+  f.api.failAfter=null;
+  assert.equal((await storage.read(key)).revision,b.revision);
+  assert.equal(f.records(name,'shared').length,1);assert.equal(f.records(name,'rows').length,1);
+  await storage.write(other,packet(c),2000);f.reads.count=0;
+  await storage.write(key,packet(a),2000);assert.ok(f.reads.count>0);
+  assert.equal(f.records(name,'rows').length,4);assert.ok(f.records(name,'shared').every(x=>x.refs===2));
+  await U.decode(await storage.read(key),null,{server:S,profile:A});
+  const restored=await U.decode(await storage.read(other),null,{server:S,profile:B});assert.equal(restored.revision,c.revision);
+ }finally{delete global.indexedDB;delete global.IDBKeyRange;}
 });
