@@ -6,7 +6,7 @@ const source=fs.readFileSync(path.resolve(__dirname,'../../src/Jellyfin.Plugin.M
 const homeSource=fs.readFileSync(path.resolve(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
 const poolStart=homeSource.indexOf('  function imageFor('),poolEnd=homeSource.indexOf('  function ensureHomeCollectionPreviewObserver(){',poolStart),rendererStart=homeSource.indexOf('  let visiblePosterLoader;'),rendererEnd=homeSource.indexOf('    const stats=[];',rendererStart);
 assert.ok(poolStart>=0&&poolEnd>poolStart&&rendererStart>poolEnd&&rendererEnd>rendererStart);
-const rendererFixture=`(()=>{const owner='token',currentToken=()=>owner,registryIdentity=()=> 'server:user:'+owner,validId=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id),compactId=id=>id.replace(/-/g,''),own=(tag,cls)=>{const n=document.createElement(tag);n.className=cls;return n;},set=(n,k,v)=>{n.setAttribute(k,v);return n;},nativeDetails=()=> '#',queueHomeCollectionPreview=()=>{},adaptiveDelay=()=>0,recommendationCardInFlight=new Map(),rows=new Map(),recommendationRows=new Map(),adaptiveMetrics={posterSrcAssignments:0};let startupProbe=null;\n${homeSource.slice(poolStart,poolEnd)}\n${homeSource.slice(homeSource.indexOf('  function paintHomeCollectionPreview('),rendererStart)}\n${homeSource.slice(rendererStart,rendererEnd)}\nreturn link;}\nwindow.__mfRenderer={imageFor,makePoster,trackPoster,offerSharedPoster,sharedPosterStats,stats:()=>visiblePosterLoader?.stats(),note:r=>visiblePosterLoader?.note(r),stop:()=>{visiblePosterLoader?.stop();posterUpgradeLoader?.stop();},upgrades:()=>posterUpgradeLoader?.stats(),budget:()=>getPosterBudget(),mountPrimaryPoster,paintHomeCollectionPreview,shareDiscardedPosters,metrics:adaptiveMetrics,probe:p=>startupProbe={posterReplaced:p.replaced}};})();`;
+const rendererFixture=`(()=>{const owner='token',currentToken=()=>owner,registryIdentity=()=> 'server:user:'+owner,validId=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id),compactId=id=>id.replace(/-/g,''),own=(tag,cls)=>{const n=document.createElement(tag);n.className=cls;return n;},set=(n,k,v)=>{n.setAttribute(k,v);return n;},nativeDetails=()=> '#',queueHomeCollectionPreview=()=>{},adaptiveDelay=()=>0,recommendationCardInFlight=new Map(),rows=new Map(),recommendationRows=new Map(),adaptiveMetrics={posterSrcAssignments:0};let startupProbe=null;\n${homeSource.slice(poolStart,poolEnd)}\n${homeSource.slice(homeSource.indexOf('  function paintHomeCollectionPreview('),rendererStart)}\n${homeSource.slice(rendererStart,rendererEnd)}\nreturn link;}\nwindow.__mfRenderer={imageFor,makePoster,trackPoster,offerSharedPoster,sharedPosterStats,stats:()=>visiblePosterLoader?.stats(),note:(r,priority)=>visiblePosterLoader?.note(r,priority),stop:()=>{visiblePosterLoader?.stop();posterUpgradeLoader?.stop();},upgrades:()=>posterUpgradeLoader?.stats(),budget:()=>getPosterBudget(),mountPrimaryPoster,paintHomeCollectionPreview,shareDiscardedPosters,metrics:adaptiveMetrics,probe:p=>startupProbe={posterReplaced:p.replaced}};})();`;
 const reference=process.env.MF_POSTER_REFERENCE?fs.readFileSync(process.env.MF_POSTER_REFERENCE,'utf8'):null;
 const samples=Math.max(1,Number(process.env.MF_POSTER_SAMPLES)||3);
 // Deterministic RGB PNG with a gradient and textured bands, no external asset.
@@ -47,6 +47,31 @@ const server=http.createServer((req,res)=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({headless:true});
  try{
   const summaries=[];
+  // F.3b.7a: before any animation frame, only actually visible, valid
+  // images receive their source and high priority, within the mount budget.
+  for(const width of [320,800]){
+   const context=await browser.newContext({viewport:{width,height:600}});
+   const page=await context.newPage();await page.goto('http://127.0.0.1:'+server.address().port);
+   const result=await page.evaluate(async()=>{
+    const D=window.MisioFlixDiagnostics,gate=D.createVisiblePosterLoader(window),priority=D.createHomePosterPriority(window,()=>true,4);
+    const rail=document.querySelector('#rail'),lower=document.querySelector('#lower'),assigned=[];
+    let frame=false;requestAnimationFrame(()=>{frame=true;});
+    for(const area of [rail,lower])for(let i=0;i<10;i++){
+     const card=document.createElement('article');card.className='mf-home-card';
+     const img=document.createElement('img');img.className='mf-home-cover';img.loading='lazy';
+     card.append(img);area.append(card);
+     gate.defer(img,()=>{assigned.push({area:area.id,i,frame,priority:img.fetchPriority});img.src='/poster/early/'+area.id+'/'+i;},()=>true);
+    }
+    priority.note(lower);gate.note(lower,priority);priority.note(rail);gate.note(rail,priority);gate.note(rail,priority);
+    await Promise.resolve();
+    const early=assigned.slice(),stats=gate.stats();
+    gate.stop();priority.stop();return {early,stats};
+   });
+   assert.equal(result.early.length,width===320?2:4,JSON.stringify(result));
+   assert.ok(result.early.every(x=>x.area==='rail'&&!x.frame&&x.priority==='high'),JSON.stringify(result));
+   assert.equal(result.stats.startupAdmissions,result.early.length);assert.equal(result.stats.speculative,0);
+   console.log('MF_POSTER_EARLY '+JSON.stringify({width,...result}));await context.close();
+  }
   for(const device of [{name:'desktop',width:800,height:600,visible:4},{name:'mobile-viewport',width:320,height:640,visible:2}])for(let sample=0;sample<samples;sample++)for(const mode of (sample===0?(device.visible===4?['lazy','priority','failure']:['priority']):[]).concat(reference?(sample%2?['gated','reference']:['reference','gated']):['gated'])){
    const context=await browser.newContext({viewport:{width:device.width,height:device.height},deviceScaleFactor:device.visible===2?2:1,isMobile:device.visible===2,hasTouch:device.visible===2});
    const page=await context.newPage(),origin='http://127.0.0.1:'+server.address().port;

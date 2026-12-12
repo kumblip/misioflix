@@ -7343,7 +7343,7 @@
   }
 
   let startupProbe=null,startupPosterPriority=null;
-  function noteStartupRail(area,kind){startupProbe?.note(area,kind);startupPosterPriority?.note(area);visiblePosterLoader?.note?.(area);if(kind===1&&partialCurrent(unitedState))unitedState.startupGate?.watch(area);}
+  function noteStartupRail(area,kind){startupProbe?.note(area,kind);startupPosterPriority?.note(area);visiblePosterLoader?.note?.(area,startupPosterPriority);if(kind===1&&partialCurrent(unitedState))unitedState.startupGate?.watch(area);}
   function mount(host){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.mount');try{
     if(mounting)return;
     mounting=true;

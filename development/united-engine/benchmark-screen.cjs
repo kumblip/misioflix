@@ -125,6 +125,7 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
   window.__screenStore=store;const views=V.create(store);
   const mark=(event,counts={})=>{events.push({event,seconds:now(),...counts});stamp(event);};
   const layout=D.createHomeStartupProbe(window,1,mark),posters=D.createPosterStartupProbe(window,layout.mark),screen=D.createHomeScreenProbe(window,layout.mark);
+  const priority=D.createHomePosterPriority(window);
   R.probe({replaced:(a,b)=>{posters.replaced(a,b);screen.replaced();}});
   if(warm){const discarded=[...root.children];root.replaceChildren();for(const node of discarded)R.shareDiscardedPosters(node);}else root.replaceChildren();
   const hero=document.createElement('div');hero.className='hero';hero.textContent='Synthetic home';root.append(hero);
@@ -147,7 +148,7 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
       row.entries=items.map(item=>{const node=make(item);row.area.append(node);return {item,node,mode:'latest'};});
     }
     if(kind===1)previewCards+=row.expanding?items.length-row.originalDepth:items.length;
-    layout.note(row.area,kind);posters.note(row.area,kind);screen.note(row.area,kind);R.note(row.area);if(kind===1)gate?.watch(row.area);
+    layout.note(row.area,kind);posters.note(row.area,kind);screen.note(row.area,kind);priority.note(row.area);R.note(row.area,priority);if(kind===1)gate?.watch(row.area);
   };
   let committed=false,partialError=null,peak=0,active=0,startupProof=null;
   const reader=U.createPartialReader({getSession:()=>cfg.session,storage:disk,transport:transport('/partial')});
@@ -179,8 +180,8 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
   while(!marks['home-screen-all-posters']&&!marks['home-screen-timeout']&&performance.now()<deadline)await new Promise(r=>setTimeout(r,20));
   const settled=events.find(e=>e.event==='home-screen-settled');
   const resource=performance.getEntriesByType('resource').filter(e=>e.startTime>=begin&&new URL(e.name).pathname.startsWith('/Items/'));
-  const result={marks,phases,workerMetrics,railPhases,previewCards,reusedCards,reusedPosters,expandedCards,expansionPreserved,longTaskTimeline:longTasks.filter(x=>x.at>=begin).map(x=>({at:(x.at-begin)/1000,duration:x.duration/1000})),gateReason:gate?.reason(),settled,peakPartial:peak,partialError,stats:store.stats(),longTasks:longTasks.filter(x=>x.at>=begin).map(x=>x.duration/1000),posterResources:resource.length,posterTransferBytes:resource.reduce((s,e)=>s+e.transferSize,0),secure:isSecureContext,viewport:{w:innerWidth,h:innerHeight,dpr:devicePixelRatio}};
-  screen.stop();layout.stop();posters.stop();po.disconnect();await store.flush();result.durableSeconds=now();result.publishedRevision=store.revision();result.durableRevision=await disk.readRevision(cfg.session.server+':'+cfg.session.profile);return result;
+  const result={marks,phases,workerMetrics,railPhases,posterLoader:R.stats(),previewCards,reusedCards,reusedPosters,expandedCards,expansionPreserved,longTaskTimeline:longTasks.filter(x=>x.at>=begin).map(x=>({at:(x.at-begin)/1000,duration:x.duration/1000})),gateReason:gate?.reason(),settled,peakPartial:peak,partialError,stats:store.stats(),longTasks:longTasks.filter(x=>x.at>=begin).map(x=>x.duration/1000),posterResources:resource.length,posterTransferBytes:resource.reduce((s,e)=>s+e.transferSize,0),secure:isSecureContext,viewport:{w:innerWidth,h:innerHeight,dpr:devicePixelRatio}};
+  screen.stop();layout.stop();posters.stop();priority.stop();po.disconnect();await store.flush();result.durableSeconds=now();result.publishedRevision=store.revision();result.durableRevision=await disk.readRevision(cfg.session.server+':'+cfg.session.profile);return result;
  },{warm,preview,gated,worker,wireWorker,reusePreview,expandPreview});
  page.off('pageerror',listener);assert.deepEqual(errors,[]);assert.ok(result.settled&&result.settled.loaded===result.settled.posters&&result.settled.rails===2,JSON.stringify(result));assert.ok(result.marks['home-screen-all-posters']>=result.marks.catalogReady);assert.ok(result.peakPartial<=3);assert.equal(result.partialError,null);
  assert.ok(result.marks['home-screen-visible-all-posters']<=result.marks['home-screen-all-posters'],'visual marker missing or later than committed screen');

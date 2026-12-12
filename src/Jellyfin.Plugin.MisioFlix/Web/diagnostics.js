@@ -266,10 +266,10 @@
   function createVisiblePosterLoader(win,{allowSpeculation=()=>true,onReuse=()=>{},budget=createPosterBudget()}={}){
     if(typeof win.IntersectionObserver!=='function'||typeof win.MutationObserver!=='function'||!win.document?.documentElement)return null;
     const doc=win.document,root=doc.documentElement,selector='[data-mf-poster-pending]';
-    const pending=new WeakMap(),observed=new Set(),areas=new Set(),rails=new Set(),railState=new WeakMap(),verticalState=new WeakMap(),speculative=new Map();let frame=0,stopped=false,motion=null,lastInput=-Infinity,armed=false;
+    const pending=new WeakMap(),observed=new Set(),areas=new Set(),rails=new Set(),railState=new WeakMap(),verticalState=new WeakMap(),speculative=new Map(),startupAreas=new Map();let frame=0,stopped=false,motion=null,lastInput=-Infinity,armed=false,startupScheduled=false;
     const clock=()=>win.performance?.now?.()??Date.now();
     const inputEvents=['wheel','touchmove','pointerdown','keydown'];
-    const stats={visible:0,speculative:0,reused:0,promoted:0,horizontal:0,vertical:0,railScans:0,geometryReads:0,settledWakeups:0,ignoredSettled:0,visibleWaits:0,capacityWakeups:0,cancelled:0};
+    const stats={visible:0,speculative:0,reused:0,promoted:0,horizontal:0,vertical:0,railScans:0,geometryReads:0,settledWakeups:0,ignoredSettled:0,visibleWaits:0,capacityWakeups:0,cancelled:0,startupAdmissions:0};
     const scrollPosition=node=>node===doc?(win.scrollY??doc.scrollingElement?.scrollTop??0):(node?.scrollTop||0);
     function rememberVertical(node,reset=false){if(node&&(reset||!verticalState.has(node)))verticalState.set(node,{top:scrollPosition(node),at:null});}
     rememberVertical(doc);
@@ -465,15 +465,41 @@
       for(const [img,bounds] of ready)admit(img,false,bounds);
       for(const {img,bounds} of ahead)if(admit(img,true,bounds))motion.remaining--;
     }
-    function note(area){
+    // A bounded first-screen pass starts network requests before the next
+    // animation frame. Coalesce notes and read all geometry before writing src.
+    // The usual IO/frame path remains authoritative for later scrolling.
+    function flushStartup(){
+      startupScheduled=false;const batch=[...startupAreas];startupAreas.clear();
+      if(stopped||doc.hidden)return;
+      const ready=new Map();
+      for(const [area,priority] of batch){
+        if(!area.isConnected||!priority.active())continue;
+        for(const {img,bounds} of visiblePosterCards(win,area)){
+          if(!img||!pending.has(img)||!root.contains(img)||!pending.get(img).valid())continue;
+          if(img.checkVisibility&&!img.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))continue;
+          if(!ready.has(img))ready.set(img,{bounds,priority});
+        }
+      }
+      for(const [img,{bounds,priority}] of ready){
+        if(!priority.active())break;
+        if(!pending.has(img)||!root.contains(img)||!pending.get(img).valid())continue;
+        if(priority.promote(img)&&admit(img,false,bounds))stats.startupAdmissions++;
+      }
+    }
+    function note(area,priority=null){
       if(stopped||doc.hidden||!area?.isConnected||typeof win.requestAnimationFrame!=='function')return;
       if(!railState.has(area))railState.set(area,{left:area.scrollLeft||0,at:clock()});
-      rails.add(area);areas.add(area);schedule();
+      rails.add(area);areas.add(area);
+      if(priority?.active?.()){
+        startupAreas.set(area,priority);
+        if(!startupScheduled){startupScheduled=true;queueMicrotask(flushStartup);}
+      }
+      schedule();
     }
     function resume(){motion=null;lastInput=-Infinity;if(doc.hidden)for(const [img,job] of speculative)if(!job.promoted||!root.contains(img))cancelSpeculation(img);if(armed){armed=false;doc.removeEventListener('load',onSettled,true);doc.removeEventListener('error',onSettled,true);}if(!doc.hidden)for(const img of observed){io.unobserve(img);io.observe(img);}}
     doc.addEventListener('visibilitychange',resume);
     return {note,stats:()=>({...stats,active:speculative.size,armed,rails:rails.size}),defer(img,assign,valid=()=>true,speculate=true){if(stopped)return;pending.set(img,{assign,valid,speculate});img.dataset.mfPosterPending='1';watch(img);},stop(){
-      stopped=true;unsubscribe();motion=null;if(frame)win.cancelAnimationFrame(frame);frame=0;areas.clear();rails.clear();mo.disconnect();
+      stopped=true;unsubscribe();motion=null;if(frame)win.cancelAnimationFrame(frame);frame=0;areas.clear();startupAreas.clear();rails.clear();mo.disconnect();
       for(const img of speculative.keys())cancelSpeculation(img,false);io.disconnect();observed.clear();doc.removeEventListener('visibilitychange',resume);
       for(const name of inputEvents)win.removeEventListener?.(name,onInput,true);
       win.removeEventListener?.('scroll',onScroll,true);doc.removeEventListener('load',onSettled,true);doc.removeEventListener('error',onSettled,true);
@@ -485,13 +511,17 @@
     const stop=()=>{if(stopped)return;stopped=true;if(frame)win.cancelAnimationFrame(frame);pending.clear();for(const name of events)win.removeEventListener(name,stop,true);win.clearTimeout(timer);};
     const timer=win.setTimeout(stop,5000);
     for(const name of events)win.addEventListener(name,stop,true);
+    const active=()=>!stopped&&valid()&&!win.document?.hidden&&used<max;
+    function promote(img){
+      if(!active()||!img||img.complete&&img.naturalWidth>0||promoted.has(img))return false;
+      promoted.add(img);img.fetchPriority='high';img.loading='eager';if(++used>=max)stop();return true;
+    }
     function check(){frame=0;if(stopped||!valid()){stop();return;}
       for(const area of pending){for(const {img} of visiblePosterCards(win,area)){
-        if(!img||img.complete&&img.naturalWidth>0||promoted.has(img))continue;
-        promoted.add(img);img.fetchPriority='high';img.loading='eager';if(++used>=max){stop();return;}
+        promote(img);if(stopped)return;
       }}pending.clear();
     }
-    return {note(area){if(stopped||!valid()||!area)return;pending.add(area);if(!frame)frame=win.requestAnimationFrame(check);},stop};
+    return {active,promote,note(area){if(!active()||!area)return;pending.add(area);if(!frame)frame=win.requestAnimationFrame(check);},stop};
   }
   function createPosterStartupProbe(win,mark,valid=()=>true){
     const areas=new Map(),failed=new WeakSet(),failedCards=new WeakSet();let frame=0,stopped=false,cohort=null,first=false,settled=false;
