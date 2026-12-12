@@ -654,6 +654,21 @@ public sealed partial class MisioFlixWatchHistoryService : IHostedService
     }
     // Only the three fields used by recommendation frames are read from the
     // existing saved aggregate. Old finale rules must still go through Read.
+#if UNITED_ENGINE_DEVELOPMENT
+    internal static global::MisioFlix.United.Development.StoredRecommendationInput ObserveStoredRecommendation(Guid root,string json)
+    {
+        var t=JsonSerializer.Deserialize<Title>(json)??throw new IOException("Invalid stored recommendation history");
+        if(t.FinaleRulesVersion<176)return new(true,null);
+        var s=(t.SearchSummaries??BuildSearchSummaries(t,root)).GetValueOrDefault(root);
+        if(s is null)return new(true,null);
+        if(!s.HasLocalActivity&&t.Rounds.Count>0)
+        {
+            var round=t.Rounds[^1];
+            if(round.LastPlayback.HasValue||round.Items.Values.Any(e=>e.LastStarted.HasValue||e.Position>0))return new(true,null);
+        }
+        return new(false,new(s.State,s.MalStatus,s.HasLocalActivity));
+    }
+#endif
     public bool TryReadRecommendationSummary(Guid userId, BaseItem item, out SearchSummary? summary)
     {
         summary = null;

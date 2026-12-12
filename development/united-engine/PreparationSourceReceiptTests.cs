@@ -198,6 +198,37 @@ internal static class PreparationSourceReceiptTests
         Put("home-preferences","state",JsonSerializer.Serialize(new{Rules=otherRules,Unsupported=0}));
         Check(Refused(()=>HistoryAudit(historyInput,rulesHeader,historyRows)),
             "durable preference change invalidates old observation");
+        var frameHistory=new RecommendationHistoryInput("unwatched","on_hold",false);
+        Put("watch-history",movie.ToString("N"),JsonSerializer.Serialize(frameHistory));
+        Put("watch-history",series.ToString("N"),"{}");
+        var frames=new RecommendationProjectionInput(new Dictionary<Guid,RecommendationFrameSource>{
+            {movie,new(true,101,false,frameHistory)},{series,new(false,null,true,new("watched",null,true))}},
+            (key,json)=>json=="{}"?new(true,null):new(false,JsonSerializer.Deserialize<RecommendationHistoryInput>(json)));
+        JsonElement FrameHeader(bool next=false)=>JsonSerializer.SerializeToElement(new{schemaVersion=1,server=a.S,profile=a.P,
+            resume=new{items=Array.Empty<object>(),hidden=new[]{new{catalog_id=series.ToString("N"),next_up=next,position_ticks=100L}}}});
+        JsonElement FrameRow(Guid key,bool anime,int? malId,string fallback,bool resuming,string? localState)=>JsonSerializer.SerializeToElement(new{
+            id=key.ToString("N"),type="Movie",nativeType="Movie",watch_status="unwatched",
+            watch=new{anime,malId,watchStatus=fallback,resuming,localState}});
+        var movieFrame=FrameRow(movie,true,101,"unwatched",false,"started");
+        var seriesFrame=FrameRow(series,false,null,"started",true,"watched");
+        RecommendationProjectionAudit FrameAudit(RecommendationProjectionInput input,JsonElement header,IEnumerable<JsonElement> rows)
+        {
+            using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+            return EngineStore.VerifyRecommendationConsumption(db,tx,a,header,rows,input,CancellationToken.None);
+        }
+        var frameRows=new[]{movieFrame,seriesFrame};
+        Check(FrameAudit(frames,FrameHeader(),frameRows) is {Roots:2,DurableSummaries:1,LegacyFallbacks:1,Resuming:1},
+            "recommendation verifies durable pause and hidden native resume, exposes legacy fallback");
+        Check(Refused(()=>FrameAudit(frames,FrameHeader(true),frameRows)),"NextUp cannot impersonate actual resume");
+        Check(Refused(()=>FrameAudit(frames,FrameHeader(),[FrameRow(movie,true,101,"unwatched",false,null),seriesFrame])),
+            "paused MAL history must project started frame");
+        Check(Refused(()=>FrameAudit(frames,FrameHeader(),[FrameRow(movie,true,102,"unwatched",false,"started"),seriesFrame])),
+            "wrong recommendation MAL identity rejected");
+        Check(Refused(()=>FrameAudit(frames,FrameHeader(),[movieFrame])),"missing recommendation root rejected");
+        Check(Refused(()=>FrameAudit(frames,FrameHeader(),[movieFrame,FrameRow(series,false,null,"unwatched",false,"watched")])),
+            "hidden actual resume must decorate native recommendation");
+        Put("watch-history",movie.ToString("N"),JsonSerializer.Serialize(frameHistory with{Paused=null}));
+        Check(Refused(()=>FrameAudit(frames,FrameHeader(),frameRows)),"stale recommendation summary rejected against durable history");
         Console.WriteLine("All C# preparation source receipt tests passed.");
     }
 }

@@ -235,6 +235,8 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(prepared.data.sharedFamily.unsupportedProjectedRows,0);
  assert.equal(prepared.data.sharedFamily.unprojectedRoots,0);
  assert.deepEqual(prepared.data.checkpointReadiness.nativeProjection,{profiles:2,rows:36,nativeMedia:36,folders:0,collections:0,cards:36,nativeCards:36,animeCards:0});
+ assert.deepEqual(prepared.data.checkpointReadiness.collectionProjection,{profiles:2,roots:36,collections:0,edges:0,unprojectedEdges:0,countReads:0,badges:0,zeroCounts:0});
+ assert.deepEqual(prepared.data.checkpointReadiness.recommendationProjection,{profiles:2,roots:36,durableSummaries:0,noHistory:36,legacyFallbacks:0,resuming:0});
  assert.deepEqual(prepared.data.checkpointReadiness.privateProjection,{profiles:2,watchlistEntries:0,projectedPlans:0,linkedMalRecords:0,historicalMalProfiles:0});
  assert.deepEqual(prepared.data.checkpointReadiness.historyPreferencesProjection,{profiles:2,historyRecords:0,playbackRoots:0,projectedHistory:0,preferenceRecords:1,supportedCarousels:0,unsupportedCarousels:0});
  const start=await post(partialPath,{kind:'startup'},admin.token,[200,409]);
@@ -659,6 +661,10 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(adminHistory.receipt.PlaybackRoots,1);assert.equal(adminHistory.receipt.ProjectedHistory,1);
  assert.equal(limitedHistory.receipt.PlaybackRoots,0);assert.equal(limitedHistory.receipt.ProjectedHistory,0);
  console.log('MF_LIVE_HISTORY_PREFERENCES_POSITIVE '+JSON.stringify({...hp,restricted:true,manualNotPlayback:true,actualPlayback:true,authoritative:false}));
+ const rec=playbackPrepared.checkpointReadiness.recommendationProjection;
+ assert.equal(rec.profiles,2);assert.equal(rec.roots,39);assert.ok(rec.durableSummaries>=1);
+ assert.equal(rec.roots,rec.durableSummaries+rec.noHistory+rec.legacyFallbacks);
+ console.log('MF_LIVE_RECOMMENDATION_PROJECTION '+JSON.stringify({...rec,authoritative:false}));
  console.log('MF_LIVE_COMPLETE '+JSON.stringify({partialReady,strictPartial:process.env.MF_REQUIRE_LIVE_PARTIAL==='1'}));
  if(!partialReady&&process.env.MF_REQUIRE_LIVE_PARTIAL==='1')throw Error('F.4c release gate: live bounded partial producer not integrated');
 })().then(()=>{scenarioComplete=true;},error=>{console.error(error.stack||error.message);process.exitCode=1;}).finally(()=>clearTimeout(scenarioDeadline));

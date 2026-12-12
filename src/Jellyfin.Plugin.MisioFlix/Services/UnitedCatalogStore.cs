@@ -682,8 +682,18 @@ public sealed partial class UnitedCatalogStore
                         headerJson,projectedRows,privateInput,malLink,malAfter!,cancel);
                     var historyPreferences=global::MisioFlix.United.Development.EngineStore.VerifyHistoryPreferencesConsumption(db,tx,engineScope,
                         headerJson,projectedRows,privateInput.HistoryPreferences??throw new IOException("United history preferences consumption missing"),cancel);
+                    IEnumerable<JsonElement> RowElements()
+                    {
+                        foreach(var json in projectedRows){cancel.ThrowIfCancellationRequested();yield return JsonSerializer.Deserialize<JsonElement>(json);}
+                    }
+                    var collections=global::MisioFlix.United.Development.CollectionProjectionConsumption.Check(RowElements(),
+                        privateInput.Collections??throw new IOException("United collection consumption missing"),cancel)
+                        ??throw new IOException("United projected collection values differ from observed source");
+                    var recommendations=global::MisioFlix.United.Development.EngineStore.VerifyRecommendationConsumption(db,tx,engineScope,
+                        headerJson,RowElements(),privateInput.Recommendations??throw new IOException("United recommendation consumption missing"),cancel);
                     var receipt=global::MisioFlix.United.Development.EngineStore.ComposePreparationReceipt(
-                        journal,saved.Revision,saved.Entries.Count,ownedBefore,malLink,malBefore,producer,consumption with {HistoryPreferences=historyPreferences});
+                        journal,saved.Revision,saved.Entries.Count,ownedBefore,malLink,malBefore,producer,consumption with
+                        {HistoryPreferences=historyPreferences,Collections=collections,Recommendations=recommendations});
                     global::MisioFlix.United.Development.EngineStore.WritePreparationReceipt(db,tx,receipt,cancel,observation);
                     cancel.ThrowIfCancellationRequested();
                     if(!observation())throw new IOException("United experimental observation superseded");

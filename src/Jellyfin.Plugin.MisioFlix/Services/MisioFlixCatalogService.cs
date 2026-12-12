@@ -821,14 +821,16 @@ public sealed partial class MisioFlixCatalogService
     // Only overlapping requests share a read. No completed counts, raw credentials,
     // or permission results are cached. Every consumer rechecks visible membership.
     private static readonly ConcurrentDictionary<(string Origin, string User, Guid Collection, string Credential), TaskCompletionSource<int>> CollectionReads = new();
-    private async Task<int> ReadCollectionCountAsync(Uri origin, string auth, string userId, Guid collectionId, CancellationToken cancel)
+    private async Task<int> ReadCollectionCountAsync(Uri origin, string auth, string userId, Guid collectionId, CancellationToken cancel,bool strict=false)
     {
         var path = $"Items?UserId={Uri.EscapeDataString(userId)}" +
             $"&ParentId={collectionId:N}&Recursive=false&CollapseBoxSetItems=false" +
             "&EnableTotalRecordCount=true&EnableUserData=false&EnableImages=false&Limit=1";
         using var doc = await GetJsonAsync(origin, path, auth, cancel).ConfigureAwait(false);
         var total = Get(doc.RootElement, "TotalRecordCount");
-        return total.ValueKind == JsonValueKind.Number && total.TryGetInt32(out var size) && size > 0 ? size : 0;
+        if(total.ValueKind==JsonValueKind.Number&&total.TryGetInt32(out var size)&&size>=0)return size;
+        if(strict)throw new IOException("United collection count observation invalid");
+        return 0;
     }
 
     private async Task<int> JoinCollectionCountAsync(Uri origin, string auth, string userId, Guid collectionId, string credential, CancellationToken cancel)
@@ -858,7 +860,8 @@ public sealed partial class MisioFlixCatalogService
     }
 
     private async Task<Dictionary<Guid, (int Count, string Name)>> ReadCollectionMembershipAsync(
-        Uri origin, string auth, string userId, IEnumerable<Guid> ids, CancellationToken cancel, IReadOnlyDictionary<Guid,(Guid Id,string Name)[]>? memberships = null)
+        Uri origin, string auth, string userId, IEnumerable<Guid> ids, CancellationToken cancel, IReadOnlyDictionary<Guid,(Guid Id,string Name)[]>? memberships = null,
+        Dictionary<Guid,int>? observedCounts=null)
     {
         var result = new Dictionary<Guid, (int Count, string Name)>();
         if (!Guid.TryParse(userId, out var userGuid)) return result;
@@ -898,10 +901,12 @@ public sealed partial class MisioFlixCatalogService
             await limiter.WaitAsync(cancel).ConfigureAwait(false);
             try
             {
-                var count = await JoinCollectionCountAsync(origin, auth, userId, collectionId, credential, cancel).ConfigureAwait(false);
+                var count = observedCounts is null
+                    ?await JoinCollectionCountAsync(origin, auth, userId, collectionId, credential, cancel).ConfigureAwait(false)
+                    :await ReadCollectionCountAsync(origin,auth,userId,collectionId,cancel,strict:true).ConfigureAwait(false);
                 return (CollectionId: collectionId, Count: count);
             }
-            catch (HttpRequestException)
+            catch (HttpRequestException) when(observedCounts is null)
             {
                 // Decorative collection badge must not interrupt home or overlays.
                 return (CollectionId: collectionId, Count: 0);
@@ -909,6 +914,7 @@ public sealed partial class MisioFlixCatalogService
             finally { limiter.Release(); }
         }).ToArray();
         var completed = await Task.WhenAll(countJobs).ConfigureAwait(false);
+        if(observedCounts is not null)foreach(var entry in completed)observedCounts.Add(entry.CollectionId,entry.Count);
         var counts = completed.Where(x => x.Count > 0)
             .ToDictionary(x => x.CollectionId, x => x.Count);
         foreach (var (itemId, entry) in chosen)
@@ -1672,6 +1678,11 @@ public sealed partial class MisioFlixCatalogService
             var state = hasSummary ? summary?.State : history?.State;
             var paused = hasSummary ? summary?.MalStatus : history?.MalStatus;
             var activity = hasSummary ? summary?.HasLocalActivity : history?.HasLocalActivity;
+#if UNITED_ENGINE_DEVELOPMENT
+            if(united?.Input?.NativeObservation is not null)
+                united.RecommendationInputs.Add(id,new(anime,malId,!hasSummary,
+                    state is null&&paused is null&&activity is null?null:new(state,paused,activity)));
+#endif
             result[key] = new RecommendationFrameInput(anime, malId, fallback, anime ? resuming.Contains(key) : localResuming.Contains(key),
                 paused is "on_hold" or "dropped" ? "started" :
                 state is not null && (!anime || activity == true || state != "unwatched") ? state : null);

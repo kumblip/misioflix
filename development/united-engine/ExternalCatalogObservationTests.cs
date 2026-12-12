@@ -131,6 +131,36 @@ internal static class ExternalCatalogObservationTests
             Check(NativeProjectionConsumption.Check([NativeRow()],new Dictionary<Guid,JsonElement>()) is null&&
                 NativeProjectionConsumption.Check([NativeRow(),NativeRow()],native) is null&&
                 NativeProjectionConsumption.Check([Edit("nativeType","Folder")],native) is null,"missing duplicate or reclassified native identity rejected");
+            var box=Guid.NewGuid();var outsideBox=Guid.NewGuid();var secondRoot=Guid.NewGuid();
+            var graph=new CollectionProjectionInput(new Dictionary<Guid,(Guid Id,string Name)[]>
+                {{id,[(box,"Z collection"),(outsideBox,"A collection")]},{secondRoot,[(box,"Z collection")]}},
+                new Dictionary<Guid,int>{{outsideBox,5},{box,3}});
+            JsonElement CollectionRoot(Guid root,string[] collectionIds,int? count,string? name,bool variant=false)
+            {
+                var card=JsonSerializer.SerializeToElement(new{memberCollectionCount=count,memberCollectionName=name});
+                var node=System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(new{id=root.ToString("N"),type="Movie",collection_ids=collectionIds,card}))!.AsObject();
+                if(variant)node["cardVariants"]=JsonSerializer.SerializeToNode(new{anime=card});
+                return JsonSerializer.SerializeToElement(node);
+            }
+            JsonElement Box(params Guid[] members)=>JsonSerializer.SerializeToElement(new{id=box.ToString("N"),type="BoxSet",
+                member_ids=members.Select(x=>x.ToString("N")).OrderBy(x=>x,StringComparer.Ordinal).ToArray(),
+                card=new{memberCollectionCount=(int?)null,memberCollectionName=(string?)null}});
+            var rootA=CollectionRoot(id,[box.ToString("N")],5,"A collection",true);
+            var rootB=CollectionRoot(secondRoot,[box.ToString("N")],3,"Z collection");
+            Check(CollectionProjectionConsumption.Check([rootA,rootB,Box(id,secondRoot)],graph) is
+                {Roots:2,Collections:1,Edges:2,UnprojectedEdges:1,CountReads:2,Badges:2},"collection graph and chosen native badge count verified");
+            Check(CollectionProjectionConsumption.Check([rootA,rootB,Box(id)],graph) is null,"missing reverse collection edge rejected");
+            Check(CollectionProjectionConsumption.Check([CollectionRoot(id,[outsideBox.ToString("N")],5,"A collection"),rootB,Box(id,secondRoot)],graph) is null,
+                "unprojected collection cannot appear as authorized edge");
+            Check(CollectionProjectionConsumption.Check([CollectionRoot(id,[box.ToString("N")],2,"A collection"),rootB,Box(id,secondRoot)],graph) is null,
+                "projected member degree cannot replace native badge count");
+            Check(CollectionProjectionConsumption.Check([CollectionRoot(id,[box.ToString("N")],5,"Z collection"),rootB,Box(id,secondRoot)],graph) is null,
+                "wrong chosen collection name rejected");
+            Check(CollectionProjectionConsumption.Check([rootA,rootB,Box(id,secondRoot)],graph with{Counts=new Dictionary<Guid,int>{{box,3}}}) is null,
+                "missing count observation rejected");
+            var zeroGraph=graph with{Counts=new Dictionary<Guid,int>{{outsideBox,0},{box,3}}};
+            Check(CollectionProjectionConsumption.Check([CollectionRoot(id,[box.ToString("N")],null,null),rootB,Box(id,secondRoot)],zeroGraph) is {ZeroCounts:1,Badges:1},
+                "observed zero count explicitly unresolved and not fabricated badge");
             Console.WriteLine("All C# external catalog observation tests passed.");
         }
         finally{Directory.Delete(folder,true);}

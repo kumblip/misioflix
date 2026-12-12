@@ -11,11 +11,26 @@ namespace MisioFlix.United.Development;
 internal sealed record ProducerSourceObservation(Scope Scope,NativeListingEvidence Listing,NativeFamilyEvidence Family,
     NativeResumeEvidence Resume,ExternalCatalogEvidence External,string Policy,PrivateProjectionInput? Private=null);
 internal sealed record PrivateProjectionInput(IReadOnlyDictionary<Guid,DateTimeOffset> Watchlist,MalArchiveConsumed? Archive,
-    HistoryPreferencesInput? HistoryPreferences=null,IReadOnlyDictionary<int,string>? PremiereDates=null);
+    HistoryPreferencesInput? HistoryPreferences=null,IReadOnlyDictionary<int,string>? PremiereDates=null,
+    CollectionProjectionInput? Collections=null,RecommendationProjectionInput? Recommendations=null);
 internal sealed record PrivateConsumptionAudit(int WatchlistEntries,int ProjectedPlans,int LinkedMalRecords,
     bool HistoricalMalUsed,string? MalInputFingerprint,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    HistoryPreferencesAudit? HistoryPreferences=null);
+    HistoryPreferencesAudit? HistoryPreferences=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    CollectionProjectionAudit? Collections=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    RecommendationProjectionAudit? Recommendations=null);
+
+// Capture the actual inputs to recommendation frames, not a copy of the
+// projected frame. Verify ordinary summaries against durable history.
+// Legacy repair fallback remains explicitly unresolved.
+internal sealed record RecommendationHistoryInput(string? State,string? Paused,bool? LocalActivity);
+internal sealed record StoredRecommendationInput(bool RequiresLegacy,RecommendationHistoryInput? Summary);
+internal sealed record RecommendationFrameSource(bool Anime,int? MalId,bool LegacyFallback,RecommendationHistoryInput? History);
+internal sealed record RecommendationProjectionInput(IReadOnlyDictionary<Guid,RecommendationFrameSource> Frames,
+    Func<Guid,string,StoredRecommendationInput> ReadStored);
+internal sealed record RecommendationProjectionAudit(int Roots,int DurableSummaries,int NoHistory,int LegacyFallbacks,int Resuming);
 
 // Request-local positive playback index, not native Played flags or MAL dates.
 // The pure adapters read already persisted JSON and never acquire service
@@ -78,7 +93,11 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             h.HistoryRecords==r.Sources.Single(s=>s.Kind==PreparationSourceKind.History).Records&&
             h.PlaybackRoots>=0&&h.PlaybackRoots<=h.HistoryRecords&&h.ProjectedHistory>=0&&h.ProjectedHistory<=h.PlaybackRoots&&h.ProjectedHistory<=r.Rows&&
             h.PreferenceRecords==r.Sources.Single(s=>s.Kind==PreparationSourceKind.Preferences).Records&&h.PreferenceRecords is >=0 and <=1&&
-            h.SupportedCarousels>=0&&h.UnsupportedCarousels>=0));
+            h.SupportedCarousels>=0&&h.UnsupportedCarousels>=0)&&
+           (r.Consumption.Collections is not { } c||c.Roots>=0&&c.Collections>=0&&c.Roots+c.Collections<=r.Rows&&
+            c.Edges>=0&&c.UnprojectedEdges>=0&&c.CountReads>=0&&c.CountReads<=c.Roots&&c.Badges>=0&&c.Badges<=c.Roots&&c.ZeroCounts>=0&&c.ZeroCounts<=c.CountReads)&&
+           (r.Consumption.Recommendations is not { } f||f.Roots>=0&&f.Roots<=r.Rows&&f.DurableSummaries>=0&&f.NoHistory>=0&&f.LegacyFallbacks>=0&&
+            f.DurableSummaries+f.NoHistory+f.LegacyFallbacks==f.Roots&&f.Resuming>=0&&f.Resuming<=f.Roots));
 
     internal static PreparationSourceReceipt ComposePreparationReceipt(PreparationJournalState journal,string revision,int rows,
         OwnedSourceObservation owned,MalLinkObservation link,MalArchiveObservation mal,ProducerSourceObservation producer,
@@ -255,6 +274,80 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         if(!JsonElement.DeepEquals(preferences.Rules,CGet(header,"carouselRules")))
             throw new InvalidDataException("United projected carousel preferences differ from stored source");
         return new(records,expected.Count,projected,stored is null?0:1,defs.GetArrayLength(),preferences.UnsupportedDefinitions);
+    }
+    internal static RecommendationProjectionAudit VerifyRecommendationConsumption(SqliteConnection db,SqliteTransaction tx,
+        Scope scope,JsonElement header,IEnumerable<JsonElement> rows,RecommendationProjectionInput input,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(scope.IsShared||!HeaderScope(header,scope))throw new InvalidDataException("Recommendation scope mismatch");
+        var durable=new Dictionary<Guid,StoredRecommendationInput>();
+        using(var c=Command(db,tx,"SELECT record_key,json FROM source_records WHERE domain='watch-history' AND owner=$p ORDER BY record_key",("$p",scope.P)))
+        using(var r=c.ExecuteReader())
+        {
+            int records=0;
+            while(r.Read())
+            {
+                cancel.ThrowIfCancellationRequested();
+                if(++records>PrivateDependencyInventory.Limit||!Guid.TryParseExact(r.GetString(0),"N",out var id)||id==Guid.Empty)
+                    throw new InvalidDataException("Invalid stored recommendation identity");
+                if(input.Frames.ContainsKey(id))durable.Add(id,input.ReadStored(id,r.GetString(1)));
+            }
+        }
+        var resume=CGet(header,"resume");
+        var visible=new HashSet<Guid>();var actual=new HashSet<Guid>();
+        foreach(var kind in new[]{"items","hidden"})
+        {
+            var list=CGet(resume,kind);
+            if(list.ValueKind!=JsonValueKind.Array||list.GetArrayLength()>FullProjectionCodec.MaxRows)
+                throw new InvalidDataException("Invalid recommendation resume input");
+            foreach(var entry in list.EnumerateArray())
+            {
+                cancel.ThrowIfCancellationRequested();
+                if(!Guid.TryParseExact(CText(entry,"catalog_id"),"N",out var id)||id==Guid.Empty||
+                   CGet(entry,"next_up").ValueKind is not (JsonValueKind.True or JsonValueKind.False)||
+                   CGet(entry,"position_ticks").ValueKind!=JsonValueKind.Number||!CGet(entry,"position_ticks").TryGetInt64(out var pos)||pos<0)
+                    throw new InvalidDataException("Invalid recommendation resume input");
+                if(!CTrue(entry,"next_up")&&pos>0){actual.Add(id);if(kind=="items")visible.Add(id);}
+            }
+        }
+        int summary=0,absent=0,legacy=0,resuming=0;var seen=new HashSet<Guid>();var roots=new HashSet<Guid>();
+        foreach(var row in rows)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(!Guid.TryParseExact(CText(row,"id"),"N",out var id)||id==Guid.Empty||!seen.Add(id)||seen.Count>FullProjectionCodec.MaxRows)
+                throw new InvalidDataException("Invalid recommendation projection identity");
+            var frame=CGet(row,"watch");
+            if(CText(row,"nativeType") is not ("Movie" or "Series"))
+            {
+                if(frame.ValueKind!=JsonValueKind.Undefined)throw new InvalidDataException("United projected recommendation differs from source");
+                continue;
+            }
+            roots.Add(id);
+            if(!input.Frames.TryGetValue(id,out var source)||source.MalId is <=0||!source.Anime&&source.MalId.HasValue)
+                throw new InvalidDataException("United consumed recommendation source missing");
+            var stored=durable.GetValueOrDefault(id)??new(false,null);
+            if(source.LegacyFallback)legacy++;
+            else
+            {
+                if(stored.RequiresLegacy||stored.Summary!=source.History)
+                    throw new InvalidDataException("United consumed recommendation history differs from stored source");
+                if(stored.Summary is null)absent++;else summary++;
+            }
+            var fallback=CText(row,"watch_status");
+            if(fallback is not ("unknown" or "unwatched" or "started" or "watched"))
+                throw new InvalidDataException("Invalid recommendation native state");
+            if(!source.Anime&&actual.Contains(id))fallback="started";
+            var active=source.Anime?visible.Contains(id):actual.Contains(id);
+            if(active)resuming++;
+            var h=source.History;
+            var localState=h?.Paused is "on_hold" or "dropped"?"started":
+                h?.State is not null&&(!source.Anime||h.LocalActivity==true||h.State!="unwatched")?h.State:null;
+            var expected=JsonSerializer.SerializeToElement(new{anime=source.Anime,malId=source.MalId,watchStatus=fallback,resuming=active,localState});
+            if(!JsonElement.DeepEquals(expected,frame))throw new InvalidDataException("United projected recommendation differs from source");
+        }
+        if(!roots.SetEquals(input.Frames.Keys)||!actual.IsSubsetOf(roots))
+            throw new InvalidDataException("United recommendation coverage differs from source");
+        return new(roots.Count,summary,absent,legacy,resuming);
     }
     // Same transaction as StageUnsealedReadIndices. No state/cursor mutation,
     // no actual checkpoint insertion and no authority to activate fast reads.

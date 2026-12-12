@@ -103,6 +103,11 @@ public sealed partial class MisioFlixCatalogService
             "United projected history differs from stored source"=>"history-projection",
             "United consumed carousel preferences differ from stored source"=>"preferences-consumption",
             "United projected carousel preferences differ from stored source"=>"preferences-projection",
+            "United projected collection values differ from observed source"=>"collection-projection",
+            "United collection count observation invalid"=>"collection-count",
+            "United consumed recommendation history differs from stored source"=>"recommendation-history",
+            "United projected recommendation differs from source"=>"recommendation-projection",
+            "United recommendation coverage differs from source"=>"recommendation-coverage",
             "Missing United card"=>"missing-card",
             _=>null
         };
@@ -358,7 +363,23 @@ public sealed partial class MisioFlixCatalogService
                         supportedCarousels=privateConsumption.Sum(x=>x.HistoryPreferences?.SupportedCarousels??0),
                         unsupportedCarousels=privateConsumption.Sum(x=>x.HistoryPreferences?.UnsupportedCarousels??0)
                     },
+                    collectionProjection=sharedFamily is null?null:new
+                    {
+                        profiles=privateConsumption.Count(x=>x.Collections is not null),roots=privateConsumption.Sum(x=>x.Collections?.Roots??0),
+                        collections=privateConsumption.Sum(x=>x.Collections?.Collections??0),edges=privateConsumption.Sum(x=>x.Collections?.Edges??0),
+                        unprojectedEdges=privateConsumption.Sum(x=>x.Collections?.UnprojectedEdges??0),countReads=privateConsumption.Sum(x=>x.Collections?.CountReads??0),
+                        badges=privateConsumption.Sum(x=>x.Collections?.Badges??0),zeroCounts=privateConsumption.Sum(x=>x.Collections?.ZeroCounts??0)
+                    },
+                    recommendationProjection=sharedFamily is null?null:new
+                    {
+                        profiles=privateConsumption.Count(x=>x.Recommendations is not null),roots=privateConsumption.Sum(x=>x.Recommendations?.Roots??0),
+                        durableSummaries=privateConsumption.Sum(x=>x.Recommendations?.DurableSummaries??0),noHistory=privateConsumption.Sum(x=>x.Recommendations?.NoHistory??0),
+                        legacyFallbacks=privateConsumption.Sum(x=>x.Recommendations?.LegacyFallbacks??0),resuming=privateConsumption.Sum(x=>x.Recommendations?.Resuming??0)
+                    },
                     blockers=(watcherCoverage?.AllCovered==true?Array.Empty<string>():new[]{"nfo-watcher-coverage"})
+                        .Concat(privateConsumption.Any(x=>x.Collections is null||x.Recommendations is null)?new[]{"derived-consumption"}:Array.Empty<string>())
+                        .Concat(privateConsumption.Any(x=>x.Collections?.UnprojectedEdges>0||x.Collections?.ZeroCounts>0)?new[]{"unresolved-collection-projection"}:Array.Empty<string>())
+                        .Concat(privateConsumption.Any(x=>x.Recommendations?.LegacyFallbacks>0)?new[]{"legacy-recommendation-history"}:Array.Empty<string>())
                         .Concat(privateConsumption.Any(x=>x.HistoryPreferences is null)?new[]{"history-preferences-consumption"}:Array.Empty<string>())
                         .Concat(privateConsumption.Any(x=>x.HistoryPreferences?.UnsupportedCarousels>0)?new[]{"unsupported-carousel-definitions"}:Array.Empty<string>())
                         .Concat(privateConsumption.Any(x=>x.HistoricalMalUsed)?new[]{"historical-mal-consumption"}:Array.Empty<string>())

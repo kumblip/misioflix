@@ -445,3 +445,66 @@ internal static class NativeProjectionConsumption
         return new(rows.Count,media,folders,collections,cards,nativeCards,animeCards);
     }
 }
+
+// Graph and badge consumption are distinct: a native collection may have
+// children which aren't catalog media, and an authorized collection can be
+// absent from the projection. Never substitute the projected degree for the
+// actual authorized native count or silently treat an unresolved edge as full.
+internal sealed record CollectionProjectionInput(IReadOnlyDictionary<Guid,(Guid Id,string Name)[]> Memberships,
+    IReadOnlyDictionary<Guid,int> Counts);
+internal sealed record CollectionProjectionAudit(int Roots,int Collections,int Edges,int UnprojectedEdges,int CountReads,int Badges,int ZeroCounts);
+internal static class CollectionProjectionConsumption
+{
+    internal static CollectionProjectionAudit? Check(IEnumerable<JsonElement> rows,CollectionProjectionInput input,CancellationToken cancel=default)
+    {
+        var roots=new Dictionary<Guid,JsonElement>();var boxes=new Dictionary<Guid,JsonElement>();var seen=new HashSet<Guid>();
+        static string Text(JsonElement obj,string name)=>obj.ValueKind==JsonValueKind.Object&&obj.TryGetProperty(name,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString()??"":"";
+        static bool Match<T>(JsonElement obj,string key,T expected)=>obj.ValueKind==JsonValueKind.Object&&obj.TryGetProperty(key,out var v)&&JsonElement.DeepEquals(v,JsonSerializer.SerializeToElement(expected));
+        foreach(var row in rows)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(!Guid.TryParseExact(Text(row,"id"),"N",out var id)||id==Guid.Empty||!seen.Add(id)||seen.Count>FullProjectionCodec.MaxRows)return null;
+            var type=Text(row,"type");
+            if(type is "Movie" or "Series")roots.Add(id,row);
+            else if(type=="BoxSet")boxes.Add(id,row);
+            else if(type!="Season")return null;
+        }
+        if(!roots.Keys.ToHashSet().SetEquals(input.Memberships.Keys))return null;
+        var reverse=boxes.Keys.ToDictionary(x=>x,x=>new List<string>());
+        var selected=new HashSet<Guid>();int edges=0,outside=0,badges=0;
+        foreach(var (id,row) in roots)
+        {
+            cancel.ThrowIfCancellationRequested();var memberships=input.Memberships[id];
+            if(memberships is null||memberships.Any(x=>x.Id==Guid.Empty||x.Name is null)||
+               memberships.Select(x=>x.Id).Distinct().Count()!=memberships.Length||memberships.Length>1000000-edges-outside)return null;
+            var ordered=memberships.OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id).ToArray();
+            var allowed=memberships.Where(x=>boxes.ContainsKey(x.Id)).Select(x=>x.Id.ToString("N")).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
+            edges+=allowed.Length;outside+=memberships.Length-allowed.Length;
+            if(!Match(row,"collection_ids",allowed))return null;
+            foreach(var member in memberships)if(reverse.TryGetValue(member.Id,out var list))list.Add(id.ToString("N"));
+            int? count=null;string? name=null;
+            if(ordered.Length>0)
+            {
+                var chosen=ordered[0];selected.Add(chosen.Id);
+                if(!input.Counts.TryGetValue(chosen.Id,out var n)||n<0)return null;
+                if(n>0){count=n;name=chosen.Name;badges++;}
+            }
+            bool Card(JsonElement card)=>Match(card,"memberCollectionCount",count)&&Match(card,"memberCollectionName",name);
+            if(!row.TryGetProperty("card",out var card)||!Card(card))return null;
+            if(row.TryGetProperty("cardVariants",out var variants))
+            {
+                if(variants.ValueKind!=JsonValueKind.Object)return null;
+                foreach(var variant in variants.EnumerateObject())if(!Card(variant.Value))return null;
+            }
+        }
+        foreach(var (id,row) in boxes)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(!Match(row,"member_ids",reverse[id].OrderBy(x=>x,StringComparer.Ordinal).ToArray())||
+               !row.TryGetProperty("card",out var card)||!Match<int?>(card,"memberCollectionCount",null)||
+               !Match<string?>(card,"memberCollectionName",null))return null;
+        }
+        if(!selected.SetEquals(input.Counts.Keys))return null;
+        return new(roots.Count,boxes.Count,edges,outside,selected.Count,badges,input.Counts.Count(x=>x.Value==0));
+    }
+}

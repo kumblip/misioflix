@@ -60,6 +60,9 @@ public sealed partial class MisioFlixCatalogService
         }
         internal List<HomeLibrary> Views = new();
         internal readonly Dictionary<Guid,int> PendingUnknowns=new();
+#if UNITED_ENGINE_DEVELOPMENT
+        internal readonly Dictionary<Guid,global::MisioFlix.United.Development.RecommendationFrameSource> RecommendationInputs=new();
+#endif
         internal Dictionary<Guid,JsonElement> Native = new();
         private long bytes;
         internal void AddNative(Guid id,JsonElement json)
@@ -364,7 +367,11 @@ public sealed partial class MisioFlixCatalogService
             containing[row.id]=ids;
             foreach(var id in ids){if(!collectionMembers.TryGetValue(id,out var list))collectionMembers[id]=list=new();list.Add(row.id);}
         }
-        var badges=await ReadCollectionMembershipAsync(origin,auth,uid,roots.Select(x=>Guid.Parse(x.id)),ct,memberships).ConfigureAwait(false);
+        Dictionary<Guid,int>? observedCollectionCounts=null;
+#if UNITED_ENGINE_DEVELOPMENT
+        if(input.NativeObservation is not null)observedCollectionCounts=new();
+#endif
+        var badges=await ReadCollectionMembershipAsync(origin,auth,uid,roots.Select(x=>Guid.Parse(x.id)),ct,memberships,observedCollectionCounts).ConfigureAwait(false);
         var pending=await ReadPendingMalAsync(caller,false,ct,capture).ConfigureAwait(false);
         var pendingRows=pending.items.Where(r=>source.ContainsKey(r.id.ToString("N"))&&source.ContainsKey(r.scopeId.ToString("N"))).ToArray();
         pending=pending with {items=pendingRows,count=pendingRows.Length};
@@ -548,7 +555,9 @@ public sealed partial class MisioFlixCatalogService
                             new global::MisioFlix.United.Development.PlaybackHistoryInput(x.Value.LastPlayed!.Value,
                                 x.Value.Summary.State,x.Value.Summary.Count,x.Value.Summary.Round,x.Value.Summary.MalPending,x.Value.Summary.MalStatus)),
                             carouselRules,MisioFlixWatchHistoryService.ObserveStoredPlayback,ObserveStoredCarouselPreferences),
-                        capture.Archive(_malArchive,uid)?.PremiereDates??new Dictionary<int,string>())):null
+                        capture.Archive(_malArchive,uid)?.PremiereDates??new Dictionary<int,string>(),
+                        new(memberships,observedCollectionCounts??throw new IOException("United collection count observation missing")),
+                        new(capture.RecommendationInputs,MisioFlixWatchHistoryService.ObserveStoredRecommendation))):null
 #endif
         };
     }
