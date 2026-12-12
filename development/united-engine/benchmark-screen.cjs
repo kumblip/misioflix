@@ -17,6 +17,10 @@ const images=new Map([120,160,240,320,480,640,720,800,960,1200,1440,1920].map(n=
 const n=15000,data=fixture(n),full=snapshot(data),fullBody=JSON.stringify(packet(full)),unchangedBody=JSON.stringify(packet(full,full));
 const assets=['united-catalog.js','united-views.js','diagnostics.js'];
 const common={server:session.server,profile:session.profile,revision:full.revision,malAccount:42,reconciliationPending:false};
+const proposalKey='genre:'+JSON.stringify([['genre 0'],false,true,[],[]]);
+const proposalPrefs={genres:['Genre 0'],genreOrder:[proposalKey],genreLanguages:{},customCarousels:[]};
+const proposalPool=data.filter(x=>x.genres.includes('Genre 0'));
+const fixtureV=require(path.join(web,'united-views.js')),fixtureU=require(path.join(web,'united-catalog.js'));
 const meta={schemaVersion:1,server:session.server,profile:session.profile,malAccount:42,languageRevision:'1',libraries:header.libraries};
 const fullGzip=gzipSync(fullBody,{level:4});
 assert.equal(gunzipSync(fullGzip).toString('utf8'),fullBody);
@@ -29,7 +33,7 @@ const server=http.createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://fixture');
   if(url.pathname==='/')return send(res,html,'text/html');
-  if(assets.includes(url.pathname.slice(1)))return send(res,fs.readFileSync(referenceCatalog&&url.pathname==='/united-catalog.js'?referenceCatalog:referenceCatalog&&referenceViews&&url.pathname==='/united-views.js'?referenceViews:path.join(web,url.pathname.slice(1))),'text/javascript');
+  if(assets.includes(url.pathname.slice(1))||url.pathname==='/catalog-rules.js')return send(res,fs.readFileSync(referenceCatalog&&url.pathname==='/united-catalog.js'?referenceCatalog:referenceCatalog&&referenceViews&&url.pathname==='/united-views.js'?referenceViews:path.join(web,url.pathname.slice(1))),'text/javascript');
   if(url.pathname==='/renderer.js')return send(res,rendererFixture,'text/javascript');
   if(url.pathname==='/config'){traffic.push({kind:'config',bytes:0});return send(res,JSON.stringify({session,libraries:header.libraries}));}
   if(url.pathname.startsWith('/Items/')){const size=Number(url.searchParams.get('maxHeight')),img=images.get(size);assert.ok(img);traffic.push({kind:'poster',bytes:img.length,id:url.pathname.split('/')[2]});setTimeout(()=>send(res,img,'image/png','public,max-age=3600'),80);return;}
@@ -40,6 +44,12 @@ const server=http.createServer(async(req,res)=>{
   let raw,kind;
   if(url.pathname==='/sync'){kind=r.revision===full.revision?'unchanged':'full';raw=kind==='full'?fullBody:unchangedBody;}
   else if(r.kind==='startup'){kind='startup';raw=JSON.stringify({kind,...common,rows:[],metadataJson:JSON.stringify(meta),resumeDeferred:true});}
+  else if(r.key===proposalKey){
+   kind=r.kind;const limit=r.limit??10;assert.ok([10,25].includes(limit));assert.ok(['latest','random'].includes(kind));assert.equal(r.revision,full.revision);
+   const ordered=kind==='random'?fixtureV.seededProposalOrder(proposalPool,r.seed,fixtureU.sha256):proposalPool.slice().reverse();
+   raw=JSON.stringify({kind,...common,key:r.key,offset:0,nextOffset:null,limit,...(kind==='random'?{seed:r.seed}:{}),rows:ordered.slice(0,limit).map(x=>full.entries.get(x.id))});
+   kind='proposal-'+kind+'-'+limit;
+  }
   else {kind='latest';const lib=r.key.slice('library:'.length),limit=r.limit??10;assert.ok([10,25].includes(limit));assert.ok(header.libraries.some(x=>x.id===lib));assert.equal(r.revision,full.revision);raw=JSON.stringify({kind,...common,key:r.key,offset:0,nextOffset:null,limit,rows:data.filter(x=>x.library_ids.includes(lib)).slice(-limit).reverse().map(x=>full.entries.get(x.id))});if(limit===25)kind='latest-expanded';}
   if(kind==='full'&&compressed){
    assert.match(req.headers['accept-encoding']||'',/\bgzip\b/);
@@ -189,6 +199,65 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
 
  console.log('MF_SCREEN_BENCH '+JSON.stringify(summary));return summary;
 }
+// Exercise the real previewRecommendations and commitPartialProposal
+// functions on actual Chromium DOM, with controlled Home dependencies.
+// The full Jellyfin application itself is not part of this fixture.
+async function proposalHandoff(page,mode){
+ const begin=traffic.length;
+ const a=home.indexOf('  function clearPartialProposalNodes('),b=home.indexOf('  // Adopt only the authenticated',a);
+ const c=home.indexOf('  async function previewRecommendations('),d=home.indexOf('  function unitedRuntime(',c);
+ assert.ok(a>=0&&b>a&&c>=0&&d>c);
+ const outcome=await page.evaluate(async({source,mode,prefs,key,ids})=>{
+  const U=window.MisioFlixUnited,V=window.MisioFlixUnitedViews,R=window.__mfRenderer,fullStore=window.__screenStore;
+  const cfg=await fetch('/config').then(r=>r.json());
+  const reader=U.createPartialReader({getSession:()=>cfg.session,transport:async(body,{signal})=>{
+   const r=await fetch('/partial',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal});
+   if(!r.ok)throw Error('HTTP '+r.status);return r.json();
+  }});
+  let committed=false,denied=false,clicks=0;
+  const state={partial:reader,partialQueue:U.createPreviewQueue(3),store:{ready:()=>committed,revision:()=>fullStore.revision()},views:V.create(fullStore)};
+  const area=document.createElement('div');document.body.appendChild(area);
+  const own=(tag,cls='',text='')=>{const el=document.createElement(tag);el.className=cls;el.textContent=text;return el;};
+  const dependencies={
+   homePreferences:prefs,recommendationIncludeAnime:true,recommendationAudioMode:'all',recommendationSubtitlesMode:'all',recommendationWatchMode:'all',
+   retainedOrder:null,registryIdentity:()=> 'synthetic',catalogFullKey:()=> 'proposals',homeViewSaved:()=>({rails:new Map([[key,{mode}]])}),
+   partialCurrent:s=>s===state&&!committed&&!denied,partialStartup:async()=>{const p=await reader.startup();return {...p,metadata:{...p.metadata,carouselRules:prefs}};},
+   unitedSessionAlive:()=>!denied,authorizedProposalOrder:()=>null,compactId:x=>x,SHELF_LIMIT:10,own,
+   append:(el,...children)=>el.append(...children),nativeItemsContainer:cls=>own('div',cls),partialPriority:()=>0,
+   retainedRecommendationPool:(_key,pool)=>pool,
+   makeCard:item=>{const card=own('article','mf-home-card');card.append(R.makePoster(item));card.addEventListener('click',()=>clicks++);return card;},
+   historyCard:item=>own('article','mf-home-card',item.title),
+   shelfArrows:()=>({prev:own('button','','‹'),next:own('button','','›')}),
+   shelfNearEnd:(el,n)=>el.scrollLeft+el.clientWidth>=el.scrollWidth-n,noteStartupRail:()=>{},
+   stopUnitedPartial:()=>{denied=true;area.replaceChildren();}
+  };
+  const api=new Function(...Object.keys(dependencies),source+';return {previewRecommendations,commitPartialProposal,clearPartialProposalNodes};')(...Object.values(dependencies));
+  try{
+   await api.previewRecommendations(state,area,()=>true);
+   const preview=state.partialProposalCards?.get(key);if(!preview||preview.entries.length!==10)throw Error('missing real proposal preview');
+   const original=preview.entries.map(e=>e.node),left=preview.scroll.scrollWidth-preview.scroll.clientWidth;
+   preview.scroll.scrollLeft=left;
+   const at=performance.now();preview.scroll.dispatchEvent(new Event('scroll'));preview.scroll.dispatchEvent(new Event('scroll'));
+   const until=performance.now()+5000;while(preview.entries.length<25&&performance.now()<until)await new Promise(r=>setTimeout(r,10));
+   if(preview.entries.length!==25||!original.every((n,i)=>preview.entries[i].node===n))throw Error('proposal expansion replaced existing nodes');
+   const seconds=(performance.now()-at)/1000,allNodes=preview.entries.map(e=>e.node),scrollBefore=preview.scroll.scrollLeft;
+   const pool=ids.map(id=>fullStore.get(id)),proof=state.partialProposalOrders.orders.get(key);
+   const ordered=mode==='random'?V.adoptSeededProposalOrder(pool,pool,proof,U.sha256):pool.slice().reverse();
+   if(!ordered)throw Error('failed exact random seed handoff');
+   committed=true;state.partialQueue.close();reader.invalidate();
+   const section=own('section'),scroll=own('div','mf-home-shelf-scroll');section.append(scroll);document.body.append(section);
+   const row={section,scroll,mode,matching:pool,ordered,offset:0,needsLoad:true,busy:false,renderedCards:new Map(),rail:{record(){}}};
+   const adopted=api.commitPartialProposal(state,row,key),sameNodes=allNodes.every((n,i)=>scroll.children[i]===n);
+   original[0].dispatchEvent(new Event('click'));
+   const outcome={mode,seconds,adopted,sameNodes,depth:row.offset,hasMore:row.hasMore,scrollPreserved:row.syncScroll===scrollBefore,clicks};
+   section.remove();return outcome;
+  }finally{state.partialQueue.close();reader.invalidate();api.clearPartialProposalNodes(state);area.remove();}
+ },{source:home.slice(a,b)+'\n'+home.slice(c,d),mode,prefs:proposalPrefs,key:proposalKey,ids:proposalPool.map(r=>r.id)});
+ assert.ok(outcome.adopted&&outcome.sameNodes&&outcome.scrollPreserved&&outcome.hasMore);
+ assert.equal(outcome.depth,25);assert.equal(outcome.clicks,1);
+ const reqs=traffic.slice(begin);assert.equal(reqs.filter(x=>x.kind==='proposal-'+mode+'-10').length,1);assert.equal(reqs.filter(x=>x.kind==='proposal-'+mode+'-25').length,1);
+ console.log('MF_PROPOSAL_HANDOFF '+JSON.stringify({...outcome,viewport:page.viewportSize(),rankRequests:2}));
+}
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://mf-screen.test:'+server.address().port;
  const desktop={viewport:{width:800,height:600},dpr:1},mobile={viewport:{width:320,height:600},dpr:2,cpu:4};
  const reference=process.env.MF_SCREEN_REFERENCE_CATALOG;
@@ -244,7 +313,10 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
   // Separate tests with a deliberate 2s full-response delay.
   for(const device of [desktop,mobile]){
    const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-f3b6b-expand-'));let browser;
-   try{serverDelay=2000;browser=await launch(dir,device);await run(browser.page,origin,'preview-extension',{gated:!!device.cpu,wireWorker:true,expectWire:true,expandPreview:true});}
+   try{serverDelay=2000;browser=await launch(dir,device);await run(browser.page,origin,'preview-extension',{gated:!!device.cpu,wireWorker:true,expectWire:true,expandPreview:true});
+    await browser.page.addScriptTag({url:origin+'/catalog-rules.js'});
+    for(const mode of ['latest','random'])await proposalHandoff(browser.page,mode);
+   }
    finally{serverDelay=0;if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
   }
   compressed=false;

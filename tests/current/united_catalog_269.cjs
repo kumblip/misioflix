@@ -1220,3 +1220,12 @@ test('F.3b.6c proposal DOM handoff checks scope, mode, exact prefix and continua
  assert.equal(removed,1);assert.equal(recorded,25);assert.equal(row.offset,25);assert.equal(row.hasMore,true);assert.equal(row.syncScroll,123);assert.equal(row.needsLoad,false);
  assert.equal(row.partialProposalDemand,true);assert.equal(moved.length,25);assert.ok(moved.every((n,i)=>n===entries[i].node));assert.equal(state.partialProposalCards.size,0);
 });
+
+test('F.3b.6c residual rank extension reuses existing 25-row receipt without claiming exhaustion',()=>{
+ const f=proposalFixture(),plan={...f.plans[0],mode:'latest'},filters={...f.filters,audio:'pl',subtitles:'all'};
+ const pool=Array.from({length:25},(_,i)=>({...f.r[0],id:id(17200+i),date_added:new Date(Date.UTC(2020,0,i+1)).toISOString(),pl_audio:i%3!==0,card:{...f.r[0].card,id:id(17200+i)}})).reverse();
+ const p={...f.page,kind:'latest',key:proposalV.partialPrefixRequest(plan,filters).key,limit:25,rows:pool};
+ const first=proposalV.partialFilteredPrefix(f.startup,p,plan,filters,proposalRules,U.sha256);
+ const more=proposalV.extendPartialProposal(f.startup,p,plan,filters,proposalRules,U.sha256,first);
+ assert.equal(first.items.length,10);assert.equal(more.items.length,16);assert.equal(more.hasMore,false);assert.deepEqual(more.items.slice(0,10),first.items);
+});

@@ -5964,8 +5964,9 @@
       if(row.syncScroll!==undefined){row.scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}
       noteStartupRail(row.scroll,2);
       globalThis.window?.MisioFlixDiagnosticSession?.united?.('preview-proposal-adopted',{rows:row.offset});
-      const demand=row.partialProposalDemand;delete row.partialProposalDemand;
-      if(demand&&row.hasMore)queueMicrotask(()=>{if(unitedState?.store.ready()&&!unitedState.dirty&&row.section.isConnected&&!row.needsLoad&&shelfCanPage(row))void shelfNextPage(row);});
+      const demand=row.partialProposalDemand,state=unitedState,generation=row.generation;delete row.partialProposalDemand;
+      if(demand&&row.hasMore)queueMicrotask(()=>{if(unitedState===state&&unitedSessionAlive(state)&&state.store.ready()&&!state.dirty&&
+        row.generation===generation&&row.section.isConnected&&!row.needsLoad&&shelfCanPage(row))void shelfNextPage(row);});
     }
     clearPartialProposalNodes(unitedState,true);
     syncPinButtons();if(typeof restoreHomePositionSoon==='function')restoreHomePositionSoon();
