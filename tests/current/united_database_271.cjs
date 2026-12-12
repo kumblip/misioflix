@@ -295,3 +295,22 @@ test('F.3b.3 shared restore preserves several rows with the same exact shared ke
  shared.get(JSON.stringify(commonKey)).value.json=JSON.stringify({...fields,title:'"title":"tampered"'});
  await assert.rejects(U.decode(await storage.read(key),null,{server:S,profile:A}),/checksum/);
 });
+
+test('F.3b.4 unavailable or blocked worker returns fallback, abort never starts a read',async()=>{
+ const originalWorker=Object.getOwnPropertyDescriptor(globalThis,'Worker'),originalLocation=Object.getOwnPropertyDescriptor(globalThis,'location');
+ try{
+  Object.defineProperty(globalThis,'location',{configurable:true,value:{href:'http://local.test/web',origin:'http://local.test'}});
+  Object.defineProperty(globalThis,'Worker',{configurable:true,value:class{constructor(){throw Error('CSP blocked');}}});
+  const disk=U.indexedDBStorage({worker:true,workerUrl:'http://local.test/united-catalog.js'});
+  assert.equal(await disk.readVerified(S+':'+A,new AbortController().signal),undefined);
+  const c=new AbortController();c.abort();await assert.rejects(disk.readVerified(S+':'+A,c.signal),/superseded/);
+  let terminated=0,message;
+  globalThis.Worker=class{postMessage(m){message=m;}terminate(){terminated++;}};
+  const pending=new AbortController(),job=disk.readVerified(S+':'+A,pending.signal);
+  pending.abort();await assert.rejects(job,/superseded/);
+  assert.equal(terminated,1);assert.deepEqual(Object.keys(message).sort(),['dbName','kind','profile','protocol','server']);
+ }finally{
+  if(originalWorker)Object.defineProperty(globalThis,'Worker',originalWorker);else delete globalThis.Worker;
+  if(originalLocation)Object.defineProperty(globalThis,'location',originalLocation);else delete globalThis.location;
+ }
+});

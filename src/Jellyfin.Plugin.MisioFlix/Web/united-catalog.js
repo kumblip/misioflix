@@ -3,8 +3,13 @@
  * Transport/auth and the existing view rules are injected by home.js.
  */
 (function(root,factory){
-  const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.MisioFlixUnited=api;
+  const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else {
+    root.MisioFlixUnited=api;
+    if(typeof DedicatedWorkerGlobalScope!=='undefined'&&root instanceof DedicatedWorkerGlobalScope)api.installDiskWorker();
+  }
 })(globalThis,function(){'use strict';
+  // Use the exact same versioned asset as the page, not a second codec.
+  const workerAsset=globalThis.document?.currentScript?.src||null;
   const SCHEMA=1,MAX_ROWS=30000,MAX_HEADER_BYTES=4*1024*1024,MAX_BYTES=168*1024*1024,MAX_VIEW_BYTES=8*1024*1024,MAX_CAROUSEL_BYTES=32*1024*1024,MAX_CAROUSEL_VIEWS=16384;
   const guid=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x)&&x!=='0'.repeat(32);
   const hash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
@@ -280,6 +285,72 @@
   // A separate physical DB, NOT an in-place upgrade of the rollback stores.
   // One transaction updates shared references, profile rows, MAL entries and
   // revision. Old data is never displayed before the authenticated exchange.
+  // Dedicated one-shot worker: no token, network request, writes or
+  // authorization decision. The returned state is only a private candidate.
+  const DISK_WORKER_PROTOCOL=1;
+  function installDiskWorker(){
+    globalThis.onmessage=async({data})=>{
+      globalThis.onmessage=null;
+      try{
+        need(data?.protocol===DISK_WORKER_PROTOCOL&&data.kind==='restore'&&typeof data.dbName==='string'&&guid(data.server)&&guid(data.profile),'Invalid United worker request');
+        const scope={server:data.server,profile:data.profile},disk=indexedDBStorage({dbName:data.dbName}),at=performance.now();
+        const raw=await disk.read(diskKey(scope)),readMs=performance.now()-at;
+        const decoded=raw?await decode(raw,null,scope):null;
+        const decodeMs=performance.now()-at-readMs,sendAt=performance.now();
+        globalThis.postMessage({protocol:DISK_WORKER_PROTOCOL,kind:'restored',decoded,readMs,decodeMs,sendAt,origin:performance.timeOrigin});
+      }catch(e){globalThis.postMessage({protocol:DISK_WORKER_PROTOCOL,kind:'restore-error',message:String(e?.message||e)});}
+    };
+  }
+  async function restoreInWorker(url,dbName,key,signal){
+    if(signal?.aborted)throw Error('United session superseded');
+    if(!url||typeof globalThis.Worker!=='function')return undefined;
+    let worker;
+    try{
+      const asset=new URL(url,globalThis.location?.href);
+      if(asset.origin!==globalThis.location?.origin||!['http:','https:'].includes(asset.protocol))return undefined;
+      worker=new Worker(asset.href,{name:'misioflix-disk-restore'});
+    }catch{return undefined;}
+    const end=phase('diskWorker');let reply;
+    try{
+      reply=await new Promise((resolve,reject)=>{
+        let timer,finished=false;
+        const settle=(value,error=false)=>{if(finished)return;finished=true;clearTimeout(timer);signal?.removeEventListener('abort',cancel);worker.terminate();error?reject(value):resolve(value);};
+        const cancel=()=>settle(Error('United session superseded'),true);
+        worker.onerror=e=>{e.preventDefault?.();settle(undefined);};
+        worker.onmessageerror=()=>settle(undefined);
+        worker.onmessage=e=>settle(e.data);
+        timer=setTimeout(()=>settle(undefined),15000);
+        signal?.addEventListener('abort',cancel,{once:true});
+        if(signal?.aborted){cancel();return;}
+        const [server,profile]=key.split(':');
+        try{worker.postMessage({protocol:DISK_WORKER_PROTOCOL,kind:'restore',dbName,server,profile});}catch{settle(undefined);}
+      });
+    }finally{end();}
+    if(signal?.aborted)throw Error('United session superseded');
+    if(reply?.protocol!==DISK_WORKER_PROTOCOL)return undefined;
+    if(reply.kind==='restore-error')throw Error('United worker restore: '+reply.message);
+    if(reply.kind!=='restored')return undefined;
+    const d=reply.decoded;
+    if(d===null)return null;
+    const [server,profile]=key.split(':');
+    need(plain(d)&&hash(d.revision)&&d.header?.server===server&&d.header?.profile===profile&&d.entries instanceof Map&&d.entries.size<=MAX_ROWS&&Number.isFinite(d.bytes)&&d.bytes<=MAX_BYTES,'Invalid United worker result');
+    for(const [event,value] of [['disk-worker-read',reply.readMs],['disk-worker-decode',reply.decodeMs],['disk-worker-transfer',performance.timeOrigin+performance.now()-reply.origin-reply.sendAt]])if(Number.isFinite(value)&&value>=0)trace(event,{elapsedMs:Math.round(value)});
+    // Structured clone removes object freezing. Restore the exact previous
+    // immutable public interface, without rehashing trusted worker output.
+    const freezeEnd=phase('diskWorkerFreeze');
+    try{
+      frozen(d.header);let n=0,since=performance.now();
+      for(const entry of d.entries.values()){
+        frozen(entry.row);
+        if(++n%64===0&&performance.now()-since>=12){
+          if(typeof globalThis.scheduler?.yield==='function')await globalThis.scheduler.yield();else await new Promise(resolve=>setTimeout(resolve,0));
+          need(!signal?.aborted,'United session superseded');since=performance.now();
+        }
+      }
+    }finally{freezeEnd();}
+    trace('disk-worker-restored',{rows:d.entries.size});
+    return d;
+  }
   function indexedDBStorage(options={}){
     const dbName=options.dbName||'mf-united-database-v1',maxProfiles=options.maxProfiles||4,limit=options.maxBytes||MAX_BYTES;
     const stores=['snapshots','meta','rows','shared','malEntries'];let promise;
@@ -449,6 +520,7 @@
       if(result?.conflict){need(typeof full==='function','United disk base changed');return save(key,null,full(),bytes,null);}return result;
     }
     return {
+      ...(options.worker?{readVerified:(key,signal)=>restoreInWorker(options.workerUrl||workerAsset,dbName,key,signal)}:{}),
       // Only a transport hint, never a proof of disk integrity or access.
       // Old format-3 snapshots remain readable without a schema migration.
       readRevision:key=>tx('readonly',(s,done,safe)=>readReq(s.meta.get(key),safe,meta=>{
@@ -729,7 +801,19 @@
       if(current(key,gen)){persistedRevision=s.revision;persistenceError=null;}
       }finally{end();}
     }).catch(error=>{if(current(key,gen)){persistedRevision=null;persistenceError=String(error?.message||error);}onError(error);});}
-    async function loadDisk(expected,key,gen){if(!storage)return null;try{const end=phase("diskRead");let raw;try{raw=await storage.read(diskKey(expected));}finally{end();}if(!current(key,gen))return null;if(!raw){persistedRevision=null;return null;}const decodeEnd=phase("diskDecode");let decoded;try{decoded=await decode(raw,null,expected);}finally{decodeEnd();}if(!current(key,gen))return null;persistedRevision=decoded.revision;
+    async function loadDisk(expected,key,gen,workerSignal=null){if(!storage)return null;try{
+      let decoded;
+      if(workerSignal&&typeof storage.readVerified==='function'){
+        decoded=await storage.readVerified(diskKey(expected),workerSignal);
+        if(!current(key,gen)||workerSignal.aborted)return null;
+        if(decoded===undefined)trace('disk-worker-fallback');
+      }
+      if(decoded===undefined){
+        const end=phase("diskRead");let raw;try{raw=await storage.read(diskKey(expected));}finally{end();}
+        if(!current(key,gen))return null;
+        if(raw){const decodeEnd=phase("diskDecode");try{decoded=await decode(raw,null,expected);}finally{decodeEnd();}}
+      }
+      if(!current(key,gen))return null;if(!decoded){persistedRevision=null;return null;}persistedRevision=decoded.revision;
       if(!active&&storage.readViews){try{const list=await storage.readViews(diskKey(expected),decoded.revision);if(current(key,gen)&&!active)restoreViews(list,decoded);}catch(e){onError(e);}}
       return decoded;}catch(e){if(current(key,gen)){persistedRevision=null;persistenceError=String(e?.message||e);}onError(e);return null;}}
     function saveViews(){
@@ -822,7 +906,7 @@
           // rejection while IndexedDB is still busy. Keep validated candidate
           // on transient failure, just like the sequential path.
           const reply=request(hint,'disk',0).then(value=>({value}),error=>({failed:true,error}));
-          baseline=await loadDisk(expected,key,gen);
+          baseline=await loadDisk(expected,key,gen,signal);
           need(current(key,gen),'United session superseded');
           if(baseline)candidate=baseline;
           const outcome=await reply;need(current(key,gen),'United session superseded');
@@ -924,5 +1008,5 @@
       reset:async()=>{bind();const disk=scope?diskKey(scope):null;clear('reset');await writes;persistedRevision=null;persistenceError=null;if(storage&&disk)await storage.remove(disk);}
     });
   }
-  return Object.freeze({create,createPartialReader,createPreviewQueue,createStartupGate,indexedDBStorage,sha256,digest,manifest,decode,SCHEMA,MAX_ROWS,MAX_BYTES,diskCodec:Object.freeze({splitDiskObject,joinDiskObject,splitDiskHeader,joinDiskHeader,patchHeader})});
+  return Object.freeze({create,createPartialReader,createPreviewQueue,createStartupGate,installDiskWorker,indexedDBStorage,sha256,digest,manifest,decode,SCHEMA,MAX_ROWS,MAX_BYTES,diskCodec:Object.freeze({splitDiskObject,joinDiskObject,splitDiskHeader,joinDiskHeader,patchHeader})});
 });

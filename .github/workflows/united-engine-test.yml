@@ -1,4 +1,4 @@
-name: United — odczyt IndexedDB F.3b.3
+name: United — Worker IndexedDB F.3b.4
 
 on:
   push:
@@ -53,11 +53,11 @@ jobs:
           git fetch --depth=1 origin b6292e6474333537ebdd32f151c6e8a8f8be357a
           git show b6292e6474333537ebdd32f151c6e8a8f8be357a:src/Jellyfin.Plugin.MisioFlix/Web/diagnostics.js > "$RUNNER_TEMP/mf-f2c3e-diagnostics.js"
           MF_POSTER_REFERENCE="$RUNNER_TEMP/mf-f2c3e-diagnostics.js" MF_POSTER_SAMPLES=5 NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-posters.cjs
-      - name: Zintegrowany benchmark F.3b.3 (porównanie IndexedDB)
+      - name: Zintegrowany benchmark F.3b.4 (IndexedDB i Worker)
         run: |
-          git fetch --depth=1 origin 2a62bd803fc3855d078354ae366179f64622dd36
-          git show 2a62bd803fc3855d078354ae366179f64622dd36:src/Jellyfin.Plugin.MisioFlix/Web/united-catalog.js > "$RUNNER_TEMP/mf-f3b2-catalog.js"
-          MF_SCREEN_REFERENCE_CATALOG="$RUNNER_TEMP/mf-f3b2-catalog.js" NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-screen.cjs
+          git fetch --depth=1 origin ce86acf47052608212f542d10a846368af027ec6
+          git show ce86acf47052608212f542d10a846368af027ec6:src/Jellyfin.Plugin.MisioFlix/Web/united-catalog.js > "$RUNNER_TEMP/mf-f3b3-catalog.js"
+          MF_SCREEN_REFERENCE_CATALOG="$RUNNER_TEMP/mf-f3b3-catalog.js" NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-screen.cjs
       - name: Wersja SDK
         run: dotnet --info
       - name: Testy SQLite

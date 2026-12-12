@@ -49,19 +49,19 @@ const server=http.createServer(async(req,res)=>{
  }catch(e){console.error(e);send(res,'{}','application/json','no-store',500);}
 });
 async function launch(dir,device){const ctx=await chromium.launchPersistentContext(dir,{headless:true,viewport:device.viewport,deviceScaleFactor:device.dpr,args:['--no-proxy-server','--host-resolver-rules=MAP mf-screen.test 127.0.0.1']});const page=ctx.pages()[0]||await ctx.newPage();if(device.cpu){const cdp=await ctx.newCDPSession(page);await cdp.send('Emulation.setCPUThrottlingRate',{rate:device.cpu});await cdp.send('Network.enable');await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:40,downloadThroughput:5000000,uploadThroughput:1000000});}return {ctx,page};}
-async function run(page,origin,label,{warm=false,preview=true,gated=false}={}){
+async function run(page,origin,label,{warm=false,preview=true,gated=false,worker=true,expectWorker=false}={}){
  const at=traffic.length;const errors=[];const listener=e=>errors.push(String(e));page.on('pageerror',listener);
  if(!warm)await page.goto(origin,{waitUntil:'domcontentloaded'});
- const result=await page.evaluate(async({warm,preview,gated})=>{
+ const result=await page.evaluate(async({warm,preview,gated,worker})=>{
   const D=window.MisioFlixDiagnostics,U=window.MisioFlixUnited,V=window.MisioFlixUnitedViews,R=window.__mfRenderer,root=document.querySelector('#root');
   const begin=warm?performance.now():0,marks={},events=[],longTasks=[];
   const now=()=>Math.round((performance.now()-begin)*100)/100/1000;
   const stamp=name=>{if(!(name in marks))marks[name]=now();};
   const po=new PerformanceObserver(list=>longTasks.push(...list.getEntries().map(e=>({at:e.startTime,duration:e.duration}))));po.observe({type:'longtask',buffered:!warm});
-  const phases={};window.MisioFlixDiagnosticSession={start(name){const at=performance.now();return ()=>{phases[name]=(phases[name]||0)+(performance.now()-at)/1000;};},united(event){stamp('united-'+event);}};
+  const phases={},workerMetrics={};window.MisioFlixDiagnosticSession={start(name){const at=performance.now();return ()=>{phases[name]=(phases[name]||0)+(performance.now()-at)/1000;};},united(event,counts){stamp('united-'+event);if(event.startsWith('disk-worker-')&&Number.isFinite(counts?.elapsedMs))workerMetrics[event]=counts.elapsedMs/1000;}};
   stamp('scriptsReady');const cfg=await fetch('/config').then(r=>r.json());stamp('configReady');
   const gate=gated?U.createStartupGate(900):null;
-  const disk=U.indexedDBStorage({dbName:'mf-f3a-screen'}),transport=path=>async(req,{signal})=>{
+  const disk=U.indexedDBStorage({dbName:'mf-f3a-screen',worker}),transport=path=>async(req,{signal})=>{
     if(path==='/sync'&&req.startup&&gate){stamp('gate-start');await gate.wait(signal);stamp('gate-'+gate.reason());}
     const key=path==='/sync'?'sync':req.kind;
     stamp(key+'-request');
@@ -96,9 +96,9 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false}={}){
   while(!marks['home-screen-all-posters']&&!marks['home-screen-timeout']&&performance.now()<deadline)await new Promise(r=>setTimeout(r,20));
   const settled=events.find(e=>e.event==='home-screen-settled');
   const resource=performance.getEntriesByType('resource').filter(e=>e.startTime>=begin&&new URL(e.name).pathname.startsWith('/Items/'));
-  const result={marks,phases,gateReason:gate?.reason(),settled,peakPartial:peak,partialError,stats:store.stats(),longTasks:longTasks.filter(x=>x.at>=begin).map(x=>x.duration/1000),posterResources:resource.length,posterTransferBytes:resource.reduce((s,e)=>s+e.transferSize,0),secure:isSecureContext,viewport:{w:innerWidth,h:innerHeight,dpr:devicePixelRatio}};
+  const result={marks,phases,workerMetrics,gateReason:gate?.reason(),settled,peakPartial:peak,partialError,stats:store.stats(),longTasks:longTasks.filter(x=>x.at>=begin).map(x=>x.duration/1000),posterResources:resource.length,posterTransferBytes:resource.reduce((s,e)=>s+e.transferSize,0),secure:isSecureContext,viewport:{w:innerWidth,h:innerHeight,dpr:devicePixelRatio}};
   screen.stop();layout.stop();posters.stop();po.disconnect();await store.flush();return result;
- },{warm,preview,gated});
+ },{warm,preview,gated,worker});
  page.off('pageerror',listener);assert.deepEqual(errors,[]);assert.ok(result.settled&&result.settled.loaded===result.settled.posters&&result.settled.rails===2,JSON.stringify(result));assert.ok(result.marks['home-screen-all-posters']>=result.marks.catalogReady);assert.ok(result.peakPartial<=3);assert.equal(result.partialError,null);
  const reqs=traffic.slice(at);const summary={label,...result,requests:reqs.reduce((a,x)=>(a[x.kind]=(a[x.kind]||0)+1,a),{}),wireBytes:reqs.reduce((s,x)=>s+x.bytes,0)};
  if(warm)assert.equal((summary.requests.full||0)+(summary.requests.unchanged||0),0);
@@ -107,6 +107,8 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false}={}){
  // the visible first two shelves may be fetched. Allow a preview then commit.
  const allowed=new Set(header.libraries.flatMap(lib=>data.filter(r=>r.library_ids.includes(lib.id)).slice(-Math.ceil(result.viewport.w/160)).map(r=>r.id)));
  assert.ok(reqs.filter(x=>x.kind==='poster').every(x=>allowed.has(x.id)),'unexpected offscreen poster request');
+ if(expectWorker){assert.ok(result.marks['united-disk-worker-restored']>0,'dedicated worker did not restore');assert.equal(summary.requests.unchanged,1);assert.equal(summary.requests.full||0,0);}
+
  console.log('MF_SCREEN_BENCH '+JSON.stringify(summary));return summary;
 }
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://mf-screen.test:'+server.address().port;
@@ -149,7 +151,7 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false}={}){
     await run(browser.page,origin,'restore-seed-reference');await browser.ctx.close();browser=null;
     for(const old of (i%2?[false,true]:[true,false])){
      referenceCatalog=old?reference:null;browser=await launch(dir,device);
-     const result=await run(browser.page,origin,old?'restore-reference':'restore-current');
+     const result=await run(browser.page,origin,old?'restore-reference':'restore-current',{worker:!old,expectWorker:!old});
      assert.equal(result.requests.unchanged,1);assert.equal(result.requests.full||0,0);
      const cdp=await browser.ctx.newCDPSession(browser.page);
      const before=await cdp.send('Runtime.getHeapUsage');await cdp.send('HeapProfiler.collectGarbage');const after=await cdp.send('Runtime.getHeapUsage');await cdp.detach();
@@ -157,6 +159,29 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false}={}){
      await browser.ctx.close();browser=null;
     }
    }finally{referenceCatalog=null;if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
+  }
+  // Actual worker cancellation and fallback on the same origin. A denied
+  // exchange cannot publish the locally verified generation.
+  {
+   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-f3b4-worker-'));let browser;
+   try{
+    browser=await launch(dir,desktop);await run(browser.page,origin,'worker-test-seed');
+    const outcome=await browser.page.evaluate(async()=>{
+     const U=window.MisioFlixUnited,cfg=await fetch('/config').then(r=>r.json()),key=cfg.session.server+':'+cfg.session.profile;
+     const disk=U.indexedDBStorage({dbName:'mf-f3a-screen',worker:true}),c=new AbortController();
+     const job=disk.readVerified(key,c.signal);c.abort();let aborted=false;try{await job;}catch(e){aborted=/superseded/.test(e.message);}
+     const Original=window.Worker;let fallback=false,blockedReady=false;
+     try{
+      window.Worker=class{constructor(){throw Error('blocked worker');}};
+      fallback=(await disk.readVerified(key,new AbortController().signal))===undefined;
+      const store=U.create({getSession:()=>cfg.session,storage:disk,transport:async()=>{throw Error('HTTP 403');}});
+      try{await store.open();}catch(e){blockedReady=/403/.test(e.message)&&!store.ready();}
+     }finally{window.Worker=Original;}
+     return {aborted,fallback,blockedReady};
+    });
+    assert.deepEqual(outcome,{aborted:true,fallback:true,blockedReady:true});
+    console.log('MF_WORKER_SAFETY '+JSON.stringify(outcome));
+   }finally{if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
   }
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-f3a-slow-'));let browser;try{serverDelay=1000;browser=await launch(dir,desktop);await run(browser.page,origin,'synthetic-server-delay');}finally{if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
  }finally{await new Promise(r=>server.close(r));}

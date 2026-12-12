@@ -550,7 +550,8 @@
     if(unitedState){stopUnitedPartial(unitedState);stopUnitedStream(unitedState);clearTimeout(unitedState.idleTimer);clearTimeout(unitedState.timer);clearTimeout(unitedState.mutationTimer);unitedState.mutationReject?.(Error('Zmieniono sesję Jellyfin'));unitedState.serial++;unitedState.store.invalidateAccess();}
     const state={identity,store:null,views:null,last:0,dirty:false,reconciliationPending:false,pending:null,timer:0,mutationTimer:0,serial:0,malGeneration:null,unsupported:false,retryAt:0,failures:0,mutationReads:new Map(),confirmedActions:new WeakMap(),verifyNext:false,malApplied:null,lastActivity:Date.now(),idleTimer:0,expired:false,sourceRevision:null,accessRevision:null,latestSignal:null,stream:null,streamConnected:false,streamRetry:0,signalTimer:0};
     const getSession=()=>{const current=registryIdentity();if(current!==identity||owner!==currentToken())return null;const [server,profile,session]=JSON.parse(current);return {server,profile,session};};
-    const storage=window.MisioFlixUnited.indexedDBStorage();
+    // Experimental per-tab opt-in, matching the authorized preview rollout.
+    const storage=window.MisioFlixUnited.indexedDBStorage({worker:unitedPartialEnabled()});
     const store=window.MisioFlixUnited.create({
       getSession,transport:async(body,{signal})=>{
         // Only a no-baseline startup, with an already requested authorized
