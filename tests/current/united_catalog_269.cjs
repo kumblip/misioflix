@@ -1258,3 +1258,17 @@ test('F.3b.6d proposals dispatch before unrelated library registry completion',a
  const fn=new Function(...Object.keys(deps),src.slice(a,b)+';return initializeRecommendations;')(...Object.values(deps));
  const work=fn(1);await new Promise(r=>setImmediate(r));assert.equal(preview,1);assert.equal(full,0);alive=false;release();await work;assert.equal(full,0);
 });
+
+test('F.3b.7b parsed graph and transferred frames remain deeply immutable and byte-exact',async()=>{
+ const source=rows(130).map(r=>({...r,card:{id:r.id,type:r.type,title:r.title,nested:{a:[{b:['a','b']},null,1],empty:{}}}}));
+ const snap=snapshot({...header(),extra:{nested:[{a:1}]}},source),scope={server:S,profile:A};
+ const state=await U.decode(packet(snap),null,scope,async()=>{},true);
+ function deep(value){if(value&&typeof value==='object'){assert.ok(Object.isFrozen(value));for(const child of Object.values(value))deep(child);}}
+ deep(state.header);for(const e of state.entries.values())deep(e.row);
+ const codec=U.workerCodec,receiver=codec.createWorkerReceiver(scope),list=[...state.entries.values()];
+ for(let i=0;i<list.length;i+=64)receiver.consume(i/64,codec.frameWorkerBatch(list.slice(i,i+64)));
+ const restored=receiver.finish(codec.workerMetadata(state),Math.ceil(list.length/64));
+ assert.equal(restored.revision,state.revision);deep(restored.header);
+ for(const [id,e] of restored.entries){deep(e.row);assert.equal(e.json,state.entries.get(id).json);assert.deepEqual(e.row,state.entries.get(id).row);}
+ assert.throws(()=>{restored.entries.get(source[0].id).row.card.nested.a[0].b.push('bad');},TypeError);
+});

@@ -17,6 +17,21 @@
   const need=(v,msg)=>{if(!v)throw Error(msg);};
   const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
   const frozen=x=>{if(x&&typeof x==='object'&&!Object.isFrozen(x)){for(const v of Object.values(x))frozen(v);Object.freeze(x);}return x;};
+  // JSON.parse without a reviver produces an exclusively owned, acyclic
+  // graph. Avoid repeated Object.isFrozen checks and primitive recursion.
+  // Never apply this shortcut to application objects or reused baselines.
+  function freezeParsed(x){
+    if(x===null||typeof x!=='object')return x;
+    if(Array.isArray(x)){
+      for(let i=0;i<x.length;i++){const v=x[i];if(v!==null&&typeof v==='object')freezeParsed(v);}
+    }else{
+      for(const k of Object.keys(x)){const v=x[k];if(v!==null&&typeof v==='object')freezeParsed(v);}
+    }
+    return Object.freeze(x);
+  }
+  // The one-shot worker verifies its private graph, sends only authenticated
+  // raw frames, then terminates. The public decoder cannot opt into this.
+  const PRIVATE_WORKER=Symbol('private worker verification');
   // Pure SHA-256 fallback for a Jellyfin server served over HTTP (no secure WebCrypto context).
   const K=new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
   const encoder=new TextEncoder(),hexTable=Array.from({length:256},(_,x)=>x.toString(16).padStart(2,'0'));
@@ -71,24 +86,24 @@
   function checkEntryEnvelope(e){
     need(plain(e)&&guid(e.id)&&hash(e.hash)&&typeof e.json==='string'&&e.json.length<=1024*1024,'Invalid United record envelope');
   }
-  function checkedEntry(e,actualHash){
+  function checkedEntry(e,actualHash,privateWorker=false){
     need(actualHash===e.hash,'United record checksum mismatch');
     const row=JSON.parse(e.json);
     need(plain(row)&&row.id===e.id&&types.has(row.type)&&typeof row.title==='string'&&Array.isArray(row.library_ids)&&row.library_ids.every(guid)&&new Set(row.library_ids).size===row.library_ids.length,'Invalid United record');
-    return {id:e.id,hash:e.hash,json:e.json,row:frozen(row)};
+    return {id:e.id,hash:e.hash,json:e.json,row:privateWorker?row:freezeParsed(row)};
   }
-  async function parseEntry(e){
-    checkEntryEnvelope(e);return checkedEntry(e,await digest(e.json));
+  async function parseEntry(e,privateWorker=false){
+    checkEntryEnvelope(e);return checkedEntry(e,await digest(e.json),privateWorker);
   }
-  function parseEntrySync(e){
-    checkEntryEnvelope(e);return checkedEntry(e,sha256(e.json));
+  function parseEntrySync(e,privateWorker=false){
+    checkEntryEnvelope(e);return checkedEntry(e,sha256(e.json),privateWorker);
   }
-  async function decodeHeader(json,expected){
+  async function decodeHeader(json,expected,privateWorker=false){
     need(typeof json==='string'&&json.length<=MAX_HEADER_BYTES,'Invalid United header');const h=JSON.parse(json);
     need(plain(h)&&h.schemaVersion===SCHEMA&&h.server===expected.server&&h.profile===expected.profile&&Array.isArray(h.libraries)&&Array.isArray(h.coverage)&&h.coverage.every(x=>typeof x==='string')&&new Set(h.coverage).size===h.coverage.length,'United scope or schema mismatch');
     need((h.malAccount===null||Number.isSafeInteger(h.malAccount)&&h.malAccount>=0)&&typeof h.languageRevision==='string','Invalid United header revisions');
     const ids=new Set();for(const lib of h.libraries){need(plain(lib)&&guid(lib.id)&&typeof lib.name==='string'&&typeof lib.category==='string'&&!ids.has(lib.id),'Invalid library');ids.add(lib.id);}
-    return {header:frozen(h),headerHash:await digest(json),ids};
+    return {header:privateWorker?h:freezeParsed(h),headerHash:await digest(json),ids};
   }
   function checkRelations(entries,libraries){
     for(const {row} of entries.values()){
@@ -129,7 +144,8 @@
     need(await digest(hashes.join(''))===header.carouselIndexHash,'United carousel manifest checksum mismatch');
     return {views,bytes};
   }
-  async function decode(packet,baseline,session,onVerifiedBatch=null){
+  async function decode(packet,baseline,session,onVerifiedBatch=null,mode=null){
+    const privateWorker=mode===PRIVATE_WORKER;
     need(plain(packet)&&packet.schemaVersion===SCHEMA&&hash(packet.revision)&&['full','delta','unchanged'].includes(packet.mode),'Invalid United response');
     need(Array.isArray(packet.changed)&&Array.isArray(packet.removed)&&packet.changed.length<=MAX_ROWS&&packet.removed.length<=MAX_ROWS,'Invalid United delta');
     // A verified, byte-identical header from the same bound session needs no
@@ -147,7 +163,7 @@
     const headerJson=edits!=null?patchHeader(baseline.headerJson,edits):packet.headerJson===''?baseline?.headerJson:packet.headerJson;
     const headerEnd=phase("decodeHeader");
     const {header,headerHash,ids}=baseline&&baseline.headerJson===headerJson&&baseline.header.server===session.server&&baseline.header.profile===session.profile&&baseline.headerHash
-      ? {header:baseline.header,headerHash:baseline.headerHash,ids:new Set(baseline.header.libraries.map(x=>x.id))}:await decodeHeader(headerJson,session);
+      ? {header:baseline.header,headerHash:baseline.headerHash,ids:new Set(baseline.header.libraries.map(x=>x.id))}:await decodeHeader(headerJson,session,privateWorker);
     headerEnd();const recordsEnd=phase("decodeRecords");
     const entries=packet.mode==='full'?new Map():new Map(baseline.entries),touched=new Set();
     for(const id of packet.removed){need(guid(id)&&entries.has(id)&&!touched.has(id),'Invalid removal');touched.add(id);entries.delete(id);}
@@ -168,9 +184,9 @@
       // HTTP: no per-row Promise, Promise.all array or async continuation
       // for a synchronous checksum. HTTPS keeps parallel native WebCrypto.
       if(syncHash){
-        for(let j=i;j<end;j++){const e=packet.changed[j];accept(reuse(e)||parseEntrySync(e));}
+        for(let j=i;j<end;j++){const e=packet.changed[j];accept(reuse(e)||parseEntrySync(e,privateWorker));}
       }else{
-        const batch=await Promise.all(packet.changed.slice(i,end).map(e=>reuse(e)||parseEntry(e)));
+        const batch=await Promise.all(packet.changed.slice(i,end).map(e=>reuse(e)||parseEntry(e,privateWorker)));
         for(const entry of batch)accept(entry);
       }
       if(onVerifiedBatch)await onVerifiedBatch(packet.changed.slice(i,end));
@@ -332,7 +348,7 @@
       need(plain(m)&&hash(m.revision)&&hash(m.headerHash)&&typeof m.headerJson==='string'&&m.headerJson.length<=MAX_HEADER_BYTES&&m.count===entries.size&&Number.isFinite(m.bytes)&&m.bytes>=0&&m.bytes<=MAX_BYTES&&estimated+6*m.headerJson.length<=MAX_BYTES,'Invalid United worker manifest');
       const header=JSON.parse(m.headerJson);
       need(plain(header)&&header.schemaVersion===SCHEMA&&header.server===scope.server&&header.profile===scope.profile,'United scope or schema mismatch');
-      frozen(header);
+      freezeParsed(header);
       const carouselViews=m.carouselViews===undefined?null:new Map(m.carouselViews.map(v=>[v.key,v.membersJson]));
       return {revision:m.revision,header,headerHash:m.headerHash,headerJson:m.headerJson,entries,bytes:m.bytes,changed:[...entries.keys()],removed:[],carouselOrder:null,carouselViews};
     }
@@ -377,7 +393,7 @@
     need(plain(m)&&hash(m.revision)&&hash(m.headerHash)&&typeof m.headerJson==='string'&&m.headerJson.length<=MAX_HEADER_BYTES&&Number.isSafeInteger(m.count)&&m.count>=0&&m.count<=MAX_ROWS&&Number.isFinite(m.bytes)&&m.bytes>=0&&m.bytes<=MAX_BYTES,'Invalid United worker manifest');
     const header=JSON.parse(m.headerJson);
     need(plain(header)&&header.schemaVersion===SCHEMA&&header.server===scope.server&&header.profile===scope.profile,'United scope or schema mismatch');
-    frozen(header);
+    freezeParsed(header);
     const entries=new Map();let since=performance.now(),size=6*m.headerJson.length;
     for(let i=0;i<packed.chunks.length;i++){
       need(!signal?.aborted,'United session superseded');
@@ -450,7 +466,7 @@
             batch.push(e);chars+=e.json.length;
           }
           if(batch.length)await sendBatch(batch);
-        }):null;
+        },PRIVATE_WORKER):null;
         const decodeMs=performance.now()-at-readMs-packMs-waitMs,packAt=performance.now();
         const metadata=workerMetadata(decoded);packMs+=performance.now()-packAt;
         transferBytes+=metadata?.byteLength||0;need(transferBytes<=MAX_BYTES,'United worker transfer budget exceeded');
