@@ -139,14 +139,14 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
     if(kind===1)previewCards+=row.expanding?items.length-row.originalDepth:items.length;
     layout.note(row.area,kind);posters.note(row.area,kind);screen.note(row.area,kind);R.note(row.area);if(kind===1)gate?.watch(row.area);
   };
-  let committed=false,partialError=null,peak=0,active=0;
+  let committed=false,partialError=null,peak=0,active=0,startupProof=null;
   const reader=U.createPartialReader({getSession:()=>cfg.session,storage:disk,transport:transport('/partial')});
   const queue=U.createPreviewQueue(3);
   const opening=store.open().then(()=>{stamp('catalogReady');committed=true;});
-  const early=preview&&!warm?(async()=>{try{const startup=await reader.startup();stamp('partialAuthorized');await Promise.all(rails.slice(0,2).map((row,i)=>queue.enqueue(async()=>{active++;peak=Math.max(peak,active);try{const p=await reader.latest('library:'+row.lib.id,startup.revision);if(!committed){const shelf=V.partialShelf(startup,p,row.lib.id,10);if(shelf){row.previewRevision=startup.revision;paint(row,shelf.items,1);}}}finally{active--; }},()=>i,()=>!committed)));}catch(e){partialError=String(e);}})():Promise.resolve();
+  const early=preview&&!warm?(async()=>{try{const startup=await reader.startup();startupProof=startup;stamp('partialAuthorized');await Promise.all(rails.slice(0,2).map((row,i)=>queue.enqueue(async()=>{active++;peak=Math.max(peak,active);try{const p=await reader.latest('library:'+row.lib.id,startup.revision);if(!committed){const shelf=V.partialShelf(startup,p,row.lib.id,10);if(shelf){row.previewRevision=startup.revision;paint(row,shelf.items,1);}}}finally{active--; }},()=>i,()=>!committed)));}catch(e){partialError=String(e);}})():Promise.resolve();
   const extension=expandPreview?(async()=>{
     await early;assertBrowser(!committed,'catalog completed before requested extension');
-    const row=rails[0],startup=await reader.startup(),previous=row.entries.map(e=>e.item);
+    const row=rails[0],startup=startupProof,previous=row.entries.map(e=>e.item);
     stamp('preview-extension-request');
     const p=await queue.enqueue(()=>reader.latest('library:'+row.lib.id,startup.revision,25),()=>-1,()=>!committed);
     const data=V.extendPartialShelf(startup,p,row.lib.id,previous);

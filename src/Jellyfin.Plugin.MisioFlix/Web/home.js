@@ -413,7 +413,7 @@
   // never just IDs. The full view supplies the real continuation boundary.
   function clearPartialShelfState(row){
     delete row.partialRevision;delete row.partialPageRequested;delete row.partialItems;
-    delete row.partialExtension;delete row.partialExpanded;
+    delete row.partialExtension;delete row.partialExpanded;delete row.partialRanked;
   }
   function commitPartialShelf(state,row){
     if(!row.partialPreview||row.busy||!row.section.isConnected||row.filtered||row.mode!=='latest'||
@@ -504,14 +504,14 @@
       }
       if(!partialCurrent(state)||state.partial!==reader)return null;
       const shelf=window.MisioFlixUnitedViews.partialShelf(startup,p,scope,SHELF_LIMIT);
-      return shelf?{...shelf,previewRevision:startup.revision}:null;
+      return shelf?{...shelf,previewRevision:startup.revision,previewRanked:p.kind==='latest'}:null;
     }catch(error){if(/^HTTP (401|403)$/.test(error.message)){stopUnitedPartial(state,false,true);throw error;}return null;}
     },()=>partialPriority(row.section),current);
   }
   // Demand-driven bounded extension, sharing the initial preview scheduler.
   // Full publication can win at any await; stale responses never alter DOM.
   async function expandPartialShelf(state,row){
-    if(!partialCurrent(state)||!row.partialPreview||row.partialExpanded||row.partialExtension||
+    if(!partialCurrent(state)||!row.partialPreview||row.partialRanked!==true||row.partialExpanded||row.partialExtension||
       row.busy||!row.section.isConnected||row.filtered||row.mode!=='latest'||!row.rail||
       !row.partialItems?.length||row.partialItems.length>10||!state.partialQueue)return;
     const reader=state.partial,queue=state.partialQueue,revision=row.partialRevision,previous=row.partialItems,token={};
@@ -1644,7 +1644,7 @@
     // pretending hasMore is known; the authoritative handoff may satisfy it.
     if(row.partialPreview){
       row.partialPageRequested=true;
-      if(!row.partialExpanded&&!row.partialExtension)return expandPartialShelf(unitedState,row);
+      if(row.partialRanked===true&&!row.partialExpanded&&!row.partialExtension)return expandPartialShelf(unitedState,row);
       return;
     }
     return row.isGenre?loadRecommendationPage(row,false):loadShelf(row,row.mode,false);
@@ -2952,7 +2952,7 @@
     try{
       const u=unitedState;let data=partialCurrent(u)?await partialInitialShelf(u,row,mode,reset):null;
       if(data&&partialCurrent(u)&&isCurrent(serial)&&row.section.isConnected){
-        row.partialPreview=true;row.partialRevision=data.previewRevision;row.partialItems=data.items;acceptShelfResponse(row,{...data,hasMore:false},mode,start);return;
+        row.partialPreview=true;row.partialRevision=data.previewRevision;row.partialItems=data.items;row.partialRanked=data.previewRanked;acceptShelfResponse(row,{...data,hasMore:false},mode,start);return;
       }
       if(row.partialPreview)row.partialPreview=false;
       clearPartialShelfState(row);
