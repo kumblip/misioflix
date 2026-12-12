@@ -172,13 +172,15 @@ internal static class FullReconciliationTests
         Sql("DROP TRIGGER reject_server_second;");
         // Fail specifically in the second private writer, after shared and
         // first private writes, without inspecting SQLite under the guard.
-        int guardCalls=0;
-        var lost=store.ReconcileFullServer(captured,()=>now,()=>++guardCalls<12);
-        Check(lost==CommitResult.Superseded&&CheckpointCount()==0&&Rev(serverA)==""&&Rev(serverB)==""&&store.GetState(serverA.Shared)==globalBefore,
+        // Clock reads identify completed phases, without relying on the
+        // number of observation-guard calls in the shared writer.
+        int phaseClockReads=0;
+        var lost=store.ReconcileFullServer(captured,()=>{phaseClockReads++;return now;},()=>phaseClockReads<4);
+        Check(lost==CommitResult.Superseded&&phaseClockReads==4&&CheckpointCount()==0&&Rev(serverA)==""&&Rev(serverB)==""&&store.GetState(serverA.Shared)==globalBefore,
             "observation loss rolls back entire server publication");
-        guardCalls=0;
-        Check(store.ReconcileFullServer(captured,()=>now,()=>++guardCalls<17)==CommitResult.Superseded&&CheckpointCount()==0&&
-            Rev(serverA)==""&&Rev(serverB)==""&&store.GetState(serverA.Shared)==globalBefore,
+        phaseClockReads=0;
+        Check(store.ReconcileFullServer(captured,()=>{phaseClockReads++;return now;},()=>phaseClockReads<9)==CommitResult.Superseded&&
+            phaseClockReads==9&&CheckpointCount()==0&&Rev(serverA)==""&&Rev(serverB)==""&&store.GetState(serverA.Shared)==globalBefore,
             "final observation loss after both seals rolls back all writes");
         int atomicClockCalls=0;failed=false;
         try{store.ReconcileFullServer(captured,()=>++atomicClockCalls>=8?now.AddDays(3):now,()=>true);}
