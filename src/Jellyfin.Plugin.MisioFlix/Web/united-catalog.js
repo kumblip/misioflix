@@ -1086,12 +1086,44 @@
       }
       return {libraries:[...libraries],domains:[...domains],panels:[...panels]};
     }
-    function publish(next,key,gen,alreadyStored=false,signal=null,wireBlob=null){
+    // First publication has no old records, overlays or removed rows.
+    // Compute the exact initial impact without repeated before/after checks
+    // and keep it private until the authenticated generation is committed.
+    // In a browser, separate worker completion, impact and UI consumers
+    // into tasks; slice the scan if a slow device exceeds the CPU budget.
+    async function prepareColdImpact(next,key,gen,signal){
+      const libraries=new Set(),domains=['membership','watch'];
+      let watchlist=false;
+      const yieldTask=typeof globalThis.scheduler?.yield==='function'
+        ?()=>globalThis.scheduler.yield():()=>new Promise(resolve=>setTimeout(resolve,0));
+      const valid=()=>need(current(key,gen)&&!signal?.aborted,'United session superseded');
+      const cooperative=!!globalThis.document?.documentElement&&next.changed.length>=2048;
+      if(cooperative){await yieldTask();valid();}
+      const end=phase('publishImpact');
+      try{
+        let since=performance.now(),processed=0;
+        for(const id of next.changed){
+          const row=next.entries.get(id)?.row;
+          if(row){
+            for(const lib of row.library_ids)libraries.add(lib);
+            if(row.type==='BoxSet'||row.collection_ids?.length)libraries.add('collections');
+            if(row.plannedAt!==undefined)watchlist=true;
+          }
+          if(cooperative&&++processed%128===0&&performance.now()-since>=8){
+            await yieldTask();valid();since=performance.now();
+          }
+        }
+        if(watchlist)domains.push('watchlist');
+      }finally{end();}
+      if(cooperative){await yieldTask();valid();}
+      return {libraries:[...libraries],domains,panels:['resume','watchlist']};
+    }
+    function publish(next,key,gen,alreadyStored=false,signal=null,wireBlob=null,coldAffected=null){
       need(current(key,gen),'United session superseded');need(requireCoverage.every(c=>next.header.coverage.includes(c)),'United projection is incomplete');
       const previous=active||candidate,patched=[...overlays.keys()],patchedHeader=!!headerOverlay;
-      const changed=[...new Set([...next.changed,...patched.filter(id=>next.entries.has(id))])],headerChanged=patchedHeader||previous?.headerJson!==next.headerJson;
-      const impactEnd=phase('publishImpact');let affected;
-      try{affected=impact(previous,next,[...changed,...next.removed],headerChanged);}finally{impactEnd();}
+      const changed=patched.length?[...new Set([...next.changed,...patched.filter(id=>next.entries.has(id))])]:next.changed.slice(),headerChanged=patchedHeader||previous?.headerJson!==next.headerJson;
+      let affected=coldAffected&&!previous&&!patched.length&&!patchedHeader?coldAffected:null;
+      if(!affected){const impactEnd=phase('publishImpact');try{affected=impact(previous,next,[...changed,...next.removed],headerChanged);}finally{impactEnd();}}
       const oldViewRev=previous?.revision+':'+localRevision;
       for(const v of views.values()){
         if(v.revision==='disk:'+next.revision&&!patched.length&&!patchedHeader){v.revision=next.revision+':'+(localRevision+(previous?.revision!==next.revision?1:0));continue;}
@@ -1169,7 +1201,12 @@
           if(!next)next=await decode(packet,baseline,expected);
           need(requireCoverage.every(c=>next.header.coverage.includes(c)),'United projection is incomplete');
         }catch(e){if(current(key,gen))clear('invalid authorized response');throw e;}finally{decodeEnd();}
-        const publishEnd=phase("publish");try{publish(next,key,gen,!active&&persistedRevision===next.revision&&packet.mode==='unchanged',packet,wireBlob);}finally{publishEnd();}stats[packet.mode]++;trace('published',{rows:next.entries.size,changed:next.changed.length,removed:next.removed.length});return next.revision;
+        let coldAffected=null;
+        if(!active&&!candidate&&!overlays.size&&!headerOverlay&&!next.removed.length&&packet.mode==='full'&&next.changed.length>=2048&&globalThis.document?.documentElement){
+          coldAffected=await prepareColdImpact(next,key,gen,signal);
+          need(current(key,gen)&&!signal.aborted,'United session superseded');
+        }
+        const publishEnd=phase("publish");try{publish(next,key,gen,!active&&persistedRevision===next.revision&&packet.mode==='unchanged',packet,wireBlob,coldAffected);}finally{publishEnd();}stats[packet.mode]++;trace('published',{rows:next.entries.size,changed:next.changed.length,removed:next.removed.length});return next.revision;
       })().catch(e=>{trace('request-failed');if(current(key,gen)&&(e.status===401||e.status===403||/^HTTP (401|403)$/.test(String(e.message))||/scope or schema mismatch|manifest checksum|Orphaned season|inaccessible library|Invalid collection/.test(String(e.message))))clear('authorization or integrity');throw e;}).finally(()=>{if(flight===job){flight=null;controller=null;}});
       flight=job;return job;
     }

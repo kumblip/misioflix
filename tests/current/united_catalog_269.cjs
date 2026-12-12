@@ -1272,3 +1272,32 @@ test('F.3b.7b parsed graph and transferred frames remain deeply immutable and by
  for(const [id,e] of restored.entries){deep(e.row);assert.equal(e.json,state.entries.get(id).json);assert.deepEqual(e.row,state.entries.get(id).row);}
  assert.throws(()=>{restored.entries.get(source[0].id).row.card.nested.a[0].b.push('bad');},TypeError);
 });
+
+test('F.3b.7d cold impact yields without exposing partial data and preserves the exact initial event',async()=>{
+ const source=rows(2050).map((r,i)=>i===1?{...r,plannedAt:'2026-01-01'}:r);
+ const collection={id:C,type:'BoxSet',title:'Collection',library_ids:[],member_ids:[source[0].id]};
+ source.push(collection);const snap=snapshot(header(),source),scope={server:S,profile:A},state=await U.decode(packet(snap),null,scope);
+ const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document'),oldScheduler=Object.getOwnPropertyDescriptor(globalThis,'scheduler');
+ let yields=0,events=[],u;
+ try{
+  Object.defineProperty(globalThis,'document',{configurable:true,value:{documentElement:{}}});
+  Object.defineProperty(globalThis,'scheduler',{configurable:true,value:{yield:async()=>{yields++;assert.equal(u.ready(),false);assert.equal(events.length,0);assert.throws(()=>u.get(source[0].id),/not authorized/);}}});
+  u=U.create({getSession:()=>({...scope,session:'A'}),transport:async()=>new Blob(['fixture']),storage:{read:async()=>null,decodeFull:async()=>({state,response:{mode:'full',count:source.length}}),writeVerifiedFull:async()=>true}});
+  u.subscribe(e=>events.push(e));await u.open();await u.flush();
+  assert.ok(yields>=2);assert.equal(events.length,1);assert.equal(events[0].kind,'ready');
+  assert.deepEqual(events[0].changed,source.map(r=>r.id));assert.deepEqual(events[0].libraries,[M,L,'collections']);
+  assert.deepEqual(events[0].domains,['membership','watch','watchlist']);assert.deepEqual(events[0].panels,['resume','watchlist']);assert.ok(u.ready());
+ }finally{if(oldDoc)Object.defineProperty(globalThis,'document',oldDoc);else delete globalThis.document;if(oldScheduler)Object.defineProperty(globalThis,'scheduler',oldScheduler);else delete globalThis.scheduler;}
+});
+test('F.3b.7d profile switch during cold impact yield rejects the old publication',async()=>{
+ const snap=snapshot(header(),rows(2050)),scope={server:S,profile:A},state=await U.decode(packet(snap),null,scope);
+ const oldDoc=Object.getOwnPropertyDescriptor(globalThis,'document'),oldScheduler=Object.getOwnPropertyDescriptor(globalThis,'scheduler');
+ let session={...scope,session:'A'},resume,arrived;const paused=new Promise(r=>arrived=r);const events=[];
+ try{
+  Object.defineProperty(globalThis,'document',{configurable:true,value:{documentElement:{}}});
+  Object.defineProperty(globalThis,'scheduler',{configurable:true,value:{yield:()=>new Promise(r=>{resume=r;arrived();})}});
+  const u=U.create({getSession:()=>session,transport:async()=>new Blob(['fixture']),storage:{read:async()=>null,decodeFull:async()=>({state,response:{mode:'full',count:2050}}),writeVerifiedFull:async()=>true}});
+  u.subscribe(e=>events.push(e));const opening=u.open(),rejection=assert.rejects(opening,/superseded/);await paused;
+  session={server:S,profile:B,session:'B'};assert.equal(u.ready(),false);resume();await rejection;assert.equal(events.length,0);assert.equal(u.ready(),false);
+ }finally{if(oldDoc)Object.defineProperty(globalThis,'document',oldDoc);else delete globalThis.document;if(oldScheduler)Object.defineProperty(globalThis,'scheduler',oldScheduler);else delete globalThis.scheduler;}
+});
