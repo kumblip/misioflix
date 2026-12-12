@@ -536,7 +536,11 @@ public sealed partial class MisioFlixCatalogService
                     input.NativeResumeEvidence??throw new InvalidOperationException("United resume evidence missing"),
                     input.ExternalEvidence??throw new InvalidOperationException("United external evidence missing"),
                     coldPolicyBefore??throw new InvalidOperationException("United access evidence missing"),
-                    new(watchlist,capture.Archive(_malArchive,uid)?.ConsumedArchive)):null
+                    new(watchlist,capture.Archive(_malArchive,uid)?.ConsumedArchive,
+                        new(historyRoots.Where(x=>x.Value.LastPlayed.HasValue).ToDictionary(x=>x.Key,x=>
+                            new global::MisioFlix.United.Development.PlaybackHistoryInput(x.Value.LastPlayed!.Value,
+                                x.Value.Summary.State,x.Value.Summary.Count,x.Value.Summary.Round,x.Value.Summary.MalPending,x.Value.Summary.MalStatus)),
+                            carouselRules,MisioFlixWatchHistoryService.ObserveStoredPlayback,ObserveStoredCarouselPreferences))):null
 #endif
         };
     }

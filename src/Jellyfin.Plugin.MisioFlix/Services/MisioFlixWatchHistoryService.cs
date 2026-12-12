@@ -594,6 +594,18 @@ public sealed partial class MisioFlixWatchHistoryService : IHostedService
             return result;
         }
     }
+#if UNITED_ENGINE_DEVELOPMENT
+    // Pure durable-side adapter: use the same summary and positive playback
+    // semantics as the live service, without touching Db, _gate or caches.
+    internal static global::MisioFlix.United.Development.PlaybackHistoryInput? ObserveStoredPlayback(Guid root,string json)
+    {
+        var title=JsonSerializer.Deserialize<Title>(json)??throw new IOException("Invalid stored history");
+        if(PlaybackDate(title) is not DateTimeOffset date)return null;
+        var summaries=title.SearchSummaries??BuildSearchSummaries(title,root);
+        if(!summaries.TryGetValue(root,out var s))return null;
+        return new(date,s.State,s.Count,s.Round,s.MalPending,s.MalStatus);
+    }
+#endif
     public RootHistory? ReadRootHistory(Guid userId, BaseItem item)
     {
         if(item is not (Movie or Series))return null;

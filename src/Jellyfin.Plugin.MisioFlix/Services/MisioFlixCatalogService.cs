@@ -96,6 +96,20 @@ public sealed partial class MisioFlixCatalogService
         if(!db.SourceImported("home-preferences"))_ = db.ReadProfileSource<HomePreferences>("home-preferences",_homePreferencesPath);
         var row=db.ReadSourceRecord("home-preferences",user.ToString("N"),"state");
         var state=row is null?null:UnitedCatalogStore.ReadSourceValue<HomePreferences>(row);
+        return ProjectUnitedCarouselRules(state,out _);
+    }
+
+#if UNITED_ENGINE_DEVELOPMENT
+    internal static global::MisioFlix.United.Development.CarouselPreferenceInput ObserveStoredCarouselPreferences(string? json)
+    {
+        var state=json is null?null:JsonSerializer.Deserialize<HomePreferences>(json)??throw new IOException("Invalid stored preferences");
+        var rules=ProjectUnitedCarouselRules(state,out var unsupported);
+        return new(rules,unsupported);
+    }
+#endif
+    private static JsonElement ProjectUnitedCarouselRules(HomePreferences? state,out int unsupported)
+    {
+        unsupported=0;
         // Legacy or extended definitions that cannot be safely interpreted by
         // the server are omitted from this optional accelerator, not from Home.
         var defs=new List<JsonElement>();
@@ -106,8 +120,9 @@ public sealed partial class MisioFlixCatalogService
             {
                 ValidateCustomCarousels(new[]{def});
                 if(def.EnumerateObject().All(p=>fields.Contains(p.Name)))defs.Add(def);
+                else unsupported++;
             }
-            catch(Exception ex) when(ex is ArgumentException or InvalidOperationException or JsonException){/* keep unsupported definitions local */}
+            catch(Exception ex) when(ex is ArgumentException or InvalidOperationException or JsonException){unsupported++;/* keep unsupported definitions local */}
         }
         return JsonSerializer.SerializeToElement(new{genreOrder=(state?.GenreOrder??Array.Empty<string>()).Distinct(StringComparer.Ordinal).OrderBy(x=>x,StringComparer.Ordinal).ToArray(),genres=(state?.Genres??Array.Empty<string>()).Distinct(StringComparer.Ordinal).OrderBy(x=>x,StringComparer.Ordinal).ToArray(),genreLanguages=(state?.GenreLanguages??new Dictionary<string,string[]>()).OrderBy(x=>x.Key,StringComparer.Ordinal).ToDictionary(x=>x.Key,x=>x.Value),customCarousels=defs.OrderBy(x=>x.GetProperty("key").GetString(),StringComparer.Ordinal).ToArray()});
     }

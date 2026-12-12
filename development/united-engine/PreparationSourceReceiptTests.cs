@@ -148,6 +148,53 @@ internal static class PreparationSourceReceiptTests
         Put(domain,"101",rawEntry.Replace("2020-04-01","2021-04-01"));
         Check(Refused(()=>Audit(Linked(),[Row(movie,date)],linkedInput,Observe())),
             "changed premiere date detected even with unchanged wire MAL entry");
+        // Isolated fixture for the pure stored-data adapters. Production
+        // uses the ordinary history summary / carousel normalization code.
+        var playback=new PlaybackHistoryInput(date,"started",2,3,true,"on_hold");
+        Put("watch-history",movie.ToString("N"),JsonSerializer.Serialize(playback));
+        Put("watch-history",series.ToString("N"),"{}"); // manual-only history, no playback
+        Put("watch-history",invisible.ToString("N"),JsonSerializer.Serialize(playback));
+        var customKey="custom:"+Guid.NewGuid().ToString("N");
+        var rules=JsonSerializer.SerializeToElement(new{genreOrder=new[]{"Drama"},genres=new[]{"Drama"},
+            genreLanguages=new Dictionary<string,string[]>(),customCarousels=new[]{new{key=customKey,name="Fixture"}}});
+        Put("home-preferences","state",JsonSerializer.Serialize(new{Rules=rules,Unsupported=1}));
+        JsonElement RulesHeader(JsonElement actualRules)=>JsonSerializer.SerializeToElement(new{schemaVersion=1,server=a.S,profile=a.P,carouselRules=actualRules});
+        var historyInput=new HistoryPreferencesInput(new Dictionary<Guid,PlaybackHistoryInput>{{movie,playback},{invisible,playback}},
+            rules,(id,json)=>json=="{}"?null:JsonSerializer.Deserialize<PlaybackHistoryInput>(json),
+            json=>{using var doc=JsonDocument.Parse(json??throw new InvalidDataException());return new(doc.RootElement.GetProperty("Rules").Clone(),doc.RootElement.GetProperty("Unsupported").GetInt32());});
+        string HistoryRow(Guid id,PlaybackHistoryInput? value=null,string nativeType="Movie")=>value is null?
+            JsonSerializer.Serialize(new{id=id.ToString("N"),type="Movie",nativeType}):
+            JsonSerializer.Serialize(new{id=id.ToString("N"),type="Movie",nativeType,history=new{id=id.ToString("N"),type="Movie",
+                watchStatus=value.State,count=value.Count,round=value.Round,malPending=value.MalPending,malStatus=value.MalStatus,lastPlayed=value.LastPlayed}});
+        HistoryPreferencesAudit HistoryAudit(HistoryPreferencesInput input,JsonElement header,IEnumerable<string> rows)
+        {
+            using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+            return EngineStore.VerifyHistoryPreferencesConsumption(db,tx,a,header,rows,input,CancellationToken.None);
+        }
+        var rulesHeader=RulesHeader(rules);var historyRows=new[]{HistoryRow(movie,playback),HistoryRow(series)};
+        Check(HistoryAudit(historyInput,rulesHeader,historyRows) is {HistoryRecords:3,PlaybackRoots:2,ProjectedHistory:1,PreferenceRecords:1,SupportedCarousels:1,UnsupportedCarousels:1},
+            "history and preferences verified with inaccessible root and unsupported definition retained");
+        Check(Refused(()=>HistoryAudit(historyInput with{History=new Dictionary<Guid,PlaybackHistoryInput>()},rulesHeader,historyRows)),
+            "stale consumed playback index rejected");
+        Check(Refused(()=>HistoryAudit(historyInput,rulesHeader,[HistoryRow(movie),HistoryRow(series)])),
+            "missing positive playback history rejected");
+        Check(Refused(()=>HistoryAudit(historyInput,rulesHeader,[HistoryRow(movie,playback),HistoryRow(series,playback)])),
+            "manual-only history cannot invent playback");
+        Check(Refused(()=>HistoryAudit(historyInput,rulesHeader,[HistoryRow(movie,playback with{LastPlayed=date.AddDays(1)})]))&&
+            Refused(()=>HistoryAudit(historyInput,rulesHeader,[HistoryRow(movie,playback with{Count=4})]))&&
+            Refused(()=>HistoryAudit(historyInput,rulesHeader,[HistoryRow(movie,playback with{MalStatus=null})])),
+            "changed history date count or MAL state rejected");
+        Check(Refused(()=>HistoryAudit(historyInput,rulesHeader,[HistoryRow(movie,playback,"Folder")])),
+            "folder cannot impersonate native playback root");
+        var otherRules=JsonSerializer.SerializeToElement(new{genreOrder=Array.Empty<string>(),genres=Array.Empty<string>(),
+            genreLanguages=new Dictionary<string,string[]>(),customCarousels=Array.Empty<object>()});
+        Check(Refused(()=>HistoryAudit(historyInput with{CarouselRules=otherRules},rulesHeader,historyRows)),
+            "stale consumed preferences rejected");
+        Check(Refused(()=>HistoryAudit(historyInput,RulesHeader(otherRules),historyRows)),
+            "incorrect projected preferences rejected");
+        Put("home-preferences","state",JsonSerializer.Serialize(new{Rules=otherRules,Unsupported=0}));
+        Check(Refused(()=>HistoryAudit(historyInput,rulesHeader,historyRows)),
+            "durable preference change invalidates old observation");
         Console.WriteLine("All C# preparation source receipt tests passed.");
     }
 }

@@ -97,6 +97,10 @@ public sealed partial class MisioFlixCatalogService
             "United projected watchlist differs from stored source"=>"watchlist-projection",
             "United consumed MAL archive differs from stored source"=>"mal-consumption",
             "United projected MAL archive differs from stored source"=>"mal-projection",
+            "United consumed history differs from stored source"=>"history-consumption",
+            "United projected history differs from stored source"=>"history-projection",
+            "United consumed carousel preferences differ from stored source"=>"preferences-consumption",
+            "United projected carousel preferences differ from stored source"=>"preferences-projection",
             "Missing United card"=>"missing-card",
             _=>null
         };
@@ -333,7 +337,19 @@ public sealed partial class MisioFlixCatalogService
                         projectedPlans=privateConsumption.Sum(x=>x.ProjectedPlans),linkedMalRecords=privateConsumption.Sum(x=>x.LinkedMalRecords),
                         historicalMalProfiles=privateConsumption.Count(x=>x.HistoricalMalUsed)
                     },
+                    historyPreferencesProjection=sharedFamily is null?null:new
+                    {
+                        profiles=privateConsumption.Count(x=>x.HistoryPreferences is not null),
+                        historyRecords=privateConsumption.Sum(x=>x.HistoryPreferences?.HistoryRecords??0),
+                        playbackRoots=privateConsumption.Sum(x=>x.HistoryPreferences?.PlaybackRoots??0),
+                        projectedHistory=privateConsumption.Sum(x=>x.HistoryPreferences?.ProjectedHistory??0),
+                        preferenceRecords=privateConsumption.Sum(x=>x.HistoryPreferences?.PreferenceRecords??0),
+                        supportedCarousels=privateConsumption.Sum(x=>x.HistoryPreferences?.SupportedCarousels??0),
+                        unsupportedCarousels=privateConsumption.Sum(x=>x.HistoryPreferences?.UnsupportedCarousels??0)
+                    },
                     blockers=(watcherCoverage?.AllCovered==true?Array.Empty<string>():new[]{"nfo-watcher-coverage"})
+                        .Concat(privateConsumption.Any(x=>x.HistoryPreferences is null)?new[]{"history-preferences-consumption"}:Array.Empty<string>())
+                        .Concat(privateConsumption.Any(x=>x.HistoryPreferences?.UnsupportedCarousels>0)?new[]{"unsupported-carousel-definitions"}:Array.Empty<string>())
                         .Concat(privateConsumption.Any(x=>x.HistoricalMalUsed)?new[]{"historical-mal-consumption"}:Array.Empty<string>())
                         .Concat(new[]{"source-consumption-proof","shared-metadata-coverage","authoritative-publication-not-integrated"}).ToArray(),
                     nfoWatchers=watcherCoverage is null?null:new

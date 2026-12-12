@@ -10,9 +10,23 @@ namespace MisioFlix.United.Development;
 // coverage. No conversion to FullSourceObservation is provided here.
 internal sealed record ProducerSourceObservation(Scope Scope,NativeListingEvidence Listing,NativeFamilyEvidence Family,
     NativeResumeEvidence Resume,ExternalCatalogEvidence External,string Policy,PrivateProjectionInput? Private=null);
-internal sealed record PrivateProjectionInput(IReadOnlyDictionary<Guid,DateTimeOffset> Watchlist,MalArchiveConsumed? Archive);
+internal sealed record PrivateProjectionInput(IReadOnlyDictionary<Guid,DateTimeOffset> Watchlist,MalArchiveConsumed? Archive,
+    HistoryPreferencesInput? HistoryPreferences=null);
 internal sealed record PrivateConsumptionAudit(int WatchlistEntries,int ProjectedPlans,int LinkedMalRecords,
-    bool HistoricalMalUsed,string? MalInputFingerprint);
+    bool HistoricalMalUsed,string? MalInputFingerprint,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    HistoryPreferencesAudit? HistoryPreferences=null);
+
+// Request-local positive playback index, not native Played flags or MAL dates.
+// The pure adapters read already persisted JSON and never acquire service
+// locks, perform I/O or mutate the live history cache under the SQLite writer.
+internal sealed record PlaybackHistoryInput(DateTimeOffset LastPlayed,string State,int Count,int Round,bool MalPending,string? MalStatus);
+internal sealed record CarouselPreferenceInput(JsonElement Rules,int UnsupportedDefinitions);
+internal sealed record HistoryPreferencesInput(IReadOnlyDictionary<Guid,PlaybackHistoryInput> History,
+    JsonElement CarouselRules,Func<Guid,string,PlaybackHistoryInput?> ReadStoredHistory,
+    Func<string?,CarouselPreferenceInput> ReadStoredPreferences);
+internal sealed record HistoryPreferencesAudit(int HistoryRecords,int PlaybackRoots,int ProjectedHistory,
+    int PreferenceRecords,int SupportedCarousels,int UnsupportedCarousels);
 internal sealed record PreparationJournalState(Scope Scope,State Private,State Shared);
 internal enum PreparationSourceKind { History=1,Watchlist=2,Preferences=3,MalArchive=4,NativeListing=5,NativeFamily=6,NativeResume=7,Nfo=8,Language=9,Configuration=10,AccessPolicy=11 }
 internal sealed record PreparationSourceDigest(PreparationSourceKind Kind,int Records,string Fingerprint);
@@ -59,7 +73,13 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
            r.Consumption.LinkedMalRecords==r.Sources.Single(s=>s.Kind==PreparationSourceKind.MalArchive).Records&&
            (!r.Consumption.HistoricalMalUsed||r.Consumption.LinkedMalRecords==0)&&
            (r.Consumption.MalInputFingerprint is null?!r.Consumption.HistoricalMalUsed&&r.Consumption.LinkedMalRecords==0:
-               ReceiptHash(r.Consumption.MalInputFingerprint)));
+               ReceiptHash(r.Consumption.MalInputFingerprint))&&
+           (r.Consumption.HistoryPreferences is not { } h||
+            h.HistoryRecords==r.Sources.Single(s=>s.Kind==PreparationSourceKind.History).Records&&
+            h.PlaybackRoots>=0&&h.PlaybackRoots<=h.HistoryRecords&&h.ProjectedHistory>=0&&h.ProjectedHistory<=h.PlaybackRoots&&h.ProjectedHistory<=r.Rows&&
+            h.PreferenceRecords==r.Sources.Single(s=>s.Kind==PreparationSourceKind.Preferences).Records&&h.PreferenceRecords is >=0 and <=1&&
+            h.SupportedCarousels>=0&&h.UnsupportedCarousels>=0));
+
     internal static PreparationSourceReceipt ComposePreparationReceipt(PreparationJournalState journal,string revision,int rows,
         OwnedSourceObservation owned,MalLinkObservation link,MalArchiveObservation mal,ProducerSourceObservation producer,
         PrivateConsumptionAudit? consumption=null)
@@ -177,6 +197,58 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             return new(planned.Count,projected,mal.Records,false,mal.Content.Fingerprint);
         }
         catch(PlanCoverageException){throw new InvalidDataException("United projected MAL archive differs from stored source");}
+    }
+    internal static HistoryPreferencesAudit VerifyHistoryPreferencesConsumption(SqliteConnection db,SqliteTransaction tx,
+        Scope scope,JsonElement header,IEnumerable<string> rows,HistoryPreferencesInput input,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(scope.IsShared||!HeaderScope(header,scope))throw new InvalidDataException("History preferences scope mismatch");
+        var expected=new Dictionary<Guid,PlaybackHistoryInput>();int records=0;
+        using(var c=Command(db,tx,"SELECT record_key,json FROM source_records WHERE domain='watch-history' AND owner=$p ORDER BY record_key",("$p",scope.P)))
+        using(var r=c.ExecuteReader())while(r.Read())
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(++records>PrivateDependencyInventory.Limit||!Guid.TryParseExact(r.GetString(0),"N",out var id)||id==Guid.Empty)
+                throw new InvalidDataException("Invalid stored history identity");
+            var playback=input.ReadStoredHistory(id,r.GetString(1));
+            if(playback is not null)expected.Add(id,playback);
+        }
+        if(expected.Count!=input.History.Count||expected.Any(x=>!input.History.TryGetValue(x.Key,out var value)||value!=x.Value))
+            throw new InvalidDataException("United consumed history differs from stored source");
+        int projected=0;var seen=new HashSet<Guid>();
+        foreach(var json in rows)
+        {
+            cancel.ThrowIfCancellationRequested();using var doc=JsonDocument.Parse(json);var row=doc.RootElement;
+            if(!Guid.TryParseExact(CText(row,"id"),"N",out var id)||id==Guid.Empty||!seen.Add(id)||seen.Count>FullProjectionCodec.MaxRows)
+                throw new InvalidDataException("Invalid history projection identity");
+            var h=CGet(row,"history");var rawType=CText(row,"nativeType");
+            if(rawType is ("Movie" or "Series")&&expected.TryGetValue(id,out var entry))
+            {
+                if(h.ValueKind!=JsonValueKind.Object||CText(h,"id")!=id.ToString("N")||CText(h,"type")!=CText(row,"type")||
+                   CText(h,"watchStatus")!=entry.State||
+                   !CGet(h,"count").TryGetInt32(out var count)||count!=entry.Count||
+                   !CGet(h,"round").TryGetInt32(out var round)||round!=entry.Round||
+                   CGet(h,"malPending").ValueKind!=(entry.MalPending?JsonValueKind.True:JsonValueKind.False)||
+                   (entry.MalStatus is null?CGet(h,"malStatus").ValueKind!=JsonValueKind.Null:
+                       CGet(h,"malStatus").ValueKind!=JsonValueKind.String||CText(h,"malStatus")!=entry.MalStatus)||
+                   CGet(h,"lastPlayed").ValueKind!=JsonValueKind.String||!CGet(h,"lastPlayed").TryGetDateTimeOffset(out var at)||at!=entry.LastPlayed)
+                    throw new InvalidDataException("United projected history differs from stored source");
+                projected++;
+            }
+            else if(h.ValueKind!=JsonValueKind.Undefined)
+                throw new InvalidDataException("United projected history differs from stored source");
+        }
+        string? stored;
+        using(var c=Command(db,tx,"SELECT json FROM source_records WHERE domain='home-preferences' AND owner=$p AND record_key='state'",("$p",scope.P)))
+            stored=c.ExecuteScalar() as string;
+        var preferences=input.ReadStoredPreferences(stored);var defs=CGet(preferences.Rules,"customCarousels");
+        if(preferences.Rules.ValueKind!=JsonValueKind.Object||defs.ValueKind!=JsonValueKind.Array||
+           preferences.UnsupportedDefinitions<0||input.CarouselRules.ValueKind!=JsonValueKind.Object||
+           !JsonElement.DeepEquals(preferences.Rules,input.CarouselRules))
+            throw new InvalidDataException("United consumed carousel preferences differ from stored source");
+        if(!JsonElement.DeepEquals(preferences.Rules,CGet(header,"carouselRules")))
+            throw new InvalidDataException("United projected carousel preferences differ from stored source");
+        return new(records,expected.Count,projected,stored is null?0:1,defs.GetArrayLength(),preferences.UnsupportedDefinitions);
     }
     // Same transaction as StageUnsealedReadIndices. No state/cursor mutation,
     // no actual checkpoint insertion and no authority to activate fast reads.

@@ -675,11 +675,15 @@ public sealed partial class UnitedCatalogStore
                     global::MisioFlix.United.Development.EngineStore.StageUnsealedReadIndices(db,tx,
                         new global::MisioFlix.United.Development.Scope(scope.Server,scope.Profile),
                         saved.Revision,saved.HeaderJson,saved.Entries.Count,cancel);
+                    var privateInput=producer.Private??throw new IOException("United private consumption missing");
+                    var headerJson=JsonSerializer.Deserialize<JsonElement>(saved.HeaderJson);
+                    var projectedRows=saved.Entries.Values.Select(x=>x.Json);
+                    var consumption=global::MisioFlix.United.Development.EngineStore.VerifyPrivateProjectionConsumption(db,tx,engineScope,
+                        headerJson,projectedRows,privateInput,malLink,malAfter!,cancel);
+                    var historyPreferences=global::MisioFlix.United.Development.EngineStore.VerifyHistoryPreferencesConsumption(db,tx,engineScope,
+                        headerJson,projectedRows,privateInput.HistoryPreferences??throw new IOException("United history preferences consumption missing"),cancel);
                     var receipt=global::MisioFlix.United.Development.EngineStore.ComposePreparationReceipt(
-                        journal,saved.Revision,saved.Entries.Count,ownedBefore,malLink,malBefore,producer,
-                        global::MisioFlix.United.Development.EngineStore.VerifyPrivateProjectionConsumption(db,tx,engineScope,
-                            JsonSerializer.Deserialize<JsonElement>(saved.HeaderJson),saved.Entries.Values.Select(x=>x.Json),
-                            producer.Private??throw new IOException("United private consumption missing"),malLink,malAfter!,cancel));
+                        journal,saved.Revision,saved.Entries.Count,ownedBefore,malLink,malBefore,producer,consumption with {HistoryPreferences=historyPreferences});
                     global::MisioFlix.United.Development.EngineStore.WritePreparationReceipt(db,tx,receipt,cancel,observation);
                     cancel.ThrowIfCancellationRequested();
                     if(!observation())throw new IOException("United experimental observation superseded");

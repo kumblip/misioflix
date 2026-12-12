@@ -212,6 +212,10 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
    '  proof=evidence["Consumption"]',
    '  assert proof["ProjectedPlans"]<=proof["WatchlistEntries"] and proof["LinkedMalRecords"]==0 and not proof["HistoricalMalUsed"]',
    '  assert proof["MalInputFingerprint"] is None',
+   '  hp=proof["HistoryPreferences"]',
+   '  assert hp["HistoryRecords"]==0 and hp["PlaybackRoots"]==0 and hp["ProjectedHistory"]==0',
+   '  stored=db.execute("SELECT json FROM source_records WHERE domain=\'home-preferences\' AND owner=? AND record_key=\'state\'",(p,)).fetchone()',
+   '  assert hp["PreferenceRecords"]==int(stored is not None)',
    '  for key,scope in [("Private",p),("Shared","0"*32)]:',
    '   journal=db.execute("SELECT generation,serial,head,cursor,gap,gap_reason,prepared,shared_generation FROM united_engine_state WHERE server=? AND scope=?",(sys.argv[2],scope)).fetchone()',
    '   saved=evidence["Journal"][key]',
@@ -231,6 +235,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(prepared.data.sharedFamily.unsupportedProjectedRows,0);
  assert.equal(prepared.data.sharedFamily.unprojectedRoots,0);
  assert.deepEqual(prepared.data.checkpointReadiness.privateProjection,{profiles:2,watchlistEntries:0,projectedPlans:0,linkedMalRecords:0,historicalMalProfiles:0});
+ assert.deepEqual(prepared.data.checkpointReadiness.historyPreferencesProjection,{profiles:2,historyRecords:0,playbackRoots:0,projectedHistory:0,preferenceRecords:1,supportedCarousels:0,unsupportedCarousels:0});
  const start=await post(partialPath,{kind:'startup'},admin.token,[200,409]);
  let partialReady=false;
  if(start.status===200){
@@ -450,6 +455,11 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(adminConsumption.WatchlistEntries,1);assert.equal(adminConsumption.ProjectedPlans,1);
  assert.equal(limitedConsumption.WatchlistEntries,0);assert.equal(limitedConsumption.ProjectedPlans,0);
  assert.equal(adminConsumption.LinkedMalRecords,0);assert.equal(limitedConsumption.LinkedMalRecords,0);
+ const adminHP=adminConsumption.HistoryPreferences,limitedHP=limitedConsumption.HistoryPreferences;
+ assert.ok(adminHP.HistoryRecords>=1);assert.equal(adminHP.PlaybackRoots,0);assert.equal(adminHP.ProjectedHistory,0);
+ assert.equal(adminHP.PreferenceRecords,1);
+ assert.deepEqual(limitedHP,{HistoryRecords:0,PlaybackRoots:0,ProjectedHistory:0,PreferenceRecords:0,SupportedCarousels:0,UnsupportedCarousels:0});
+ console.log('MF_LIVE_HISTORY_PREFERENCES '+JSON.stringify({admin:adminHP,limited:limitedHP,manualNotPlayback:true}));
  assert.deepEqual(familyPrepared.checkpointReadiness.privateProjection,{profiles:2,watchlistEntries:1,projectedPlans:1,linkedMalRecords:0,historicalMalProfiles:0});
  console.log('MF_LIVE_PRIVATE_CONSUMPTION '+JSON.stringify({admin:adminConsumption,limited:limitedConsumption,authoritative:false}));
  console.log('MF_LIVE_PRIVATE_DEPENDENCIES '+JSON.stringify({admin:{...adminDeps,profile:undefined},limited:{...limitedDeps,profile:undefined}}));
