@@ -92,6 +92,11 @@ async function liveWeb(user,label,context,first=false){
  }
  await page.close();
 }
+// An unresolved Promise alone cannot keep Node alive. Require a completed
+// scenario and keep a referenced deadline while native fetches are pending.
+let scenarioComplete=false;
+const scenarioDeadline=setTimeout(()=>{console.error('MF_LIVE scenario deadline exceeded');process.exit(1);},600000);
+process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenario exited before completion');process.exitCode=1;}});
 (async()=>{
  const info=await wait('Jellyfin startup',async()=>{const r=await req('/System/Info/Public');return r.data?.Id?r.data:null;});
  assert.match(info.Version,/^12\.4\.0(?:\.|$)/);const server=compact(info.Id);
@@ -425,4 +430,4 @@ async function liveWeb(user,label,context,first=false){
  console.log('MF_LIVE_EXTERNAL_CONTENT_RECOVERY '+JSON.stringify({corruptLanguageRefused:true,restored:true}));
  console.log('MF_LIVE_COMPLETE '+JSON.stringify({partialReady,strictPartial:process.env.MF_REQUIRE_LIVE_PARTIAL==='1'}));
  if(!partialReady&&process.env.MF_REQUIRE_LIVE_PARTIAL==='1')throw Error('F.4c release gate: live bounded partial producer not integrated');
-})().catch(error=>{console.error(error.message);process.exitCode=1;});
+})().then(()=>{scenarioComplete=true;},error=>{console.error(error.stack||error.message);process.exitCode=1;}).finally(()=>clearTimeout(scenarioDeadline));
