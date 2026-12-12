@@ -3,8 +3,12 @@ set -euo pipefail
 work="$(mktemp -d "$RUNNER_TEMP/mf-live.XXXXXXXX")"
 mkdir -p "$work/config" "$work/cache" "$work/media/A" "$work/media/B"
 # No real media, public metadata, personal accounts or server mounts.
-ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=blue:s=320x240:r=10 -t 1 -c:v libx264 -pix_fmt yuv420p "$work/clip.mp4"
-ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=blue:s=320x480 -frames:v 1 -threads 1 "$work/poster.jpg"
+# Use the bundled FFmpeg from the exact server image; no runner package required.
+fixture_ffmpeg() {
+  docker run --rm --user "$(id -u):$(id -g)" -v "$work:/fixture" --entrypoint /usr/lib/jellyfin-ffmpeg/ffmpeg jellyfin/jellyfin:12.4 "$@"
+}
+fixture_ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=blue:s=320x240:r=10 -t 1 -c:v libx264 -pix_fmt yuv420p /fixture/clip.mp4
+fixture_ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=blue:s=320x480 -frames:v 1 -threads 1 /fixture/poster.jpg
 for lib in A B; do
   for i in $(seq -w 1 12); do
     name="MF Fixture $lib $i"
