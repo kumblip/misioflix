@@ -466,12 +466,14 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.ok(watches.roots>=4,'native A/B/C libraries plus configured watcher root');
  assert.ok(readiness.blockers.includes('source-consumption-proof')&&readiness.blockers.includes('shared-metadata-coverage'));
  assert.equal(readiness.nativeCommonMetadata.records,globalFamily.movies+globalFamily.series+globalFamily.seasons+globalFamily.episodes);
- assert.deepEqual(readiness.nativeCommonMetadata.fields,['Name','Overview','Genres','DateCreated']);
+ assert.deepEqual(readiness.nativeCommonMetadata.fields,['Name','Overview','Genres','DateCreated','ProductionYear','CommunityRating','RunTimeTicks','IndexNumber','ParentIndexNumber','OriginalTitle']);
  assert.match(readiness.nativeCommonMetadata.fingerprint,/^[0-9a-f]{64}$/);
  assert.equal(readiness.languageProjection.profiles,globalFamily.profiles);
  assert.equal(readiness.languageProjection.rows,globalFamily.projectedNativeRows);
  assert.equal(readiness.languageProjection.rows,readiness.languageProjection.indexed+readiness.languageProjection.unknown);
  assert.ok(readiness.languageProjection.indexed>0);
+ assert.equal(readiness.nfoProjection.profiles,globalFamily.profiles);
+ assert.equal(readiness.nfoProjection.catalogRows+readiness.nfoProjection.cards,readiness.nfoProjection.present+readiness.nfoProjection.missing);
  console.log('MF_LIVE_CHECKPOINT_READINESS '+JSON.stringify(readiness));
  const resumeAdmin=familyPrepared.nativeResume.find(x=>compact(x.profile)===admin.id),resumeLimited=familyPrepared.nativeResume.find(x=>compact(x.profile)===limited.id);
  assert.ok(resumeAdmin&&resumeLimited);

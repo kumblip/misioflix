@@ -61,6 +61,24 @@ internal static class ExternalCatalogObservationTests
             Check(LanguageProjectionConsumption.Check([Project(id,"both",true,true,null,false)],index) is null,"incorrect nested flags rejected");
             Check(LanguageProjectionConsumption.Check([Project(emptyId,null,true,false,null,null)],index) is null,"unknown flag cannot become false");
             Check(LanguageProjectionConsumption.Check([projected,projected],index) is null,"duplicate projected identity rejected");
+            var nfo=new NfoProjectionFields("Original","Display","2020","Plot","TV",["Drama"],42,2,2020,"spring");
+            JsonElement AnimeRow(string title="Original",string cardTitle="Original",int? mal=42,int? season=2,string air="spring",string[]? genres=null,bool withCard=false)
+            {
+                var node=System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(new{id=id.ToString("N"),type=withCard?"Series":"Season",nativeType=withCard?"Series":"Season",anime=true,
+                    title,search_titles=new[]{"Original","Display"},year="2020",plot="Plot",kind="TV",genres=genres??new[]{"Drama"},mal_id=mal,season_number=withCard?null:season,air_year=2020,air_season=air}))!.AsObject();
+                if(withCard)node["card"]=JsonSerializer.SerializeToNode(new{id=id.ToString("N"),type="Series",anime=true,title=cardTitle,year="2020",format="TV",description="Plot",genres=new[]{"Drama"},malId=42});
+                return JsonSerializer.SerializeToElement(node);
+            }
+            (bool,NfoProjectionFields?) Lookup(Guid key,string type)=>(key==id,nfo);
+            Check(NfoProjectionConsumption.Check([AnimeRow()],Lookup) is {CatalogRows:1,Cards:0,Present:1},"NFO search projection consumes parsed values");
+            Check(NfoProjectionConsumption.Check([AnimeRow(withCard:true)],Lookup) is {CatalogRows:1,Cards:1,Present:2},"NFO card consumes parsed values");
+            Check(NfoProjectionConsumption.Check([AnimeRow(title:"native title")],Lookup) is null,"NFO title cannot fall back to Jellyfin");
+            Check(NfoProjectionConsumption.Check([AnimeRow(cardTitle:"native title",withCard:true)],Lookup) is null,"incorrect NFO card rejected");
+            Check(NfoProjectionConsumption.Check([AnimeRow(mal:43)],Lookup) is null&&NfoProjectionConsumption.Check([AnimeRow(season:3)],Lookup) is null,"NFO MAL identity and season ordinal cannot be replaced");
+            Check(NfoProjectionConsumption.Check([AnimeRow(air:"winter")],Lookup) is null&&NfoProjectionConsumption.Check([AnimeRow(genres:["Comedy"])],Lookup) is null,"NFO broadcast and genres cannot be replaced");
+            Check(NfoProjectionConsumption.Check([AnimeRow()],(key,type)=>(false,null)) is null,"unobserved NFO is not an absent NFO");
+            var noNfo=JsonSerializer.SerializeToElement(new{id=id.ToString("N"),type="Movie",nativeType="Movie",anime=true,title="Brak tytułu w NFO",search_titles=Array.Empty<string>(),year="",plot="",kind="",genres=Array.Empty<string>(),mal_id=(int?)null,season_number=(int?)null,air_year=(int?)null,air_season=""});
+            Check(NfoProjectionConsumption.Check([noNfo],(key,type)=>(true,null)) is {Missing:1,Present:0},"observed absent NFO preserves empty metadata");
             Console.WriteLine("All C# external catalog observation tests passed.");
         }
         finally{Directory.Delete(folder,true);}

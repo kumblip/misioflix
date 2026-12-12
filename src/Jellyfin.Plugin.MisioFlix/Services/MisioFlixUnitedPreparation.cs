@@ -78,6 +78,7 @@ public sealed partial class MisioFlixCatalogService
             "United collection observation incomplete"=>"collection-observation",
             "United episode identity unavailable"=>"episode-identity",
             "United projected language values differ from observed source"=>"language-projection",
+            "United projected NFO values differ from observed source"=>"nfo-projection",
             "United native common metadata changed or incomplete"=>"native-metadata",
             "Missing United card"=>"missing-card",
             _=>null
@@ -133,6 +134,7 @@ public sealed partial class MisioFlixCatalogService
             var nativeFamilies=new List<object>();var nativeResume=new List<object>();var externalSources=new List<object>();
             var profileNfos=new List<ProfileNfoObservation>();
             var languageConsumption=new List<LanguageProjectionAudit>();
+            var nfoConsumption=new List<NfoProjectionAudit>();
             var profileNfoPaths=new HashSet<string>(NfoWatcherCoverageCheck.PathComparer);
 #endif
             foreach(var profile in profiles)
@@ -163,6 +165,7 @@ public sealed partial class MisioFlixCatalogService
                         throw new IOException("United native or external source evidence missing");
                     profileNfos.Add(input.NfoDependencies??throw new IOException("United profile NFO dependencies missing"));
                     languageConsumption.Add(input.LanguageConsumption??throw new IOException("United language consumption missing"));
+                    nfoConsumption.Add(input.NfoConsumption??throw new IOException("United NFO consumption missing"));
                     profileNfoPaths.UnionWith(input.NfoPaths??throw new IOException("United profile NFO paths missing"));
                     if(profileNfoPaths.Count>SharedExternalInventory.Limit)throw new IOException("United NFO path budget exceeded");
                     externalSources.Add(new{profile,nfoCandidates=external.Nfo.Candidates,nfoPresent=external.Nfo.Present,languageRecords=external.Language.Count,languageFilePresent=external.Language.FilePresent});
@@ -227,10 +230,11 @@ public sealed partial class MisioFlixCatalogService
                         return true;
                     }
                     var nativeFields=new Dictionary<Guid,string>();var repeatedFields=new Dictionary<Guid,string>();
-                    // Only the four explicitly listed native common fields. No
-                    // user data, path or credentials are hashed or retained.
+                    // Selected shared fields from native objects. No user
+                    // data, path or credentials are hashed or retained.
                     static string Metadata(BaseItem item)=>ProjectionRowCodec.Hash(JsonSerializer.Serialize(
-                        new{item.Name,item.Overview,item.Genres,item.DateCreated}));
+                        new{item.Name,item.Overview,item.Genres,item.DateCreated,item.ProductionYear,item.CommunityRating,
+                            item.RunTimeTicks,item.IndexNumber,item.ParentIndexNumber,item.OriginalTitle}));
                     var inventory=ReadSharedFamilyInventory(server,cancel,(item,node)=>{
                         if(!Observe(item,node,candidates,true))missing++;
                         nativeFields.Add(node.Id,Metadata(item));
@@ -290,12 +294,17 @@ public sealed partial class MisioFlixCatalogService
                     nfoContentRechecked=sharedExternal is not null,
                     nativeCommonMetadata=sharedFamily is null||nativeMetadata is null?null:new
                     {
-                        records=nativeMetadata.Records,fields=new[]{"Name","Overview","Genres","DateCreated"},fingerprint=nativeMetadata.Fingerprint
+                        records=nativeMetadata.Records,fields=new[]{"Name","Overview","Genres","DateCreated","ProductionYear","CommunityRating","RunTimeTicks","IndexNumber","ParentIndexNumber","OriginalTitle"},fingerprint=nativeMetadata.Fingerprint
                     },
                     languageProjection=sharedFamily is null?null:new
                     {
                         profiles=languageConsumption.Count,rows=languageConsumption.Sum(x=>x.Rows),
                         indexed=languageConsumption.Sum(x=>x.Indexed),unknown=languageConsumption.Sum(x=>x.Unknown)
+                    },
+                    nfoProjection=sharedFamily is null?null:new
+                    {
+                        profiles=nfoConsumption.Count,catalogRows=nfoConsumption.Sum(x=>x.CatalogRows),
+                        cards=nfoConsumption.Sum(x=>x.Cards),missing=nfoConsumption.Sum(x=>x.Missing),present=nfoConsumption.Sum(x=>x.Present)
                     },
                     blockers=(watcherCoverage?.AllCovered==true?Array.Empty<string>():new[]{"nfo-watcher-coverage"})
                         .Concat(new[]{"source-consumption-proof","shared-metadata-coverage","authoritative-publication-not-integrated"}).ToArray(),

@@ -491,6 +491,16 @@ public sealed partial class MisioFlixCatalogService
             input.ExternalEvidence=new(new(scope.Server,scope.Profile),nfoEvidence,languageBefore,configurationBefore);
             input.NfoDependencies=new(new(scope.Server,scope.Profile),nfoEvidence,nfoObservation.VerifiedFiles(),nfoObservation.VerifiedFolders());
             input.NfoPaths=nfoObservation.VerifiedPaths();
+            // Resolve the exact ordinary parser result already consumed by
+            // search/cards in this request, not a second file read or a
+            // reconstructed metadata guess. Missing cache keys fail closed.
+            input.NfoConsumption=global::MisioFlix.United.Development.NfoProjectionConsumption.Check(rows,(id,type)=>
+            {
+                var item=_library.GetItemById(id);
+                if(item is null||!trace.Nfos.TryGetValue((item.Path??string.Empty,type,false),out var nfo))return (false,null);
+                return (true,nfo is null?null:new global::MisioFlix.United.Development.NfoProjectionFields(
+                    nfo.OriginalTitle,nfo.DisplayTitle,nfo.Year,nfo.Plot,nfo.Kind,nfo.Genres.ToArray(),nfo.MalId,nfo.SeasonNumber,nfo.AirYear,nfo.AirSeason));
+            },ct)??throw new IOException("United projected NFO values differ from observed source");
             var sourceFlags=observedLanguageSnapshot.Items.ToDictionary(x=>Guid.Parse(x.Key),x=>
                 new global::MisioFlix.United.Development.LanguageSourceRow(Guid.Parse(x.Key),x.Value.pl,x.Value.en,x.Value.partial,x.Value.other_audio,x.Value.other_subtitles));
             input.LanguageConsumption=global::MisioFlix.United.Development.LanguageProjectionConsumption.Check(rows,sourceFlags,ct)

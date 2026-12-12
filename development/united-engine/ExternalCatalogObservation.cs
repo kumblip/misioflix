@@ -264,3 +264,63 @@ internal static class LanguageProjectionConsumption
         return new(indexed+unknown,indexed,unknown);
     }
 }
+
+
+// Parsed values from the request-local strict NFO reader. No path, raw
+// file bytes or user data are retained in the administrative diagnostics.
+internal sealed record NfoProjectionFields(string OriginalTitle,string DisplayTitle,string Year,string Plot,
+    string Kind,string[] Genres,int? MalId,int? SeasonNumber,int? AirYear,string AirSeason);
+internal sealed record NfoProjectionAudit(int CatalogRows,int Cards,int Missing,int Present);
+internal static class NfoProjectionConsumption
+{
+    internal static NfoProjectionAudit? Check(IReadOnlyCollection<JsonElement> rows,
+        Func<Guid,string,(bool Observed,NfoProjectionFields? Fields)> lookup,CancellationToken cancel=default)
+    {
+        int catalog=0,cards=0,missing=0,present=0;var seen=new HashSet<Guid>();
+        static bool Match<T>(JsonElement obj,string name,T expected)=>
+            obj.TryGetProperty(name,out var actual)&&actual.GetRawText()==JsonSerializer.SerializeToElement(expected).GetRawText();
+        static bool Anime(JsonElement obj)=>obj.TryGetProperty("anime",out var a)&&a.ValueKind==JsonValueKind.True;
+        static string? Text(JsonElement obj,string name)=>obj.TryGetProperty(name,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString():null;
+        bool CheckOne(JsonElement obj,Guid id,string type,bool card,bool folder)
+        {
+            var (observed,f)=lookup(id,type);
+            if(!observed)return false; // absent NFO is valid; absent observation is not
+            if(f is null)missing++;else present++;
+            if(card)
+            {
+                cards++;
+                var title=!string.IsNullOrWhiteSpace(f?.OriginalTitle)?f!.OriginalTitle:
+                    folder?f?.DisplayTitle??"Brak tytułu w NFO":"Brak tytułu w NFO";
+                return Match(obj,"title",title)&&Match(obj,"year",f?.Year??"")&&Match(obj,"format",f?.Kind??"")&&
+                    Match(obj,"description",f?.Plot??"")&&Match(obj,"genres",f?.Genres??Array.Empty<string>())&&Match(obj,"malId",f?.MalId);
+            }
+            catalog++;
+            var titles=f is null?Array.Empty<string>():new[]{f.OriginalTitle,f.DisplayTitle}
+                .Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            // The producer may enrich missing broadcast data from the private
+            // MAL archive. Never permit that fallback to replace an NFO value.
+            return Match(obj,"title",f?.OriginalTitle??"Brak tytułu w NFO")&&Match(obj,"search_titles",titles)&&
+                Match(obj,"year",f?.Year??"")&&Match(obj,"plot",f?.Plot??"")&&Match(obj,"kind",f?.Kind??"")&&
+                Match(obj,"genres",f?.Genres??Array.Empty<string>())&&Match(obj,"mal_id",f?.MalId)&&
+                Match(obj,"season_number",type=="Season"?f?.SeasonNumber:null)&&
+                ((f?.AirYear is null&&f?.MalId is >0)||Match(obj,"air_year",f?.AirYear))&&
+                ((string.IsNullOrEmpty(f?.AirSeason)&&f?.MalId is >0)||Match(obj,"air_season",f?.AirSeason??""));
+        }
+        foreach(var row in rows)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(row.ValueKind!=JsonValueKind.Object||!Guid.TryParseExact(Text(row,"id"),"N",out var id)||id==Guid.Empty||!seen.Add(id))return null;
+            var type=Text(row,"type");var folder=Text(row,"nativeType")=="Folder";
+            if(Anime(row)&&(type is not ("Movie" or "Series" or "Season")||!CheckOne(row,id,type,false,folder)))return null;
+            bool Card(JsonElement card)=>!Anime(card)||(type is "Movie" or "Series")&&Text(card,"type")==type&&
+                Text(card,"id")==id.ToString("N")&&CheckOne(card,id,type!,true,folder);
+            if(row.TryGetProperty("card",out var card)&&!Card(card))return null;
+            if(row.TryGetProperty("cardVariants",out var variants))
+            {
+                if(variants.ValueKind!=JsonValueKind.Object)return null;
+                foreach(var variant in variants.EnumerateObject())if(!Card(variant.Value))return null;
+            }
+        }
+        return new(catalog,cards,missing,present);
+    }
+}
