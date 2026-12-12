@@ -552,7 +552,8 @@
     const getSession=()=>{const current=registryIdentity();if(current!==identity||owner!==currentToken())return null;const [server,profile,session]=JSON.parse(current);return {server,profile,session};};
     // Keep the worker experimental and on narrow screens only: the
     // desktop comparison showed no benefit from copying the full catalog.
-    const storage=window.MisioFlixUnited.indexedDBStorage({worker:unitedPartialEnabled()&&window.innerWidth<=768});
+    const experimentalWorker=unitedPartialEnabled()&&window.innerWidth<=768;
+    const storage=window.MisioFlixUnited.indexedDBStorage({worker:experimentalWorker,wireWorker:experimentalWorker});
     const store=window.MisioFlixUnited.create({
       getSession,transport:async(body,{signal})=>{
         // Only a no-baseline startup, with an already requested authorized
@@ -561,7 +562,7 @@
           await state.startupGate.wait(signal);
           if(signal.aborted||!unitedSessionAlive(state))throw Error('Zmieniono sesję Jellyfin');
         }
-        return requestUnshared('/catalog/united/sync','POST',body,120000,signal);
+        return requestUnshared('/catalog/united/sync','POST',body,120000,signal,experimentalWorker&&body.startup===true&&!body.revision);
       },
       storage,requireCoverage:window.MisioFlixUnitedViews.required
     });
@@ -924,7 +925,7 @@
     if(detail)markWatchIndexDirty(detail);else invalidateWatchIndex();recommendationWatchSnapshot=null;recommendationWatchPending=null;libraryFilterIndex=null;
     ownPage?.refreshWatch?.(detail);
   }
-  async function requestUnshared(path, method='GET', payload, timeoutMs=18000, signal=null) {
+  async function requestUnshared(path, method='GET', payload, timeoutMs=18000, signal=null,rawBlob=false) {
     if(/^\/catalog(?:$|\?|\/sync(?:$|\?)|\/startup(?:$|[/?]))/.test(path)||/^\/home\/startup-mal\/refresh(?:$|\?)/.test(path))throw Error('Stary katalog wycofany — użyj United');
     const diagOwner = owner;
     const requestIdentity = registryIdentity(), requestToken = currentToken();
@@ -951,7 +952,7 @@
         throw new Error(`HTTP ${result.status}`);
       }
       const jsonEnd=path==='/catalog/united/sync'?globalThis.window?.MisioFlixDiagnosticSession?.start('united.responseJson'):null;
-      let data;try{data=await result.json();}finally{jsonEnd?.();}
+      let data;try{data=rawBlob?await result.blob():await result.json();}finally{jsonEnd?.();}
       if(!sameRequestSession())throw Error('Zmieniono sesję Jellyfin');
       if(diagOwner===owner && diagOwner===currentToken()){
         if(['/home/library-cards','/home/recommendation-cards','/home/shelf','/home/shelves','/home/shelves/sync','/home/collections','/home/recommendation-watch-status','/catalog','/catalog/sync'].includes(path.split('?')[0]))adaptiveNoteRead(performance.now()-adaptiveStarted);

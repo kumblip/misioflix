@@ -49,24 +49,25 @@ const server=http.createServer(async(req,res)=>{
  }catch(e){console.error(e);send(res,'{}','application/json','no-store',500);}
 });
 async function launch(dir,device){const ctx=await chromium.launchPersistentContext(dir,{headless:true,viewport:device.viewport,deviceScaleFactor:device.dpr,args:['--no-proxy-server','--host-resolver-rules=MAP mf-screen.test 127.0.0.1']});const page=ctx.pages()[0]||await ctx.newPage();if(device.cpu){const cdp=await ctx.newCDPSession(page);await cdp.send('Emulation.setCPUThrottlingRate',{rate:device.cpu});await cdp.send('Network.enable');await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:40,downloadThroughput:5000000,uploadThroughput:1000000});}return {ctx,page};}
-async function run(page,origin,label,{warm=false,preview=true,gated=false,worker=true,expectWorker=false}={}){
+async function run(page,origin,label,{warm=false,preview=true,gated=false,worker=true,expectWorker=false,wireWorker=false,expectWire=false}={}){
  const at=traffic.length;const errors=[];const listener=e=>errors.push(String(e));page.on('pageerror',listener);
  if(!warm)await page.goto(origin,{waitUntil:'domcontentloaded'});
- const result=await page.evaluate(async({warm,preview,gated,worker})=>{
+ const result=await page.evaluate(async({warm,preview,gated,worker,wireWorker})=>{
   const D=window.MisioFlixDiagnostics,U=window.MisioFlixUnited,V=window.MisioFlixUnitedViews,R=window.__mfRenderer,root=document.querySelector('#root');
   const begin=warm?performance.now():0,marks={},events=[],longTasks=[];
   const now=()=>Math.round((performance.now()-begin)*100)/100/1000;
   const stamp=name=>{if(!(name in marks))marks[name]=now();};
   const po=new PerformanceObserver(list=>longTasks.push(...list.getEntries().map(e=>({at:e.startTime,duration:e.duration}))));po.observe({type:'longtask',buffered:!warm});
-  const phases={},workerMetrics={};window.MisioFlixDiagnosticSession={start(name){const at=performance.now();return ()=>{phases[name]=(phases[name]||0)+(performance.now()-at)/1000;};},united(event,counts){stamp('united-'+event);if(event.startsWith('disk-worker-')&&Number.isFinite(counts?.elapsedMs))workerMetrics[event]=counts.elapsedMs/1000;if(event==='disk-worker-bytes')workerMetrics.transferBytes=counts.bytes;}};
+  const phases={},workerMetrics={};window.MisioFlixDiagnosticSession={start(name){const at=performance.now();return ()=>{phases[name]=(phases[name]||0)+(performance.now()-at)/1000;};},united(event,counts){stamp('united-'+event);if((event.startsWith('disk-worker-')||event.startsWith('persist-worker-'))&&Number.isFinite(counts?.elapsedMs))workerMetrics[event]=counts.elapsedMs/1000;if(event==='disk-worker-bytes')workerMetrics.transferBytes=counts.bytes;}};
   stamp('scriptsReady');const cfg=await fetch('/config').then(r=>r.json());stamp('configReady');
   const gate=gated?U.createStartupGate(900):null;
-  const disk=U.indexedDBStorage({dbName:'mf-f3a-screen',worker}),transport=path=>async(req,{signal})=>{
+  const disk=U.indexedDBStorage({dbName:'mf-f3a-screen',worker,wireWorker}),transport=path=>async(req,{signal})=>{
     if(path==='/sync'&&req.startup&&gate){stamp('gate-start');await gate.wait(signal);stamp('gate-'+gate.reason());}
     const key=path==='/sync'?'sync':req.kind;
     stamp(key+'-request');
     const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(req),signal,...(gated?{priority:path==='/sync'?'low':'high'}:{})});
     stamp(key+'-headers');if(!r.ok)throw Error('HTTP '+r.status);
+    if(wireWorker&&path==='/sync'&&req.startup&&!req.revision){const blob=await r.blob();stamp(key+'-body');return blob;}
     const raw=await r.text();stamp(key+'-body');
     const value=JSON.parse(raw);stamp(key+'-parsed');return value;
   };
@@ -97,8 +98,8 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
   const settled=events.find(e=>e.event==='home-screen-settled');
   const resource=performance.getEntriesByType('resource').filter(e=>e.startTime>=begin&&new URL(e.name).pathname.startsWith('/Items/'));
   const result={marks,phases,workerMetrics,gateReason:gate?.reason(),settled,peakPartial:peak,partialError,stats:store.stats(),longTasks:longTasks.filter(x=>x.at>=begin).map(x=>x.duration/1000),posterResources:resource.length,posterTransferBytes:resource.reduce((s,e)=>s+e.transferSize,0),secure:isSecureContext,viewport:{w:innerWidth,h:innerHeight,dpr:devicePixelRatio}};
-  screen.stop();layout.stop();posters.stop();po.disconnect();await store.flush();return result;
- },{warm,preview,gated,worker});
+  screen.stop();layout.stop();posters.stop();po.disconnect();await store.flush();result.durableSeconds=now();result.durableRevision=await disk.readRevision(cfg.session.server+':'+cfg.session.profile);return result;
+ },{warm,preview,gated,worker,wireWorker});
  page.off('pageerror',listener);assert.deepEqual(errors,[]);assert.ok(result.settled&&result.settled.loaded===result.settled.posters&&result.settled.rails===2,JSON.stringify(result));assert.ok(result.marks['home-screen-all-posters']>=result.marks.catalogReady);assert.ok(result.peakPartial<=3);assert.equal(result.partialError,null);
  const reqs=traffic.slice(at);const summary={label,...result,requests:reqs.reduce((a,x)=>(a[x.kind]=(a[x.kind]||0)+1,a),{}),wireBytes:reqs.reduce((s,x)=>s+x.bytes,0)};
  if(warm)assert.equal((summary.requests.full||0)+(summary.requests.unchanged||0),0);
@@ -107,6 +108,7 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
  // the visible first two shelves may be fetched. Allow a preview then commit.
  const allowed=new Set(header.libraries.flatMap(lib=>data.filter(r=>r.library_ids.includes(lib.id)).slice(-Math.ceil(result.viewport.w/160)).map(r=>r.id)));
  assert.ok(reqs.filter(x=>x.kind==='poster').every(x=>allowed.has(x.id)),'unexpected offscreen poster request');
+ if(expectWire){assert.ok(result.marks['united-wire-worker-decoded']>0,'wire worker not used');assert.ok(result.marks['united-persist-worker-saved']>0,'worker write not used');assert.equal(result.durableRevision,result.stats.revision||result.durableRevision);assert.ok(result.durableRevision);assert.equal(summary.requests.full,1);}
  if(expectWorker){assert.ok(result.marks['united-disk-worker-restored']>0,'dedicated worker did not restore');assert.equal(summary.requests.unchanged,1);assert.equal(summary.requests.full||0,0);}
 
  console.log('MF_SCREEN_BENCH '+JSON.stringify(summary));return summary;
@@ -140,6 +142,18 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
    const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-f3b-gate-'));let browser;
    try{serverDelay=0;browser=await launch(dir,mobile);await run(browser.page,origin,'cold-gzip-gated',{gated:true});}
    finally{if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
+  }
+  // Paired cold gzip starts with the same preview priority. Separate fresh
+  // profiles; alternate order to limit runner drift.
+  if(reference)for(const device of [desktop,mobile])for(let i=0;i<3;i++){
+   for(const old of (i%2?[false,true]:[true,false])){
+    const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-f3b4b-cold-'));let browser;
+    try{
+     referenceCatalog=old?reference:null;browser=await launch(dir,device);
+     const result=await run(browser.page,origin,old?'cold-wire-reference':'cold-wire-current',{gated:!!device.cpu,wireWorker:!old,expectWire:!old});
+     if(!old){await browser.ctx.close();browser=await launch(dir,device);await run(browser.page,origin,'cold-wire-durable-restore',{expectWorker:true});}
+    }finally{referenceCatalog=null;if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
+   }
   }
   compressed=false;
   // Same saved format-3 database, same runner, alternating restore order.

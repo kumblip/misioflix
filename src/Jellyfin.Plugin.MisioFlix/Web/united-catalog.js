@@ -287,7 +287,7 @@
   // revision. Old data is never displayed before the authenticated exchange.
   // Dedicated one-shot worker: no token, network request, writes or
   // authorization decision. The returned state is only a private candidate.
-  const DISK_WORKER_PROTOCOL=2;
+  const DISK_WORKER_PROTOCOL=3;
   const WORKER_CHUNK_CHARS=256*1024,WORKER_CHUNK_ROWS=128;
   // Only canonical record text and the verified manifest cross the boundary.
   // Never structured-clone the expanded row graph; the receiver builds its
@@ -353,28 +353,46 @@
     globalThis.onmessage=async({data})=>{
       globalThis.onmessage=null;
       try{
-        need(data?.protocol===DISK_WORKER_PROTOCOL&&data.kind==='restore'&&typeof data.dbName==='string'&&guid(data.server)&&guid(data.profile),'Invalid United worker request');
-        const scope={server:data.server,profile:data.profile},disk=indexedDBStorage({dbName:data.dbName}),at=performance.now();
-        const raw=await disk.read(diskKey(scope)),readMs=performance.now()-at;
+        need(data?.protocol===DISK_WORKER_PROTOCOL&&['restore','wire','save-full'].includes(data.kind)&&typeof data.dbName==='string'&&guid(data.server)&&guid(data.profile),'Invalid United worker request');
+        const scope={server:data.server,profile:data.profile},disk=indexedDBStorage({dbName:data.dbName,maxProfiles:data.maxProfiles,maxBytes:data.maxBytes}),at=performance.now();
+        let raw;
+        if(data.kind==='restore')raw=await disk.read(diskKey(scope));
+        else{
+          need(data.blob instanceof Blob&&data.blob.size<=2*MAX_BYTES,'Invalid United wire blob');
+          raw=JSON.parse(await data.blob.text());
+          need(raw?.mode==='full','Invalid United cold response');
+        }
+        const readMs=performance.now()-at;
+        if(data.kind==='save-full'){
+          // Only dispatched after the identical immutable Blob has passed
+          // decode and publication in the bound page. Save the normal
+          // serialized fields, not transient response metadata.
+          need(raw.revision===data.revision&&Number.isFinite(data.bytes)&&data.bytes>=0&&data.bytes<=MAX_BYTES,'Invalid United save request');
+          const {schemaVersion,mode,baseRevision,revision,headerJson,count,changed,removed,carouselViews,removedCarouselViews}=raw;
+          const result=await disk.write(diskKey(scope),{schemaVersion,mode,baseRevision,revision,headerJson,count,changed,removed,carouselViews,removedCarouselViews},data.bytes);
+          globalThis.postMessage({protocol:DISK_WORKER_PROTOCOL,kind:'saved',result,readMs,saveMs:performance.now()-at-readMs});return;
+        }
         const decoded=raw?await decode(raw,null,scope):null;
         const decodeMs=performance.now()-at-readMs,packAt=performance.now();
         const packed=packWorkerState(decoded),packMs=performance.now()-packAt,sendAt=performance.now();
         const transfers=packed?[packed.metadata,...packed.chunks]:[];
         const transferBytes=transfers.reduce((n,b)=>n+b.byteLength,0);
-        globalThis.postMessage({protocol:DISK_WORKER_PROTOCOL,kind:'restored',packed,readMs,decodeMs,packMs,transferBytes,sendAt,origin:performance.timeOrigin},transfers);
+        const response=data.kind==='wire'?{mode:'full',count:raw.count,sourceRevision:raw.sourceRevision,accessRevision:raw.accessRevision,reconciliationPending:raw.reconciliationPending}:undefined;
+        globalThis.postMessage({protocol:DISK_WORKER_PROTOCOL,kind:'restored',packed,response,readMs,decodeMs,packMs,transferBytes,sendAt,origin:performance.timeOrigin},transfers);
       }catch(e){globalThis.postMessage({protocol:DISK_WORKER_PROTOCOL,kind:'restore-error',message:String(e?.message||e)});}
     };
   }
-  async function restoreInWorker(url,dbName,key,signal){
+  async function callCatalogWorker(url,dbName,key,signal,kind='restore',extra={}){
+    const isSave=kind==='save-full';
     if(signal?.aborted)throw Error('United session superseded');
     if(!url||typeof globalThis.Worker!=='function')return undefined;
     let worker;
     try{
       const asset=new URL(url,globalThis.location?.href);
       if(asset.origin!==globalThis.location?.origin||!['http:','https:'].includes(asset.protocol))return undefined;
-      worker=new Worker(asset.href,{name:'misioflix-disk-restore'});
+      worker=new Worker(asset.href,{name:'misioflix-'+kind});
     }catch{return undefined;}
-    const end=phase('diskWorker');let reply;
+    const end=phase(kind==='restore'?'diskWorker':kind==='wire'?'wireWorker':'persistWorker');let reply;
     try{
       reply=await new Promise((resolve,reject)=>{
         let timer,finished=false;
@@ -383,22 +401,31 @@
         worker.onerror=e=>{e.preventDefault?.();settle(undefined);};
         worker.onmessageerror=()=>settle(undefined);
         worker.onmessage=e=>settle(e.data);
-        timer=setTimeout(()=>settle(undefined),15000);
+        timer=setTimeout(()=>settle(undefined),isSave?120000:15000);
         signal?.addEventListener('abort',cancel,{once:true});
         if(signal?.aborted){cancel();return;}
         const [server,profile]=key.split(':');
-        try{worker.postMessage({protocol:DISK_WORKER_PROTOCOL,kind:'restore',dbName,server,profile});}catch{settle(undefined);}
+        try{worker.postMessage({protocol:DISK_WORKER_PROTOCOL,kind,dbName,server,profile,...extra});}catch{settle(undefined);}
       });
     }finally{end();}
     if(signal?.aborted)throw Error('United session superseded');
     if(reply?.protocol!==DISK_WORKER_PROTOCOL)return undefined;
-    if(reply.kind==='restore-error')throw Error('United worker restore: '+reply.message);
+    if(reply.kind==='restore-error')throw Error('United worker '+kind+': '+reply.message);
+    if(isSave){
+      if(reply.kind!=='saved')return undefined;
+      trace('persist-worker-saved',{elapsedMs:Math.round(reply.saveMs)});
+      return reply.result;
+    }
     if(reply.kind!=='restored')return undefined;
     const [server,profile]=key.split(':');
     for(const [event,value] of [['disk-worker-read',reply.readMs],['disk-worker-decode',reply.decodeMs],['disk-worker-pack',reply.packMs],['disk-worker-transfer',performance.timeOrigin+performance.now()-reply.origin-reply.sendAt]])if(Number.isFinite(value)&&value>=0)trace(event,{elapsedMs:Math.round(value)});
     if(Number.isSafeInteger(reply.transferBytes)&&reply.transferBytes>=0)trace('disk-worker-bytes',{bytes:reply.transferBytes});
-    const unpackEnd=phase('diskWorkerUnpack');let d;
+    const unpackEnd=phase(kind==='restore'?'diskWorkerUnpack':'wireWorkerUnpack');let d;
     try{d=await unpackWorkerState(reply.packed,{server,profile},signal);}finally{unpackEnd();}
+    if(kind==='wire'){
+      need(d&&reply.response?.mode==='full'&&reply.response.count===d.entries.size,'Invalid United wire worker result');
+      trace('wire-worker-decoded',{rows:d.entries.size});return {state:d,response:reply.response};
+    }
     if(d)trace('disk-worker-restored',{rows:d.entries.size});
     return d;
   }
@@ -571,7 +598,11 @@
       if(result?.conflict){need(typeof full==='function','United disk base changed');return save(key,null,full(),bytes,null);}return result;
     }
     return {
-      ...(options.worker?{readVerified:(key,signal)=>restoreInWorker(options.workerUrl||workerAsset,dbName,key,signal)}:{}),
+      ...(options.worker?{readVerified:(key,signal)=>callCatalogWorker(options.workerUrl||workerAsset,dbName,key,signal)}:{}),
+      ...(options.wireWorker?{
+        decodeFull:(key,blob,signal)=>blob.size<=2*MAX_BYTES?callCatalogWorker(options.workerUrl||workerAsset,dbName,key,signal,'wire',{blob}):Promise.resolve(undefined),
+        writeVerifiedFull:(key,blob,revision,bytes)=>blob.size<=2*MAX_BYTES?callCatalogWorker(options.workerUrl||workerAsset,dbName,key,null,'save-full',{blob,revision,bytes,maxProfiles,maxBytes:limit}):Promise.resolve(undefined)
+      }:{}),
       // Only a transport hint, never a proof of disk integrity or access.
       // Old format-3 snapshots remain readable without a schema migration.
       readRevision:key=>tx('readonly',(s,done,safe)=>readReq(s.meta.get(key),safe,meta=>{
@@ -840,14 +871,20 @@
     function ready(){bind();return !!identity&&!!active;}
     function requireActive(){need(ready(),'United catalog not authorized');return active;}
     function current(key,gen){return sessionKey(getSession())===key&&identity===key&&generation===gen;}
-    function persist(s,key,gen,previous){if(!storage)return;const disk=diskKey(scope);writes=writes.catch(onError).then(async()=>{if(!current(key,gen))return;
+    function persist(s,key,gen,previous,wireBlob=null){if(!storage)return;const disk=diskKey(scope);writes=writes.catch(onError).then(async()=>{if(!current(key,gen))return;
       const end=phase("persist");try{
       let result;
       if(previous&&typeof storage.writeDelta==='function'&&persistedRevision===previous.revision){
         const changed=s.changed.map(id=>{const {hash,json}=s.entries.get(id);return {id,hash,json};});
         const packet={schemaVersion:SCHEMA,mode:'delta',baseRevision:previous.revision,revision:s.revision,headerJson:s.headerJson,count:s.entries.size,changed,removed:s.removed,carouselViews:carouselViewList(s.carouselViews),removedCarouselViews:s.carouselViews==null?undefined:[]};
         result=await storage.writeDelta(disk,previous.revision,packet,s.bytes,()=>serialize(s));
-      }else result=await storage.write(disk,serialize(s),s.bytes);
+      }else{
+        // Full cold write uses the same verified immutable response, avoiding
+        // main-thread preparation and large object cloning. Do not cancel
+        // an in-flight write: reset and later writes await this queue.
+        if(wireBlob&&typeof storage.writeVerifiedFull==='function')result=await storage.writeVerifiedFull(disk,wireBlob,s.revision,s.bytes);
+        if(result===undefined)result=await storage.write(disk,serialize(s),s.bytes);
+      }
       if(result===false)throw Error('Przekroczono limit IndexedDB');
       if(current(key,gen)){persistedRevision=s.revision;persistenceError=null;}
       }finally{end();}
@@ -913,7 +950,7 @@
       }
       return {libraries:[...libraries],domains:[...domains],panels:[...panels]};
     }
-    function publish(next,key,gen,alreadyStored=false,signal=null){
+    function publish(next,key,gen,alreadyStored=false,signal=null,wireBlob=null){
       need(current(key,gen),'United session superseded');need(requireCoverage.every(c=>next.header.coverage.includes(c)),'United projection is incomplete');
       const previous=active||candidate,patched=[...overlays.keys()],patchedHeader=!!headerOverlay;
       const changed=[...new Set([...next.changed,...patched.filter(id=>next.entries.has(id))])],headerChanged=patchedHeader||previous?.headerJson!==next.headerJson;
@@ -926,7 +963,7 @@
         else {v.pendingIds=null;v.pendingTo=null;}
       }
       overlays.clear();headerOverlay=null;if(previous?.revision!==next.revision||patched.length||patchedHeader)localRevision++;
-      active=next;candidate=null;if(!alreadyStored&&(previous?.revision!==next.revision||persistedRevision!==next.revision))persist(next,key,gen,previous);
+      active=next;candidate=null;if(!alreadyStored&&(previous?.revision!==next.revision||persistedRevision!==next.revision))persist(next,key,gen,previous,wireBlob);
       tell({kind:previous?'delta':'ready',revision:next.revision,changed,removed:next.removed,headerChanged,...affected,sourceRevision:signal?.sourceRevision,accessRevision:signal?.accessRevision,reconciliationPending:signal?.reconciliationPending===true});
     }
     function fetch(force=false,fresh=false,fullCheck=false){
@@ -980,8 +1017,21 @@
           packet=await request(baseline?.revision||null,baseline?baselineSource:'empty',baseline?.entries.size||0);
         }
         if(!current(key,gen)){stats.discarded++;throw Error('United session superseded');}
-        if(['full','delta','unchanged'].includes(packet?.mode))trace('response-'+packet.mode,{rows:packet.count,changed:packet.changed?.length,removed:packet.removed?.length,headerEdits:packet.headerEdits?.length,carouselViews:packet.carouselViews?.length});
-        let next;const decodeEnd=phase("wireDecode");try{next=await decode(packet,baseline,expected);need(requireCoverage.every(c=>next.header.coverage.includes(c)),'United projection is incomplete');}catch(e){if(current(key,gen))clear('invalid authorized response');throw e;}finally{decodeEnd();}const publishEnd=phase("publish");try{publish(next,key,gen,!active&&persistedRevision===next.revision&&packet.mode==='unchanged',packet);}finally{publishEnd();}stats[packet.mode]++;trace('published',{rows:next.entries.size,changed:next.changed.length,removed:next.removed.length});return next.revision;
+        let next,wireBlob=null;const decodeEnd=phase("wireDecode");try{
+          // The authenticated transport may return an immutable Blob only
+          // for a no-revision startup. Delta/unchanged keep their old path.
+          if(typeof Blob!=='undefined'&&packet instanceof Blob){
+            need(!baseline,'Unexpected United wire blob with baseline');wireBlob=packet;
+            const decoded=await storage?.decodeFull?.(diskKey(expected),wireBlob,signal);
+            need(current(key,gen)&&!signal.aborted,'United session superseded');
+            if(decoded){next=decoded.state;packet=decoded.response;}
+            else{trace('wire-worker-fallback');packet=JSON.parse(await wireBlob.text());need(packet?.mode==='full','Invalid United cold response');}
+          }
+          if(['full','delta','unchanged'].includes(packet?.mode))trace('response-'+packet.mode,{rows:packet.count,changed:packet.changed?.length??next?.entries.size,removed:packet.removed?.length??0,headerEdits:packet.headerEdits?.length,carouselViews:packet.carouselViews?.length});
+          if(!next)next=await decode(packet,baseline,expected);
+          need(requireCoverage.every(c=>next.header.coverage.includes(c)),'United projection is incomplete');
+        }catch(e){if(current(key,gen))clear('invalid authorized response');throw e;}finally{decodeEnd();}
+        const publishEnd=phase("publish");try{publish(next,key,gen,!active&&persistedRevision===next.revision&&packet.mode==='unchanged',packet,wireBlob);}finally{publishEnd();}stats[packet.mode]++;trace('published',{rows:next.entries.size,changed:next.changed.length,removed:next.removed.length});return next.revision;
       })().catch(e=>{trace('request-failed');if(current(key,gen)&&(e.status===401||e.status===403||/^HTTP (401|403)$/.test(String(e.message))||/scope or schema mismatch|manifest checksum|Orphaned season|inaccessible library|Invalid collection/.test(String(e.message))))clear('authorization or integrity');throw e;}).finally(()=>{if(flight===job){flight=null;controller=null;}});
       flight=job;return job;
     }

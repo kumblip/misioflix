@@ -336,3 +336,20 @@ test('F.3b.4a transferable canonical batches preserve every raw byte and restore
  const abort=new AbortController();abort.abort();
  await assert.rejects(unpackWorkerState(packWorkerState(decoded),scope,abort.signal),/superseded/);
 });
+
+test('F.3b.4b Blob fallback verifies full response and writes exact original revision',async()=>{
+ const f=simulatedIDB();global.indexedDB=f.api;global.IDBKeyRange=f.range;
+ const disk=U.indexedDBStorage({dbName:'mf-f3b4b-blob',wireWorker:true});
+ const s=snapshot(header(A),[row(),row(1,J)]),key=S+':'+A;
+ const session={server:S,profile:A,session:'authenticated'};
+ const blob=new Blob([JSON.stringify(packet(s))]);let events=[];
+ const store=U.create({getSession:()=>session,storage:disk,transport:async()=>blob});
+ store.subscribe(e=>events.push(e));await store.open();await store.flush();
+ assert.equal(store.revision(),s.revision);assert.equal(await disk.readRevision(key),s.revision);
+ assert.equal(events[0].kind,'ready');assert.deepEqual((await disk.read(key)).changed,[...s.entries.values()]);
+ const bad=packet(s);bad.changed[0]={...bad.changed[0],hash:'a'.repeat(64)};
+ const invalid=U.create({getSession:()=>session,transport:async()=>new Blob([JSON.stringify(bad)])});
+ await assert.rejects(invalid.open(),/checksum/);assert.equal(invalid.ready(),false);
+ const delta=U.create({getSession:()=>session,transport:async()=>new Blob([JSON.stringify(packet(s,s))])});
+ await assert.rejects(delta.open(),/Invalid United cold response/);assert.equal(delta.ready(),false);
+});
