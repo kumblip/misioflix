@@ -1132,8 +1132,8 @@
     function view(key,{filter=()=>true,compare=null,random=false,shuffle=false,version='',persistent=false,rowLocal=false,candidateIds=null }={}){
       const state=requireActive();need(typeof key==='string'&&key.length<=2048,'Invalid view key');need(typeof filter==='function','Invalid view predicate');
       const rev=state.revision+':'+localRevision;const old=views.get(key);if(!shuffle&&old?.revision===rev&&old.version===version)return old.ids;
-      let matches;
-      if(Array.isArray(candidateIds)&&!overlays.size&&!headerOverlay)matches=candidateIds.map(id=>state.entries.get(id)?.row).filter(row=>row&&filter(row));
+      let matches;const filterEnd=phase('viewFilter');
+      try{if(Array.isArray(candidateIds)&&!overlays.size&&!headerOverlay)matches=candidateIds.map(id=>state.entries.get(id)?.row).filter(row=>row&&filter(row));
       else if(rowLocal&&!shuffle&&old?.version===version&&old.pendingTo===state.revision&&old.pendingIds&&!overlays.size&&!headerOverlay){
         const ids=new Set(old.ids);for(const id of old.pendingIds){ids.delete(id);const row=state.entries.get(id)?.row;if(row&&filter(row))ids.add(id);}
         matches=[...ids].map(id=>state.entries.get(id)?.row).filter(Boolean);
@@ -1141,7 +1141,8 @@
         matches=[];
         for(const e of state.entries.values()){const row=overlays.get(e.id)||e.row;if(filter(row))matches.push(row);}
       }
-      if(compare)matches.sort((a,b)=>compare(a,b)||(a.id<b.id?-1:a.id>b.id?1:0));
+      }finally{filterEnd();}
+      if(compare){const sortEnd=phase('viewSort');try{matches.sort((a,b)=>compare(a,b)||(a.id<b.id?-1:a.id>b.id?1:0));}finally{sortEnd();}}
       let ids=matches.map(r=>r.id);
       if(random){const pool=new Set(ids);const retained=!shuffle&&old?.version===version?old.ids.filter(id=>pool.delete(id)):[];const rest=[...pool];for(let i=rest.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[rest[i],rest[j]]=[rest[j],rest[i]];}ids=retained.concat(rest);}
       ids=Object.freeze(ids);views.delete(key);views.set(key,{ids,revision:rev,version,position:old?.position||null,persistent,random});let used=[...views.values()].reduce((n,v)=>n+v.ids.length*72+v.version.length*2+512,0);while(views.size>128||used>MAX_VIEW_BYTES){const k=views.keys().next().value;used-=views.get(k).ids.length*72+views.get(k).version.length*2+512;views.delete(k);}stats.localViews++;if(persistent)saveViews();return ids;

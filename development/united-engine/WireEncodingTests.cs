@@ -38,5 +38,27 @@ internal static class WireEncodingTests
         try { UnitedWireEncoding.WriteGzipAsync(Stream.Null, value, UnitedWireEncoding.Create(), cancelled.Token).GetAwaiter().GetResult(); throw new Exception("Gzip ignored cancellation"); }
         catch (OperationCanceledException) { }
         Console.WriteLine($"PASS United negotiated streaming gzip; identity={compact.Length}, gzip={gzipBytes}");
+        // Large representative but synthetic catalog; time both real .NET
+        // serialization and streaming compression, not a precompressed fixture.
+        var large = new { baseRevision = (string?)null, headerJson = row, changed = Enumerable.Range(0, 15000).Select(i =>
+        {
+            var json = JsonSerializer.Serialize(new { id = i.ToString("x32"), title = "Tytuł " + i, description = string.Concat(Enumerable.Repeat("Synthetic metadata ", 24)), rating = i % 11 }, UnitedWireEncoding.Create());
+            return new { id = i.ToString("x32"), json, hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json))) };
+        }).ToArray() };
+        var options = UnitedWireEncoding.Create();
+        using var plainStream = new MemoryStream();
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        JsonSerializer.SerializeAsync(plainStream, large, options).GetAwaiter().GetResult();
+        var identitySeconds = timer.Elapsed.TotalSeconds;
+        using var zippedStream = new MemoryStream();
+        timer.Restart();
+        UnitedWireEncoding.WriteGzipAsync(zippedStream, large, options, CancellationToken.None).GetAwaiter().GetResult();
+        var gzipSeconds = timer.Elapsed.TotalSeconds;
+        zippedStream.Position = 0;
+        using var largeUnzip = new System.IO.Compression.GZipStream(zippedStream, System.IO.Compression.CompressionMode.Decompress, leaveOpen: true);
+        using var largeRaw = new MemoryStream();
+        largeUnzip.CopyTo(largeRaw);
+        if (!largeRaw.ToArray().SequenceEqual(plainStream.ToArray())) throw new Exception("Large United gzip changed original bytes");
+        Console.WriteLine("MF_DOTNET_GZIP " + JsonSerializer.Serialize(new { rows = 15000, identityBytes = plainStream.Length, gzipBytes = zippedStream.Length, identitySeconds, gzipSeconds }));
     }
 }
