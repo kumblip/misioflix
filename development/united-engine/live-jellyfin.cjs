@@ -102,12 +102,39 @@ async function liveWeb(user,label,context,first=false){
  // Prepare durable snapshots before checking the experimental ranked route.
  const prepared=await post('/MisioFlix/api/catalog/united/prepare?refresh=false',undefined,admin.token);
  assert.ok(prepared.data?.complete,JSON.stringify(prepared.data));
- const start=await post(partialPath,{kind:'startup'},admin.token);
- assert.equal(start.data.profile,admin.id);assert.equal(start.data.reconciliationPending,false);
- const latest=await post(partialPath,{kind:'latest',revision:start.data.revision,key:'library:'+compact(a.Id),limit:10},admin.token);
- assert.equal(latest.data.rows.length,10);
- assert.ok(latest.data.rows.every(r=>JSON.parse(r.json).title.startsWith('MF Fixture A ')));
- console.log('MF_LIVE_PARTIAL '+JSON.stringify({startup:start.seconds,latest:latest.seconds,count:latest.data.rows.length}));
+ const start=await post(partialPath,{kind:'startup'},admin.token,[200,409]);
+ let partialReady=false;
+ if(start.status===200){
+  assert.equal(start.data.profile,admin.id);assert.equal(start.data.reconciliationPending,false);
+  const latest=await post(partialPath,{kind:'latest',revision:start.data.revision,key:'library:'+compact(a.Id),limit:10},admin.token);
+  assert.equal(latest.data.rows.length,10);
+  assert.ok(latest.data.rows.every(r=>JSON.parse(r.json).title.startsWith('MF Fixture A ')));
+  partialReady=true;
+  console.log('MF_LIVE_PARTIAL '+JSON.stringify({startup:start.seconds,latest:latest.seconds,count:latest.data.rows.length}));
+ }else{
+  assert.ok(!start.data?.rows&&!start.data?.metadataJson,'409 exposed a private fragment');
+  // Do not synthesize checkpoints or write a v2 seal from a v1 snapshot.
+  // Read only the disposable CI database to prove that the experimental
+  // producer is not wired; an unexplained refusal still fails this test.
+  const audit=JSON.parse(execFileSync('sudo',['python3','-c',[
+    'import glob, json, sqlite3, sys',
+    'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/*.db",recursive=True)+glob.glob(sys.argv[1]+"/config/**/united-database-v1/*.sqlite*",recursive=True)',
+    'out=[]',
+    'for p in files:',
+    ' if p.endswith(("-wal","-shm")): continue',
+    ' with sqlite3.connect("file:"+p+"?mode=ro",uri=True) as db:',
+    '  tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type=\'table\'")}',
+    '  if "profiles" not in tables: continue',
+    '  anchors=db.execute("SELECT count(*) FROM united_read_anchor").fetchone()[0] if "united_read_anchor" in tables else 0',
+    '  profiles=db.execute("SELECT count(*) FROM profiles").fetchone()[0]',
+    '  out.append({"profiles":profiles,"anchors":anchors,"engineStateTable":"united_engine_state" in tables})',
+    'print(json.dumps(out))'
+  ].join('\n'),process.env.MF_LIVE_WORK],{encoding:'utf8'}));
+  assert.ok(audit.some(x=>x.profiles>=2&&x.anchors===0),'startup refused despite a populated experimental read anchor, or missing durable database');
+  console.log('MF_LIVE_PARTIAL_UNAVAILABLE '+JSON.stringify({status:start.status,reason:'experimental producer not wired to live durable preparation',audit}));
+  const fallback=await sync(admin,server,null,{startup:true,acceptGzip:true,label:'safe-full-fallback'});
+  verifyTitles(fallback.state,['A','B']);
+ }
  // Native user-data mutation; verify the exact changed row and the other user's unchanged history.
  const item=list.find(i=>i.Name.startsWith('MF Fixture A '));const id=compact(item.Id);
  await post('/Users/'+admin.id+'/PlayedItems/'+id,undefined,admin.token);
@@ -127,5 +154,6 @@ async function liveWeb(user,label,context,first=false){
   // Same context preserves Jellyfin credentials, browser cache and IndexedDB.
   await liveWeb(admin,'native-reload',context,false);
  }finally{await context.close();await browser.close();}
- console.log('MF_LIVE_COMPLETE');
+ console.log('MF_LIVE_COMPLETE '+JSON.stringify({partialReady,strictPartial:process.env.MF_REQUIRE_LIVE_PARTIAL==='1'}));
+ if(!partialReady&&process.env.MF_REQUIRE_LIVE_PARTIAL==='1')throw Error('F.4c release gate: live bounded partial producer not integrated');
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

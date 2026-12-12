@@ -34,4 +34,4 @@ cat > "$work/config/plugins/configurations/Jellyfin.Plugin.MisioFlix.xml" <<'XML
 XML
 docker run -d --name mf-united-live -p 127.0.0.1:18096:8096 \
   -v "$work/config:/config" -v "$work/cache:/cache" -v "$work/media:/media:ro" jellyfin/jellyfin:12.4
-MF_LIVE_ORIGIN=http://127.0.0.1:18096 node development/united-engine/live-jellyfin.cjs
+MF_LIVE_WORK="$work" MF_LIVE_ORIGIN=http://127.0.0.1:18096 node development/united-engine/live-jellyfin.cjs
