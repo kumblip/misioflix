@@ -287,7 +287,68 @@
   // revision. Old data is never displayed before the authenticated exchange.
   // Dedicated one-shot worker: no token, network request, writes or
   // authorization decision. The returned state is only a private candidate.
-  const DISK_WORKER_PROTOCOL=1;
+  const DISK_WORKER_PROTOCOL=2;
+  const WORKER_CHUNK_CHARS=256*1024,WORKER_CHUNK_ROWS=128;
+  // Only canonical record text and the verified manifest cross the boundary.
+  // Never structured-clone the expanded row graph; the receiver builds its
+  // own normal JS objects from bounded UTF-8 batches.
+  function packWorkerState(state){
+    if(!state)return null;
+    const metadata=encoder.encode(JSON.stringify({
+      revision:state.revision,headerHash:state.headerHash,headerJson:state.headerJson,
+      bytes:state.bytes,count:state.entries.size,carouselViews:carouselViewList(state.carouselViews)
+    })).buffer;
+    const chunks=[];let batch=[],chars=0,total=metadata.byteLength;
+    function flush(){
+      if(!batch.length)return;
+      const buffer=encoder.encode(JSON.stringify(batch)).buffer;
+      total+=buffer.byteLength;need(total<=MAX_BYTES,'United worker transfer budget exceeded');
+      chunks.push(buffer);batch=[];chars=0;
+    }
+    for(const {id,hash,json} of state.entries.values()){
+      if(batch.length&&(batch.length>=WORKER_CHUNK_ROWS||chars+json.length>WORKER_CHUNK_CHARS))flush();
+      batch.push({id,hash,json});chars+=json.length;
+    }
+    flush();
+    need(total<=MAX_BYTES,'United worker transfer budget exceeded');
+    return {metadata,chunks};
+  }
+  async function unpackWorkerState(packed,scope,signal){
+    if(packed===null)return null;
+    need(plain(packed)&&packed.metadata instanceof ArrayBuffer&&Array.isArray(packed.chunks)&&packed.chunks.length<=MAX_ROWS,'Invalid United worker transfer');
+    let bytes=packed.metadata.byteLength;
+    for(const b of packed.chunks){need(b instanceof ArrayBuffer&&b.byteLength>0&&b.byteLength<=6*1024*1024+4096,'Invalid United worker batch');bytes+=b.byteLength;need(bytes<=MAX_BYTES,'United worker transfer budget exceeded');}
+    need(bytes<=MAX_BYTES,'United worker transfer budget exceeded');
+    const decoder=new TextDecoder('utf-8',{fatal:true});
+    const m=JSON.parse(decoder.decode(packed.metadata));
+    need(plain(m)&&hash(m.revision)&&hash(m.headerHash)&&typeof m.headerJson==='string'&&m.headerJson.length<=MAX_HEADER_BYTES&&Number.isSafeInteger(m.count)&&m.count>=0&&m.count<=MAX_ROWS&&Number.isFinite(m.bytes)&&m.bytes>=0&&m.bytes<=MAX_BYTES,'Invalid United worker manifest');
+    const header=JSON.parse(m.headerJson);
+    need(plain(header)&&header.schemaVersion===SCHEMA&&header.server===scope.server&&header.profile===scope.profile,'United scope or schema mismatch');
+    frozen(header);
+    const entries=new Map();let since=performance.now(),size=6*m.headerJson.length;
+    for(let i=0;i<packed.chunks.length;i++){
+      need(!signal?.aborted,'United session superseded');
+      const batch=JSON.parse(decoder.decode(packed.chunks[i]));
+      need(Array.isArray(batch)&&batch.length>0&&batch.length<=WORKER_CHUNK_ROWS,'Invalid United worker batch');
+      // Release the transferred backing store as soon as it is consumed.
+      packed.chunks[i]=null;
+      for(const e of batch){
+        checkEntryEnvelope(e);need(!entries.has(e.id),'Duplicate United update');
+        size+=6*e.json.length+1024;need(size<=MAX_BYTES&&entries.size<m.count,'United worker data budget exceeded');
+        // The same versioned worker has already verified the raw bytes,
+        // checksum, manifest and relations. Do not hash the record twice.
+        entries.set(e.id,checkedEntry(e,e.hash));
+      }
+      if(performance.now()-since>=12&&i+1<packed.chunks.length){
+        if(typeof globalThis.scheduler?.yield==='function')await globalThis.scheduler.yield();else await new Promise(resolve=>setTimeout(resolve,0));
+        since=performance.now();
+      }
+    }
+    need(!signal?.aborted,'United session superseded');
+    need(entries.size===m.count,'United count mismatch');
+    const carouselViews=m.carouselViews===undefined?null:new Map(m.carouselViews.map(v=>[v.key,v.membersJson]));
+    return {revision:m.revision,header,headerHash:m.headerHash,headerJson:m.headerJson,entries,bytes:m.bytes,changed:[...entries.keys()],removed:[],carouselOrder:null,carouselViews};
+  }
   function installDiskWorker(){
     globalThis.onmessage=async({data})=>{
       globalThis.onmessage=null;
@@ -296,8 +357,11 @@
         const scope={server:data.server,profile:data.profile},disk=indexedDBStorage({dbName:data.dbName}),at=performance.now();
         const raw=await disk.read(diskKey(scope)),readMs=performance.now()-at;
         const decoded=raw?await decode(raw,null,scope):null;
-        const decodeMs=performance.now()-at-readMs,sendAt=performance.now();
-        globalThis.postMessage({protocol:DISK_WORKER_PROTOCOL,kind:'restored',decoded,readMs,decodeMs,sendAt,origin:performance.timeOrigin});
+        const decodeMs=performance.now()-at-readMs,packAt=performance.now();
+        const packed=packWorkerState(decoded),packMs=performance.now()-packAt,sendAt=performance.now();
+        const transfers=packed?[packed.metadata,...packed.chunks]:[];
+        const transferBytes=transfers.reduce((n,b)=>n+b.byteLength,0);
+        globalThis.postMessage({protocol:DISK_WORKER_PROTOCOL,kind:'restored',packed,readMs,decodeMs,packMs,transferBytes,sendAt,origin:performance.timeOrigin},transfers);
       }catch(e){globalThis.postMessage({protocol:DISK_WORKER_PROTOCOL,kind:'restore-error',message:String(e?.message||e)});}
     };
   }
@@ -330,25 +394,12 @@
     if(reply?.protocol!==DISK_WORKER_PROTOCOL)return undefined;
     if(reply.kind==='restore-error')throw Error('United worker restore: '+reply.message);
     if(reply.kind!=='restored')return undefined;
-    const d=reply.decoded;
-    if(d===null)return null;
     const [server,profile]=key.split(':');
-    need(plain(d)&&hash(d.revision)&&d.header?.server===server&&d.header?.profile===profile&&d.entries instanceof Map&&d.entries.size<=MAX_ROWS&&Number.isFinite(d.bytes)&&d.bytes<=MAX_BYTES,'Invalid United worker result');
-    for(const [event,value] of [['disk-worker-read',reply.readMs],['disk-worker-decode',reply.decodeMs],['disk-worker-transfer',performance.timeOrigin+performance.now()-reply.origin-reply.sendAt]])if(Number.isFinite(value)&&value>=0)trace(event,{elapsedMs:Math.round(value)});
-    // Structured clone removes object freezing. Restore the exact previous
-    // immutable public interface, without rehashing trusted worker output.
-    const freezeEnd=phase('diskWorkerFreeze');
-    try{
-      frozen(d.header);let n=0,since=performance.now();
-      for(const entry of d.entries.values()){
-        frozen(entry.row);
-        if(++n%64===0&&performance.now()-since>=12){
-          if(typeof globalThis.scheduler?.yield==='function')await globalThis.scheduler.yield();else await new Promise(resolve=>setTimeout(resolve,0));
-          need(!signal?.aborted,'United session superseded');since=performance.now();
-        }
-      }
-    }finally{freezeEnd();}
-    trace('disk-worker-restored',{rows:d.entries.size});
+    for(const [event,value] of [['disk-worker-read',reply.readMs],['disk-worker-decode',reply.decodeMs],['disk-worker-pack',reply.packMs],['disk-worker-transfer',performance.timeOrigin+performance.now()-reply.origin-reply.sendAt]])if(Number.isFinite(value)&&value>=0)trace(event,{elapsedMs:Math.round(value)});
+    if(Number.isSafeInteger(reply.transferBytes)&&reply.transferBytes>=0)trace('disk-worker-bytes',{bytes:reply.transferBytes});
+    const unpackEnd=phase('diskWorkerUnpack');let d;
+    try{d=await unpackWorkerState(reply.packed,{server,profile},signal);}finally{unpackEnd();}
+    if(d)trace('disk-worker-restored',{rows:d.entries.size});
     return d;
   }
   function indexedDBStorage(options={}){
@@ -1008,5 +1059,5 @@
       reset:async()=>{bind();const disk=scope?diskKey(scope):null;clear('reset');await writes;persistedRevision=null;persistenceError=null;if(storage&&disk)await storage.remove(disk);}
     });
   }
-  return Object.freeze({create,createPartialReader,createPreviewQueue,createStartupGate,installDiskWorker,indexedDBStorage,sha256,digest,manifest,decode,SCHEMA,MAX_ROWS,MAX_BYTES,diskCodec:Object.freeze({splitDiskObject,joinDiskObject,splitDiskHeader,joinDiskHeader,patchHeader})});
+  return Object.freeze({create,createPartialReader,createPreviewQueue,createStartupGate,installDiskWorker,workerCodec:Object.freeze({packWorkerState,unpackWorkerState}),indexedDBStorage,sha256,digest,manifest,decode,SCHEMA,MAX_ROWS,MAX_BYTES,diskCodec:Object.freeze({splitDiskObject,joinDiskObject,splitDiskHeader,joinDiskHeader,patchHeader})});
 });

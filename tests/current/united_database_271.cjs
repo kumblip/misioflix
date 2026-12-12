@@ -314,3 +314,25 @@ test('F.3b.4 unavailable or blocked worker returns fallback, abort never starts 
   if(originalLocation)Object.defineProperty(globalThis,'location',originalLocation);else delete globalThis.location;
  }
 });
+
+test('F.3b.4a transferable canonical batches preserve every raw byte and restore immutable state',async()=>{
+ const rows=Array.from({length:270},(_,i)=>row(1,id(1200+i)));
+ rows[0].title='Zażółć 日本語 😀 \\ " \n \ud800';
+ const s=snapshot(header(A),rows),scope={server:S,profile:A};
+ const decoded=await U.decode(packet(s),null,scope);
+ const {packWorkerState,unpackWorkerState}=U.workerCodec,packed=packWorkerState(decoded);
+ assert.ok(packed.chunks.length>=3);
+ const buffers=[packed.metadata,...packed.chunks],moved=structuredClone(packed,{transfer:buffers});
+ assert.ok(buffers.every(b=>b.byteLength===0));
+ const restored=await unpackWorkerState(moved,scope);
+ assert.equal(restored.revision,decoded.revision);assert.equal(restored.headerJson,decoded.headerJson);
+ assert.deepEqual(restored,decoded);assert.ok(Object.isFrozen(restored.header));
+ assert.ok([...restored.entries.values()].every(e=>Object.isFrozen(e.row)&&Object.isFrozen(e.row.card)));
+ assert.ok(moved.chunks.every(b=>b===null));
+ assert.equal(await unpackWorkerState(null,scope),null);
+ await assert.rejects(unpackWorkerState(packWorkerState(decoded),{server:S,profile:B}),/scope/);
+ const broken=packWorkerState(decoded);broken.chunks[0]=new Uint8Array([255]).buffer;
+ await assert.rejects(unpackWorkerState(broken,scope));
+ const abort=new AbortController();abort.abort();
+ await assert.rejects(unpackWorkerState(packWorkerState(decoded),scope,abort.signal),/superseded/);
+});

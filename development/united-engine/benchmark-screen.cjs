@@ -58,7 +58,7 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
   const now=()=>Math.round((performance.now()-begin)*100)/100/1000;
   const stamp=name=>{if(!(name in marks))marks[name]=now();};
   const po=new PerformanceObserver(list=>longTasks.push(...list.getEntries().map(e=>({at:e.startTime,duration:e.duration}))));po.observe({type:'longtask',buffered:!warm});
-  const phases={},workerMetrics={};window.MisioFlixDiagnosticSession={start(name){const at=performance.now();return ()=>{phases[name]=(phases[name]||0)+(performance.now()-at)/1000;};},united(event,counts){stamp('united-'+event);if(event.startsWith('disk-worker-')&&Number.isFinite(counts?.elapsedMs))workerMetrics[event]=counts.elapsedMs/1000;}};
+  const phases={},workerMetrics={};window.MisioFlixDiagnosticSession={start(name){const at=performance.now();return ()=>{phases[name]=(phases[name]||0)+(performance.now()-at)/1000;};},united(event,counts){stamp('united-'+event);if(event.startsWith('disk-worker-')&&Number.isFinite(counts?.elapsedMs))workerMetrics[event]=counts.elapsedMs/1000;if(event==='disk-worker-bytes')workerMetrics.transferBytes=counts.bytes;}};
   stamp('scriptsReady');const cfg=await fetch('/config').then(r=>r.json());stamp('configReady');
   const gate=gated?U.createStartupGate(900):null;
   const disk=U.indexedDBStorage({dbName:'mf-f3a-screen',worker}),transport=path=>async(req,{signal})=>{
@@ -149,13 +149,15 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
    try{
     referenceCatalog=reference;browser=await launch(dir,device);
     await run(browser.page,origin,'restore-seed-reference');await browser.ctx.close();browser=null;
-    for(const old of (i%2?[false,true]:[true,false])){
-     referenceCatalog=old?reference:null;browser=await launch(dir,device);
-     const result=await run(browser.page,origin,old?'restore-reference':'restore-current',{worker:!old,expectWorker:!old});
+    const variants=['restore-reference','restore-current','restore-local'];
+    for(const label of [...variants.slice(i),...variants.slice(0,i)]){
+     referenceCatalog=label==='restore-reference'?reference:null;browser=await launch(dir,device);
+     const result=await run(browser.page,origin,label,{worker:label!=='restore-local',expectWorker:label!=='restore-local'});
+     if(label==='restore-current')assert.ok(result.workerMetrics.transferBytes>0,'missing transferable payload measurement');
      assert.equal(result.requests.unchanged,1);assert.equal(result.requests.full||0,0);
      const cdp=await browser.ctx.newCDPSession(browser.page);
      const before=await cdp.send('Runtime.getHeapUsage');await cdp.send('HeapProfiler.collectGarbage');const after=await cdp.send('Runtime.getHeapUsage');await cdp.detach();
-     console.log('MF_RESTORE_HEAP '+JSON.stringify({label:result.label,viewport:result.viewport,usedBytes:before.usedSize,afterGcBytes:after.usedSize}));
+     console.log('MF_RESTORE_HEAP '+JSON.stringify({label:result.label,viewport:result.viewport,usedBytes:before.usedSize,afterGcBytes:after.usedSize,backingStorageBytes:before.backingStorageSize??null,afterGcBackingStorageBytes:after.backingStorageSize??null}));
      await browser.ctx.close();browser=null;
     }
    }finally{referenceCatalog=null;if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
