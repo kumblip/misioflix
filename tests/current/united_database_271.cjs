@@ -305,7 +305,7 @@ test('F.3b.4 unavailable or blocked worker returns fallback, abort never starts 
   assert.equal(await disk.readVerified(S+':'+A,new AbortController().signal),undefined);
   const c=new AbortController();c.abort();await assert.rejects(disk.readVerified(S+':'+A,c.signal),/superseded/);
   let terminated=0,message;
-  globalThis.Worker=class{postMessage(m){message=m;}terminate(){terminated++;}};
+  Object.defineProperty(globalThis,'Worker',{configurable:true,value:class{postMessage(m){message=m;}terminate(){terminated++;}}});
   const pending=new AbortController(),job=disk.readVerified(S+':'+A,pending.signal);
   pending.abort();await assert.rejects(job,/superseded/);
   assert.equal(terminated,1);assert.deepEqual(Object.keys(message).sort(),['dbName','kind','profile','protocol','server']);

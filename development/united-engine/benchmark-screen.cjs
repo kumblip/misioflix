@@ -170,6 +170,10 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
      const U=window.MisioFlixUnited,cfg=await fetch('/config').then(r=>r.json()),key=cfg.session.server+':'+cfg.session.profile;
      const disk=U.indexedDBStorage({dbName:'mf-f3a-screen',worker:true}),c=new AbortController();
      const job=disk.readVerified(key,c.signal);c.abort();let aborted=false;try{await job;}catch(e){aborted=/superseded/.test(e.message);}
+     const candidate=await disk.readVerified(key,new AbortController().signal);
+     const immutable=!!candidate&&Object.isFrozen(candidate.header)&&Object.isFrozen(candidate.entries.values().next().value.row);
+     const deniedStore=U.create({getSession:()=>cfg.session,storage:disk,transport:async()=>{throw Error('HTTP 403');}});
+     let workerDenied=false;try{await deniedStore.open();}catch(e){workerDenied=/403/.test(e.message)&&!deniedStore.ready();}
      const Original=window.Worker;let fallback=false,blockedReady=false;
      try{
       window.Worker=class{constructor(){throw Error('blocked worker');}};
@@ -177,9 +181,9 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
       const store=U.create({getSession:()=>cfg.session,storage:disk,transport:async()=>{throw Error('HTTP 403');}});
       try{await store.open();}catch(e){blockedReady=/403/.test(e.message)&&!store.ready();}
      }finally{window.Worker=Original;}
-     return {aborted,fallback,blockedReady};
+     return {aborted,immutable,workerDenied,fallback,blockedReady};
     });
-    assert.deepEqual(outcome,{aborted:true,fallback:true,blockedReady:true});
+    assert.deepEqual(outcome,{aborted:true,immutable:true,workerDenied:true,fallback:true,blockedReady:true});
     console.log('MF_WORKER_SAFETY '+JSON.stringify(outcome));
    }finally{if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
   }
