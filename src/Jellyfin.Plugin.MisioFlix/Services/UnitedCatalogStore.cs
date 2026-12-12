@@ -693,8 +693,8 @@ public sealed partial class UnitedCatalogStore
 #if UNITED_ENGINE_DEVELOPMENT
     internal global::MisioFlix.United.Development.State SharedPreparationState(Guid server)
         =>new global::MisioFlix.United.Development.EngineStore(DatabasePath).GetState(new(server,Guid.Empty));
-    internal async Task<(global::MisioFlix.United.Development.SharedFamilyStageSummary Family,global::MisioFlix.United.Development.PrivateDependencyStageSummary[] Private)> StageSharedFamilyAsync(
-        global::MisioFlix.United.Development.SharedFamilyInventory inventory,global::MisioFlix.United.Development.State expected,
+    internal async Task<(global::MisioFlix.United.Development.SharedFamilyStageSummary Family,global::MisioFlix.United.Development.PrivateDependencyStageSummary[] Private,global::MisioFlix.United.Development.SharedExternalSummary External)> StageSharedFamilyAsync(
+        global::MisioFlix.United.Development.SharedFamilyInventory inventory,global::MisioFlix.United.Development.SharedExternalInventory external,global::MisioFlix.United.Development.State expected,
         IReadOnlyDictionary<Guid,string> profiles,Func<bool> stillCurrent,CancellationToken cancel)
     {
         await DiskGate.WaitAsync(cancel).ConfigureAwait(false);
@@ -706,7 +706,10 @@ public sealed partial class UnitedCatalogStore
                 new(inventory.Scope.Server,x.Key),x.Value,expected,cancel,stillCurrent)).ToArray();
             cancel.ThrowIfCancellationRequested();
             if(!stillCurrent())throw new IOException("United shared family preparation superseded");
-            tx.Commit();return (result,privateMaps);
+            var sharedExternal=global::MisioFlix.United.Development.EngineStore.StageSharedExternalInventory(db,tx,external,expected,profiles,cancel,stillCurrent);
+            cancel.ThrowIfCancellationRequested();
+            if(!stillCurrent())throw new IOException("United shared external preparation superseded");
+            tx.Commit();return (result,privateMaps,sharedExternal);
         }
         finally{DiskGate.Release();}
     }

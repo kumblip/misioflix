@@ -58,7 +58,7 @@ public sealed partial class MisioFlixCatalogService
         db.WriteSource(PreparedDomain(server),new[]{UnitedCatalogStore.Source(profile,"state",new PreparedMal(account))});
     }
 #if UNITED_ENGINE_DEVELOPMENT
-    private SharedFamilyInventory ReadSharedFamilyInventory(Guid server,CancellationToken cancel)
+    private SharedFamilyInventory ReadSharedFamilyInventory(Guid server,CancellationToken cancel,Action<BaseItem,SharedFamilyNode>? observe=null)
     {
         cancel.ThrowIfCancellationRequested();
         // Native host query WITHOUT a user: no union of ACL-filtered rows.
@@ -72,14 +72,15 @@ public sealed partial class MisioFlixCatalogService
         foreach(var item in result.Items)
         {
             cancel.ThrowIfCancellationRequested();
-            nodes.Add(item switch
+            SharedFamilyNode node=item switch
             {
                 Movie m=>new(m.Id,ItemAddressKind.Movie,m.Id),
                 Series s=>new(s.Id,ItemAddressKind.Series,s.Id),
                 Season s=>new(s.Id,ItemAddressKind.Season,s.SeriesId),
                 Episode e=>new(e.Id,ItemAddressKind.Episode,e.SeriesId,e.SeasonId),
                 _=>throw new IOException("Unsupported native family item")
-            });
+            };
+            nodes.Add(node);observe?.Invoke(item,node);
         }
         return SharedFamilyInventory.Create(new(server,Guid.Empty),result.TotalRecordCount,nodes,cancel)
             ??throw new IOException("Incomplete native server family inventory");
@@ -103,6 +104,7 @@ public sealed partial class MisioFlixCatalogService
             var malRefreshed=0;var malErrors=0;var sharedInput=new UnitedSharedInput();
 #if UNITED_ENGINE_DEVELOPMENT
             var nativeFamilies=new List<object>();var nativeResume=new List<object>();var externalSources=new List<object>();
+            var profileNfos=new List<ProfileNfoObservation>();
 #endif
             foreach(var profile in profiles)
             {
@@ -130,6 +132,7 @@ public sealed partial class MisioFlixCatalogService
 #if UNITED_ENGINE_DEVELOPMENT
                     if(input.NativeEvidence is null||input.NativeFamilyEvidence is not { } family||input.NativeResumeEvidence is not { } resume||input.ExternalEvidence is not { } external)
                         throw new IOException("United native or external source evidence missing");
+                    profileNfos.Add(input.NfoDependencies??throw new IOException("United profile NFO dependencies missing"));
                     externalSources.Add(new{profile,nfoCandidates=external.Nfo.Candidates,nfoPresent=external.Nfo.Present,languageRecords=external.Language.Count,languageFilePresent=external.Language.FilePresent});
                     nativeFamilies.Add(new{profile,episodes=family.Episodes,collectionRoots=family.CollectionRoots,collectionEdges=family.CollectionEdges});
                     nativeResume.Add(new{profile,resumeRows=resume.ResumeRows,fallbackRows=resume.FallbackRows,nextUpRows=resume.NextUpRows,historyCandidates=resume.HistoryCandidates,historyAuthorized=resume.HistoryAuthorized,hiddenRoots=resume.HiddenRoots,removedRoots=resume.RemovedRoots});
@@ -152,7 +155,7 @@ public sealed partial class MisioFlixCatalogService
             var complete=!profileSetChanged&&report.Length>0&&report.All(x=>x.ready&&x.error is null);
 #if UNITED_ENGINE_DEVELOPMENT
             SharedFamilyStageSummary? sharedFamily=null;string? sharedFamilyError=null;
-            PrivateDependencyStageSummary[] privateDependencies=[];
+            PrivateDependencyStageSummary[] privateDependencies=[];SharedExternalSummary? sharedExternal=null;
             if(complete)
             {
                 try
@@ -160,13 +163,41 @@ public sealed partial class MisioFlixCatalogService
                     var current=MisioFlixUnitedChanges.CaptureEngineObservationGuard(server)
                         ??throw new IOException("United shared observation unavailable");
                     var expected=store.SharedPreparationState(server);
-                    var inventory=ReadSharedFamilyInventory(server,cancel);
-                    var repeated=ReadSharedFamilyInventory(server,cancel);
-                    if(inventory.Fingerprint!=repeated.Fingerprint||!current())throw new IOException("United shared family changed");
+                    var config=UnitedCatalogConfigurationDigest()??throw new IOException("United configuration unavailable");
+                    var languageSnapshot=_languageIndex;
+                    var language=await ReadUnitedLanguageEvidenceAsync(languageSnapshot,cancel).ConfigureAwait(false)
+                        ??throw new IOException("United shared language observation unavailable");
+                    var nfos=new NfoContentObservation(cancel);var candidates=new HashSet<NativeNfoCandidate>();
+                    var repeatedCandidates=new HashSet<NativeNfoCandidate>();
+                    int missing=0,repeatedMissing=0;
+                    bool Observe(BaseItem item,SharedFamilyNode node,HashSet<NativeNfoCandidate> target,bool read)
+                    {
+                        if(string.IsNullOrWhiteSpace(item.Path)||!Path.IsPathFullyQualified(item.Path))return false;
+                        var type=node.Kind.ToString();
+                        var paths=NfoCandidates(item.Path,type);
+                        if(paths.Count==0)return false;
+                        foreach(var path in paths)
+                        {
+                            cancel.ThrowIfCancellationRequested();
+                            if(read)nfos.Track(path);
+                            target.Add(new(node.Id,NfoContentObservation.PathDigest(path)));
+                            if(target.Count>SharedExternalInventory.Limit)throw new IOException("United NFO dependency budget exceeded");
+                        }
+                        return true;
+                    }
+                    var inventory=ReadSharedFamilyInventory(server,cancel,(item,node)=>{if(!Observe(item,node,candidates,true))missing++;});
+                    var repeated=ReadSharedFamilyInventory(server,cancel,(item,node)=>{if(!Observe(item,node,repeatedCandidates,false))repeatedMissing++;});
+                    if(inventory.Fingerprint!=repeated.Fingerprint||missing!=repeatedMissing||!candidates.SetEquals(repeatedCandidates)||
+                       nfos.Seal() is null||!current())throw new IOException("United shared family or NFO candidates changed");
+                    var languageAfter=await ReadUnitedLanguageEvidenceAsync(languageSnapshot,cancel).ConfigureAwait(false);
+                    if(languageAfter!=language||config!=UnitedCatalogConfigurationDigest())throw new IOException("United shared external source changed");
+                    var languageRows=languageSnapshot.Items.Select(x=>new LanguageSourceRow(Guid.Parse(x.Key),x.Value.pl,x.Value.en,x.Value.partial,x.Value.other_audio,x.Value.other_subtitles)).ToArray();
+                    var externalInventory=SharedExternalInventory.Build(inventory,candidates,nfos.VerifiedFiles(),profileNfos,
+                        language,languageRows,config,missing,cancel);
                     await VerifyUnitedAdministratorAsync(origin,auth,administrator,cancel).ConfigureAwait(false);
                     if(!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id)))throw new IOException("United profiles changed");
-                    var staged=await store.StageSharedFamilyAsync(inventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel).ConfigureAwait(false);
-                    sharedFamily=staged.Family;privateDependencies=staged.Private;
+                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel).ConfigureAwait(false);
+                    sharedFamily=staged.Family;privateDependencies=staged.Private;sharedExternal=staged.External;
                 }
                 catch(Exception ex) when(ex is not OperationCanceledException){sharedFamilyError=ex.GetType().Name;complete=false;}
             }
@@ -180,7 +211,12 @@ public sealed partial class MisioFlixCatalogService
                     movies=sharedFamily.Movies,series=sharedFamily.Series,seasons=sharedFamily.Seasons,episodes=sharedFamily.Episodes,
                     profiles=sharedFamily.Profiles,projectedNativeRows=sharedFamily.ProjectedNativeRows,
                     unsupportedProjectedRows=sharedFamily.UnsupportedProjectedRows,unprojectedRoots=sharedFamily.UnprojectedRoots
-                },sharedFamilyError,privateDependencies=privateDependencies.Select(x=>new{profile=x.Profile,history=x.History,watchlist=x.Watchlist,mal=x.Mal,collections=x.Collections,unresolved=x.Unresolved}),
+                },sharedFamilyError,sharedExternal=sharedExternal is null?null:new
+                {
+                    nfoCandidates=sharedExternal.NfoCandidates,nfoPresent=sharedExternal.NfoPresent,nfoEdges=sharedExternal.NfoEdges,
+                    unmappedNfo=sharedExternal.UnmappedNfo,languageRecords=sharedExternal.LanguageRecords,languageEdges=sharedExternal.LanguageEdges,
+                    unmappedLanguage=sharedExternal.UnmappedLanguage,nativeWithoutPath=sharedExternal.NativeWithoutPath
+                },privateDependencies=privateDependencies.Select(x=>new{profile=x.Profile,history=x.History,watchlist=x.Watchlist,mal=x.Mal,collections=x.Collections,unresolved=x.Unresolved}),
 #endif
                 results=report};
         }

@@ -35,6 +35,8 @@ internal sealed class NfoContentObservation(CancellationToken cancel)
         catch(FileNotFoundException){return null;}
         catch(DirectoryNotFoundException){return null;}
     }
+    private bool _verified;
+    internal static string PathDigest(string path)=>Digest(Encoding.UTF8.GetBytes(Key(path)));
     private static string Key(string path)
     {
         if(!Path.IsPathFullyQualified(path)||!Path.GetExtension(path).Equals(".nfo",StringComparison.OrdinalIgnoreCase))
@@ -65,8 +67,20 @@ internal sealed class NfoContentObservation(CancellationToken cancel)
             var bytes=Load(path);
             if(expected!=(bytes is null?null:Digest(bytes)))return null;
         }
-        var entries=_files.Select(x=>new{key=Digest(Encoding.UTF8.GetBytes(x.Key)),content=x.Value}).OrderBy(x=>x.key,StringComparer.Ordinal);
-        return new(_files.Count,_files.Count(x=>x.Value is not null),Digest(JsonSerializer.SerializeToUtf8Bytes(entries)));
+        _verified=true;
+        return Evidence(VerifiedFiles());
+    }
+    internal NfoObservedFile[] VerifiedFiles()
+    {
+        if(!_verified)throw new InvalidOperationException("United NFO observation not verified");
+        return _files.Select(x=>new NfoObservedFile(PathDigest(x.Key),x.Value)).OrderBy(x=>x.Key,StringComparer.Ordinal).ToArray();
+    }
+    internal static NfoContentEvidence Evidence(IReadOnlyCollection<NfoObservedFile> files)
+    {
+        if(files.Select(x=>x.Key).Distinct(StringComparer.Ordinal).Count()!=files.Count)
+            throw new InvalidDataException("Duplicate NFO observation key");
+        var entries=files.Select(x=>new{key=x.Key,content=x.Content}).OrderBy(x=>x.key,StringComparer.Ordinal);
+        return new(files.Count,files.Count(x=>x.Content is not null),Digest(JsonSerializer.SerializeToUtf8Bytes(entries)));
     }
 }
 

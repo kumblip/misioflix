@@ -47,4 +47,5 @@ docker run -d --name mf-united-live -p 127.0.0.1:18096:8096 \
   -v "$work/config:/config" -v "$work/cache:/cache" -v "$work/media:/media:ro" jellyfin/jellyfin:12.4
 MF_LIVE_WORK="$work" MF_LIVE_ORIGIN=http://127.0.0.1:18096 node development/united-engine/live-jellyfin.cjs | tee "$work/live-result.log"
 grep -q '^MF_LIVE_SHARED_FAMILY ' "$work/live-result.log"
+grep -q '^MF_LIVE_SHARED_EXTERNAL ' "$work/live-result.log"
 grep -q '^MF_LIVE_COMPLETE ' "$work/live-result.log"

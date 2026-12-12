@@ -416,6 +416,26 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.ok(adminEdges.some(e=>e[0]===2&&e[1]===id&&e[2]===id));
  assert.ok(!limitedEdges.some(e=>e[1]===id));
  console.log('MF_LIVE_PRIVATE_DEPENDENCIES '+JSON.stringify({admin:{...adminDeps,profile:undefined},limited:{...limitedDeps,profile:undefined}}));
+ const externalMap=familyPrepared.sharedExternal;
+ assert.ok(externalMap.nfoPresent>=27&&externalMap.nfoCandidates>externalMap.nfoPresent);
+ assert.equal(externalMap.languageRecords,24);assert.equal(externalMap.languageEdges,28);
+ const externalAudit=JSON.parse(execFileSync('sudo',['python3','-c',[
+   'import glob,json,sqlite3,sys',
+   'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',
+   'assert len(files)==1',
+   'with sqlite3.connect("file:"+files[0]+"?mode=ro",uri=True) as db:',
+   ' args=(sys.argv[2],)',
+   ' state=db.execute("SELECT family_hash,edge_count FROM united_preparation_external_state WHERE server=?",args).fetchone()',
+   ' assert state[0]==db.execute("SELECT fingerprint FROM united_preparation_family_state WHERE server=?",args).fetchone()[0]',
+   ' edges=list(db.execute("SELECT kind,source_key,root_id,content_hash FROM united_preparation_external_map WHERE server=?",args))',
+   ' assert len(edges)==state[1] and all(len(e[1])==(64 if e[0]==1 else 32) for e in edges)',
+   ' assert all(e[3] is None or len(e[3])==64 for e in edges)',
+   ' assert any(e[0]==1 and e[3] is None for e in edges)',
+   ' assert all(e[2]=="0"*32 or db.execute("SELECT 1 FROM united_preparation_family_map WHERE server=? AND source_id=? AND kind IN (1,2)",(sys.argv[2],e[2])).fetchone() for e in edges)',
+   ' print(json.dumps({"nfoEdges":sum(e[0]==1 for e in edges),"languageEdges":sum(e[0]==2 for e in edges),"missingLanguage":sum(e[0]==2 and e[3] is None for e in edges)}))'
+ ].join('\n'),process.env.MF_LIVE_WORK,server],{encoding:'utf8'}));
+ assert.equal(externalAudit.nfoEdges,externalMap.nfoEdges);assert.equal(externalAudit.languageEdges,28);assert.equal(externalAudit.missingLanguage,4);
+ console.log('MF_LIVE_SHARED_EXTERNAL '+JSON.stringify({...externalMap,missingLanguage:externalAudit.missingLanguage}));
  const resumeAdmin=familyPrepared.nativeResume.find(x=>compact(x.profile)===admin.id),resumeLimited=familyPrepared.nativeResume.find(x=>compact(x.profile)===limited.id);
  assert.ok(resumeAdmin&&resumeLimited);
  assert.equal(resumeLimited.nextUpRows,0);

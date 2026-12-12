@@ -489,6 +489,7 @@ public sealed partial class MisioFlixCatalogService
                !ReferenceEquals(flags,observedLanguageSnapshot)||configurationBefore is null||configurationBefore!=UnitedCatalogConfigurationDigest())
                 throw new IOException("United external source observation changed");
             input.ExternalEvidence=new(new(scope.Server,scope.Profile),nfoEvidence,languageBefore,configurationBefore);
+            input.NfoDependencies=new(new(scope.Server,scope.Profile),nfoEvidence,nfoObservation.VerifiedFiles());
         }
 #endif
         var finalEpoch=UnitedSourceClock.Current(scope.Profile);
