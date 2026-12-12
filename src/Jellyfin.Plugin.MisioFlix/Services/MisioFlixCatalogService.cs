@@ -1124,6 +1124,9 @@ public sealed partial class MisioFlixCatalogService
     // one trusted NFO file under the administrator-configured anime root.
     private static string AnimeFolderMediaType(string? path,Guid folder=default)
     {
+        // Preserve the legacy cold-proof file/directory stamps in addition
+        // to the experimental content-based classification observation.
+        if(!string.IsNullOrWhiteSpace(path)){UnitedSourceTrace.Current?.Track(path);UnitedSourceTrace.Current?.Track(Path.Combine(path,"tvshow.nfo"));UnitedSourceTrace.Current?.Track(Path.Combine(path,"movie.nfo"));}
 #if UNITED_ENGINE_DEVELOPMENT
         if(UnitedSourceTrace.Current?.NfoObservation is { } observation)
         {
@@ -1131,7 +1134,6 @@ public sealed partial class MisioFlixCatalogService
             return observation.ClassifyFolder(folder,path);
         }
 #endif
-        if(!string.IsNullOrWhiteSpace(path)){UnitedSourceTrace.Current?.Track(path);UnitedSourceTrace.Current?.Track(Path.Combine(path,"tvshow.nfo"));UnitedSourceTrace.Current?.Track(Path.Combine(path,"movie.nfo"));}
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return string.Empty;
         if (File.Exists(Path.Combine(path, "tvshow.nfo"))) return "Series";
         if (File.Exists(Path.Combine(path, "movie.nfo"))) return "Movie";
