@@ -627,11 +627,24 @@
     }
     async function prepare(key,packet){
       const server=key.split(':')[0];need(guid(server)&&guid(key.split(':')[1])&&key.split(':').length===2,'Invalid United disk scope');
-      const changed=[],hashBudget=cooperativeHashBudget();
-      for(let i=0;i<packet.changed.length;i+=64){changed.push(...await Promise.all(packet.changed.slice(i,i+64).map(async e=>{
-        const {shared,layout}=splitDiskObject(e.json,'row'),json=JSON.stringify(shared),sharedKey=server+':'+await digest(json);
-        return {row:{key,id:e.id,hash:e.hash,sharedKey,layout},json};
-      })));if(i+64<packet.changed.length){const pause=hashBudget?.();if(pause)await pause;}}
+      const changed=[],hashBudget=cooperativeHashBudget(),syncHash=!globalThis.crypto?.subtle;
+      function split(e){
+        const {shared,layout}=splitDiskObject(e.json,'row'),json=JSON.stringify(shared);
+        return {e,layout,json};
+      }
+      function record({e,layout,json},hashValue){
+        return {row:{key,id:e.id,hash:e.hash,sharedKey:server+':'+hashValue,layout},json};
+      }
+      for(let i=0;i<packet.changed.length;i+=64){
+        const end=Math.min(i+64,packet.changed.length);
+        if(syncHash){
+          // HTTP fallback is synchronous: do not schedule one Promise per row.
+          for(let j=i;j<end;j++){const part=split(packet.changed[j]);changed.push(record(part,sha256(part.json)));}
+        }else changed.push(...await Promise.all(packet.changed.slice(i,end).map(async e=>{
+          const part=split(e);return record(part,await digest(part.json));
+        })));
+        if(end<packet.changed.length){const pause=hashBudget?.();if(pause)await pause;}
+      }
       const header=splitDiskHeader(packet.headerJson),headerHash=await digest(packet.headerJson);
       for(const view of packet.carouselViews||[])header.parts.set('carousel:'+view.key,view.membersJson);
       return {changed,header,headerHash,startup:startupFragment(packet.headerJson)};
@@ -668,12 +681,15 @@
           readReq(s.meta.getAll(),safe,all=>{
             const evicted=[];let used=bytes,count=1;
             for(const x of all.filter(x=>x.key!==key).sort((a,b)=>b.at-a.at)){if(count>=maxProfiles||used+x.bytes>limit)evicted.push(x.key);else{used+=x.bytes;count++;}}
-            const oldRows=[];let previousParts=[],emptyRows=false;const requests=[];
-            if(!delta)requests.push([s.rows.count(),n=>emptyRows=n===0]);
-            if(!delta)requests.push([s.rows.getAll(range(key)),x=>oldRows.push(...x)]);
-            else for(const id of new Set([...packet.removed,...prepared.changed.map(x=>x.row.id)]))requests.push([s.rows.get([key,id]),x=>{if(x)oldRows.push(x);}]);
-            for(const evict of evicted)requests.push([s.rows.getAll(range(evict)),x=>oldRows.push(...x)]);
-            if(headerChanged&&delta)requests.push([s.malEntries.getAll(range(key)),x=>previousParts=x]);
+            const oldRows=[];let previousParts=[],exclusive=false;
+            function readOldRows(){
+              const requests=[];
+              if(!delta)requests.push([s.rows.getAll(range(key)),x=>{for(const row of x)oldRows.push(row);}]);
+              else for(const id of new Set([...packet.removed,...prepared.changed.map(x=>x.row.id)]))requests.push([s.rows.get([key,id]),x=>{if(x)oldRows.push(x);}]);
+              for(const evict of evicted)requests.push([s.rows.getAll(range(evict)),x=>{for(const row of x)oldRows.push(row);}]);
+              if(headerChanged&&delta)requests.push([s.malEntries.getAll(range(key)),x=>previousParts=x]);
+              if(!requests.length)commit();else{let left=requests.length;for(const [request,consume] of requests)readReq(request,safe,value=>{consume(value);if(!--left)commit();});}
+            }
             function commit(){
               if(!delta){s.rows.delete(range(key));s.malEntries.delete(range(key));}
               for(const id of packet.removed)s.rows.delete([key,id]);
@@ -687,7 +703,12 @@
               s.snapshots.put({key,format:3,headerHash:prepared.headerHash,headerLayout:prepared.header.layout,packet:{...manifest,mode:'full',baseRevision:null},viewIndexes:old?.packet?.revision===packet.revision?old.viewIndexes:undefined});
               s.meta.put({key,bytes,at:Date.now(),revision:packet.revision,startup:prepared.startup});done({full:!delta,changed:packet.changed.length,removed:packet.removed.length});
               }
-              if(emptyRows&&new Set(prepared.changed.map(x=>x.row.id)).size===prepared.changed.length){
+              if(exclusive){
+                // Counts were read in this same readwrite transaction.
+                // No other profile has a row referencing this shared store.
+                // Rebuild exact references in bulk; do not read retired rows
+                // or issue two requests per previous/new shared key.
+                s.shared.clear();
                 const refs=new Map();
                 putChunks(prepared.changed,({row,json})=>{
                   const old=refs.get(row.sharedKey);need(!old||old.json===json,'Conflicting United shared metadata');refs.set(row.sharedKey,{key:row.sharedKey,json,refs:(old?.refs||0)+1});
@@ -698,7 +719,14 @@
                 adjustReferences(s,oldRows,prepared.changed,safe);finish();
               }
             }
-            if(!requests.length)commit();else{let left=requests.length;for(const [request,consume] of requests)readReq(request,safe,value=>{consume(value);if(!--left)commit();});}
+            if(delta||new Set(prepared.changed.map(x=>x.row.id)).size!==prepared.changed.length){readOldRows();return;}
+            readReq(s.rows.count(),safe,total=>{
+              if(total===0){exclusive=true;commit();return;}
+              readReq(s.rows.count(range(key)),safe,owned=>{
+                if(owned===total){exclusive=true;commit();}
+                else readOldRows();
+              });
+            });
           });
         });
       });

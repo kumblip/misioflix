@@ -120,6 +120,41 @@ async function run(n,pointMode=false,referencePath=null,insecure=false){
  async function memory(name){const prior=await page.evaluate(async()=>{const m=window.bench.memory();return {...m,storageEstimate:await m.storageEstimate};});const cdp=await context.newCDPSession(page);try{await cdp.send('HeapProfiler.collectGarbage');const usage=await cdp.send('Runtime.getHeapUsage');result.memory[name]={...prior,afterGcMiB:Math.round(usage.usedSize/1048576*10)/10};}finally{await cdp.detach();}}
  try{
   await launch();await memory('empty');
+  // F.3b.7c uses the actual IndexedDB implementation, not a mock. Exercise
+  // both the exclusive fast path and shared metadata owned by two profiles.
+  if(!referencePath&&!pointMode&&!insecure){
+   result.exclusiveFull=await page.evaluate(async({session,header})=>{
+    const U=window.MisioFlixUnited,dbName='mf-f3b7c-exclusive',disk=U.indexedDBStorage({dbName});
+    const key=session.server+':'+session.profile,other='0000000000000000000000000000abcd',otherKey=session.server+':'+other;
+    const id=n=>n.toString(16).padStart(32,'0'),lib=header.libraries[0].id;
+    const rows=Array.from({length:256},(_,i)=>({id:id(1000+i),type:'Movie',title:'Title '+i,library_ids:[lib],card:{id:id(1000+i),type:'Movie',title:'Title '+i},watch_status:'unwatched'}));
+    async function full(profile,list){
+     const headerJson=JSON.stringify({...header,profile}),changed=await Promise.all(list.map(async row=>{const json=JSON.stringify(row);return {id:row.id,json,hash:await U.digest(json)};}));
+     const revision=await U.digest(U.manifest(await U.digest(headerJson),new Map(changed.map(e=>[e.id,e]))));
+     return {schemaVersion:1,mode:'full',baseRevision:null,headerJson,revision,count:changed.length,changed,removed:[]};
+    }
+    const a=await full(session.profile,rows),b=await full(session.profile,rows.slice(1).map((r,i)=>i===0?{...r,title:'Changed'}:r)),c=await full(other,rows);
+    const calls={sharedGet:0,indexCount:0,oldRows:0},get=IDBObjectStore.prototype.get,getAll=IDBObjectStore.prototype.getAll,count=IDBIndex.prototype.count;
+    IDBObjectStore.prototype.get=function(...args){if(this.transaction.db.name===dbName&&this.name==='shared')calls.sharedGet++;return get.apply(this,args);};
+    IDBObjectStore.prototype.getAll=function(...args){if(this.transaction.db.name===dbName&&this.name==='rows')calls.oldRows++;return getAll.apply(this,args);};
+    IDBIndex.prototype.count=function(...args){if(this.objectStore.transaction.db.name===dbName&&this.name==='byShared')calls.indexCount++;return count.apply(this,args);};
+    const reset=()=>{for(const k of Object.keys(calls))calls[k]=0;};
+    const check=async(k,p,profile)=>{const actual=await disk.read(k),decoded=await U.decode(actual,null,{server:session.server,profile});if(decoded.revision!==p.revision||decoded.entries.size!==p.count)throw Error('wrong durable revision');for(const e of p.changed)if(decoded.entries.get(e.id)?.json!==e.json)throw Error('canonical bytes changed');};
+    try{
+     await disk.clear();let at=performance.now();await disk.write(key,a,1000000);const cold=(performance.now()-at)/1000,coldCalls={...calls};
+     reset();at=performance.now();await disk.write(key,b,1000000);const replacement=(performance.now()-at)/1000,replacementCalls={...calls};
+     await check(key,b,session.profile);if((await disk.read(key)).changed.some(e=>e.id===rows[0].id))throw Error('removed row retained');
+     await disk.write(otherKey,c,1000000);reset();at=performance.now();await disk.write(key,a,1000000);const multi=(performance.now()-at)/1000,multiCalls={...calls};
+     await check(key,a,session.profile);await check(otherKey,c,other);
+     await disk.remove(key);await check(otherKey,c,other);
+     return {cold,replacement,multi,coldCalls,replacementCalls,multiCalls};
+    }finally{IDBObjectStore.prototype.get=get;IDBObjectStore.prototype.getAll=getAll;IDBIndex.prototype.count=count;await disk.clear();}
+   },{session,header});
+   assert.deepEqual(result.exclusiveFull.coldCalls,{sharedGet:0,indexCount:0,oldRows:0});
+   assert.deepEqual(result.exclusiveFull.replacementCalls,{sharedGet:0,indexCount:0,oldRows:0});
+   assert.ok(result.exclusiveFull.multiCalls.indexCount>0&&result.exclusiveFull.multiCalls.oldRows>0);
+   console.log('MF_IDB_EXCLUSIVE '+JSON.stringify(result.exclusiveFull));
+  }
   const cold=await measure('coldFull');assert.equal(cold.requests,1);assert.equal(cold.stats.rows,n);
   const flushed=await measure('flushFull');assert.equal(flushed.cycleStorageCalls.write,1);assert.equal(flushed.cycleRowPuts,n);
   // Persist completion is measured on its own; phases may start before flush.
