@@ -38,27 +38,19 @@ async function liveWeb(user,label,context,first=false){
  const page=await context.newPage();const errors=[],syncs=[];
  page.on('pageerror',e=>errors.push(String(e).slice(0,180)));
  page.on('response',r=>{if(r.url().endsWith(syncPath))syncs.push(r.status());});
- await page.addInitScript(()=>sessionStorage.setItem('mf-united-partial-preview-v1','1'));
- await page.goto(origin+'/web/index.html',{waitUntil:'domcontentloaded'});
- // Native login; don't inject an ApiClient or replace the production UI.
- if(first){
-  const name=page.locator('input[name="username"]:visible, #txtManualName:visible, input[autocomplete="username"]:visible').first();
-  const pass=page.locator('input[type="password"]:visible').first();
-  const manual=page.getByText(/manual login|log in manually|sign in manually|zaloguj ręcznie/i).first();
-  const tile=page.getByText(username,{exact:true}).first();
-  await name.or(pass).or(manual).or(tile).first().waitFor({state:'visible',timeout:30000});
-  if(!await name.isVisible()&&!await pass.isVisible()){
-   if(await manual.isVisible())await manual.click();else await tile.click();
-  }
-  await pass.waitFor({state:'visible',timeout:30000});
-  if(await name.isVisible())await name.fill(username);
-  await pass.fill(password);
-  await page.locator('form').filter({has:pass}).locator('button[type="submit"]:visible, .btnManual:visible, .btnSubmit:visible').first().click();
- }
+ // Seed only Jellyfin's ordinary saved session using a real token issued
+ // by AuthenticateByName. Do not stub the ApiClient, DOM or HTTP responses.
+ await page.addInitScript(({first,origin,server,user})=>{
+  if(location.origin!==origin)return;
+  sessionStorage.setItem('mf-united-partial-preview-v1','1');
+  if(first&&!localStorage.getItem('jellyfin_credentials'))localStorage.setItem('jellyfin_credentials',JSON.stringify({Servers:[{Id:server,Name:'MF CI',ManualAddress:origin,LocalAddress:origin,LastConnectionMode:2,manualAddressOnly:true,UserId:user.id,AccessToken:user.token,DateLastAccessed:Date.now()}]}));
+ },{first,origin,server:user.server,user:{id:user.id,token:user.token}});
+ await page.goto(origin+'/web/index.html#/home',{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.MisioFlixUnitedStats?.().ready&&document.querySelector('#mf-home-0412 .mf-home-card'),null,{timeout:120000});
  await page.waitForFunction(()=>[...document.querySelectorAll('#mf-home-0412 img.mf-home-cover')].some(i=>i.complete&&i.naturalWidth>0),null,{timeout:60000});
  const result=await page.evaluate(()=>({seconds:performance.now()/1000,stats:window.MisioFlixUnitedStats(),cards:document.querySelectorAll('#mf-home-0412 .mf-home-card').length,posters:[...document.querySelectorAll('#mf-home-0412 img.mf-home-cover')].filter(i=>i.complete&&i.naturalWidth>0).length}));
  assert.ok(result.stats.rows>=24&&result.cards>0&&result.posters>0);
+ assert.equal(await page.evaluate(()=>String((window.ApiClient||window.ConnectionManager?.getApiClient?.())?.getCurrentUserId?.()).replace(/-/g,'').toLowerCase()),user.id);
  assert.ok(syncs.every(s=>s===200),'native home sync failed');
  console.log('MF_LIVE_WEB '+JSON.stringify({label,...result,syncs,pageErrors:errors}));
  // Flush real IndexedDB writes before reloading the document.
@@ -72,7 +64,7 @@ async function liveWeb(user,label,context,first=false){
  await req('/Startup/User');await post('/Startup/User',{Name:username,Password:password});
  await post('/Startup/RemoteAccess',{EnableRemoteAccess:false,EnableAutomaticPortMapping:false});
  await post('/Startup/Complete',undefined);
- const admin=await login(username);
+ const admin={...await login(username),server};
  const health=await wait('MisioFlix loaded',async()=>{const r=await req('/MisioFlix/api/health',{token:admin.token});return r.data?.enabled?r.data:null;});
  console.log('MF_LIVE_SERVER '+JSON.stringify({version:info.Version,plugin:health.version}));
  for(const name of ['A','B']){
