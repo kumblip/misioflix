@@ -353,3 +353,26 @@ test('F.3b.4b Blob fallback verifies full response and writes exact original rev
  const delta=U.create({getSession:()=>session,transport:async()=>new Blob([JSON.stringify(packet(s,s))])});
  await assert.rejects(delta.open(),/Invalid United cold response/);assert.equal(delta.ready(),false);
 });
+
+test('F.3b.4c framed verified batches preserve canonical strings, reject gaps, duplicates and truncated frames',async()=>{
+ const rows=Array.from({length:130},(_,i)=>row(1,id(2000+i)));
+ rows[0].title='Zażółć 日本語 😀 \\ " \n \ud800';
+ const s=snapshot(header(A),rows),scope={server:S,profile:A},state=await U.decode(packet(s),null,scope);
+ const {frameWorkerBatch,createWorkerReceiver,workerMetadata}=U.workerCodec,entries=[...state.entries.values()];
+ const batches=[entries.slice(0,64),entries.slice(64,128),entries.slice(128)];
+ const receiver=createWorkerReceiver(scope);
+ for(let i=0;i<batches.length;i++)receiver.consume(i,frameWorkerBatch(batches[i]));
+ assert.deepEqual(receiver.finish(workerMetadata(state),3),state);
+ assert.throws(()=>receiver.consume(3,frameWorkerBatch(batches[2])),/sequence/);
+ assert.throws(()=>createWorkerReceiver(scope).consume(1,frameWorkerBatch(batches[0])),/sequence/);
+ const incomplete=createWorkerReceiver(scope);incomplete.consume(0,frameWorkerBatch(batches[0]));
+ assert.throws(()=>incomplete.finish(workerMetadata(state),3),/Incomplete/);
+ const duplicate=createWorkerReceiver(scope);duplicate.consume(0,frameWorkerBatch(batches[0]));
+ assert.throws(()=>duplicate.consume(1,frameWorkerBatch(batches[0])),/Duplicate/);
+ const buf=frameWorkerBatch(batches[0]);assert.throws(()=>createWorkerReceiver(scope).consume(0,buf.slice(0,-1)),/frame length/);
+ // Literal unpaired surrogate in the original JSON string (not escaped).
+ const raw={...entries[0],json:entries[0].json.replace('Zażółć','\ud800')};
+ const special=createWorkerReceiver(scope);special.consume(0,frameWorkerBatch([raw]));
+ const meta=new TextEncoder().encode(JSON.stringify({revision:state.revision,headerHash:state.headerHash,headerJson:state.headerJson,count:1,bytes:state.bytes})).buffer;
+ assert.equal(special.finish(meta,1).entries.get(raw.id).json,raw.json);
+});

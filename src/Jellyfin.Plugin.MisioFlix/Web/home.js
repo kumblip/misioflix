@@ -552,8 +552,8 @@
     const getSession=()=>{const current=registryIdentity();if(current!==identity||owner!==currentToken())return null;const [server,profile,session]=JSON.parse(current);return {server,profile,session};};
     // Keep the worker experimental and on narrow screens only: the
     // desktop comparison showed no benefit from copying the full catalog.
-    const experimentalWorker=unitedPartialEnabled()&&window.innerWidth<=768;
-    const storage=window.MisioFlixUnited.indexedDBStorage({worker:experimentalWorker,wireWorker:experimentalWorker});
+    const experimentalWireWorker=unitedPartialEnabled(),experimentalDiskWorker=experimentalWireWorker&&window.innerWidth<=768;
+    const storage=window.MisioFlixUnited.indexedDBStorage({worker:experimentalDiskWorker,wireWorker:experimentalWireWorker});
     const store=window.MisioFlixUnited.create({
       getSession,transport:async(body,{signal})=>{
         // Only a no-baseline startup, with an already requested authorized
@@ -562,7 +562,7 @@
           await state.startupGate.wait(signal);
           if(signal.aborted||!unitedSessionAlive(state))throw Error('Zmieniono sesję Jellyfin');
         }
-        return requestUnshared('/catalog/united/sync','POST',body,120000,signal,experimentalWorker&&body.startup===true&&!body.revision);
+        return requestUnshared('/catalog/united/sync','POST',body,120000,signal,experimentalWireWorker&&body.startup===true&&!body.revision);
       },
       storage,requireCoverage:window.MisioFlixUnitedViews.required
     });

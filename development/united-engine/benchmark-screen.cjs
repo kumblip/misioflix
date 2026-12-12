@@ -150,8 +150,8 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-f3b4b-cold-'));let browser;
     try{
      referenceCatalog=old?reference:null;browser=await launch(dir,device);
-     const result=await run(browser.page,origin,old?'cold-wire-reference':'cold-wire-current',{gated:!!device.cpu,wireWorker:!old,expectWire:!old});
-     if(!old){await browser.ctx.close();browser=await launch(dir,device);await run(browser.page,origin,'cold-wire-durable-restore',{expectWorker:true});}
+     const result=await run(browser.page,origin,old?'cold-wire-reference':'cold-wire-current',{gated:!!device.cpu,wireWorker:true,expectWire:true});
+     if(!old){assert.ok(result.marks['united-disk-worker-first-batch']>0);assert.ok(result.marks['united-disk-worker-first-batch']<result.marks['united-wire-worker-decoded']);await browser.ctx.close();browser=await launch(dir,device);await run(browser.page,origin,'cold-wire-durable-restore',{expectWorker:true});}
     }finally{referenceCatalog=null;if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
    }
   }
@@ -167,7 +167,7 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
     for(const label of [...variants.slice(i),...variants.slice(0,i)]){
      referenceCatalog=label==='restore-reference'?reference:null;browser=await launch(dir,device);
      const result=await run(browser.page,origin,label,{worker:label!=='restore-local',expectWorker:label!=='restore-local'});
-     if(label==='restore-current')assert.ok(result.workerMetrics.transferBytes>0,'missing transferable payload measurement');
+     if(label==='restore-current'){assert.ok(result.workerMetrics.transferBytes>0,'missing transferable payload measurement');assert.ok(result.marks['united-disk-worker-first-batch']<result.marks['united-disk-worker-restored']);}
      assert.equal(result.requests.unchanged,1);assert.equal(result.requests.full||0,0);
      const cdp=await browser.ctx.newCDPSession(browser.page);
      const before=await cdp.send('Runtime.getHeapUsage');await cdp.send('HeapProfiler.collectGarbage');const after=await cdp.send('Runtime.getHeapUsage');await cdp.detach();
@@ -203,8 +203,10 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
      const full={schemaVersion:U.SCHEMA,mode:'full',baseRevision:null,revision:candidate.revision,headerJson:candidate.headerJson,count:candidate.entries.size,changed:[...candidate.entries.values()].map(({id,hash,json})=>({id,hash,json})),removed:[],...(candidate.carouselViews?{carouselViews:[...candidate.carouselViews].map(([key,membersJson])=>({key,membersJson})),removedCarouselViews:[]}:{}),sourceRevision:123,accessRevision:456,reconciliationPending:true};
      const validBlob=new Blob([JSON.stringify(full)]),wire=await wireDisk.decodeFull(key,validBlob,new AbortController().signal);
      const wireValid=wire.state.revision===candidate.revision&&wire.response.sourceRevision===123&&wire.response.accessRevision===456&&wire.response.reconciliationPending;
-     full.changed[0].hash='a'.repeat(64);let wireCorrupt=false;
-     try{await wireDisk.decodeFull(key,new Blob([JSON.stringify(full)]),new AbortController().signal);}catch(e){wireCorrupt=/checksum/.test(e.message);}
+     full.changed[full.changed.length-1].hash='a'.repeat(64);let wireCorrupt=false;
+     // Use an empty in-memory adapter to avoid reading the existing seed.
+     const isolated=U.create({getSession:()=>cfg.session,storage:{read:async()=>null,decodeFull:wireDisk.decodeFull},transport:async()=>new Blob([JSON.stringify(full)])});
+     try{await isolated.open();}catch(e){wireCorrupt=/checksum/.test(e.message)&&!isolated.ready();}
      const wc=new AbortController(),pending=wireDisk.decodeFull(key,validBlob,wc.signal);wc.abort();let wireAbort=false;try{await pending;}catch(e){wireAbort=/superseded/.test(e.message);}
      let wireFallback=false;
      try{window.Worker=class{constructor(){throw Error('blocked worker');}};wireFallback=(await wireDisk.decodeFull(key,validBlob,new AbortController().signal))===undefined;}finally{window.Worker=Original;}
