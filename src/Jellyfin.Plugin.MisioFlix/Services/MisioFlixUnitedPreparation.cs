@@ -152,6 +152,7 @@ public sealed partial class MisioFlixCatalogService
             var complete=!profileSetChanged&&report.Length>0&&report.All(x=>x.ready&&x.error is null);
 #if UNITED_ENGINE_DEVELOPMENT
             SharedFamilyStageSummary? sharedFamily=null;string? sharedFamilyError=null;
+            PrivateDependencyStageSummary[] privateDependencies=[];
             if(complete)
             {
                 try
@@ -164,7 +165,8 @@ public sealed partial class MisioFlixCatalogService
                     if(inventory.Fingerprint!=repeated.Fingerprint||!current())throw new IOException("United shared family changed");
                     await VerifyUnitedAdministratorAsync(origin,auth,administrator,cancel).ConfigureAwait(false);
                     if(!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id)))throw new IOException("United profiles changed");
-                    sharedFamily=await store.StageSharedFamilyAsync(inventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel).ConfigureAwait(false);
+                    var staged=await store.StageSharedFamilyAsync(inventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel).ConfigureAwait(false);
+                    sharedFamily=staged.Family;privateDependencies=staged.Private;
                 }
                 catch(Exception ex) when(ex is not OperationCanceledException){sharedFamilyError=ex.GetType().Name;complete=false;}
             }
@@ -178,7 +180,7 @@ public sealed partial class MisioFlixCatalogService
                     movies=sharedFamily.Movies,series=sharedFamily.Series,seasons=sharedFamily.Seasons,episodes=sharedFamily.Episodes,
                     profiles=sharedFamily.Profiles,projectedNativeRows=sharedFamily.ProjectedNativeRows,
                     unsupportedProjectedRows=sharedFamily.UnsupportedProjectedRows,unprojectedRoots=sharedFamily.UnprojectedRoots
-                },sharedFamilyError,
+                },sharedFamilyError,privateDependencies=privateDependencies.Select(x=>new{profile=x.Profile,history=x.History,watchlist=x.Watchlist,mal=x.Mal,collections=x.Collections,unresolved=x.Unresolved}),
 #endif
                 results=report};
         }

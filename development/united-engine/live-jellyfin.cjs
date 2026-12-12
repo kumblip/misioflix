@@ -391,6 +391,31 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  ].join('\n'),process.env.MF_LIVE_WORK,server],{encoding:'utf8'}));
  assert.deepEqual(map.episodeIds.sort(),episodes.map(x=>compact(x.Id)).sort());
  console.log('MF_LIVE_SHARED_FAMILY '+JSON.stringify({...globalFamily,nodes:map.nodes}));
+ const deps=familyPrepared.privateDependencies;
+ const adminDeps=deps.find(x=>compact(x.profile)===admin.id),limitedDeps=deps.find(x=>compact(x.profile)===limited.id);
+ assert.ok(adminDeps.history>=1&&adminDeps.watchlist>=1);
+ assert.equal(limitedDeps.history,0);assert.equal(limitedDeps.watchlist,0);
+ assert.equal(adminDeps.mal,0);assert.equal(limitedDeps.mal,0);
+ const privateAudit=JSON.parse(execFileSync('sudo',['python3','-c',[
+   'import glob,json,sqlite3,sys',
+   'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',
+   'assert len(files)==1',
+   'with sqlite3.connect("file:"+files[0]+"?mode=ro",uri=True) as db:',
+   ' out=[]',
+   ' for profile,revision,n in db.execute("SELECT profile,revision,edge_count FROM united_preparation_dependency_state WHERE server=?",(sys.argv[2],)):',
+   '  args=(sys.argv[2],profile)',
+   '  edges=list(db.execute("SELECT kind,source_id,root_id FROM united_preparation_dependency_map WHERE server=? AND profile=?",args))',
+   '  assert len(edges)==n and db.execute("SELECT revision FROM united_preparation_receipt WHERE server=? AND profile=?",args).fetchone()==(revision,)',
+   '  out.append({"profile":profile,"edges":edges})',
+   ' assert db.execute("SELECT count(*) FROM united_dependency WHERE server=?",(sys.argv[2],)).fetchone()[0]==0',
+   ' print(json.dumps(out))'
+ ].join('\n'),process.env.MF_LIVE_WORK,server],{encoding:'utf8'}));
+ assert.equal(privateAudit.length,2);
+ const adminEdges=privateAudit.find(x=>x.profile===admin.id).edges,limitedEdges=privateAudit.find(x=>x.profile===limited.id).edges;
+ assert.ok(adminEdges.some(e=>e[0]===1&&e[1]===id&&e[2]===id));
+ assert.ok(adminEdges.some(e=>e[0]===2&&e[1]===id&&e[2]===id));
+ assert.ok(!limitedEdges.some(e=>e[1]===id));
+ console.log('MF_LIVE_PRIVATE_DEPENDENCIES '+JSON.stringify({admin:{...adminDeps,profile:undefined},limited:{...limitedDeps,profile:undefined}}));
  const resumeAdmin=familyPrepared.nativeResume.find(x=>compact(x.profile)===admin.id),resumeLimited=familyPrepared.nativeResume.find(x=>compact(x.profile)===limited.id);
  assert.ok(resumeAdmin&&resumeLimited);
  assert.equal(resumeLimited.nextUpRows,0);
