@@ -58,6 +58,33 @@ public sealed partial class MisioFlixCatalogService
         db.WriteSource(PreparedDomain(server),new[]{UnitedCatalogStore.Source(profile,"state",new PreparedMal(account))});
     }
 #if UNITED_ENGINE_DEVELOPMENT
+    // Expose only fixed internal reason codes and a method name, never
+    // raw exception messages (which can contain paths or request details).
+    private static string PreparationFailure(Exception ex)
+    {
+        var reason=ex.Message switch
+        {
+            "United private generation changed during projection"=>"private-generation",
+            "United access or private generation changed during projection"=>"access-generation",
+            "United source generation changed"=>"source-generation",
+            "United carousel preferences changed during projection"=>"carousel-preferences",
+            "United watchlist reconciliation busy"=>"watchlist-busy",
+            "Incomplete United resume observation"=>"resume-observation",
+            "Incomplete United family observation"=>"family-observation",
+            "Incomplete United native listing traversal"=>"listing-observation",
+            "United native observation policy changed or unavailable"=>"native-policy",
+            "United resume fallback observation missing"=>"resume-fallback",
+            "United resume history observation incomplete"=>"resume-history",
+            "United collection observation incomplete"=>"collection-observation",
+            "United episode identity unavailable"=>"episode-identity",
+            "United projected language values differ from observed source"=>"language-projection",
+            "United native common metadata changed or incomplete"=>"native-metadata",
+            "Missing United card"=>"missing-card",
+            _=>null
+        };
+        var site=ex.TargetSite?.Name;
+        return ex.GetType().Name+(reason is not null?":"+reason:site is not null?":"+site:"");
+    }
     private SharedFamilyInventory ReadSharedFamilyInventory(Guid server,CancellationToken cancel,Action<BaseItem,SharedFamilyNode>? observe=null)
     {
         cancel.ThrowIfCancellationRequested();
@@ -151,7 +178,14 @@ public sealed partial class MisioFlixCatalogService
                     if(malError is null)UnitedBackgroundState.Mark(scope,backgroundTicket);
                     UnitedSourceClock.NotifyProfile(profile,"united-prepared");
                 }
-                catch(Exception ex) when(ex is not OperationCanceledException){results.Add((profile,null,0,ex.GetType().Name));}
+                catch(Exception ex) when(ex is not OperationCanceledException)
+                {
+#if UNITED_ENGINE_DEVELOPMENT
+                    results.Add((profile,null,0,PreparationFailure(ex)));
+#else
+                    results.Add((profile,null,0,ex.GetType().Name));
+#endif
+                }
             }
             // A later write or concurrent profile change must not make an incomplete batch appear successful.
             var report=results.Select(row=>new{profile=row.Profile,records=row.Records,ready=row.Revision is not null&&store.IsDurable(new(server,row.Profile),row.Revision),error=row.Error}).ToArray();
@@ -230,7 +264,7 @@ public sealed partial class MisioFlixCatalogService
                     var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel).ConfigureAwait(false);
                     sharedFamily=staged.Family;privateDependencies=staged.Private;sharedExternal=staged.External;
                 }
-                catch(Exception ex) when(ex is not OperationCanceledException){sharedFamilyError=ex.GetType().Name;complete=false;}
+                catch(Exception ex) when(ex is not OperationCanceledException){sharedFamilyError=PreparationFailure(ex);complete=false;}
             }
             profileSetChanged=!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id));
             complete=complete&&!profileSetChanged;

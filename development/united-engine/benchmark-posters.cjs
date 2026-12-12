@@ -364,8 +364,11 @@ const server=http.createServer((req,res)=>{
     const wait=async(fn,label)=>{const end=performance.now()+8000;while(!fn()){if(performance.now()>end)throw Error(label);await new Promise(r=>setTimeout(r,10));}};
     const item={id:'a'.repeat(32),type:'Movie',hasPrimary:true};
     const surface=(className,alt)=>{const wrap=document.createElement('div');wrap.className='asset';api.mountPrimaryPoster(wrap,item,{className,alt,speculate:false});rail.append(wrap);return wrap;};
-    const first=surface('mf-home-cover','');await wait(()=>first.querySelector('img')?.naturalWidth,'first');const original=first.querySelector('img');
+    // naturalWidth can become available before the load is complete.
+    // The production pool deliberately refuses unfinished images.
+    const first=surface('mf-home-cover','');await wait(()=>{const img=first.querySelector('img');return img?.complete&&img.naturalWidth&&img.naturalHeight;},'first complete');const original=first.querySelector('img');
     first.remove();api.shareDiscardedPosters(first);
+    if(api.sharedPosterStats().size!==1)throw Error('completed image not offered '+JSON.stringify(api.sharedPosterStats()));
     const resume=surface('','');await wait(()=>resume.querySelector('img')===original,'resume reuse');
     const resumeClass=original.className;resume.remove();api.shareDiscardedPosters(resume);
     const info=surface('mf-home-card-info-poster','Plakat testowy');await wait(()=>info.querySelector('img')===original,'info reuse');
