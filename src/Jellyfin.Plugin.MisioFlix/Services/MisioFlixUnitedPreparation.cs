@@ -173,7 +173,12 @@ public sealed partial class MisioFlixCatalogService
 #endif
             return new{background=new{configured=UnitedBackgroundState.Authorization() is not null,freshProfiles=profiles.Count(p=>UnitedBackgroundState.IsFresh(new(server,p),UnitedSourceClock.BackgroundTicket(p)))},complete,profileSetChanged,profiles=report.Length,prepared=report.Count(x=>x.ready),malRefreshed,malErrors,sharedMetadata=new {fullPages=sharedInput.FullPages,lightPages=sharedInput.LightPages,targetedPages=sharedInput.TargetedPages,reusedRows=sharedInput.ReusedRows,uniqueRows=sharedInput.UniqueRows},database=store.DatabaseSummary(server),
 #if UNITED_ENGINE_DEVELOPMENT
-                nativeFamilies,nativeResume,externalSources,sharedFamily,sharedFamilyError,
+                nativeFamilies,nativeResume,externalSources,sharedFamily=sharedFamily is null?null:new
+                {
+                    movies=sharedFamily.Movies,series=sharedFamily.Series,seasons=sharedFamily.Seasons,episodes=sharedFamily.Episodes,
+                    profiles=sharedFamily.Profiles,projectedNativeRows=sharedFamily.ProjectedNativeRows,
+                    unsupportedProjectedRows=sharedFamily.UnsupportedProjectedRows,unprojectedRoots=sharedFamily.UnprojectedRoots
+                },sharedFamilyError,
 #endif
                 results=report};
         }
