@@ -190,6 +190,19 @@ internal sealed partial class EngineStore
     private CommitResult CommitCore(Batch batch,Prepared prepared,Action<SqliteConnection,SqliteTransaction> apply,
         Action<SqliteConnection,SqliteTransaction>? finalize,IncrementalPlan? sharedPlan)
     {
+        using var db=Open();using var tx=db.BeginTransaction(deferred:false);
+        var status=CommitTransaction(db,tx,batch,prepared,apply,finalize,sharedPlan,out var persist);
+        if(persist)tx.Commit();
+        return status;
+    }
+    // A caller owning a larger atomic reconciliation can use the same
+    // writer without an intermediate SQLite commit. On any non-Committed
+    // result that caller must roll back the ENTIRE transaction.
+    private CommitResult CommitTransaction(SqliteConnection db,SqliteTransaction tx,Batch batch,Prepared prepared,
+        Action<SqliteConnection,SqliteTransaction> apply,Action<SqliteConnection,SqliteTransaction>? finalize,
+        IncrementalPlan? sharedPlan,out bool persist)
+    {
+        persist=false;
         Validate(batch.Scope);ArgumentNullException.ThrowIfNull(apply);
         var deltas=prepared.Delta.ToArray();var checkpoints=prepared.Checkpoints.ToArray();
         var fingerprints=prepared.Fingerprints?.ToArray()??[];var dependencies=prepared.Dependencies?.ToArray()??[];
@@ -202,12 +215,11 @@ internal sealed partial class EngineStore
            dependencies.Length>100_000||dependencies.Any(d=>!Enum.IsDefined(d.Kind)||d.Source==Guid.Empty||d.Dependent==Guid.Empty)||dependencies.Select(d=>(d.Kind,d.Source,d.Dependent)).Distinct().Count()!=dependencies.Length||
            (deltas.Any(d=>d.Kind==DeltaKind.Reset)&&(!batch.Reconcile||deltas.Length!=1)))
             throw new ArgumentException("Invalid prepared metadata");
-        using var db=Open();using var tx=db.BeginTransaction(deferred:false);
         var current=Read(db,tx,batch.Scope);var shared=batch.Scope.IsShared?current:Read(db,tx,batch.Scope.Shared);
         if(current!=batch.Base||shared!=batch.Shared)return CommitResult.Superseded;
         if(!batch.Scope.IsShared&&(!shared.Prepared||shared.Gap||shared.Head!=shared.Cursor))return CommitResult.Ineligible;
         if(!batch.Scope.IsShared&&!HasCheckpointCoverage(db,tx,batch.Scope.Shared,shared))
-        {MarkGap(db,tx,batch.Scope.Shared,GapReason.Unknown);tx.Commit();return CommitResult.Ineligible;}
+        {MarkGap(db,tx,batch.Scope.Shared,GapReason.Unknown);persist=true;return CommitResult.Ineligible;}
         bool rebase=sharedPlan is not null;
         if(rebase)
         {
@@ -217,7 +229,7 @@ internal sealed partial class EngineStore
         }
         if(!batch.Reconcile&&(!current.Prepared||current.Gap||(!rebase&&(current.Head==current.Cursor||(!batch.Scope.IsShared&&current.SharedGeneration!=shared.Generation)))))return CommitResult.Ineligible;
         if(!batch.Reconcile&&!HasCheckpointCoverage(db,tx,batch.Scope,current))
-        {MarkGap(db,tx,batch.Scope,GapReason.Unknown);tx.Commit();return CommitResult.Ineligible;}
+        {MarkGap(db,tx,batch.Scope,GapReason.Unknown);persist=true;return CommitResult.Ineligible;}
         // Reconciliation requires a new checkpoint for every domain, not a relabelled old proof.
         if(batch.Reconcile && checkpoints.Length!=Enum.GetValues<Domain>().Length)return CommitResult.Ineligible;
         if(!batch.Reconcile)
@@ -256,6 +268,6 @@ internal sealed partial class EngineStore
                     Args(batch.Scope,("$reason",(int)GapReason.Unknown)));
         }
         finalize?.Invoke(db,tx);
-        tx.Commit();return CommitResult.Committed;
+        persist=true;return CommitResult.Committed;
     }
 }

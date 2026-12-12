@@ -12,6 +12,13 @@ internal sealed record FullSourceObservation(Batch Batch,bool Complete,IReadOnly
 internal sealed record FullProfileObservation(FullSourceObservation Sources,JsonElement Header,
     IReadOnlyList<JsonElement> Rows,IReadOnlyDictionary<Guid,int> PendingUnknowns);
 
+// A server reset must publish the shared generation and every selected
+// private generation together. The host supplies the exact current user
+// registry and fresh complete source observations; receipts are NOT such observations.
+internal sealed record FullServerBatch(Batch Shared,IReadOnlyList<Batch> Profiles);
+internal sealed record FullServerObservation(FullServerBatch Batch,FullSourceObservation Shared,
+    IReadOnlyList<FullProfileObservation> Profiles);
+
 internal sealed partial class EngineStore
 {
     private static bool ValidFullSources(FullSourceObservation source)
@@ -103,7 +110,22 @@ internal sealed partial class EngineStore
             if(!batch.Shared.Prepared||batch.Shared.Gap||batch.Shared.Head!=batch.Shared.Cursor||
                !HasCheckpointCoverage(db,tx,scope.Shared,batch.Shared))return new(CommitResult.Ineligible);
         }
-        var now=clock();FullProjectionCodec.Snapshot snapshot;
+        var draft=PrepareFullProfile(observed,clock(),cancel);
+        if(draft is null)return new(CommitResult.Ineligible);
+        return PublishFullProfile(draft,batch,clock,cancel,stillCurrent,Commit);
+    }
+
+    private delegate CommitResult FullWriter(Batch batch,Prepared prepared,
+        Action<SqliteConnection,SqliteTransaction> apply,Action<SqliteConnection,SqliteTransaction> finalize);
+    private sealed record FullProfileDraft(FullProjectionCodec.Snapshot Snapshot,HeaderPartition Partition,
+        Prepared Prepared,HeaderWriteResult Result,Dictionary<Guid,int> Unknown,DateTimeOffset At);
+
+    // All materialization and source-independent validation stay outside
+    // the SQLite writer transaction, including temporal boundary derivation.
+    private static FullProfileDraft? PrepareFullProfile(FullProfileObservation observed,DateTimeOffset now,CancellationToken cancel)
+    {
+        var source=observed.Sources;var scope=source.Batch.Scope;
+        FullProjectionCodec.Snapshot snapshot;
         HeaderPartition partition;DeadlineEdit[] deadlines;long? next;
         var unknown=observed.PendingUnknowns.ToDictionary(x=>x.Key,x=>x.Value);
         try
@@ -155,24 +177,35 @@ internal sealed partial class EngineStore
                 headerDue.ValueKind!=JsonValueKind.Undefined)throw new PlanCoverageException();
             if(snapshot.CarouselViews is null)throw new PlanCoverageException();
         }
-        catch(PlanCoverageException){cancel.ThrowIfCancellationRequested();return new(CommitResult.Ineligible);}
+        catch(PlanCoverageException){cancel.ThrowIfCancellationRequested();return null;}
         catch(Exception ex) when(ex is InvalidDataException or JsonException or ArgumentException or InvalidOperationException)
-        {cancel.ThrowIfCancellationRequested();return new(CommitResult.Ineligible);}
+        {cancel.ThrowIfCancellationRequested();return null;}
 
         var checkpoints=FullCheckpoints(source);
         var prepared=new Prepared([new(DeltaKind.Reset,scope.Profile)],checkpoints,source.Fingerprints,
             source.Dependencies,new(true,deadlines));
         var result=new HeaderWriteResult(snapshot.Revision,snapshot.HeaderJson,snapshot.Entries.Count,next,partition.Mal.Count);
-        void CheckClock()
-        {
-            CheckFullObservation(stillCurrent,cancel);var at=clock();
-            if(at<now||(next is long due&&due<=at.ToUnixTimeMilliseconds()))
-                throw new InvalidDataException("Full projection crossed temporal boundary");
-        }
+        return new(snapshot,partition,prepared,result,unknown,now);
+    }
+
+    private static void CheckFullClock(FullProfileDraft draft,Func<DateTimeOffset> clock,
+        CancellationToken cancel,Func<bool>? stillCurrent)
+    {
+        CheckFullObservation(stillCurrent,cancel);var at=clock();
+        if(at<draft.At||(draft.Result.NextCheck is long due&&due<=at.ToUnixTimeMilliseconds()))
+            throw new InvalidDataException("Full projection crossed temporal boundary");
+    }
+    private static ProjectionCommit PublishFullProfile(FullProfileDraft draft,Batch batch,Func<DateTimeOffset> clock,
+        CancellationToken cancel,Func<bool>? stillCurrent,FullWriter write)
+    {
+        var scope=batch.Scope;var snapshot=draft.Snapshot;var partition=draft.Partition;
+        var prepared=draft.Prepared;var result=draft.Result;var unknown=draft.Unknown;
+        var checkpoints=prepared.Checkpoints.ToArray();
+        void CheckClock()=>CheckFullClock(draft,clock,cancel,stillCurrent);
         CommitResult status;
         try
         {
-        status=Commit(batch,prepared,(db,tx)=>{
+        status=write(batch,prepared,(db,tx)=>{
             CheckClock();
             // Replace derived partitions of THIS scope only. Authoritative
             // source_records/source_migrations and other profiles are untouched.
@@ -212,5 +245,110 @@ internal sealed partial class EngineStore
         }
         catch(FullObservationSupersededException){return new(CommitResult.Superseded);}
         return new(status,status==CommitResult.Committed?result:null);
+    }
+
+
+    // Bounded experimental coordinator. A full reset doesn't replay the
+    // pending journal: every source must be observed again. Capture all
+    // scope states in ONE read transaction even when the shared scope has a
+    // gap (ordinary incremental Capture intentionally refuses that case).
+    internal const int FullServerProfileLimit=64;
+    internal const long FullServerBytesLimit=2*FullProjectionCodec.MaxSnapshotBytes;
+    internal FullServerBatch? CaptureFullServer(Guid server,IReadOnlyCollection<Guid> profiles,
+        CancellationToken cancel=default)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(server==Guid.Empty||profiles.Count is <1 or >FullServerProfileLimit||
+           profiles.Any(p=>p==Guid.Empty)||profiles.Distinct().Count()!=profiles.Count)return null;
+        using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+        var sharedScope=new Scope(server,Guid.Empty);
+        // Unknown scopes are refused rather than registered by this reader.
+        bool Registered(Scope scope)
+        {
+            using var c=Command(db,tx,"SELECT 1 FROM united_engine_state WHERE server=$s AND scope=$p",Args(scope));
+            return c.ExecuteScalar() is not null;
+        }
+        if(!Registered(sharedScope))return null;
+        var shared=Read(db,tx,sharedScope);
+        var batches=new List<Batch>();
+        foreach(var profile in profiles.Order())
+        {
+            cancel.ThrowIfCancellationRequested();var scope=new Scope(server,profile);
+            if(!Registered(scope))return null;
+            batches.Add(new(scope,Read(db,tx,scope),shared,Array.Empty<JournalEntry>(),true));
+        }
+        return new(new(sharedScope,shared,shared,Array.Empty<JournalEntry>(),true),batches.AsReadOnly());
+    }
+
+    // Only a trusted host with authoritative domain coverage may call this
+    // writer. No conversion from preparation receipts or staged maps exists.
+    // The guard must also attest the unchanged user registry. All shared and
+    // private checkpoints, rows, dependencies, deadlines and read anchors
+    // become visible together, or none do. Ordinary single-scope APIs remain.
+    internal CommitResult ReconcileFullServer(FullServerObservation observation,Func<DateTimeOffset> clock,
+        Func<bool> stillCurrent,CancellationToken cancel=default)
+    {
+        ArgumentNullException.ThrowIfNull(clock);ArgumentNullException.ThrowIfNull(stillCurrent);
+        cancel.ThrowIfCancellationRequested();
+        var captured=observation.Batch;var shared=captured.Shared;
+        if(!shared.Scope.IsShared||shared.Scope.Server==Guid.Empty||shared.Base!=shared.Shared||
+           !ReferenceEquals(observation.Shared.Batch,shared)||!ValidFullSources(observation.Shared)||
+           captured.Profiles.Count is <1 or >FullServerProfileLimit||observation.Profiles.Count!=captured.Profiles.Count||
+           captured.Profiles.Any(b=>b.Scope.IsShared||b.Scope.Server!=shared.Scope.Server||b.Shared!=shared.Base||!b.Reconcile)||
+           captured.Profiles.Select(b=>b.Scope.Profile).Distinct().Count()!=captured.Profiles.Count)
+            return CommitResult.Ineligible;
+        var inputs=observation.Profiles.ToArray();
+        if(inputs.Select(p=>p.Sources.Batch.Scope.Profile).Distinct().Count()!=inputs.Length||
+           inputs.Any(p=>!ValidFullSources(p.Sources)||!captured.Profiles.Any(b=>ReferenceEquals(b,p.Sources.Batch))))
+            return CommitResult.Ineligible;
+        bool Matches(SqliteConnection db,SqliteTransaction tx)=>SameBatch(db,tx,shared)&&captured.Profiles.All(b=>SameBatch(db,tx,b));
+        try
+        {
+            CheckFullObservation(stillCurrent,cancel);
+            using(var db=Open())
+            using(var tx=db.BeginTransaction(deferred:true))
+                if(!Matches(db,tx))return CommitResult.Superseded;
+            var at=clock();long bytes=0;
+            var drafts=new List<(Batch Batch,FullProfileDraft Draft)>();
+            foreach(var input in inputs.OrderBy(p=>p.Sources.Batch.Scope.Profile))
+            {
+                CheckFullObservation(stillCurrent,cancel);
+                var draft=PrepareFullProfile(input,at,cancel);
+                if(draft is null)return CommitResult.Ineligible;
+                bytes=checked(bytes+draft.Snapshot.WireBytes);
+                if(bytes>FullServerBytesLimit)return CommitResult.Ineligible;
+                drafts.Add((input.Sources.Batch,draft));
+            }
+            CheckFullObservation(stillCurrent,cancel);
+            using(var db=Open())
+            using(var tx=db.BeginTransaction(deferred:false))
+            {
+                if(!Matches(db,tx))return CommitResult.Superseded;
+                CheckFullObservation(stillCurrent,cancel);
+                var prepared=new Prepared([new(DeltaKind.Reset,shared.Scope.Server)],FullCheckpoints(observation.Shared),
+                    observation.Shared.Fingerprints,observation.Shared.Dependencies);
+                CommitResult Write(Batch b,Prepared p,Action<SqliteConnection,SqliteTransaction> apply,Action<SqliteConnection,SqliteTransaction> finalize)
+                    =>CommitTransaction(db,tx,b,p,apply,finalize,null,out _);
+                var status=Write(shared,prepared,(d,t)=>{
+                    CheckFullObservation(stillCurrent,cancel);ClearFullIndices(d,t,shared.Scope);
+                },(d,t)=>CheckFullObservation(stillCurrent,cancel));
+                if(status!=CommitResult.Committed)return status;
+                var newShared=Read(db,tx,shared.Scope);
+                foreach(var (batch,draft) in drafts)
+                {
+                    // Rebind ONLY the just-published shared generation. The
+                    // original private base and all old shared bases were
+                    // compared before any writes in this transaction.
+                    var result=PublishFullProfile(draft,batch with {Shared=newShared},clock,cancel,stillCurrent,Write);
+                    if(result.Status!=CommitResult.Committed)return result.Status;
+                }
+                // A deadline of an earlier profile may expire while writing
+                // a later profile. Recheck ALL clocks before commit.
+                foreach(var (_,draft) in drafts)CheckFullClock(draft,clock,cancel,stillCurrent);
+                CheckFullObservation(stillCurrent,cancel);
+                tx.Commit();return CommitResult.Committed;
+            }
+        }
+        catch(FullObservationSupersededException){return CommitResult.Superseded;}
     }
 }
