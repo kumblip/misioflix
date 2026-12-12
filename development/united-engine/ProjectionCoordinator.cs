@@ -93,6 +93,43 @@ internal sealed partial class EngineStore
         PutStartupRead(db,tx,scope,header,rankDelta);
     }
 
+    // F.4c.2d.1: bridge the real authorized full snapshot to the derived
+    // writers, WITHOUT claiming any of the nine authoritative checkpoints.
+    // Caller owns the existing DiskGate, scope gate and SQLite transaction.
+    // No v2 evidence, read anchor, cursor advance or prepared state is made.
+    internal static void StageUnsealedReadIndices(SqliteConnection db,SqliteTransaction tx,Scope scope,
+        string revision,string fullHeader,int count,CancellationToken cancel)
+    {
+        Validate(scope);cancel.ThrowIfCancellationRequested();
+        if(scope.IsShared)throw new ArgumentException("Expected private projection");
+        Ensure(db,tx,scope);
+        var state=Read(db,tx,scope);
+        if(state.Prepared||!state.Gap)throw new InvalidOperationException("Staging requires unprepared private scope");
+        using(var table=Command(db,tx,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='united_read_anchor'"))
+            if(table.ExecuteScalar() is not null)
+            {
+                using var anchor=Command(db,tx,"SELECT 1 FROM united_read_anchor WHERE server=$s AND profile=$p",Args(scope));
+                if(anchor.ExecuteScalar() is not null)throw new InvalidOperationException("Staging cannot replace a sealed projection");
+            }
+        using var doc=JsonDocument.Parse(fullHeader);
+        var header=doc.RootElement;
+        if(!HeaderScope(header,scope))throw new InvalidDataException("Staging scope mismatch");
+        var partition=PartitionHeader(header);
+        using(var c=Command(db,tx,"SELECT revision,header_json,row_count FROM profiles WHERE server=$s AND profile=$p",Args(scope)))
+        using(var r=c.ExecuteReader())
+            if(!r.Read()||r.GetString(0)!=revision||r.GetString(1)!=partition.Core||r.GetInt32(2)!=count)
+                throw new InvalidDataException("Staged profile changed");
+        if(RevisionFromHashes(db,tx,scope,fullHeader,count,cancel)!=revision)
+            throw new InvalidDataException("Staged revision mismatch");
+        var due=CGet(header,"carouselNextCheck");
+        var result=new HeaderWriteResult(revision,fullHeader,count,due.ValueKind==JsonValueKind.Number?due.GetInt64():null,partition.Mal.Count);
+        PutViewReadIndex(db,tx,scope,result);
+        cancel.ThrowIfCancellationRequested();
+        PutStartupRead(db,tx,scope,result);
+        cancel.ThrowIfCancellationRequested();
+        if(Read(db,tx,scope)!=state)throw new InvalidDataException("Staging changed source continuity");
+    }
+
     // Only structural consistency of the committed evidence. A caller still
     // needs live authorization and source-continuity verification. Never use as
     // a wire response, never accept a v1 proof as a v2 seal.

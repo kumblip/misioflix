@@ -585,7 +585,7 @@ public sealed partial class UnitedCatalogStore
         finally{gate.Release();}
     }
 
-    internal async Task<(string Revision,int Count,int IncompatibleLibraries)> PrepareDurableAsync(UnitedCatalogScope scope,Func<CancellationToken,Task<UnitedCatalogProjection>> build,CancellationToken cancel,Func<bool>? stillCurrent=null)
+    internal async Task<(string Revision,int Count,int IncompatibleLibraries)> PrepareDurableAsync(UnitedCatalogScope scope,Func<CancellationToken,Task<UnitedCatalogProjection>> build,CancellationToken cancel,Func<bool>? stillCurrent=null,bool stageReadIndices=false)
     {
         var result=await ProjectAsync(scope,build,cancel,null,null,null,stillCurrent).ConfigureAwait(false);
         var gate=ScopeGates[(int)((uint)scope.GetHashCode()%(uint)ScopeGates.Length)];
@@ -598,6 +598,19 @@ public sealed partial class UnitedCatalogStore
                 var saved=await ReadAsync(scope,cancel).ConfigureAwait(false);
                 if(stillCurrent is not null&&!stillCurrent())throw new IOException("United background generation changed after save");
                 if(saved?.Revision!=result.Current.Revision)throw new IOException("Nie potwierdzono trwałego zapisu United.");
+#if UNITED_ENGINE_DEVELOPMENT
+                // Explicit administrator preparation only, never on a normal
+                // navigation, background refresh or unchanged sync.
+                if(stageReadIndices)
+                {
+                    if(!MisioFlixUnitedChanges.ExperimentalIngressActive)throw new IOException("United experimental ingress unavailable");
+                    using var db=OpenDatabase(true);using var tx=db.BeginTransaction(deferred:false);
+                    MisioFlix.United.Development.EngineStore.StageUnsealedReadIndices(db,tx,
+                        new MisioFlix.United.Development.Scope(scope.Server,scope.Profile),
+                        saved.Revision,saved.HeaderJson,saved.Entries.Count,cancel);
+                    cancel.ThrowIfCancellationRequested();tx.Commit();
+                }
+#endif
                 using var header=JsonDocument.Parse(saved.HeaderJson);
                 return (saved.Revision,saved.Entries.Count,ArrayField(header.RootElement,"legacyLibraries").Count());
             }

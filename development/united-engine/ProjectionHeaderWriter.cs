@@ -52,7 +52,7 @@ internal sealed partial class EngineStore
     }
     private static string RevisionFromHashes(SqliteConnection db,SqliteTransaction tx,Scope scope,string header,int count,CancellationToken cancel)
     {
-        if(count<0||count>30_000)throw new InvalidDataException("Invalid profile row count");
+        if(count<0||count>FullProjectionCodec.MaxRows)throw new InvalidDataException("Invalid profile row count");
         var manifest=new StringBuilder(ProjectionRowCodec.Hash(header)).Append('\n');int seen=0;
         using var c=Command(db,tx,"SELECT item,row_hash FROM profile_items WHERE server=$s AND profile=$p ORDER BY item",Args(scope));
         using var r=c.ExecuteReader();while(r.Read())

@@ -144,6 +144,42 @@ async function liveWeb(user,label,context,first=false){
  // Prepare durable snapshots before checking the experimental ranked route.
  const prepared=await post('/MisioFlix/api/catalog/united/prepare?refresh=false',undefined,admin.token);
  assert.ok(prepared.data?.complete,JSON.stringify(prepared.data));
+ // Inspect the real derived index transaction; no source checkpoint or
+ // authorization anchor may be created by this staging step.
+ function stagedAudit(){
+  return JSON.parse(execFileSync('sudo',['python3','-c',[
+   'import glob,json,sqlite3,sys,hashlib',
+   'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',
+   'assert len(files)==1',
+   'out=[]',
+   'with sqlite3.connect("file:"+files[0]+"?mode=ro",uri=True) as db:',
+   ' for p,rev,n in db.execute("SELECT profile,revision,row_count FROM profiles WHERE server=? ORDER BY profile",(sys.argv[2],)):',
+   '  args=(sys.argv[2],p)',
+   '  ids={r[0] for r in db.execute("SELECT item FROM profile_items WHERE server=? AND profile=?",args)}',
+   '  blocks=list(db.execute("SELECT ids FROM united_view_id_block WHERE server=? AND profile=? ORDER BY block_no",args))',
+   '  packed="".join(r[0] for r in blocks)',
+   '  assert len(packed)==32*n and {packed[i:i+32] for i in range(0,len(packed),32)}==ids',
+   '  views=db.execute("SELECT count(*) FROM profile_carousel_views WHERE server=? AND profile=?",args).fetchone()[0]',
+   '  receipts=db.execute("SELECT count(*) FROM united_view_read_hash WHERE server=? AND profile=?",args).fetchone()[0]',
+   '  assert views==receipts and views>0',
+   '  stamp=db.execute("SELECT revision FROM united_view_read_state WHERE server=? AND profile=?",args).fetchone()',
+   '  start=db.execute("SELECT revision,payload FROM united_startup_read WHERE server=? AND profile=?",args).fetchone()',
+   '  assert stamp==(rev,) and start[0]==rev and json.loads(start[1])["profile"]==p',
+   '  ranks=list(db.execute("SELECT revision,ids FROM united_view_latest WHERE server=? AND profile=?",args))',
+   '  assert all(r[0]==rev and len(r[1])%32==0 and set(r[1][i:i+32] for i in range(0,len(r[1]),32))<=ids for r in ranks)',
+   '  state=db.execute("SELECT prepared,gap FROM united_engine_state WHERE server=? AND scope=?",args).fetchone()',
+   '  assert state==(0,1)',
+   '  checkpoints=db.execute("SELECT count(*) FROM united_source_checkpoint WHERE server=? AND scope=?",args).fetchone()[0]',
+   '  assert checkpoints==0',
+   '  out.append({"profile":p,"rows":n,"views":views,"ranked":len(ranks),"blocks":len(blocks),"checkpoints":checkpoints})',
+   'print(json.dumps(out))'
+  ].join('\n'),process.env.MF_LIVE_WORK,server],{encoding:'utf8'}));
+ }
+ const staged=stagedAudit();
+ assert.equal(staged.length,2);
+ assert.equal(staged.find(x=>x.profile===admin.id).rows,24);
+ assert.equal(staged.find(x=>x.profile===limited.id).rows,12);
+ console.log('MF_LIVE_STAGED '+JSON.stringify(staged.map(({profile,...rest})=>rest)));
  const start=await post(partialPath,{kind:'startup'},admin.token,[200,409]);
  let partialReady=false;
  if(start.status===200){
@@ -174,7 +210,7 @@ async function liveWeb(user,label,context,first=false){
     'print(json.dumps(out))'
   ].join('\n'),process.env.MF_LIVE_WORK],{encoding:'utf8'}));
   assert.ok(audit.some(x=>x.profiles>=2&&x.anchors===0&&x.engineStateTable&&x.allUnprepared),'expected native ingress with unprepared scopes, not a fabricated seal');
-  console.log('MF_LIVE_PARTIAL_UNAVAILABLE '+JSON.stringify({status:start.status,reason:'experimental producer not wired to live durable preparation',audit}));
+  console.log('MF_LIVE_PARTIAL_UNAVAILABLE '+JSON.stringify({status:start.status,reason:'derived indices staged; authoritative checkpoints and v2 read anchor not established',audit}));
   const fallback=await sync(admin,server,null,{startup:true,acceptGzip:true,label:'safe-full-fallback'});
   verifyTitles(fallback.state,['A','B']);
  }

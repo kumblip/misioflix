@@ -80,7 +80,11 @@ public sealed partial class MisioFlixCatalogService
                 try
                 {
                     var backgroundTicket=UnitedSourceClock.BackgroundTicket(profile);
-                    var saved=await store.PrepareDurableAsync(scope,ct=>BuildUnitedProjectionAsync(caller,origin,auth,user,scope,new UnitedInputPages{Shared=sharedInput},ct,administrator),cancel).ConfigureAwait(false);
+                    var saved=await store.PrepareDurableAsync(scope,ct=>BuildUnitedProjectionAsync(caller,origin,auth,user,scope,new UnitedInputPages{Shared=sharedInput},ct,administrator),cancel
+#if UNITED_ENGINE_DEVELOPMENT
+                        ,stageReadIndices:true
+#endif
+                        ).ConfigureAwait(false);
                     sharedInput.Reuse=true;
                     // A change of linked account during preparation must not mark the new account ready.
                     if(saved.IncompatibleLibraries>0)malError=(malError is null?"":malError+"; ")+"Niepełne biblioteki: "+saved.IncompatibleLibraries;
