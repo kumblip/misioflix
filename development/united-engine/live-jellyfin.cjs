@@ -103,8 +103,28 @@ async function liveWeb(user,label,context,first=false){
  const views=(await req('/Users/'+admin.id+'/Views',{token:admin.token})).data.Items;
  const a=views.find(v=>v.Name==='MF Fixture A'),b=views.find(v=>v.Name==='MF Fixture B');assert.ok(a&&b);
  admin.libraries=[compact(a.Id),compact(b.Id)];
+ // Read only the disposable database, never synthesize an owned event.
+ function ownedAudit(profile){
+  return JSON.parse(execFileSync('sudo',['python3','-c',[
+   'import glob, json, sqlite3, sys',
+   'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',
+   'assert len(files)==1',
+   'with sqlite3.connect("file:"+files[0]+"?mode=ro",uri=True) as db:',
+   ' state=db.execute("SELECT serial,head,cursor,gap,gap_reason,prepared FROM united_engine_state WHERE server=? AND scope=?",(sys.argv[2],sys.argv[3])).fetchone()',
+   ' events=list(db.execute("SELECT sequence,domain,root,source_id FROM united_change_log WHERE server=? AND scope=? AND domain IN (3,4,8) ORDER BY sequence",(sys.argv[2],sys.argv[3])))',
+   ' sources=list(db.execute("SELECT domain,record_key,json FROM source_records WHERE owner=? AND domain IN (\'watch-history\',\'watchlist\',\'home-preferences\') ORDER BY domain,record_key",(sys.argv[3],)))',
+   ' print(json.dumps({"state":state,"events":events,"sources":sources}))'
+  ].join('\n'),process.env.MF_LIVE_WORK,server,profile],{encoding:'utf8'}));
+ }
+ const source=(audit,domain,key='state')=>{const r=audit.sources.find(r=>r[0]===domain&&r[1]===key);return r?JSON.parse(r[2]):null;};
  const pref=await post('/MisioFlix/api/home/preferences',{action:'genres',genres:['Drama']},admin.token);
  assert.deepEqual(pref.data.genres,['Drama']);
+ const prefFirst=ownedAudit(admin.id);
+ assert.deepEqual(source(prefFirst,'home-preferences').Genres,['Drama']);
+ assert.ok(prefFirst.state&&prefFirst.state[3]===1&&prefFirst.state[4]===4&&prefFirst.state[5]===0,'preferences did not atomically invalidate own scope');
+ await post('/MisioFlix/api/home/preferences',{action:'genres',genres:['Drama']},admin.token);
+ const prefRepeat=ownedAudit(admin.id);
+ assert.deepEqual(prefRepeat,prefFirst,'unchanged preferences wrote a new event or gap');
  const other=(await post('/Users/New',{Name:limitedName,Password:password},admin.token)).data;
  const otherId=compact(other.Id);
  const current=(await req('/Users/'+otherId,{token:admin.token})).data;
@@ -191,6 +211,28 @@ async function liveWeb(user,label,context,first=false){
  await wait('Jellyfin restart',async()=>{const r=await req('/MisioFlix/api/health',{token:admin.token});return r.data?.enabled;});
  const restart=await sync(admin,server,changed.state,{label:'after-server-restart'});
  verifyTitles(restart.state,['A','B']);assert.equal(restart.state.entries.get(id)?.row.watch_status,'watched');
+ const historySaved=ownedAudit(admin.id),limitedOwned=ownedAudit(limited.id);
+ // Verify private history survives the same server restart as native data.
+ assert.ok(historySaved.events.some(e=>e[1]===3&&e[2]===id&&e[3]===id),'no durable history event');
+ const title=source(historySaved,'watch-history',id);
+ assert.ok(title?.Changes?.some(c=>c.Action==='manual-watched'),'manual history not persisted');
+ assert.ok(!source(limitedOwned,'watch-history',id)&&!limitedOwned.events.some(e=>e[1]===3&&e[2]===id),'history crossed profile boundary');
+ const watchPath='/MisioFlix/api/home/watchlist/'+id;
+ const added=await post(watchPath,{planned:true},admin.token);
+ assert.equal(added.data.planned,true);
+ const watchAdded=ownedAudit(admin.id);
+ assert.ok(source(watchAdded,'watchlist')?.Entries&&Object.keys(source(watchAdded,'watchlist').Entries).some(k=>compact(k)===id));
+ const watchEvents=a=>a.events.filter(e=>e[1]===4&&e[2]===id&&e[3]===id);
+ assert.equal(watchEvents(watchAdded).length,watchEvents(historySaved).length+1,'watchlist add event');
+ await post(watchPath,{planned:true},admin.token);
+ assert.deepEqual(ownedAudit(admin.id),watchAdded,'unchanged watchlist added event');
+ const removed=await post(watchPath,{planned:false},admin.token);
+ assert.equal(removed.data.planned,false);
+ const watchRemoved=ownedAudit(admin.id),savedWatch=source(watchRemoved,'watchlist');
+ assert.ok(!Object.keys(savedWatch.Entries).some(k=>compact(k)===id)&&savedWatch.Dismissed.some(k=>compact(k)===id));
+ assert.equal(watchEvents(watchRemoved).length,watchEvents(watchAdded).length+1,'watchlist removal event');
+ assert.deepEqual(ownedAudit(limited.id),limitedOwned,'private source mutation touched other profile');
+ console.log('MF_LIVE_OWNED '+JSON.stringify({history:historySaved.events.filter(e=>e[1]===3).length,watchlist:watchEvents(watchRemoved).length,preferencesGap:true,unchangedNoWrite:true,privateScopeOnly:true,historyAfterRestart:true}));
  const afterRestart=journal(id);
  assert.ok(beforeRestart.events.every(e=>afterRestart.events.some(x=>JSON.stringify(x)===JSON.stringify(e))),'restart lost native journal events');
  assert.ok(afterRestart.states.every(e=>e[1]===1&&e[2]===0),'restart must preserve continuity gap');
@@ -202,6 +244,38 @@ async function liveWeb(user,label,context,first=false){
   // Same context preserves Jellyfin credentials, browser cache and IndexedDB.
   await liveWeb(admin,'native-reload',context,false);
  }finally{await context.close();await browser.close();}
+ // Inject a disposable SQLite journal failure, not a fake HTTP response.
+ // The owned source transaction must roll back and the experimental
+ // reader must stay unavailable. Test after the ordinary web scenarios.
+ function faultTrigger(create){
+  execFileSync('sudo',['python3','-c',[
+   'import glob,sqlite3,sys',
+   'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',
+   'assert len(files)==1',
+   'with sqlite3.connect(files[0],timeout=10) as db:',
+   ' db.execute("CREATE TRIGGER mf_ci_owned_fault BEFORE INSERT ON united_change_log WHEN NEW.domain=4 BEGIN SELECT RAISE(ABORT,\'CI atomic source failure\'); END" if sys.argv[2]=="1" else "DROP TRIGGER IF EXISTS mf_ci_owned_fault")'
+  ].join('\n'),process.env.MF_LIVE_WORK,create?'1':'0'],{stdio:'ignore'});
+ }
+ const preFault=ownedAudit(admin.id);
+ try{
+  faultTrigger(true);
+  await post(watchPath,{planned:true},admin.token,[503]);
+  const failed=ownedAudit(admin.id);
+  assert.deepEqual(failed.sources,preFault.sources,'journal failure committed owned source');
+  assert.deepEqual(failed.events,preFault.events,'journal failure committed an event');
+  assert.equal(failed.state[3],1);
+  const refused=await post(partialPath,{kind:'startup'},admin.token,[409]);
+  assert.ok(!refused.data?.rows&&!refused.data?.metadataJson);
+  console.log('MF_LIVE_OWNED_ROLLBACK '+JSON.stringify({http:503,sourceUnchanged:true,journalUnchanged:true,partialBlocked:true}));
+ }finally{faultTrigger(false);}
+ execFileSync('docker',['restart','mf-united-live'],{stdio:'ignore'});
+ await wait('Jellyfin restart after journal fault',async()=>{const r=await req('/MisioFlix/api/health',{token:admin.token});return r.data?.enabled;});
+ const restored=await post(watchPath,{planned:true},admin.token);
+ assert.equal(restored.data.planned,true);
+ const recovered=ownedAudit(admin.id);
+ assert.equal(watchEvents(recovered).length,watchEvents(preFault).length+1);
+ assert.ok(Object.keys(source(recovered,'watchlist').Entries).some(k=>compact(k)===id));
+ console.log('MF_LIVE_OWNED_RECOVERY '+JSON.stringify({retry:true,oneEvent:true}));
  console.log('MF_LIVE_COMPLETE '+JSON.stringify({partialReady,strictPartial:process.env.MF_REQUIRE_LIVE_PARTIAL==='1'}));
  if(!partialReady&&process.env.MF_REQUIRE_LIVE_PARTIAL==='1')throw Error('F.4c release gate: live bounded partial producer not integrated');
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

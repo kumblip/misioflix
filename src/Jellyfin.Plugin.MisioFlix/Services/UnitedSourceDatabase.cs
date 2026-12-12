@@ -99,6 +99,16 @@ CREATE TABLE IF NOT EXISTS source_records(domain TEXT NOT NULL, owner TEXT NOT N
         if(replaceOwner is not null){var desired=rows.ToArray();var keys=desired.Select(x=>x.Key).ToHashSet(StringComparer.Ordinal);if(desired.Any(x=>x.Owner!=replaceOwner))throw new InvalidOperationException("Invalid United source owner");var previous=new List<string>();using(var cmd=Command(db,tx,"SELECT record_key FROM source_records WHERE domain=$p0 AND owner=$p1",domain,replaceOwner))using(var reader=cmd.ExecuteReader())while(reader.Read())previous.Add(reader.GetString(0));foreach(var key in previous)if(!keys.Contains(key))Execute(db,tx,"DELETE FROM source_records WHERE domain=$p0 AND owner=$p1 AND record_key=$p2",domain,replaceOwner,key);rows=desired;}
         foreach(var row in rows)PutSource(db,tx,domain,row);tx.Commit();
     }
+    // These are single authoritative profile records, not derived catalogue
+    // rows. Keep legacy builds and disabled/unavailable experimental startup
+    // on the existing writer; attached ingress handles the whole transaction.
+    internal void WriteOwnedSource(string domain,SourceRow row,IReadOnlyCollection<Guid>? completeWatchlistRoots=null)
+    {
+#if UNITED_ENGINE_DEVELOPMENT
+        if(MisioFlixUnitedChanges.TryWriteOwnedSource(DatabasePath,domain,row,completeWatchlistRoots))return;
+#endif
+        WriteSource(domain,new[]{row});
+    }
     internal static SourceRow Source<T>(Guid owner,string key,T value)=>new(owner.ToString("N"),key,JsonSerializer.Serialize(value));
     internal static T ReadSourceValue<T>(SourceRow row)=>JsonSerializer.Deserialize<T>(row.Json)??throw new IOException("Invalid United source row");
     internal Dictionary<Guid,T> ReadProfileSource<T>(string domain,string legacyPath,Func<Dictionary<Guid,T>>? readLegacy=null)

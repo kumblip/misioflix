@@ -104,7 +104,7 @@ public sealed partial class MisioFlixWatchHistoryService : IHostedService
         if(refreshSummary || title.SearchSummaries is null)title.SearchSummaries=BuildSearchSummaries(title,root);
         try {
             if(profile==Guid.Empty||!Db.TryGetValue(profile,out var titles)||!titles.TryGetValue(root,out var owned)||!ReferenceEquals(owned,title))throw new InvalidOperationException("Invalid watch history owner");
-            SourceDb.WriteSource(HistoryDomain,new[]{UnitedCatalogStore.Source(profile,root.ToString("N"),title)});
+            SourceDb.WriteOwnedSource(HistoryDomain,UnitedCatalogStore.Source(profile,root.ToString("N"),title));
             UnitedSourceClock.TouchProfile(profile,root);
         } catch { UnitedSourceClock.TouchShared();_db=null; _active.Clear(); _playbackRoots.Clear(); throw; }
     }
@@ -131,7 +131,11 @@ public sealed partial class MisioFlixWatchHistoryService : IHostedService
     private void SaveWatchlist(Guid user,bool manual=false,Guid root=default,IReadOnlySet<Guid>? importedRoots=null)
     {
         try {
-            SourceDb.WriteSource(WatchlistDomain,new[]{UnitedCatalogStore.Source(user,"state",Planned[user])});
+            // Manual/playback edits touch one root; MAL import already computes
+            // the complete changed-root set under this lock. Account-level
+            // observations have no proven root set, so require a private gap.
+            IReadOnlyCollection<Guid>? roots=importedRoots??(root==Guid.Empty?null:new HashSet<Guid>{root});
+            SourceDb.WriteOwnedSource(WatchlistDomain,UnitedCatalogStore.Source(user,"state",Planned[user]),roots);
             if(importedRoots is not null)UnitedSourceClock.TouchImportedWatchlist(user,importedRoots);
             else if(manual)UnitedSourceClock.TouchManualWatchlist(user,root);else UnitedSourceClock.TouchProfile(user,root);
         }catch{UnitedSourceClock.TouchShared();_planned=null;throw;}

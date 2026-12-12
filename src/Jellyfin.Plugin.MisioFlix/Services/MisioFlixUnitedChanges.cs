@@ -30,8 +30,40 @@ public sealed class MisioFlixUnitedChanges : IHostedService
     private readonly MisioFlixBackupService _engineBackup;
     private readonly ILogger<MisioFlixUnitedChanges> _engineLogger;
     private readonly string _engineDatabasePath;
-    private static EventIngress? _engineIngress;
-    internal static bool ExperimentalIngressActive=>Volatile.Read(ref _engineIngress)?.Status==IngressState.Capturing;
+    private sealed record EngineBinding(string DatabasePath,EventIngress Ingress);
+    private static EngineBinding? _engineBinding;
+    private static EventIngress? CurrentIngress=>Volatile.Read(ref _engineBinding)?.Ingress;
+    internal static bool ExperimentalIngressActive=>CurrentIngress?.Status==IngressState.Capturing;
+
+    // The existing source owner locks remain in charge of mutation ordering.
+    // The experimental ingress replaces the legacy SQLite transaction, never
+    // appends an event after committing source data. Absence of the binding
+    // means full-only operation (no experimental reads); an attached but
+    // faulted ingress must report failure, not silently lose a journal event.
+    internal static bool TryWriteOwnedSource(string databasePath,string domain,UnitedCatalogStore.SourceRow row,
+        IReadOnlyCollection<Guid>? completeWatchlistRoots)
+    {
+        var binding=Volatile.Read(ref _engineBinding);
+        if(binding is null)return false;
+        if(!string.Equals(Path.GetFullPath(databasePath),binding.DatabasePath,
+                OperatingSystem.IsWindows()?StringComparison.OrdinalIgnoreCase:StringComparison.Ordinal))
+            throw new InvalidOperationException("Experimental owned source database mismatch");
+        if(!Guid.TryParseExact(row.Owner,"N",out var profile)||profile==Guid.Empty)
+            throw new ArgumentException("Invalid United owned profile");
+        var result=domain switch
+        {
+            "watch-history" when Guid.TryParseExact(row.Key,"N",out var root)&&root!=Guid.Empty
+                =>binding.Ingress.SaveHistory(profile,root,row.Json),
+            "watchlist" when row.Key=="state"
+                =>binding.Ingress.SaveWatchlist(profile,row.Json,completeWatchlistRoots),
+            "home-preferences" when row.Key=="state"
+                =>binding.Ingress.SavePreferences(profile,row.Json),
+            _=>throw new ArgumentException("Invalid United owned source")
+        };
+        if(result is not (IngressResult.Recorded or IngressResult.Gap or IngressResult.Unchanged))
+            throw new IOException("United owned source transaction unavailable: "+result);
+        return true;
+    }
     private static ItemAddress EngineAddress(BaseItem? item)=>item switch
     {
         Movie m=>new(ItemAddressKind.Movie,m.Id,Guid.Empty),
@@ -43,7 +75,7 @@ public sealed class MisioFlixUnitedChanges : IHostedService
     private async Task StartEngineIngressAsync(CancellationToken cancel)
     {
         if(Plugin.Instance?.Configuration.Enabled!=true)return;
-        EventIngress? ingress=null;
+        EngineBinding? binding=null;
         try
         {
             if(!Guid.TryParse(_engineHost.SystemId,out var server)||server==Guid.Empty)
@@ -51,8 +83,9 @@ public sealed class MisioFlixUnitedChanges : IHostedService
             // Initialize the legacy schema and permissions only after rollback point.
             await _engineBackup.EnsureUnitedMigrationBackupAsync(cancel).ConfigureAwait(false);
             await _united.InitializeDevelopmentStorageAsync(cancel).ConfigureAwait(false);
-            ingress=new EventIngress(new EngineStore(_engineDatabasePath),server);
-            if(Interlocked.CompareExchange(ref _engineIngress,ingress,null) is not null)
+            var ingress=new EventIngress(new EngineStore(_engineDatabasePath),server);
+            binding=new EngineBinding(Path.GetFullPath(_engineDatabasePath),ingress);
+            if(Interlocked.CompareExchange(ref _engineBinding,binding,null) is not null)
                 throw new InvalidOperationException("Experimental ingress already attached");
             // Listeners already attached: earlier events covered by restart gap.
             ingress.Start();
@@ -60,18 +93,18 @@ public sealed class MisioFlixUnitedChanges : IHostedService
         }
         catch(OperationCanceledException) when(cancel.IsCancellationRequested)
         {
-            if(ingress is not null)Interlocked.CompareExchange(ref _engineIngress,null,ingress);
+            if(binding is not null)Interlocked.CompareExchange(ref _engineBinding,null,binding);
             throw;
         }
         catch(Exception ex)
         {
-            if(ingress is not null)Interlocked.CompareExchange(ref _engineIngress,null,ingress);
+            if(binding is not null)Interlocked.CompareExchange(ref _engineBinding,null,binding);
             _engineLogger.LogError(ex,"MisioFlix experimental native journal unavailable; authorized full catalogue remains available");
         }
     }
     private void StopEngineIngress()
     {
-        var ingress=Interlocked.Exchange(ref _engineIngress,null);
+        var ingress=Interlocked.Exchange(ref _engineBinding,null)?.Ingress;
         if(ingress is null)return;
         try{ingress.Stop();}
         catch(Exception ex){_engineLogger.LogError(ex,"MisioFlix experimental journal restart barrier failed");}
@@ -154,14 +187,14 @@ public sealed class MisioFlixUnitedChanges : IHostedService
     {
         UnitedSourceClock.TouchShared();
 #if UNITED_ENGINE_DEVELOPMENT
-        Volatile.Read(ref _engineIngress)?.Uncertain();
+        CurrentIngress?.Uncertain();
 #endif
     }
     private static void StructureChanged(object? sender,ItemChangeEventArgs args)
     {
         UnitedSourceClock.TouchShared();
 #if UNITED_ENGINE_DEVELOPMENT
-        Volatile.Read(ref _engineIngress)?.Library(EngineAddress(args.Item));
+        CurrentIngress?.Library(EngineAddress(args.Item));
 #endif
     }
     private static void MetadataChanged(object? sender,ItemChangeEventArgs args)
@@ -171,14 +204,14 @@ public sealed class MisioFlixUnitedChanges : IHostedService
         {UnitedSourceClock.TouchMetadata(episode.SeasonId);UnitedSourceClock.TouchMetadata(episode.SeriesId);}
         else UnitedSourceClock.TouchShared();
 #if UNITED_ENGINE_DEVELOPMENT
-        Volatile.Read(ref _engineIngress)?.Library(EngineAddress(args.Item));
+        CurrentIngress?.Library(EngineAddress(args.Item));
 #endif
     }
     private static void UserDataChanged(object? sender,UserDataSaveEventArgs args)
     {
         UnitedSourceClock.TouchNativeProfile(args.UserId,args.Item switch { Episode ep=>ep.SeriesId, Season season=>season.SeriesId, Movie movie=>movie.Id, Series series=>series.Id, _=>Guid.Empty });
 #if UNITED_ENGINE_DEVELOPMENT
-        Volatile.Read(ref _engineIngress)?.Native(args.UserId,EngineAddress(args.Item));
+        CurrentIngress?.Native(args.UserId,EngineAddress(args.Item));
 #endif
     }
 #if UNITED_ENGINE_DEVELOPMENT

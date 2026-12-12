@@ -178,7 +178,7 @@ public sealed partial class MisioFlixCatalogService
                     break;
                 default: throw new ArgumentException("Nieznana operacja");
             }
-            PreferencesDb.WriteSource("home-preferences",new[]{UnitedCatalogStore.Source(user,"state",state)});
+            PreferencesDb.WriteOwnedSource("home-preferences",UnitedCatalogStore.Source(user,"state",state));
             if(edit.Action is "genre-layout" or "genres" or "defaults")UnitedSourceClock.NotifyProfile(user,"carousel-preferences");
             return state;
         }
