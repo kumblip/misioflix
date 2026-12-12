@@ -22,6 +22,9 @@ public sealed record UnitedCatalogProjection(UnitedCatalogScope Scope, JsonEleme
 {
     // Server-only comparison inputs; never a persisted access grant or wire field.
     internal string? ColdEvidence {get;init;}
+#if UNITED_ENGINE_DEVELOPMENT
+    internal global::MisioFlix.United.Development.ProducerSourceObservation? ObservedSources {get;init;}
+#endif
 }
 public sealed record UnitedLanguageFields(bool? PolishAudio,bool? PolishSubtitles,bool? EnglishSubtitles,bool? OtherAudio,bool? OtherSubtitles,JsonElement? Flags);
 public sealed record UnitedWatchlistPatch(UnitedCatalogScope Scope,IReadOnlyDictionary<Guid,DateTimeOffset?> Changes,IUnitedCatalogProof Proof,IReadOnlyDictionary<Guid,double?>? NativeRatings=null,
@@ -596,13 +599,20 @@ public sealed partial class UnitedCatalogStore
         global::MisioFlix.United.Development.OwnedSourceObservation? ownedBefore=null;
         global::MisioFlix.United.Development.MalLinkObservation? malLink=null;
         global::MisioFlix.United.Development.MalArchiveObservation? malBefore=null;
+        global::MisioFlix.United.Development.PreparationJournalState? journal=null;
+        global::MisioFlix.United.Development.ProducerSourceObservation? producer=null;
+        var engineScope=new global::MisioFlix.United.Development.Scope(scope.Server,scope.Profile);
         if(stageReadIndices)
         {
+            // New profiles may not have received an event yet. Register
+            // before capturing the immutable observation and journal state.
+            new global::MisioFlix.United.Development.EngineStore(DatabasePath).Register(engineScope);
             observation=MisioFlixUnitedChanges.CaptureEngineObservationGuard(scope.Server);
             if(observation is null)throw new IOException("United experimental observation unavailable");
             malLink=observeMalLink?.Invoke();
             if(malLink is null)throw new IOException("United MAL link observation unavailable");
             using var db=OpenDatabase(false);using var tx=db.BeginTransaction(deferred:true);
+            journal=global::MisioFlix.United.Development.EngineStore.CapturePreparationJournal(db,tx,engineScope);
             ownedBefore=global::MisioFlix.United.Development.EngineStore.ObserveOwnedSources(db,tx,
                 new global::MisioFlix.United.Development.Scope(scope.Server,scope.Profile),cancel);
             malBefore=global::MisioFlix.United.Development.EngineStore.ObserveMalArchive(db,tx,
@@ -611,7 +621,20 @@ public sealed partial class UnitedCatalogStore
                 throw new IOException("United owned or MAL source observation incomplete or superseded");
         }
 #endif
+#if UNITED_ENGINE_DEVELOPMENT
+        // Capture evidence from the very projection handed to Build, not a
+        // separately sampled input or a reused RAM/disk comparison proof.
+        async Task<UnitedCatalogProjection> ObservedBuild(CancellationToken ct)
+        {
+            var projected=await build(ct).ConfigureAwait(false);
+            if(stageReadIndices)
+                producer=projected.ObservedSources??throw new IOException("United preparation producer evidence missing");
+            return projected;
+        }
+        var result=await ProjectAsync(scope,ObservedBuild,cancel,null,null,null,stillCurrent).ConfigureAwait(false);
+#else
         var result=await ProjectAsync(scope,build,cancel,null,null,null,stillCurrent).ConfigureAwait(false);
+#endif
         var gate=ScopeGates[(int)((uint)scope.GetHashCode()%(uint)ScopeGates.Length)];
         await gate.WaitAsync(cancel).ConfigureAwait(false);
         try
@@ -627,15 +650,20 @@ public sealed partial class UnitedCatalogStore
                 // navigation, background refresh or unchanged sync.
                 if(stageReadIndices)
                 {
-                    if(observation is null||ownedBefore is null||malLink is null||malBefore is null||
+                    if(observation is null||ownedBefore is null||malLink is null||malBefore is null||journal is null||producer is null||
                        !observation()||observeMalLink?.Invoke()!=malLink||!observation())
                         throw new IOException("United experimental observation superseded");
                     using(var headerCheck=JsonDocument.Parse(saved.HeaderJson))
+                    {
                         if(!malLink.MatchesHeader(headerCheck.RootElement))throw new IOException("United MAL connection differs from projection");
+                        if(ArrayField(headerCheck.RootElement,"legacyLibraries").Length!=0)
+                            throw new IOException("United incompatible libraries cannot supply complete preparation receipts");
+                    }
                     // File reads are outside the writer transaction. The ingress
                     // guard covers managed account changes while SQLite is held.
                     using var db=OpenDatabase(true);using var tx=db.BeginTransaction(deferred:false);
-                    if(!observation())throw new IOException("United experimental observation superseded");
+                    if(!observation()||global::MisioFlix.United.Development.EngineStore.CapturePreparationJournal(db,tx,engineScope)!=journal)
+                        throw new IOException("United experimental observation or journal superseded");
                     var ownedAfter=global::MisioFlix.United.Development.EngineStore.ObserveOwnedSources(db,tx,
                         new global::MisioFlix.United.Development.Scope(scope.Server,scope.Profile),cancel);
                     if(!ownedBefore.Matches(ownedAfter))throw new IOException("United owned source observation changed");
@@ -647,6 +675,9 @@ public sealed partial class UnitedCatalogStore
                     global::MisioFlix.United.Development.EngineStore.StageUnsealedReadIndices(db,tx,
                         new global::MisioFlix.United.Development.Scope(scope.Server,scope.Profile),
                         saved.Revision,saved.HeaderJson,saved.Entries.Count,cancel);
+                    var receipt=global::MisioFlix.United.Development.EngineStore.ComposePreparationReceipt(
+                        journal,saved.Revision,saved.Entries.Count,ownedBefore,malLink,malBefore,producer);
+                    global::MisioFlix.United.Development.EngineStore.WritePreparationReceipt(db,tx,receipt,cancel,observation);
                     cancel.ThrowIfCancellationRequested();
                     if(!observation())throw new IOException("United experimental observation superseded");
                     tx.Commit();

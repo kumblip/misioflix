@@ -179,7 +179,17 @@ async function liveWeb(user,label,context,first=false){
    '  assert state==(0,1)',
    '  checkpoints=db.execute("SELECT count(*) FROM united_source_checkpoint WHERE server=? AND scope=?",args).fetchone()[0]',
    '  assert checkpoints==0',
-   '  out.append({"profile":p,"rows":n,"views":views,"ranked":len(ranks),"blocks":len(blocks),"checkpoints":checkpoints})',
+   '  receipt=db.execute("SELECT revision,payload,payload_hash FROM united_preparation_receipt WHERE server=? AND profile=?",args).fetchone()',
+   '  assert receipt and receipt[0]==rev and hashlib.sha256(receipt[1].encode()).hexdigest()==receipt[2]',
+   '  evidence=json.loads(receipt[1])',
+   '  assert evidence["Version"]==1 and evidence["Rows"]==n and evidence["Revision"]==rev',
+   '  assert evidence["Scope"]["Profile"].replace("-","")==p and evidence["Scope"]["Server"].replace("-","")==sys.argv[2]',
+   '  assert [x["Kind"] for x in evidence["Sources"]]==list(range(1,12)) and all(len(x["Fingerprint"])==64 for x in evidence["Sources"])',
+   '  for key,scope in [("Private",p),("Shared","0"*32)]:',
+   '   journal=db.execute("SELECT generation,serial,head,cursor,gap,gap_reason,prepared,shared_generation FROM united_engine_state WHERE server=? AND scope=?",(sys.argv[2],scope)).fetchone()',
+   '   saved=evidence["Journal"][key]',
+   '   assert tuple(saved[k] for k in ["Generation","Serial","Head","Cursor","Gap","GapReason","Prepared","SharedGeneration"])==journal',
+   '  out.append({"profile":p,"rows":n,"views":views,"ranked":len(ranks),"blocks":len(blocks),"checkpoints":checkpoints,"sourceReceipts":len(evidence["Sources"])})',
    'print(json.dumps(out))'
   ].join('\n'),process.env.MF_LIVE_WORK,server],{encoding:'utf8'}));
  }

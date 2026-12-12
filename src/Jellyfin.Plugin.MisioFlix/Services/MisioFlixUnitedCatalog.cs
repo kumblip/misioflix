@@ -508,6 +508,15 @@ public sealed partial class MisioFlixCatalogService
             // A preparation can supply comparison evidence, but only a real
             // user-scoped live verification can promote it to a RAM proof.
             ColdEvidence=SealUnitedColdEvidence(proof,trace,coldBefore,coldAfter,coldPolicyBefore,coldPolicyAfter,memberships,badges,source,capture)
+#if UNITED_ENGINE_DEVELOPMENT
+            ,ObservedSources=input.NativeObservation is not null
+                ?new global::MisioFlix.United.Development.ProducerSourceObservation(new(scope.Server,scope.Profile),
+                    input.NativeEvidence??throw new InvalidOperationException("United listing evidence missing"),
+                    input.NativeFamilyEvidence??throw new InvalidOperationException("United family evidence missing"),
+                    input.NativeResumeEvidence??throw new InvalidOperationException("United resume evidence missing"),
+                    input.ExternalEvidence??throw new InvalidOperationException("United external evidence missing"),
+                    coldPolicyBefore??throw new InvalidOperationException("United access evidence missing")):null
+#endif
         };
     }
 }
