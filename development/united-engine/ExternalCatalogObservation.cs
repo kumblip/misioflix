@@ -270,13 +270,14 @@ internal static class LanguageProjectionConsumption
 // file bytes or user data are retained in the administrative diagnostics.
 internal sealed record NfoProjectionFields(string OriginalTitle,string DisplayTitle,string Year,string Plot,
     string Kind,string[] Genres,int? MalId,int? SeasonNumber,int? AirYear,string AirSeason);
-internal sealed record NfoProjectionAudit(int CatalogRows,int Cards,int Missing,int Present);
+internal sealed record NfoProjectionAudit(int CatalogRows,int Cards,int Missing,int Present,int MalAirCandidates=0,int MalAirEnriched=0);
 internal static class NfoProjectionConsumption
 {
     internal static NfoProjectionAudit? Check(IReadOnlyCollection<JsonElement> rows,
-        Func<Guid,string,(bool Observed,NfoProjectionFields? Fields)> lookup,CancellationToken cancel=default)
+        Func<Guid,string,(bool Observed,NfoProjectionFields? Fields)> lookup,CancellationToken cancel=default,
+        IReadOnlyDictionary<int,string>? premieres=null)
     {
-        int catalog=0,cards=0,missing=0,present=0;var seen=new HashSet<Guid>();
+        int catalog=0,cards=0,missing=0,present=0,airCandidates=0,airEnriched=0;var seen=new HashSet<Guid>();
         static bool Match<T>(JsonElement obj,string name,T expected)=>
             obj.TryGetProperty(name,out var actual)&&actual.GetRawText()==JsonSerializer.SerializeToElement(expected).GetRawText();
         static bool Anime(JsonElement obj)=>obj.TryGetProperty("anime",out var a)&&a.ValueKind==JsonValueKind.True;
@@ -297,14 +298,30 @@ internal static class NfoProjectionConsumption
             catalog++;
             var titles=f is null?Array.Empty<string>():new[]{f.OriginalTitle,f.DisplayTitle}
                 .Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            // The producer may enrich missing broadcast data from the private
-            // MAL archive. Never permit that fallback to replace an NFO value.
+            // Exact fallback from the same consumed MAL archive, including
+            // absent and invalid dates. A missing NFO field is NOT permission
+            // to accept an arbitrary value from the projection.
+            var year=f?.AirYear;var season=f?.AirSeason??"";
+            if(season.Length==0&&f?.MalId is int mid)
+            {
+                airCandidates++;
+                if(premieres is not null&&premieres.TryGetValue(mid,out var raw))
+                {
+                    var date=raw.Trim();if(date.Length==7)date+="-01";
+                    if(DateTime.TryParseExact(date,"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.None,out var premiere)&&(year is null||year==premiere.Year))
+                    {
+                        year??=premiere.Year;
+                        season=premiere.Month switch{<=3=>"winter",<=6=>"spring",<=9=>"summer",_=>"autumn"};
+                        airEnriched++;
+                    }
+                }
+            }
             return Match(obj,"title",f?.OriginalTitle??"Brak tytułu w NFO")&&Match(obj,"search_titles",titles)&&
                 Match(obj,"year",f?.Year??"")&&Match(obj,"plot",f?.Plot??"")&&Match(obj,"kind",f?.Kind??"")&&
                 Match(obj,"genres",f?.Genres??Array.Empty<string>())&&Match(obj,"mal_id",f?.MalId)&&
                 Match(obj,"season_number",type=="Season"?f?.SeasonNumber:null)&&
-                ((f?.AirYear is null&&f?.MalId is >0)||Match(obj,"air_year",f?.AirYear))&&
-                ((string.IsNullOrEmpty(f?.AirSeason)&&f?.MalId is >0)||Match(obj,"air_season",f?.AirSeason??""));
+                Match(obj,"air_year",year)&&Match(obj,"air_season",season);
         }
         foreach(var row in rows)
         {
@@ -321,6 +338,110 @@ internal static class NfoProjectionConsumption
                 foreach(var variant in variants.EnumerateObject())if(!Card(variant.Value))return null;
             }
         }
-        return new(catalog,cards,missing,present);
+        return new(catalog,cards,missing,present,airCandidates,airEnriched);
+    }
+}
+
+// Audit the actual serialized v1 projection against its authorized native
+// input DTO. This covers direct row/card fields, not the later history/MAL
+// facts, collection membership graph or global shared source completeness.
+internal sealed record NativeProjectionAudit(int Rows,int NativeMedia,int Folders,int Collections,int Cards,int NativeCards,int AnimeCards);
+internal static class NativeProjectionConsumption
+{
+    private static JsonElement Field(JsonElement obj,string key)
+        =>obj.ValueKind!=JsonValueKind.Object?default:obj.TryGetProperty(key,out var v)?v:
+            obj.TryGetProperty(char.ToLowerInvariant(key[0])+key[1..],out v)?v:default;
+    private static string Text(JsonElement obj,string key)=>Field(obj,key) is var v&&v.ValueKind is JsonValueKind.String or JsonValueKind.Number?v.ToString():"";
+    private static double Number(JsonElement v)=>v.ValueKind==JsonValueKind.Number&&v.TryGetDouble(out var n)?n:0;
+    private static int? Count(JsonElement v,bool zero=false)=>v.ValueKind==JsonValueKind.Number&&v.TryGetInt32(out int n)&&n>=(zero?0:1)?n:null;
+    private static double? Rating(JsonElement v)=>Number(v) is >0 and <=10?Math.Round(Number(v),1):null;
+    private static bool? Boolean(JsonElement v)=>v.ValueKind is JsonValueKind.True or JsonValueKind.False?v.GetBoolean():null;
+    private static string[] Genres(JsonElement v)=>v.ValueKind==JsonValueKind.Array?v.EnumerateArray().Where(x=>x.ValueKind==JsonValueKind.String)
+        .Select(x=>x.GetString()??"").Where(x=>x.Length!=0).ToArray():Array.Empty<string>();
+    private static bool Match<T>(JsonElement obj,string key,T expected)=>obj.ValueKind==JsonValueKind.Object&&obj.TryGetProperty(key,out var actual)&&
+        JsonElement.DeepEquals(actual,JsonSerializer.SerializeToElement(expected));
+    private static string Parent(JsonElement dto)
+    {
+        if(!Guid.TryParse(Text(dto,"SeriesId"),out var id)||id==Guid.Empty)
+            if(!Guid.TryParse(Text(dto,"ParentId"),out id)||id==Guid.Empty)return "";
+        return id.ToString("N");
+    }
+    private static string Watch(JsonElement dto)
+    {
+        var user=Field(dto,"UserData");if(user.ValueKind!=JsonValueKind.Object)return "unknown";
+        if(Number(Field(user,"PlaybackPositionTicks"))>0)return "started";
+        var total=Count(Field(dto,"RecursiveItemCount"))??(Text(dto,"Type")=="Season"?Count(Field(dto,"ChildCount")):null);
+        var left=Field(user,"UnplayedItemCount");
+        var percentage=Number(Field(user,"PlayedPercentage"));
+        if(total.HasValue&&left.ValueKind==JsonValueKind.Number)
+        {
+            var n=Number(left);
+            if(n>=0&&n<=total.Value)
+                return n==0?"watched":n<total.Value||percentage is >0 and <100?"started":"unwatched";
+        }
+        if(Boolean(Field(user,"Played"))==true)return "watched";
+        if(percentage is >0 and <100)return "started";
+        return Boolean(Field(user,"Played"))==false||left.ValueKind==JsonValueKind.Number?"unwatched":"unknown";
+    }
+    internal static NativeProjectionAudit? Check(IReadOnlyCollection<JsonElement> rows,IReadOnlyDictionary<Guid,JsonElement> source,
+        CancellationToken cancel=default)
+    {
+        int media=0,folders=0,collections=0,cards=0,nativeCards=0,animeCards=0;var seen=new HashSet<Guid>();
+        if(rows.Count>FullProjectionCodec.MaxRows||source.Count>FullProjectionCodec.MaxRows)return null;
+        foreach(var row in rows)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(row.ValueKind!=JsonValueKind.Object||!Guid.TryParseExact(Text(row,"id"),"N",out var id)||id==Guid.Empty||
+               !seen.Add(id)||!source.TryGetValue(id,out var dto)||!Guid.TryParse(Text(dto,"Id"),out var dtoId)||dtoId!=id)return null;
+            var raw=Text(dto,"Type");var type=Text(row,"type");var anime=Boolean(Field(row,"anime"));
+            if(anime is null||!Match(row,"nativeType",raw)||
+               (raw=="Folder"?type is not ("Movie" or "Series"):type!=raw))return null;
+            if(raw=="BoxSet"){if(anime.Value)return null;collections++;}
+            else if(raw=="Folder")folders++;
+            else if(raw is "Movie" or "Series" or "Season")media++;
+            else return null;
+            var genres=Genres(Field(dto,"Genres"));var title=Text(dto,"Name");var plot=Text(dto,"Overview");var year=Text(dto,"ProductionYear");
+            var child=Count(Field(dto,"ChildCount"));var recursive=Count(Field(dto,"RecursiveItemCount"));
+            var primary=!string.IsNullOrWhiteSpace(Text(Field(dto,"ImageTags"),"Primary"));var user=Field(dto,"UserData");
+            var rating=Rating(Field(user,"Rating"));var watch=Watch(dto);var pos=Number(Field(user,"PlaybackPositionTicks"));var duration=Number(Field(dto,"RunTimeTicks"));
+            if(!Match(row,"date_added",Text(dto,"DateCreated"))||!Match(row,"has_image",primary))return null;
+            if(!anime.Value&&(!Match(row,"title",title)||!Match(row,"plot",plot)||!Match(row,"genres",genres)))return null;
+            if(raw!="BoxSet")
+            {
+                int? episodes=anime.Value?recursive??(type=="Season"?child:null):type=="Series"?recursive:type=="Season"?child??recursive:null;
+                if((!anime.Value&&(!Match(row,"year",year)||!Match(row,"kind",type=="Movie"?"Film":"Serial")))||
+                   !Match(row,"parent_series_id",type=="Season"?Parent(dto):"")||!Match(row,"season_count",type=="Series"?child:null)||
+                   !Match(row,"episode_count",episodes)||!Match(row,"community_rating",Rating(Field(dto,"CommunityRating")))||
+                   !Match(row,"duration_minutes",duration>0?(double?)(duration/TimeSpan.TicksPerMinute):null)||
+                   !Match(row,"progress_percent",duration<=0?0:Math.Round(Math.Clamp(100*pos/duration,0,100),1))||
+                   !Match(row,"rating",rating)||!Match(row,"rating_known",user.ValueKind==JsonValueKind.Object)||
+                   !Match(row,"favorite",Boolean(Field(user,"IsFavorite")))||!Match(row,"last_played",Text(user,"LastPlayedDate"))||
+                   !Match(row,"remaining",Count(Field(user,"UnplayedItemCount"),true))||!Match(row,"watch_status",watch))return null;
+            }
+            bool Card(JsonElement card,bool? expectedAnime=null)
+            {
+                var a=Boolean(Field(card,"anime"));
+                if(a is null||(expectedAnime.HasValue&&a!=expectedAnime)||raw=="BoxSet"&&a.Value||
+                   !Match(card,"id",id.ToString("N"))||!Match(card,"type",type)||!Match(card,"serverId",Text(dto,"ServerId"))||
+                   !Match(card,"hasPrimary",primary)||!Match(card,"seasons",type=="Series"?child:null)||
+                   !Match(card,"episodes",type=="Series"?recursive:null)||!Match(card,"collectionCount",raw=="BoxSet"?child:null)||
+                   !Match(card,"userRating",rating)||!Match(card,"positionTicks",Math.Max(0L,(long)pos))||!Match(card,"watchStatus",watch))return false;
+                if(!a.Value&&(!Match(card,"title",title)||!Match(card,"year",year)||!Match(card,"description",plot)||
+                   !Match(card,"format","")||!Match(card,"genres",genres)||!Match<int?>(card,"malId",null)))return false;
+                cards++;if(a.Value)animeCards++;else nativeCards++;return true;
+            }
+            if(type is "Movie" or "Series" or "BoxSet")
+            {
+                if(!Card(Field(row,"card")))return null;
+                if(row.TryGetProperty("cardVariants",out var variants))
+                {
+                    if(raw=="BoxSet"||variants.ValueKind!=JsonValueKind.Object)return null;
+                    foreach(var v in variants.EnumerateObject())
+                        if(v.Name is not ("anime" or "movies")||!Card(v.Value,v.Name=="anime"))return null;
+                }
+            }
+            else if(row.TryGetProperty("card",out _)||row.TryGetProperty("cardVariants",out _))return null;
+        }
+        return new(rows.Count,media,folders,collections,cards,nativeCards,animeCards);
     }
 }

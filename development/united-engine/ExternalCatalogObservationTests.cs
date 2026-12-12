@@ -79,6 +79,58 @@ internal static class ExternalCatalogObservationTests
             Check(NfoProjectionConsumption.Check([AnimeRow()],(key,type)=>(false,null)) is null,"unobserved NFO is not an absent NFO");
             var noNfo=JsonSerializer.SerializeToElement(new{id=id.ToString("N"),type="Movie",nativeType="Movie",anime=true,title="Brak tytułu w NFO",search_titles=Array.Empty<string>(),year="",plot="",kind="",genres=Array.Empty<string>(),mal_id=(int?)null,season_number=(int?)null,air_year=(int?)null,air_season=""});
             Check(NfoProjectionConsumption.Check([noNfo],(key,type)=>(true,null)) is {Missing:1,Present:0},"observed absent NFO preserves empty metadata");
+            // A missing NFO broadcast field used to bypass comparison as
+            // long as a MAL id existed. Verify all branches of the fallback.
+            var noAir=nfo with {AirYear=null,AirSeason=""};
+            JsonElement Air(int? year,string season)
+            {
+                var node=System.Text.Json.Nodes.JsonNode.Parse(AnimeRow().GetRawText())!.AsObject();
+                node["air_year"]=JsonSerializer.SerializeToNode(year);node["air_season"]=season;
+                return JsonSerializer.SerializeToElement(node);
+            }
+            (bool,NfoProjectionFields?) MissingAir(Guid key,string type)=>(key==id,noAir);
+            var dates=new Dictionary<int,string>{{42,"2024-07"}};
+            Check(NfoProjectionConsumption.Check([Air(2024,"summer")],MissingAir,premieres:dates) is {MalAirCandidates:1,MalAirEnriched:1},"MAL partial premiere date fills missing NFO broadcast");
+            Check(NfoProjectionConsumption.Check([Air(2025,"summer")],MissingAir,premieres:dates) is null&&
+                NfoProjectionConsumption.Check([Air(2024,"winter")],MissingAir,premieres:dates) is null,"invented MAL broadcast year or season rejected");
+            Check(NfoProjectionConsumption.Check([Air(null,"")],MissingAir) is {MalAirCandidates:1,MalAirEnriched:0}&&
+                NfoProjectionConsumption.Check([Air(2024,"summer")],MissingAir) is null,"absent archive cannot invent a broadcast date");
+            Check(NfoProjectionConsumption.Check([Air(null,"")],MissingAir,premieres:new Dictionary<int,string>{{42,"2024-02-31"}}) is {MalAirEnriched:0},"invalid MAL date remains unknown");
+            Check(NfoProjectionConsumption.Check([Air(2020,"")],(key,type)=>(true,noAir with {AirYear=2020}),premieres:dates) is {MalAirEnriched:0}&&
+                NfoProjectionConsumption.Check([Air(2020,"summer")],(key,type)=>(true,noAir with {AirYear=2020}),premieres:dates) is null,"conflicting MAL year cannot override NFO");
+            Check(NfoProjectionConsumption.Check([Air(2020,"spring")],Lookup,premieres:dates) is {MalAirCandidates:0},"complete NFO broadcast takes precedence");
+
+            var dto=JsonSerializer.SerializeToElement(new{Id=id.ToString("N"),Type="Movie",Name="Native",ProductionYear=2024,Overview="Description",Genres=new[]{"Drama"},
+                DateCreated="2026-01-01T00:00:00Z",RunTimeTicks=TimeSpan.TicksPerMinute*90,CommunityRating=7.25,ServerId="server",
+                ImageTags=new{Primary="tag"},UserData=new{Rating=8.5,IsFavorite=true,PlaybackPositionTicks=TimeSpan.TicksPerMinute*30,
+                    Played=false,LastPlayedDate="2026-01-02T00:00:00Z",UnplayedItemCount=0}});
+            var native=new Dictionary<Guid,JsonElement>{{id,dto}};
+            JsonElement NativeRow()=>JsonSerializer.SerializeToElement(new{id=id.ToString("N"),nativeType="Movie",type="Movie",anime=false,title="Native",year="2024",
+                plot="Description",kind="Film",genres=new[]{"Drama"},date_added="2026-01-01T00:00:00Z",has_image=true,parent_series_id="",
+                season_count=(int?)null,episode_count=(int?)null,community_rating=7.2,duration_minutes=90.0,progress_percent=33.3,rating=8.5,
+                rating_known=true,favorite=true,last_played="2026-01-02T00:00:00Z",remaining=0,watch_status="started",
+                card=new{id=id.ToString("N"),type="Movie",anime=false,title="Native",year="2024",description="Description",format="",genres=new[]{"Drama"},
+                    serverId="server",hasPrimary=true,seasons=(int?)null,episodes=(int?)null,collectionCount=(int?)null,userRating=8.5,
+                    positionTicks=TimeSpan.TicksPerMinute*30,watchStatus="started",malId=(int?)null}});
+            JsonElement Edit(string field,object? value,bool card=false)
+            {
+                var node=System.Text.Json.Nodes.JsonNode.Parse(NativeRow().GetRawText())!.AsObject();
+                var target=card?node["card"]!.AsObject():node;target[field]=JsonSerializer.SerializeToNode(value);
+                return JsonSerializer.SerializeToElement(node);
+            }
+            Check(NativeProjectionConsumption.Check([NativeRow()],native) is {Rows:1,NativeMedia:1,Cards:1,NativeCards:1},"authorized native catalog and card values match");
+            Check(NativeProjectionConsumption.Check([Edit("title","Other")],native) is null&&
+                NativeProjectionConsumption.Check([Edit("genres",new[]{"Comedy"})],native) is null,"native descriptive mismatch rejected");
+            Check(NativeProjectionConsumption.Check([Edit("description","Other",true)],native) is null&&
+                NativeProjectionConsumption.Check([Edit("positionTicks",0,true)],native) is null,"native card metadata and personal mismatch rejected");
+            Check(NativeProjectionConsumption.Check([Edit("favorite",false)],native) is null&&
+                NativeProjectionConsumption.Check([Edit("rating",null)],native) is null&&
+                NativeProjectionConsumption.Check([Edit("watch_status","watched")],native) is null,"native personal values cannot be replaced");
+            Check(NativeProjectionConsumption.Check([Edit("duration_minutes",91)],native) is null&&
+                NativeProjectionConsumption.Check([Edit("date_added","2026-02-01")],native) is null,"native duration and date mismatch rejected");
+            Check(NativeProjectionConsumption.Check([NativeRow()],new Dictionary<Guid,JsonElement>()) is null&&
+                NativeProjectionConsumption.Check([NativeRow(),NativeRow()],native) is null&&
+                NativeProjectionConsumption.Check([Edit("nativeType","Folder")],native) is null,"missing duplicate or reclassified native identity rejected");
             Console.WriteLine("All C# external catalog observation tests passed.");
         }
         finally{Directory.Delete(folder,true);}

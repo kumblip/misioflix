@@ -234,6 +234,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(prepared.data.sharedFamily.projectedNativeRows,36);
  assert.equal(prepared.data.sharedFamily.unsupportedProjectedRows,0);
  assert.equal(prepared.data.sharedFamily.unprojectedRoots,0);
+ assert.deepEqual(prepared.data.checkpointReadiness.nativeProjection,{profiles:2,rows:36,nativeMedia:36,folders:0,collections:0,cards:36,nativeCards:36,animeCards:0});
  assert.deepEqual(prepared.data.checkpointReadiness.privateProjection,{profiles:2,watchlistEntries:0,projectedPlans:0,linkedMalRecords:0,historicalMalProfiles:0});
  assert.deepEqual(prepared.data.checkpointReadiness.historyPreferencesProjection,{profiles:2,historyRecords:0,playbackRoots:0,projectedHistory:0,preferenceRecords:1,supportedCarousels:0,unsupportedCarousels:0});
  const start=await post(partialPath,{kind:'startup'},admin.token,[200,409]);
@@ -584,6 +585,10 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  const nfoAudit=animePrepared.checkpointReadiness.nfoProjection;
  assert.equal(nfoAudit.catalogRows,2);assert.equal(nfoAudit.cards,2);
  assert.equal(nfoAudit.present,2);assert.equal(nfoAudit.missing,2);
+ assert.equal(nfoAudit.malAirCandidates,0);assert.equal(nfoAudit.malAirEnriched,0);
+ assert.equal(animePrepared.checkpointReadiness.nativeProjection.animeCards,2);
+ assert.equal(animePrepared.checkpointReadiness.nativeProjection.rows,40);
+ console.log('MF_LIVE_NATIVE_PROJECTION '+JSON.stringify(animePrepared.checkpointReadiness.nativeProjection));
  assert.equal(animePrepared.checkpointReadiness.authoritative,false);
  const animeState=(await sync(admin,server,null,{fresh:true,label:'anime-nfo'})).state;
  const nfoRow=rows(animeState).find(r=>r.id===presentId),emptyRow=rows(animeState).find(r=>r.id===absentId);

@@ -11,7 +11,7 @@ namespace MisioFlix.United.Development;
 internal sealed record ProducerSourceObservation(Scope Scope,NativeListingEvidence Listing,NativeFamilyEvidence Family,
     NativeResumeEvidence Resume,ExternalCatalogEvidence External,string Policy,PrivateProjectionInput? Private=null);
 internal sealed record PrivateProjectionInput(IReadOnlyDictionary<Guid,DateTimeOffset> Watchlist,MalArchiveConsumed? Archive,
-    HistoryPreferencesInput? HistoryPreferences=null);
+    HistoryPreferencesInput? HistoryPreferences=null,IReadOnlyDictionary<int,string>? PremiereDates=null);
 internal sealed record PrivateConsumptionAudit(int WatchlistEntries,int ProjectedPlans,int LinkedMalRecords,
     bool HistoricalMalUsed,string? MalInputFingerprint,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -167,6 +167,7 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             if(link.Account==0)
             {
                 if(checkedMal.Complete||mal.Records!=0||mal.Content is not null||
+                   input.Archive is null&&input.PremiereDates is {Count:>0}||
                    input.Archive is { } legacy&&(legacy.Profile!=scope.Profile||legacy.Account<=0||!ReceiptHash(legacy.Fingerprint)))
                     throw new InvalidDataException("Invalid disconnected MAL consumption");
                 return new(planned.Count,projected,0,input.Archive is not null,input.Archive?.Fingerprint);
@@ -176,12 +177,14 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             var domain="mal-archive:"+scope.P+":"+link.Account.ToString(System.Globalization.CultureInfo.InvariantCulture);
             var meta=ParseMeta(ReadArchiveRow(db,tx,domain,scope.P,"meta")??throw new InvalidDataException("Missing MAL dependency archive"),link.Account);
             if(checkedMal.AsOf!=meta.AsOf)throw new InvalidDataException("United projected MAL archive differs from stored source");
-            int count=0;
+            int count=0;var premieres=new Dictionary<int,string>();
             using(var cmd=Command(db,tx,"SELECT record_key,json FROM source_records WHERE domain=$d AND owner=$p AND record_key<>'meta' ORDER BY record_key COLLATE BINARY",("$d",domain),("$p",scope.P)))
             using(var r=cmd.ExecuteReader())while(r.Read())
             {
                 cancel.ThrowIfCancellationRequested();int id=MalKey(r.GetString(0));using var doc=JsonDocument.Parse(r.GetString(1));
                 var info=CGet(doc.RootElement,"list_status");
+                var premiere=CGet(CGet(doc.RootElement,"node"),"start_date");
+                if(premiere.ValueKind==JsonValueKind.String)premieres.Add(id,premiere.GetString()??"");
                 int? Number(string field,int max=int.MaxValue)
                 {
                     var v=CGet(info,field);return v.ValueKind==JsonValueKind.Number&&v.TryGetInt32(out int n)&&n>=0&&n<=max?n:null;
@@ -194,6 +197,9 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
                 count++;
             }
             if(count!=mal.Records)throw new InvalidDataException("United projected MAL archive differs from stored source");
+            if(input.PremiereDates is null||premieres.Count!=input.PremiereDates.Count||
+               premieres.Any(x=>!input.PremiereDates.TryGetValue(x.Key,out var value)||value!=x.Value))
+                throw new InvalidDataException("United consumed MAL premiere dates differ from stored source");
             return new(planned.Count,projected,mal.Records,false,mal.Content.Fingerprint);
         }
         catch(PlanCoverageException){throw new InvalidDataException("United projected MAL archive differs from stored source");}

@@ -137,7 +137,7 @@ internal static class PreparationSourceReceiptTests
             return Header(account,new{account,complete=true,full=true,asOf=date,count=1,entries=new Dictionary<string,object>{{"101",e}},
                 versions=new Dictionary<string,string>{{"101",Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(e)))}},removed=Array.Empty<int>()});
         }
-        var linkedInput=actual with{Archive=consumedArchive};
+        var linkedInput=actual with{Archive=consumedArchive,PremiereDates=new Dictionary<int,string>{{entryId,"2020-04-01"}}};
         Check(Audit(Linked(),[Row(movie,date)],linkedInput,archive) is {LinkedMalRecords:1,HistoricalMalUsed:false},
             "linked archive snapshot and normalized MAL header verified");
         Check(Refused(()=>Audit(Linked(4),[Row(movie,date)],linkedInput,archive)),
@@ -145,6 +145,9 @@ internal static class PreparationSourceReceiptTests
         Check(Refused(()=>Audit(Linked(),[Row(movie,date)],linkedInput with{Archive=consumedArchive with{Fingerprint=hash}},archive))&&
             Refused(()=>Audit(Linked(),[Row(movie,date)],actual,archive)),
             "stale or absent consumed MAL snapshot rejected");
+        Check(Refused(()=>Audit(Linked(),[Row(movie,date)],linkedInput with{PremiereDates=new Dictionary<int,string>{{entryId,"2021-04-01"}}},archive))&&
+            Refused(()=>Audit(Linked(),[Row(movie,date)],linkedInput with{PremiereDates=null},archive)),
+            "stale or absent consumed premiere map rejected despite matching archive digest");
         Put(domain,"101",rawEntry.Replace("2020-04-01","2021-04-01"));
         Check(Refused(()=>Audit(Linked(),[Row(movie,date)],linkedInput,Observe())),
             "changed premiere date detected even with unchanged wire MAL entry");

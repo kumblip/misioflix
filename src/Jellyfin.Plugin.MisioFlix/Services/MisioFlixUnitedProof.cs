@@ -25,6 +25,7 @@ public sealed partial class MisioFlixCatalogService
         internal string[]? NfoPaths;
         internal global::MisioFlix.United.Development.LanguageProjectionAudit? LanguageConsumption;
         internal global::MisioFlix.United.Development.NfoProjectionAudit? NfoConsumption;
+        internal global::MisioFlix.United.Development.NativeProjectionAudit? NativeConsumption;
 #endif
         internal Action<string,double>? Observe;
         internal Action<string,long>? Count;

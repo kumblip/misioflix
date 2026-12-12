@@ -79,6 +79,8 @@ public sealed partial class MisioFlixCatalogService
             "United episode identity unavailable"=>"episode-identity",
             "United projected language values differ from observed source"=>"language-projection",
             "United projected NFO values differ from observed source"=>"nfo-projection",
+            "United projected native values differ from observed source"=>"native-projection",
+            "United consumed MAL premiere dates differ from stored source"=>"mal-premiere-consumption",
             "United native common metadata changed or incomplete"=>"native-metadata",
             "Shared family preparation has stale profile receipt"=>"shared-family-stale-receipt",
             "Shared family preparation invalid"=>"shared-family-invalid",
@@ -156,6 +158,7 @@ public sealed partial class MisioFlixCatalogService
             var profileNfos=new List<ProfileNfoObservation>();
             var languageConsumption=new List<LanguageProjectionAudit>();
             var nfoConsumption=new List<NfoProjectionAudit>();
+            var nativeConsumption=new List<NativeProjectionAudit>();
             var privateConsumption=new List<PrivateConsumptionAudit>();
             var profileNfoPaths=new HashSet<string>(NfoWatcherCoverageCheck.PathComparer);
 #endif
@@ -188,6 +191,7 @@ public sealed partial class MisioFlixCatalogService
                     profileNfos.Add(input.NfoDependencies??throw new IOException("United profile NFO dependencies missing"));
                     languageConsumption.Add(input.LanguageConsumption??throw new IOException("United language consumption missing"));
                     nfoConsumption.Add(input.NfoConsumption??throw new IOException("United NFO consumption missing"));
+                    nativeConsumption.Add(input.NativeConsumption??throw new IOException("United native consumption missing"));
                     profileNfoPaths.UnionWith(input.NfoPaths??throw new IOException("United profile NFO paths missing"));
                     if(profileNfoPaths.Count>SharedExternalInventory.Limit)throw new IOException("United NFO path budget exceeded");
                     externalSources.Add(new{profile,nfoCandidates=external.Nfo.Candidates,nfoPresent=external.Nfo.Present,languageRecords=external.Language.Count,languageFilePresent=external.Language.FilePresent});
@@ -329,7 +333,14 @@ public sealed partial class MisioFlixCatalogService
                     nfoProjection=sharedFamily is null?null:new
                     {
                         profiles=nfoConsumption.Count,catalogRows=nfoConsumption.Sum(x=>x.CatalogRows),
-                        cards=nfoConsumption.Sum(x=>x.Cards),missing=nfoConsumption.Sum(x=>x.Missing),present=nfoConsumption.Sum(x=>x.Present)
+                        cards=nfoConsumption.Sum(x=>x.Cards),missing=nfoConsumption.Sum(x=>x.Missing),present=nfoConsumption.Sum(x=>x.Present),
+                        malAirCandidates=nfoConsumption.Sum(x=>x.MalAirCandidates),malAirEnriched=nfoConsumption.Sum(x=>x.MalAirEnriched)
+                    },
+                    nativeProjection=sharedFamily is null?null:new
+                    {
+                        profiles=nativeConsumption.Count,rows=nativeConsumption.Sum(x=>x.Rows),nativeMedia=nativeConsumption.Sum(x=>x.NativeMedia),
+                        folders=nativeConsumption.Sum(x=>x.Folders),collections=nativeConsumption.Sum(x=>x.Collections),
+                        cards=nativeConsumption.Sum(x=>x.Cards),nativeCards=nativeConsumption.Sum(x=>x.NativeCards),animeCards=nativeConsumption.Sum(x=>x.AnimeCards)
                     },
                     privateProjection=sharedFamily is null?null:new
                     {

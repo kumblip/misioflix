@@ -281,6 +281,11 @@ public sealed partial class MisioFlixCatalogService
                     if(!source.TryGetValue(key,out var row)||row.type!=type||view.category=="anime"&&!row.anime)
                     {
                         var extra=new UnitedCapture {Caller=caller,Authenticated=(origin,auth,uid),Profile=scope.Profile,Input=input};
+#if UNITED_ENGINE_DEVELOPMENT
+                        // All targeted replacements must consume the exact same
+                        // private archive as the main observation.
+                        if(input.NativeObservation is not null)extra.UseArchive(capture.Archive(_malArchive,uid));
+#endif
                         var scoped=await ReadForAuthenticatedUserAsync(caller,ct,libraryId:Guid.Parse(view.id),carouselFacts:true,united:extra,targetItem:id).ConfigureAwait(false);
                         var replacement=scoped.items.FirstOrDefault(x=>SameGuid(x.id,id)&&x.type==type);
                         if(replacement is null||!extra.Native.TryGetValue(id,out var native)||view.category=="anime"&&!replacement.anime){incompatible=true;continue;}
@@ -504,7 +509,9 @@ public sealed partial class MisioFlixCatalogService
                 if(item is null||!trace.Nfos.TryGetValue((item.Path??string.Empty,type,false),out var nfo))return (false,null);
                 return (true,nfo is null?null:new global::MisioFlix.United.Development.NfoProjectionFields(
                     nfo.OriginalTitle,nfo.DisplayTitle,nfo.Year,nfo.Plot,nfo.Kind,nfo.Genres.ToArray(),nfo.MalId,nfo.SeasonNumber,nfo.AirYear,nfo.AirSeason));
-            },ct)??throw new IOException("United projected NFO values differ from observed source");
+            },ct,capture.Archive(_malArchive,uid)?.PremiereDates)??throw new IOException("United projected NFO values differ from observed source");
+            input.NativeConsumption=global::MisioFlix.United.Development.NativeProjectionConsumption.Check(rows,capture.Native,ct)
+                ??throw new IOException("United projected native values differ from observed source");
             var sourceFlags=observedLanguageSnapshot.Items.ToDictionary(x=>Guid.Parse(x.Key),x=>
                 new global::MisioFlix.United.Development.LanguageSourceRow(Guid.Parse(x.Key),x.Value.pl,x.Value.en,x.Value.partial,x.Value.other_audio,x.Value.other_subtitles));
             input.LanguageConsumption=global::MisioFlix.United.Development.LanguageProjectionConsumption.Check(rows,sourceFlags,ct)
@@ -540,7 +547,8 @@ public sealed partial class MisioFlixCatalogService
                         new(historyRoots.Where(x=>x.Value.LastPlayed.HasValue).ToDictionary(x=>x.Key,x=>
                             new global::MisioFlix.United.Development.PlaybackHistoryInput(x.Value.LastPlayed!.Value,
                                 x.Value.Summary.State,x.Value.Summary.Count,x.Value.Summary.Round,x.Value.Summary.MalPending,x.Value.Summary.MalStatus)),
-                            carouselRules,MisioFlixWatchHistoryService.ObserveStoredPlayback,ObserveStoredCarouselPreferences))):null
+                            carouselRules,MisioFlixWatchHistoryService.ObserveStoredPlayback,ObserveStoredCarouselPreferences),
+                        capture.Archive(_malArchive,uid)?.PremiereDates??new Dictionary<int,string>())):null
 #endif
         };
     }
