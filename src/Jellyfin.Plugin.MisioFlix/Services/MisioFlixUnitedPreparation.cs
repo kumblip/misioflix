@@ -80,11 +80,18 @@ public sealed partial class MisioFlixCatalogService
                 try
                 {
                     var backgroundTicket=UnitedSourceClock.BackgroundTicket(profile);
-                    var saved=await store.PrepareDurableAsync(scope,ct=>BuildUnitedProjectionAsync(caller,origin,auth,user,scope,new UnitedInputPages{Shared=sharedInput},ct,administrator),cancel
+                    var input=new UnitedInputPages{Shared=sharedInput};
+#if UNITED_ENGINE_DEVELOPMENT
+                    input.NativeObservation=new(new global::MisioFlix.United.Development.Scope(server,profile));
+#endif
+                    var saved=await store.PrepareDurableAsync(scope,ct=>BuildUnitedProjectionAsync(caller,origin,auth,user,scope,input,ct,administrator),cancel
 #if UNITED_ENGINE_DEVELOPMENT
                         ,stageReadIndices:true,observeMalLink:()=>_mal.ReadUnitedMalLinkForObservation(user)
 #endif
                         ).ConfigureAwait(false);
+#if UNITED_ENGINE_DEVELOPMENT
+                    if(input.NativeEvidence is null)throw new IOException("United native listing evidence missing");
+#endif
                     sharedInput.Reuse=true;
                     // A change of linked account during preparation must not mark the new account ready.
                     if(saved.IncompatibleLibraries>0)malError=(malError is null?"":malError+"; ")+"Niepełne biblioteki: "+saved.IncompatibleLibraries;

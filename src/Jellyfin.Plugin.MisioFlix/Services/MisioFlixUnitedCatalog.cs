@@ -244,8 +244,17 @@ public sealed partial class MisioFlixCatalogService
             ct.ThrowIfCancellationRequested();var direct=new HashSet<string>(StringComparer.Ordinal);var seen=new HashSet<Guid>();var offset=0;var incompatible=false;
             while(true)
             {
-                using var page=await ReadUnitedPageAsync(origin,$"Items?UserId={Uri.EscapeDataString(uid)}&ParentId={view.id}&Recursive=false&CollapseBoxSetItems=false&EnableImages=false&EnableUserData=false&EnableTotalRecordCount=false&SortBy=SortName&SortOrder=Ascending&StartIndex={offset}&Limit=400",auth,ct,input).ConfigureAwait(false);
+                var path=$"Items?UserId={Uri.EscapeDataString(uid)}&ParentId={view.id}&Recursive=false&CollapseBoxSetItems=false&EnableImages=false&EnableUserData=false&EnableTotalRecordCount=false&SortBy=SortName&SortOrder=Ascending&StartIndex={offset}&Limit=400";
+#if UNITED_ENGINE_DEVELOPMENT
+                if(input.NativeObservation is not null)path=path.Replace("&EnableTotalRecordCount=false","&EnableTotalRecordCount=true",StringComparison.Ordinal);
+#endif
+                using var page=await ReadUnitedPageAsync(origin,path,auth,ct,input).ConfigureAwait(false);
                 var items=Get(page.RootElement,"Items");if(items.ValueKind!=JsonValueKind.Array)throw new HttpRequestException("Invalid United view membership");
+#if UNITED_ENGINE_DEVELOPMENT
+                if(input.NativeObservation is { } observation&&!observation.Page(scope.Profile,
+                    new(global::MisioFlix.United.Development.NativeListingKind.Direct,Guid.Parse(view.id)),offset,items,Get(page.RootElement,"TotalRecordCount"),ct))
+                    throw new HttpRequestException("Incomplete United direct view observation");
+#endif
                 var count=items.GetArrayLength();if(count==0)break;var seenBefore=seen.Count;
                 foreach(var item in items.EnumerateArray())
                 {
@@ -414,6 +423,15 @@ public sealed partial class MisioFlixCatalogService
         if(ReadUnitedCarouselRules(scope.Profile).GetRawText()!=carouselRules.GetRawText())throw new InvalidOperationException("United carousel preferences changed during projection");
         var finalEpoch=UnitedSourceClock.Current(scope.Profile);
         if(sourceEpoch.Active&&(!finalEpoch.Active||sourceEpoch.Shared!=finalEpoch.Shared||sourceEpoch.Native!=finalEpoch.Native||historyEpoch.Profile!=finalEpoch.Profile))throw new InvalidOperationException("United access or private generation changed during projection");
+#if UNITED_ENGINE_DEVELOPMENT
+        if(input.NativeObservation is { } nativeObservation)
+        {
+            if(!preparingAdministrator.HasValue||coldPolicyBefore is null||coldPolicyBefore!=coldPolicyAfter)
+                throw new InvalidOperationException("United native observation policy changed or unavailable");
+            input.NativeEvidence=nativeObservation.Seal(views.Select(v=>Guid.Parse(v.id)).ToArray())
+                ??throw new InvalidOperationException("Incomplete United native listing traversal");
+        }
+#endif
         // An administrator's preparation must NEVER become an authorization proof for the target user's token.
         return new(scope,header,rows,preparingAdministrator.HasValue||background?null:proof)
         {

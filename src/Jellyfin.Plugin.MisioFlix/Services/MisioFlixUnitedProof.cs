@@ -15,6 +15,10 @@ public sealed partial class MisioFlixCatalogService
     {
         private readonly Dictionary<string,string> pages=new(StringComparer.Ordinal);
         internal UnitedSharedInput? Shared;
+#if UNITED_ENGINE_DEVELOPMENT
+        internal global::MisioFlix.United.Development.NativeListingObservation? NativeObservation;
+        internal global::MisioFlix.United.Development.NativeListingEvidence? NativeEvidence;
+#endif
         internal Action<string,double>? Observe;
         internal Action<string,long>? Count;
         internal void Work(string name,long count)=>Count?.Invoke(name,count);

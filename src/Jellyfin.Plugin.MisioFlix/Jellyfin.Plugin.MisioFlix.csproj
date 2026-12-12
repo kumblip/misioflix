@@ -28,6 +28,7 @@
     <Compile Include="../../development/united-engine/EngineStore.cs" Link="EngineStore.cs" />
     <Compile Include="../../development/united-engine/EventIngress.cs" Link="EventIngress.cs" />
     <Compile Include="../../development/united-engine/OwnedSources.cs" Link="OwnedSources.cs" />
+    <Compile Include="../../development/united-engine/NativeListingObservation.cs" Link="NativeListingObservation.cs" />
     <Compile Include="../../development/united-engine/MalSources.cs" Link="MalSources.cs" />
     <Compile Include="../../development/united-engine/MalFull.cs" Link="MalFull.cs" />
     <Compile Include="../../development/united-engine/NfoSources.cs" Link="NfoSources.cs" />
