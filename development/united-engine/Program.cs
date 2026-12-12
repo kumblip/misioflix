@@ -117,6 +117,7 @@ try
     ProjectionViewTests.Run(directory);
     ProjectionStartupTests.Run(directory);
     StartupAccessInputTests.Run();
+    WireEncodingTests.Run();
     Console.WriteLine("All C# engine tests passed.");
 }
 finally{Directory.Delete(directory,true);}

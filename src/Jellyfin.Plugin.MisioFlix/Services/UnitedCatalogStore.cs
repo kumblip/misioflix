@@ -39,10 +39,7 @@ public sealed record UnitedCatalogPacket(int SchemaVersion, string Mode, string?
 {
     // The United wire protocol is independent of Jellyfin's MVC JSON defaults.
     // Explicit nulls are significant (full baseRevision and header removals).
-    internal static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web)
-    {
-        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.Never
-    };
+    internal static readonly JsonSerializerOptions WireJson = UnitedWireEncoding.Create();
     public string? SourceRevision {get;init;}
     public string? AccessRevision {get;init;}
     public bool DiskPersisted {get;init;}

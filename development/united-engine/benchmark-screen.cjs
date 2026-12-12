@@ -3,6 +3,7 @@
 // store/views/IDB and poster renderer, not the full home.js/Jellyfin runtime.
 const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),vm=require('node:vm');
 const {chromium}=require('playwright');
+const {gzipSync,gunzipSync}=require('node:zlib');
 const {fixture,snapshot,packet,header,session}=require('./benchmark-startup.cjs');
 const web=path.resolve(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web');
 const home=fs.readFileSync(path.join(web,'home.js'),'utf8'),posters=fs.readFileSync(path.join(__dirname,'benchmark-posters.cjs'),'utf8');
@@ -17,7 +18,10 @@ const n=15000,data=fixture(n),full=snapshot(data),fullBody=JSON.stringify(packet
 const assets=['united-catalog.js','united-views.js','diagnostics.js'];
 const common={server:session.server,profile:session.profile,revision:full.revision,malAccount:42,reconciliationPending:false};
 const meta={schemaVersion:1,server:session.server,profile:session.profile,malAccount:42,languageRevision:'1',libraries:header.libraries};
-let traffic=[],serverDelay=0,deny=false;
+const fullGzip=gzipSync(fullBody,{level:4});
+assert.equal(gunzipSync(fullGzip).toString('utf8'),fullBody);
+console.log('MF_SCREEN_COMPRESSION '+JSON.stringify({rawBytes:Buffer.byteLength(fullBody),gzipBytes:fullGzip.length,level:4,synthetic:true}));
+let traffic=[],serverDelay=0,deny=false,compressed=false;
 const send=(res,body,type='application/json',cache='no-store',status=200)=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':cache,'Content-Length':Buffer.byteLength(body)});res.end(body);};
 const html='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}.hero{height:40px}.mf-home-shelf-scroll{display:flex;width:100%;height:240px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;margin-bottom:44px}.mf-home-card{flex:0 0 160px;height:240px}.mf-home-poster{display:block;width:160px;height:240px;position:relative}.mf-home-cover{width:100%;height:100%;object-fit:cover}</style>'+assets.map(x=>'<script src="/'+x+'"></script>').join('')+'<script src="/renderer.js"></script><main id="root"></main>';
 const server=http.createServer(async(req,res)=>{
@@ -36,6 +40,11 @@ const server=http.createServer(async(req,res)=>{
   if(url.pathname==='/sync'){kind=r.revision===full.revision?'unchanged':'full';raw=kind==='full'?fullBody:unchangedBody;}
   else if(r.kind==='startup'){kind='startup';raw=JSON.stringify({kind,...common,rows:[],metadataJson:JSON.stringify(meta),resumeDeferred:true});}
   else {kind='latest';const lib=r.key.slice('library:'.length);assert.ok(header.libraries.some(x=>x.id===lib));assert.equal(r.revision,full.revision);raw=JSON.stringify({kind,...common,key:r.key,offset:0,nextOffset:null,rows:data.filter(x=>x.library_ids.includes(lib)).slice(-10).reverse().map(x=>full.entries.get(x.id))});}
+  if(kind==='full'&&compressed){
+   assert.match(req.headers['accept-encoding']||'',/\bgzip\b/);
+   traffic.push({kind,bytes:fullGzip.length});
+   setTimeout(()=>{res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'private, no-store','Content-Encoding':'gzip','Vary':'Accept-Encoding','Content-Length':fullGzip.length});res.end(fullGzip);},serverDelay);return;
+  }
   traffic.push({kind,bytes:Buffer.byteLength(raw)});setTimeout(()=>send(res,raw),kind==='full'?serverDelay:30);
  }catch(e){console.error(e);send(res,'{}','application/json','no-store',500);}
 });
@@ -104,6 +113,18 @@ async function run(page,origin,label,{warm=false,preview=true}={}){
     }finally{if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
    }
   }
+  // Paired cold starts on the same runner. gzip is a fixture-only HTTP
+  // encoding, not a claim about Jellyfin middleware or production security.
+  compressed=true;
+  for(const device of [desktop,mobile]){
+   const samples=device.cpu?1:3;
+   for(let i=0;i<samples;i++){
+    const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-f3b-gzip-'));let browser;
+    try{serverDelay=0;browser=await launch(dir,device);await run(browser.page,origin,'cold-gzip');}
+    finally{if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
+   }
+  }
+  compressed=false;
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-f3a-slow-'));let browser;try{serverDelay=1000;browser=await launch(dir,desktop);await run(browser.page,origin,'synthetic-server-delay');}finally{if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
  }finally{await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});

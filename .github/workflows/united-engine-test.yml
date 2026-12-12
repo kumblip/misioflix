@@ -1,4 +1,4 @@
-name: United — pierwszy ekran F.3a
+name: United — transfer katalogu F.3b.1
 
 on:
   push:
@@ -53,7 +53,7 @@ jobs:
           git fetch --depth=1 origin b6292e6474333537ebdd32f151c6e8a8f8be357a
           git show b6292e6474333537ebdd32f151c6e8a8f8be357a:src/Jellyfin.Plugin.MisioFlix/Web/diagnostics.js > "$RUNNER_TEMP/mf-f2c3e-diagnostics.js"
           MF_POSTER_REFERENCE="$RUNNER_TEMP/mf-f2c3e-diagnostics.js" MF_POSTER_SAMPLES=5 NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-posters.cjs
-      - name: Zintegrowany benchmark pierwszego ekranu F.3a
+      - name: Zintegrowany benchmark pierwszego ekranu F.3b.1 (identity i gzip)
         run: NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node development/united-engine/benchmark-screen.cjs
       - name: Wersja SDK
         run: dotnet --info
