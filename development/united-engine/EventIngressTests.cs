@@ -113,6 +113,23 @@ internal static class EventIngressTests
         using(var db=new SqliteConnection($"Data Source={oldPath};Pooling=False"))
         {db.Open();using var c=db.CreateCommand();c.CommandText=EngineSql.Schema.Replace("CHECK(version=4)","CHECK(version=1)").Replace("VALUES(1,4)","VALUES(1,1)").Replace("root TEXT NOT NULL, source_id TEXT NOT NULL,","root TEXT NOT NULL,");c.ExecuteNonQuery();}
         try{new EngineStore(oldPath).Initialize();throw new Exception("old schema accepted");}catch(InvalidOperationException){}
+        // Compile the actual host's source clock into the executable test
+        // suite, not a build-only fixture with development flags disabled.
+        var clockProfile=Guid.NewGuid();
+        Check(Jellyfin.Plugin.MisioFlix.Services.UnitedSourceClock.CaptureEngineObservationGuard() is null,"inactive source clock has no observation");
+        Jellyfin.Plugin.MisioFlix.Services.UnitedSourceClock.SetActive(true);
+        var sourceGuard=Jellyfin.Plugin.MisioFlix.Services.UnitedSourceClock.CaptureEngineObservationGuard()??throw new Exception("Missing source guard");
+        foreach(var reason in new[]{"united-prepared","united-background","carousel-time"})
+            Jellyfin.Plugin.MisioFlix.Services.UnitedSourceClock.NotifyProfile(clockProfile,reason);
+        Check(sourceGuard(),"derived publications do not invalidate source observation");
+        Jellyfin.Plugin.MisioFlix.Services.UnitedSourceClock.NotifyProfile(clockProfile,"mal");
+        Check(!sourceGuard(),"MAL notice invalidates captured source observation");
+        var sharedGuard=Jellyfin.Plugin.MisioFlix.Services.UnitedSourceClock.CaptureEngineObservationGuard()??throw new Exception("Missing shared guard");
+        Jellyfin.Plugin.MisioFlix.Services.UnitedSourceClock.TouchShared("nfo-file");
+        Check(!sharedGuard(),"shared NFO notice invalidates captured source observation");
+        var stopGuard=Jellyfin.Plugin.MisioFlix.Services.UnitedSourceClock.CaptureEngineObservationGuard()??throw new Exception("Missing stop guard");
+        Jellyfin.Plugin.MisioFlix.Services.UnitedSourceClock.SetActive(false);
+        Check(!stopGuard()&&Jellyfin.Plugin.MisioFlix.Services.UnitedSourceClock.CaptureEngineObservationGuard() is null,"source clock stop revokes observation");
         Console.WriteLine("All C# ingress tests passed.");
     }
 }
