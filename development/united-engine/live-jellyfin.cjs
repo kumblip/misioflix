@@ -429,7 +429,14 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
    '  args=(sys.argv[2],profile)',
    '  edges=list(db.execute("SELECT kind,source_id,root_id FROM united_preparation_dependency_map WHERE server=? AND profile=?",args))',
    '  assert len(edges)==n and db.execute("SELECT revision FROM united_preparation_receipt WHERE server=? AND profile=?",args).fetchone()==(revision,)',
-   '  out.append({"profile":profile,"edges":edges})',
+   '  receipt=json.loads(db.execute("SELECT payload FROM united_preparation_receipt WHERE server=? AND profile=?",args).fetchone()[0])["Consumption"]',
+   '  stored=db.execute("SELECT json FROM source_records WHERE domain=\'watchlist\' AND owner=? AND record_key=\'state\'",(profile,)).fetchone()',
+   '  planned={k.replace("-",""):v for k,v in json.loads(stored[0])["Entries"].items()} if stored else {}',
+   '  rows=list(db.execute("SELECT item,personal_json FROM profile_items WHERE server=? AND profile=?",args))',
+   '  projected={item:json.loads(raw)["plannedAt"] for item,raw in rows if "plannedAt" in json.loads(raw)}',
+   '  assert projected=={item:planned[item] for item,_ in rows if item in planned}',
+   '  assert receipt["WatchlistEntries"]==len(planned) and receipt["ProjectedPlans"]==len(projected)',
+   '  out.append({"profile":profile,"edges":edges,"consumption":receipt})',
    ' assert db.execute("SELECT count(*) FROM united_dependency WHERE server=?",(sys.argv[2],)).fetchone()[0]==0',
    ' print(json.dumps(out))'
  ].join('\n'),process.env.MF_LIVE_WORK,server],{encoding:'utf8'}));
@@ -438,6 +445,13 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.ok(adminEdges.some(e=>e[0]===1&&e[1]===id&&e[2]===id));
  assert.ok(adminEdges.some(e=>e[0]===2&&e[1]===id&&e[2]===id));
  assert.ok(!limitedEdges.some(e=>e[1]===id));
+ const adminConsumption=privateAudit.find(x=>x.profile===admin.id).consumption;
+ const limitedConsumption=privateAudit.find(x=>x.profile===limited.id).consumption;
+ assert.equal(adminConsumption.WatchlistEntries,1);assert.equal(adminConsumption.ProjectedPlans,1);
+ assert.equal(limitedConsumption.WatchlistEntries,0);assert.equal(limitedConsumption.ProjectedPlans,0);
+ assert.equal(adminConsumption.LinkedMalRecords,0);assert.equal(limitedConsumption.LinkedMalRecords,0);
+ assert.deepEqual(familyPrepared.checkpointReadiness.privateProjection,{profiles:2,watchlistEntries:1,projectedPlans:1,linkedMalRecords:0,historicalMalProfiles:0});
+ console.log('MF_LIVE_PRIVATE_CONSUMPTION '+JSON.stringify({admin:adminConsumption,limited:limitedConsumption,authoritative:false}));
  console.log('MF_LIVE_PRIVATE_DEPENDENCIES '+JSON.stringify({admin:{...adminDeps,profile:undefined},limited:{...limitedDeps,profile:undefined}}));
  const externalMap=familyPrepared.sharedExternal;
  assert.ok(externalMap.nfoPresent>=27&&externalMap.nfoCandidates>externalMap.nfoPresent);
