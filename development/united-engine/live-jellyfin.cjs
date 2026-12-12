@@ -81,7 +81,15 @@ async function liveWeb(user,label,context,first=false){
   console.log('MF_LIVE_WEB '+JSON.stringify({label,readyAt,firstCard,firstPoster,proposalCards,libraryCards:libraryMarks,stats:await page.evaluate(()=>window.MisioFlixUnitedStats()),syncs,syncRequests}));
  }catch(e){await diagnose();throw e;}
  // Flush real IndexedDB writes before reloading the document.
- await page.evaluate(async()=>{if(window.MisioFlixSyncUnitedNow&&!await window.MisioFlixSyncUnitedNow())throw Error('durable sync failed');});
+ // A native UI transition or source notice may abort the current flight.
+ // Retry ONLY a superseded AbortError, never a storage failure, and still
+ // require flushDurable=true. Reload must use the persisted revision below.
+ for(let attempt=0;;attempt++){
+  try{
+   await page.evaluate(async()=>{if(typeof window.MisioFlixSyncUnitedNow!=='function'||!await window.MisioFlixSyncUnitedNow())throw Error('durable sync failed');});
+   break;
+  }catch(e){if(attempt>=3||!String(e).includes('AbortError'))throw e;await sleep(250*(attempt+1));}
+ }
  await page.close();
 }
 (async()=>{

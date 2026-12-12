@@ -50,7 +50,7 @@ internal sealed partial class EngineStore
         }
         return new(HeaderCanonical(node),libraries,mal);
     }
-    private static string RevisionFromHashes(SqliteConnection db,SqliteTransaction tx,Scope scope,string header,int count,CancellationToken cancel)
+    internal static string RevisionFromHashes(SqliteConnection db,SqliteTransaction tx,Scope scope,string header,int count,CancellationToken cancel)
     {
         if(count<0||count>FullProjectionCodec.MaxRows)throw new InvalidDataException("Invalid profile row count");
         var manifest=new StringBuilder(ProjectionRowCodec.Hash(header)).Append('\n');int seen=0;

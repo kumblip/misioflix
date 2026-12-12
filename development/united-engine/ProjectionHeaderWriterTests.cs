@@ -184,6 +184,23 @@ internal static class ProjectionHeaderWriterTests
         Check(store.Commit(batchA,prepared,Apply)==CommitResult.Superseded,"stale write refused");
         var reopened=new EngineStore(path,32);reopened.Initialize();
         Check(reopened.GetState(a)==store.GetState(a)&&Rev(a)==written.Revision,"reopen durable state");
+        // Boundary of the actual SQLite revision writer, not only the
+        // JSON codec: verify 60k ordered hashes and reject 60,001.
+        using(var large=new SqliteConnection("Data Source=:memory:"))
+        {
+            large.Open();
+            Exec(large,null,"CREATE TABLE profile_items(server TEXT,profile TEXT,item TEXT,row_hash TEXT,PRIMARY KEY(server,profile,item)) WITHOUT ROWID");
+            using var tx=large.BeginTransaction();
+            var hash=new string('a',64);
+            Exec(large,tx,"WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<60000) INSERT INTO profile_items SELECT $s,$p,printf('%032x',i),$h FROM seq",
+                ("$s",a.S),("$p",a.P),("$h",hash));
+            var manifestText=new System.Text.StringBuilder(Hash("{}")).Append('\n');
+            for(int i=1;i<=FullProjectionCodec.MaxRows;i++)manifestText.Append(i.ToString("x32",System.Globalization.CultureInfo.InvariantCulture)).Append(':').Append(hash).Append('\n');
+            Check(EngineStore.RevisionFromHashes(large,tx,a,"{}",FullProjectionCodec.MaxRows,CancellationToken.None)==Hash(manifestText.ToString()),"actual SQLite revision writer accepts exactly 60000 rows");
+            bool over=false;try{EngineStore.RevisionFromHashes(large,tx,a,"{}",FullProjectionCodec.MaxRows+1,CancellationToken.None);}catch(InvalidDataException){over=true;}
+            Check(over,"actual SQLite revision writer rejects 60001 rows");
+            tx.Rollback();
+        }
         Console.WriteLine("All C# projection header writer tests passed.");
     }
 }
