@@ -20,6 +20,7 @@ public sealed partial class MisioFlixCatalogService
         internal global::MisioFlix.United.Development.NativeListingEvidence? NativeEvidence;
         internal global::MisioFlix.United.Development.NativeFamilyEvidence? NativeFamilyEvidence;
         internal global::MisioFlix.United.Development.NativeResumeEvidence? NativeResumeEvidence;
+        internal global::MisioFlix.United.Development.ExternalCatalogEvidence? ExternalEvidence;
 #endif
         internal Action<string,double>? Observe;
         internal Action<string,long>? Count;
@@ -92,6 +93,9 @@ public sealed partial class MisioFlixCatalogService
         private readonly Dictionary<string,UnitedFileState> files=new(OperatingSystem.IsWindows()?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal);
         internal readonly Dictionary<(string Path,string Type,bool RequireMalId),LocalNfo?> Nfos=new();
         internal readonly Dictionary<Guid,string[]> PhysicalMemberships=new();
+#if UNITED_ENGINE_DEVELOPMENT
+        internal global::MisioFlix.United.Development.NfoContentObservation? NfoObservation;
+#endif
         internal UnitedSourceTrace(){previous=Slot.Value;Slot.Value=this;}
         public void Dispose()=>Slot.Value=previous;
         internal void Invalidate()=>valid=false;
@@ -99,6 +103,11 @@ public sealed partial class MisioFlixCatalogService
         private bool Reserve(long count){bytes+=count;return valid=valid&&bytes<=8L*1024*1024;}
         internal void Track(string path)
         {
+#if UNITED_ENGINE_DEVELOPMENT
+            // Independent of the legacy 8 MB proof budget.
+            if(NfoObservation is not null&&Path.GetExtension(path).Equals(".nfo",StringComparison.OrdinalIgnoreCase))
+                NfoObservation.Track(path);
+#endif
             if(!valid||files.ContainsKey(path))return;
             var value=UnitedFile(path);if(value is null){Invalidate();return;}
             if(Reserve(2L*path.Length+160))files.Add(path,value);

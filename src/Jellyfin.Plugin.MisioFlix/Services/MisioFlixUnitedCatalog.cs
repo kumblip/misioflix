@@ -212,6 +212,18 @@ public sealed partial class MisioFlixCatalogService
     {
         await EnsureLanguageIndexAsync(ct).ConfigureAwait(false);
         using var trace=new UnitedSourceTrace();
+#if UNITED_ENGINE_DEVELOPMENT
+        var observedLanguageSnapshot=_languageIndex;
+        global::MisioFlix.United.Development.LanguageContentEvidence? languageBefore=null;
+        string? configurationBefore=null;
+        if(input.NativeObservation is not null)
+        {
+            trace.NfoObservation=new(ct);
+            configurationBefore=UnitedCatalogConfigurationDigest();
+            languageBefore=await ReadUnitedLanguageEvidenceAsync(observedLanguageSnapshot,ct).ConfigureAwait(false);
+            if(configurationBefore is null||languageBefore is null)throw new IOException("United external source observation incomplete");
+        }
+#endif
         var sourceEpoch=UnitedSourceClock.Current(scope.Profile);
         var carouselRules=ReadUnitedCarouselRules(scope.Profile);
         var beforeSources=CaptureUnitedExternal(uid);
@@ -468,6 +480,17 @@ public sealed partial class MisioFlixCatalogService
         if(proof is not null&&beforeSources?.Stamp(exceptSharedMetadata:true) is { } nfoIndependent&&nfoIndependent==afterSources?.Stamp(exceptSharedMetadata:true))
             proof=proof with {SharedRevision=sourceEpoch.Shared,NfoIndependent=nfoIndependent,NfoMalIndependent=afterSources?.Stamp(exceptMal:true,exceptSharedMetadata:true)};
         if(ReadUnitedCarouselRules(scope.Profile).GetRawText()!=carouselRules.GetRawText())throw new InvalidOperationException("United carousel preferences changed during projection");
+#if UNITED_ENGINE_DEVELOPMENT
+        if(trace.NfoObservation is { } nfoObservation)
+        {
+            var nfoEvidence=nfoObservation.Seal();
+            var languageAfter=await ReadUnitedLanguageEvidenceAsync(observedLanguageSnapshot,ct).ConfigureAwait(false);
+            if(nfoEvidence is null||languageBefore is null||languageBefore!=languageAfter||
+               !ReferenceEquals(flags,observedLanguageSnapshot)||configurationBefore is null||configurationBefore!=UnitedCatalogConfigurationDigest())
+                throw new IOException("United external source observation changed");
+            input.ExternalEvidence=new(new(scope.Server,scope.Profile),nfoEvidence,languageBefore,configurationBefore);
+        }
+#endif
         var finalEpoch=UnitedSourceClock.Current(scope.Profile);
         if(sourceEpoch.Active&&(!finalEpoch.Active||sourceEpoch.Shared!=finalEpoch.Shared||sourceEpoch.Native!=finalEpoch.Native||historyEpoch.Profile!=finalEpoch.Profile))throw new InvalidOperationException("United access or private generation changed during projection");
 #if UNITED_ENGINE_DEVELOPMENT

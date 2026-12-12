@@ -57,6 +57,16 @@ public sealed class PluginConfiguration : BasePluginConfiguration
 
     // Only local loopback is allowed by CatalogService. Keep the server port here.
     public string JellyfinLoopbackUrl { get; set; } = "http://127.0.0.1:8096";
+
+    // One allowlist for the experimental producer and configuration observer.
+    // Never serialize the OAuth settings into the source fingerprint.
+    internal byte[] UnitedCatalogSourceBytes()=>System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        Enabled,WebMalEnabled,WebLanguageFlagsEnabled,WebLocalWatchEnabled,
+        LibraryPathsConfigured,LibraryPathsRevision,LibraryPaths,AnimeRoot,AnimeOriginalRoot,JellyfinLoopbackUrl,
+        RecommendationSets,RecommendationGenres,HomeCarouselOrder,HiddenHomeCarousels,
+        AutoSyncNfoCollections,AutoRefreshLanguageFlags
+    });
 }
 
 

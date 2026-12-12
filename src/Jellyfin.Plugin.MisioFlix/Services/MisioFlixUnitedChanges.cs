@@ -162,7 +162,11 @@ public sealed class MisioFlixUnitedChanges : IHostedService
     {
         var config=Plugin.Instance?.Configuration;if(config is null)return;
         // Fingerprint only catalog-relevant configuration, not token/secret fields.
+#if UNITED_ENGINE_DEVELOPMENT
+        var stamp=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(config.UnitedCatalogSourceBytes()));
+#else
         var stamp=JsonSerializer.Serialize(new{config.Enabled,config.LibraryPathsConfigured,config.LibraryPathsRevision,config.LibraryPaths,config.AnimeRoot,config.AnimeOriginalRoot,config.JellyfinLoopbackUrl,config.RecommendationSets,config.RecommendationGenres,config.HomeCarouselOrder,config.HiddenHomeCarousels});
+#endif
         var rebuild=Interlocked.Exchange(ref _rebuildNfoWatchers,0)!=0;
         if(!rebuild&&stamp==_configurationStamp)return;
         var changed=_configurationStamp is not null;_configurationStamp=stamp;

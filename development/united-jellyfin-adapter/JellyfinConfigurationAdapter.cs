@@ -10,12 +10,6 @@ internal sealed class JellyfinConfigurationAdapter(ConfigurationObservation obse
     internal IngressResult Observe(PluginConfiguration c)
     {
         ArgumentNullException.ThrowIfNull(c);
-        return observation.Observe(JsonSerializer.SerializeToUtf8Bytes(new
-        {
-            c.Enabled,c.LibraryPathsConfigured,c.LibraryPathsRevision,c.LibraryPaths,
-            c.AnimeRoot,c.AnimeOriginalRoot,c.JellyfinLoopbackUrl,
-            c.RecommendationSets,c.RecommendationGenres,c.HomeCarouselOrder,c.HiddenHomeCarousels,
-            c.AutoSyncNfoCollections,c.AutoRefreshLanguageFlags
-        }));
+        return observation.Observe(c.UnitedCatalogSourceBytes());
     }
 }

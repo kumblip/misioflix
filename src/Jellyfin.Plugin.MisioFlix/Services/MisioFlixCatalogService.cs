@@ -1849,6 +1849,42 @@ public sealed partial class MisioFlixCatalogService
         finally { LanguageFlagsGate.Release(); }
     }
 
+#if UNITED_ENGINE_DEVELOPMENT
+    private static string? UnitedCatalogConfigurationDigest()
+    {
+        var config=Plugin.Instance?.Configuration;
+        return config is null?null:Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(config.UnitedCatalogSourceBytes()));
+    }
+
+    private async Task<global::MisioFlix.United.Development.LanguageContentEvidence?> ReadUnitedLanguageEvidenceAsync(LanguageIndexSnapshot expected,CancellationToken cancel)
+    {
+        await LanguageFlagsGate.WaitAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            if(!ReferenceEquals(expected,_languageIndex))return null;
+            string? raw=null;
+            try
+            {
+                using var stream=File.OpenRead(_languageFlagsPath);
+                if(stream.Length>128L*1024*1024)throw new IOException("United language source budget exceeded");
+                using var reader=new StreamReader(stream);
+                raw=await reader.ReadToEndAsync(cancel).ConfigureAwait(false);
+            }
+            catch(FileNotFoundException){}
+            catch(DirectoryNotFoundException){}
+            var rows=new List<global::MisioFlix.United.Development.LanguageSourceRow>(expected.Items.Count);
+            foreach(var (key,value) in expected.Items)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if(!Guid.TryParse(key,out var id)||!Guid.TryParse(value.id,out var actual)||actual!=id)return null;
+                rows.Add(new(id,value.pl,value.en,value.partial,value.other_audio,value.other_subtitles));
+            }
+            return global::MisioFlix.United.Development.LanguageContentObservation.Observe(raw,expected.UpdatedUtc,rows,cancel);
+        }
+        finally{LanguageFlagsGate.Release();}
+    }
+#endif
+
     private async Task SaveLanguageIndexUnderGateAsync(CancellationToken cancel,
         Dictionary<string, LanguageFlagInfo>? replacing = null, DateTimeOffset? refreshedUtc = null)
     {
@@ -3104,11 +3140,25 @@ public sealed partial class MisioFlixCatalogService
             };
             if (requireMalId && !identityFile) continue;
             LocalNfo ScopeIdentity(LocalNfo value) => identityFile ? value : value with { MalId = null };
-            if (!File.Exists(file)) continue;
+            byte[]? observedBytes=null;
+            bool strict=false;
+#if UNITED_ENGINE_DEVELOPMENT
+            if(UnitedSourceTrace.Current?.NfoObservation is { } observation)
+            {
+                strict=true;
+                observedBytes=observation.Read(file);
+                if(observedBytes is null)continue;
+            }
+#endif
+            if (!strict&&!File.Exists(file)) continue;
             try
             {
                 var info = new FileInfo(file);
-                if (info.Length > 3_000_000) continue;
+                if (info.Length > 3_000_000)
+                {
+                    if(strict)throw new IOException("United NFO content budget exceeded");
+                    continue;
+                }
                 // File.Exists + FileInfo check stay in place on EVERY read.
                 // An edited NFO invalidates the parsed value by length/time.
                 // Failures are NEVER cached; a temporarily locked NFO is retried.
@@ -3122,14 +3172,14 @@ public sealed partial class MisioFlixCatalogService
                         () => new TechnicalNfoIndex.Entry(length, stamp, created, value.OriginalTitle, value.DisplayTitle,
                             value.Year, value.Genres.ToArray(), value.MalId));
                 }
-                if (ParsedNfoCache.TryGetValue(file, out var cached) &&
+                if (!strict&&ParsedNfoCache.TryGetValue(file, out var cached) &&
                     cached.Length == length && cached.ModifiedUtc == stamp && cached.CreatedUtc == created)
                 {
                     RememberCompact(cached.Parsed);
                     if (requireMalId && !cached.Parsed.MalId.HasValue) continue;
                     return ScopeIdentity(copyGenres ? cached.Parsed with { Genres = new List<string>(cached.Parsed.Genres) } : cached.Parsed);
                 }
-                if (technicalIndex is not null && technicalGeneration >= 0 &&
+                if (!strict&&technicalIndex is not null && technicalGeneration >= 0 &&
                     technicalIndex.TryRead(technicalGeneration, technicalItem, file, info, out var compact) && compact is not null)
                 {
                     if (requireMalId && !compact.MalId.HasValue) continue;
@@ -3143,10 +3193,15 @@ public sealed partial class MisioFlixCatalogService
                     MaxCharactersInDocument = 3_000_000,
                     IgnoreComments = true
                 };
-                using var xmlReader = XmlReader.Create(file, xmlSettings);
+                using var observedStream=observedBytes is null?null:new MemoryStream(observedBytes,writable:false);
+                using var xmlReader=observedStream is null?XmlReader.Create(file,xmlSettings):XmlReader.Create(observedStream,xmlSettings);
                 var doc = XDocument.Load(xmlReader);
                 var nfo = doc.Root;
-                if (nfo is null) continue;
+                if (nfo is null)
+                {
+                    if(strict)throw new XmlException("United NFO root missing");
+                    continue;
+                }
                 string V(string name) => nfo.Element(name)?.Value.Trim() ?? string.Empty;
                 var tags = nfo.Elements("tag").Select(e => e.Value.Trim()).ToArray();
                 var kind = tags.FirstOrDefault(t => t.StartsWith("Typ:", StringComparison.OrdinalIgnoreCase));
@@ -3170,8 +3225,10 @@ public sealed partial class MisioFlixCatalogService
                     (nfo.Element("anime") is { } animeFlag &&
                         !new[]{"false","0","no","nie"}.Contains(animeFlag.Value.Trim(),StringComparer.OrdinalIgnoreCase)),
                     airYear, airSeason);
+                // Strict preparation consumes exactly the verified bytes;
+                // do not populate timestamp-only caches from this read.
                 // Do not cache data if the file was rewritten while parsing.
-                try
+                if(!strict)try
                 {
                     var after = new FileInfo(file);
                     if (after.Length == length && after.LastWriteTimeUtc == stamp && after.CreationTimeUtc == created)
@@ -3186,9 +3243,9 @@ public sealed partial class MisioFlixCatalogService
                 if (requireMalId && !parsed.MalId.HasValue) continue;
                 return ScopeIdentity(parsed);
             }
-            catch (XmlException) { UnitedSourceTrace.Current?.Invalidate(); /* Invalid NFO: no guessing */ }
-            catch (IOException) { UnitedSourceTrace.Current?.Invalidate(); /* File in use: retry next request */ }
-            catch (UnauthorizedAccessException) { UnitedSourceTrace.Current?.Invalidate(); /* No access to NFO */ }
+            catch (XmlException) { if(strict)throw;UnitedSourceTrace.Current?.Invalidate(); /* Invalid NFO: no guessing */ }
+            catch (IOException) { if(strict)throw;UnitedSourceTrace.Current?.Invalidate(); /* File in use: retry next request */ }
+            catch (UnauthorizedAccessException) { if(strict)throw;UnitedSourceTrace.Current?.Invalidate(); /* No access to NFO */ }
         }
         return null;
     }

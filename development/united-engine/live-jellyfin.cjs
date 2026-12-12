@@ -364,6 +364,32 @@ async function liveWeb(user,label,context,first=false){
  const nativeNext=(await req('/Shows/NextUp?UserId='+admin.id+'&EnableUserData=true&EnableTotalRecordCount=true&StartIndex=0&Limit=200',{token:admin.token})).data;
  assert.equal(resumeAdmin.nextUpRows,nativeNext.TotalRecordCount);
  console.log('MF_LIVE_NATIVE_RESUME '+JSON.stringify({admin:{...resumeAdmin,profile:undefined},limited:{...resumeLimited,profile:undefined}}));
+ const externalAdmin=familyPrepared.externalSources.find(x=>compact(x.profile)===admin.id),externalLimited=familyPrepared.externalSources.find(x=>compact(x.profile)===limited.id);
+ assert.ok(externalAdmin.nfoPresent>=24&&externalLimited.nfoPresent>=12,'expected real NFO candidate contents');
+ assert.ok(externalAdmin.nfoCandidates>=externalAdmin.nfoPresent&&externalLimited.nfoCandidates>=externalLimited.nfoPresent);
+ assert.equal(externalAdmin.languageFilePresent,true);assert.ok(externalAdmin.languageRecords>=24);
+ assert.equal(externalAdmin.languageRecords,externalLimited.languageRecords,'shared language index observation');
+ console.log('MF_LIVE_EXTERNAL_CONTENT '+JSON.stringify({admin:{...externalAdmin,profile:undefined},limited:{...externalLimited,profile:undefined}}));
+ // The legacy index loader is allowed to keep RAM when disk is corrupt.
+ // Administrative preparation must never attest that situation as complete.
+ function languageFault(restore){
+  execFileSync('sudo',['python3','-c',[
+   'import glob, pathlib, sys',
+   'files=glob.glob(sys.argv[1]+"/config/**/language-flags-index.json",recursive=True)',
+   'assert len(files)==1',
+   'p=pathlib.Path(files[0]); backup=p.with_suffix(".ci-backup")',
+   'if sys.argv[2]=="1": p.write_bytes(backup.read_bytes()); backup.unlink()',
+   'else: backup.write_bytes(p.read_bytes()); p.write_text("{",encoding="utf-8")'
+  ].join('\n'),process.env.MF_LIVE_WORK,restore?'1':'0'],{stdio:'ignore'});
+ }
+ try{
+  languageFault(false);
+  const bad=await post('/MisioFlix/api/catalog/united/prepare?refresh=false',undefined,admin.token);
+  assert.equal(bad.data.complete,false);assert.equal(bad.data.externalSources.length,0);
+ }finally{languageFault(true);}
+ const repaired=await post('/MisioFlix/api/catalog/united/prepare?refresh=false',undefined,admin.token);
+ assert.ok(repaired.data.complete,JSON.stringify(repaired.data));
+ console.log('MF_LIVE_EXTERNAL_CONTENT_RECOVERY '+JSON.stringify({corruptLanguageRefused:true,restored:true}));
  console.log('MF_LIVE_COMPLETE '+JSON.stringify({partialReady,strictPartial:process.env.MF_REQUIRE_LIVE_PARTIAL==='1'}));
  if(!partialReady&&process.env.MF_REQUIRE_LIVE_PARTIAL==='1')throw Error('F.4c release gate: live bounded partial producer not integrated');
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

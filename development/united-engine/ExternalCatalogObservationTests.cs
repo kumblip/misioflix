@@ -1,0 +1,40 @@
+using System.Text.Json;
+namespace MisioFlix.United.Development;
+internal static class ExternalCatalogObservationTests
+{
+    internal static void Run(string directory)
+    {
+        void Check(bool yes,string label){if(!yes)throw new Exception("External content: "+label);Console.WriteLine("PASS external content: "+label);}
+        var folder=Path.Combine(directory,"external-content-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
+        try
+        {
+            var path=Path.Combine(folder,"movie.nfo");var absent=Path.Combine(folder,"season.nfo");
+            File.WriteAllText(path,"<movie>A</movie>");
+            NfoContentObservation New()=>new(CancellationToken.None);
+            NfoContentEvidence? Complete(){var o=New();o.Track(absent);o.Track(path);_=o.Read(path);return o.Seal();}
+            var first=Complete();Check(first is {Candidates:2,Present:1}&&first==Complete(),"NFO content and absent candidate stable");
+            var changed=New();changed.Track(path);var stamp=File.GetLastWriteTimeUtc(path);
+            File.WriteAllText(path,"<movie>B</movie>");File.SetLastWriteTimeUtc(path,stamp);
+            Check(changed.Seal() is null&&Complete()!=first,"same-size same-timestamp NFO edit detected");
+            var during=New();during.Track(path);File.WriteAllText(path,"<movie>C</movie>");bool refused=false;
+            try{_=during.Read(path);}catch(IOException){refused=true;}
+            Check(refused,"NFO bytes must match prior observation");
+            var created=New();created.Track(absent);File.WriteAllText(absent,"<season/>");
+            Check(created.Seal() is null,"new fallback candidate detected");
+            var deleted=New();deleted.Track(absent);File.Delete(absent);Check(deleted.Seal() is null,"removed candidate detected");
+            var id=Guid.NewGuid();var at=DateTimeOffset.UnixEpoch;
+            var row=new LanguageSourceRow(id,"audio",null,true,null,false);
+            string Disk(string? pl="audio",bool partial=true,DateTimeOffset? updated=null)=>JsonSerializer.Serialize(new{Schema=2,UpdatedUtc=updated??at,Items=new Dictionary<Guid,object>{{id,new{id=id.ToString("N"),pl,en=(string?)null,partial,other_audio=(bool?)null,other_subtitles=false}}}});
+            var language=LanguageContentObservation.Observe(Disk(),at,[row]);
+            Check(language is {Count:1,FilePresent:true}&&language==LanguageContentObservation.Observe(Disk(),at,[row]),"language disk and RAM match");
+            Check(LanguageContentObservation.Observe(Disk("both"),at,[row]) is null&&LanguageContentObservation.Observe(Disk(partial:false),at,[row]) is null,"same revision differing language content refused");
+            Check(LanguageContentObservation.Observe(Disk(updated:at.AddSeconds(1)),at,[row]) is null,"different language generation refused");
+            Check(LanguageContentObservation.Observe(Disk(),at,[]) is null&&LanguageContentObservation.Observe(null,at,[row]) is null,"missing source or missing memory row refused");
+            Check(LanguageContentObservation.Observe("{",null,[]) is null&&LanguageContentObservation.Observe("{}",null,[]) is null,"malformed language file is not empty");
+            Check(LanguageContentObservation.Observe(null,null,[]) is {Count:0,FilePresent:false},"absent initial empty index allowed");
+            Check(LanguageContentObservation.Observe(Disk(),at,[row,row]) is null,"duplicate language IDs refused");
+            Console.WriteLine("All C# external catalog observation tests passed.");
+        }
+        finally{Directory.Delete(folder,true);}
+    }
+}
