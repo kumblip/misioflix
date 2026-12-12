@@ -605,8 +605,8 @@ public sealed partial class UnitedCatalogStore
                 {
                     if(!MisioFlixUnitedChanges.ExperimentalIngressActive)throw new IOException("United experimental ingress unavailable");
                     using var db=OpenDatabase(true);using var tx=db.BeginTransaction(deferred:false);
-                    MisioFlix.United.Development.EngineStore.StageUnsealedReadIndices(db,tx,
-                        new MisioFlix.United.Development.Scope(scope.Server,scope.Profile),
+                    global::MisioFlix.United.Development.EngineStore.StageUnsealedReadIndices(db,tx,
+                        new global::MisioFlix.United.Development.Scope(scope.Server,scope.Profile),
                         saved.Revision,saved.HeaderJson,saved.Entries.Count,cancel);
                     cancel.ThrowIfCancellationRequested();tx.Commit();
                 }
