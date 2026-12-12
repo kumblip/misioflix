@@ -387,6 +387,43 @@ public sealed partial class MisioFlixCatalogService
             }
             rows.Add(JsonSerializer.SerializeToElement(node));
         }
+#if UNITED_ENGINE_DEVELOPMENT
+        if(input.NativeObservation is not null)
+        {
+            // The main listing intentionally omits episodes. One separate
+            // authorized traversal per profile, only in admin preparation.
+            // No per-series HTTP round trips and no copies of episode rows.
+            var family=new global::MisioFlix.United.Development.NativeFamilyObservation(
+                new(scope.Server,scope.Profile),roots.ToDictionary(x=>Guid.Parse(x.id),x=>x.type=="Series"),
+                source.Values.Where(x=>x.type=="Season").ToDictionary(x=>Guid.Parse(x.id),x=>Guid.Parse(x.parent_series_id)));
+            foreach(var (root,found) in memberships)
+                if(!family.CollectionMembership(scope.Profile,root,found,ct))
+                    throw new InvalidOperationException("United collection observation incomplete");
+            int offset=0;
+            while(true)
+            {
+                ct.ThrowIfCancellationRequested();
+                using var episodePage=await GetJsonAsync(origin,
+                    $"Items?UserId={Uri.EscapeDataString(uid)}&Recursive=true&IncludeItemTypes=Episode&EnableUserData=true&EnableImages=false&EnableTotalRecordCount=true&SortBy=SortName&SortOrder=Ascending&StartIndex={offset}&Limit=400",auth,ct).ConfigureAwait(false);
+                var items=Get(episodePage.RootElement,"Items");
+                if(items.ValueKind!=JsonValueKind.Array)throw new HttpRequestException("Invalid United episode observation");
+                var addresses=new List<global::MisioFlix.United.Development.NativeEpisodeAddress>();
+                foreach(var item in items.EnumerateArray())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||
+                       _library.GetItemById(id) is not MediaBrowser.Controller.Entities.TV.Episode ep)
+                        throw new InvalidOperationException("United episode identity unavailable");
+                    addresses.Add(new(ep.Id,ep.SeriesId,ep.SeasonId,ep.IndexNumber,ep.ParentIndexNumber));
+                }
+                if(!family.Page(scope.Profile,offset,items,Get(episodePage.RootElement,"TotalRecordCount"),addresses,ct))
+                    throw new HttpRequestException("Incomplete United episode observation");
+                if(addresses.Count==0)break;
+                offset=checked(offset+addresses.Count);
+            }
+            input.NativeFamilyEvidence=family.Seal()??throw new InvalidOperationException("Incomplete United family observation");
+        }
+#endif
         var finalViews=await GetHomeLibrariesAsync(origin,auth,uid,ct).ConfigureAwait(false);
         if(!views.OrderBy(x=>x.id).SequenceEqual(finalViews.OrderBy(x=>x.id))||_mal.LinkedMalAccountId(uid)!=linked||flags.Revision!=catalog.languageRevision||_languageIndex.Revision!=flags.Revision)
             throw new InvalidOperationException("United source generation changed");

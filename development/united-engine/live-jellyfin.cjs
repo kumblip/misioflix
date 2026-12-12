@@ -334,6 +334,25 @@ async function liveWeb(user,label,context,first=false){
  assert.equal(watchEvents(recovered).length,watchEvents(preFault).length+1);
  assert.ok(Object.keys(source(recovered,'watchlist').Entries).some(k=>compact(k)===id));
  console.log('MF_LIVE_OWNED_RECOVERY '+JSON.stringify({retry:true,oneEvent:true}));
+ // Add an actual series only now, so the existing 24-movie scenarios remain
+ // unchanged. The limited profile must not observe episodes in this library.
+ const tvQuery=new URLSearchParams({name:'MF Fixture C',collectionType:'tvshows',paths:'/media/C',refreshLibrary:'false'});
+ await post('/Library/VirtualFolders?'+tvQuery,{LibraryOptions:{EnableRealtimeMonitor:false,EnableInternetProviders:false,MetadataFetchers:[],ImageFetchers:[],SaveLocalMetadata:false}},admin.token);
+ await post('/Library/Refresh',undefined,admin.token);
+ const episodes=await wait('two scanned episodes',async()=>{const r=await req('/Items?Recursive=true&IncludeItemTypes=Episode&UserId='+admin.id,{token:admin.token});return r.data?.Items?.length===2?r.data.Items:null;},180000);
+ const limitedEpisodes=await req('/Items?Recursive=true&IncludeItemTypes=Episode&UserId='+limited.id,{token:limited.token});assert.equal(limitedEpisodes.data.Items.length,0);
+ await post('/Users/'+admin.id+'/PlayedItems/'+compact(episodes[0].Id),undefined,admin.token);
+ // Metadata scan and playback notifications can still be draining; retry
+ // incomplete preparation in this isolated integration fixture, never
+ // treat a partial report as success.
+ const familyPrepared=await wait('verified native family preparation',async()=>{
+   const r=await post('/MisioFlix/api/catalog/united/prepare?refresh=false',undefined,admin.token);
+   return r.data?.complete?r.data:null;
+ },60000);
+ const familyAdmin=familyPrepared.nativeFamilies.find(x=>compact(x.profile)===admin.id),familyLimited=familyPrepared.nativeFamilies.find(x=>compact(x.profile)===limited.id);
+ assert.equal(familyAdmin.episodes,2);assert.equal(familyLimited.episodes,0);
+ assert.equal(familyAdmin.collectionRoots,25);assert.equal(familyLimited.collectionRoots,12);
+ console.log('MF_LIVE_NATIVE_FAMILIES '+JSON.stringify({adminEpisodes:familyAdmin.episodes,limitedEpisodes:familyLimited.episodes,adminRoots:familyAdmin.collectionRoots,limitedRoots:familyLimited.collectionRoots}));
  console.log('MF_LIVE_COMPLETE '+JSON.stringify({partialReady,strictPartial:process.env.MF_REQUIRE_LIVE_PARTIAL==='1'}));
  if(!partialReady&&process.env.MF_REQUIRE_LIVE_PARTIAL==='1')throw Error('F.4c release gate: live bounded partial producer not integrated');
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

@@ -19,6 +19,15 @@ for lib in A B; do
     printf '<movie><title>%s</title><plot>Local test fixture</plot><year>2025</year><genre>Drama</genre><lockdata>true</lockdata></movie>' "$name" > "$dir/$name.nfo"
   done
 done
+# Separate TV fixture, only registered after the original movie scenarios.
+tv="$work/media/C/MF Fixture Series/Season 01"
+mkdir -p "$tv"
+printf '<tvshow><title>MF Fixture Series</title><plot>Local test fixture</plot><lockdata>true</lockdata></tvshow>' > "$work/media/C/MF Fixture Series/tvshow.nfo"
+for ep in 01 02; do
+  name="MF Fixture Series S01E$ep"
+  cp "$work/clip.mp4" "$tv/$name.mp4"
+  printf '<episodedetails><title>Episode %s</title><season>1</season><episode>%s</episode><lockdata>true</lockdata></episodedetails>' "$ep" "$((10#$ep))" > "$tv/$name.nfo"
+done
 mkdir -p "$work/config/plugins/MisioFlix_0.4.279.0" "$work/config/plugins/configurations"
 cp src/Jellyfin.Plugin.MisioFlix/bin/Release/net10.0/Jellyfin.Plugin.MisioFlix.dll "$work/config/plugins/MisioFlix_0.4.279.0/"
 # Jellyfin normally resolves its own assemblies, including SQLite.

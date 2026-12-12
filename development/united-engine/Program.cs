@@ -96,6 +96,7 @@ try
     EventIngressTests.Run(directory);
     OwnedSourceTests.Run(directory);
     NativeListingObservationTests.Run();
+    NativeFamilyObservationTests.Run();
     MalSourceTests.Run(directory);
     MalFullTests.Run(directory);
     NfoSourceTests.Run(directory);

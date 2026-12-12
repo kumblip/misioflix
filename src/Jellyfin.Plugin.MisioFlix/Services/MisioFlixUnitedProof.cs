@@ -18,6 +18,7 @@ public sealed partial class MisioFlixCatalogService
 #if UNITED_ENGINE_DEVELOPMENT
         internal global::MisioFlix.United.Development.NativeListingObservation? NativeObservation;
         internal global::MisioFlix.United.Development.NativeListingEvidence? NativeEvidence;
+        internal global::MisioFlix.United.Development.NativeFamilyEvidence? NativeFamilyEvidence;
 #endif
         internal Action<string,double>? Observe;
         internal Action<string,long>? Count;
