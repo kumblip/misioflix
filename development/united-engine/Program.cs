@@ -100,6 +100,7 @@ try
     NativeResumeObservationTests.Run();
     ExternalCatalogObservationTests.Run(directory);
     PreparationSourceReceiptTests.Run(directory);
+    SharedFamilyInventoryTests.Run();
     MalSourceTests.Run(directory);
     MalFullTests.Run(directory);
     NfoSourceTests.Run(directory);

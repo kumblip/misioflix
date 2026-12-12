@@ -39,6 +39,26 @@ internal static class PreparationSourceReceiptTests
         Check(store.ReadMatchingPreparationReceipt(a)?.Sources.SequenceEqual(first.Sources)==true&&store.ReadMatchingPreparationReceipt(b) is not null,"durable receipts isolated by profile");
         Check(store.GetState(a)==first.Journal.Private&&store.GetState(a.Shared)==first.Journal.Shared&&
             Scalar("SELECT count(*) FROM united_source_checkpoint")==0,"receipt does not advance journal or create checkpoints");
+        var movie=Guid.NewGuid();var series=Guid.NewGuid();var episode=Guid.NewGuid();
+        var inventory=SharedFamilyInventory.Create(a.Shared,3,[new(movie,ItemAddressKind.Movie,movie),new(series,ItemAddressKind.Series,series),new(episode,ItemAddressKind.Episode,series)])!;
+        SharedFamilyStageSummary Stage(SharedFamilyInventory input,Func<bool>? guard=null,bool commit=true,State? expected=null)
+        {
+            using var db=Open();using var tx=db.BeginTransaction(deferred:false);
+            var result=EngineStore.StageSharedFamilyInventory(db,tx,input,expected??first.Journal.Shared,
+                new Dictionary<Guid,string>{{a.Profile,rev},{b.Profile,rev}},CancellationToken.None,guard??(()=>true));
+            if(commit)tx.Commit();return result;
+        }
+        var staged=Stage(inventory);
+        Check(staged is {Movies:1,Series:1,Episodes:1,Profiles:2,UnprojectedRoots:2}&&
+            Scalar("SELECT count(*) FROM united_preparation_family_map")==3,"global inventory retains roots absent from every profile");
+        Check(Scalar("SELECT count(*) FROM united_dependency")==0&&Scalar("SELECT count(*) FROM united_source_checkpoint")==0,
+            "family staging is not authoritative dependency publication");
+        var empty=SharedFamilyInventory.Create(a.Shared,0,[])!;
+        int stageCalls=0;
+        Check(Refused(()=>Stage(empty,()=>++stageCalls<3))&&Scalar("SELECT count(*) FROM united_preparation_family_map")==3,
+            "late global guard loss rolls back map replacement");
+        Stage(empty,commit:false);
+        Check(Scalar("SELECT count(*) FROM united_preparation_family_map")==3,"global map rollback preserves previous generation");
         Check(Refused(()=>Write(Compose(a,new string('c',64)))),"different catalog revision refused");
         int calls=0;
         var replacement=first with{Sources=first.Sources.Select(x=>x with{Fingerprint=new string('d',64)}).ToArray()};
@@ -47,6 +67,7 @@ internal static class PreparationSourceReceiptTests
         Write(replacement,commit:false);
         Check(store.ReadMatchingPreparationReceipt(a)?.Sources.SequenceEqual(first.Sources)==true,"transaction rollback preserves previous receipt");
         store.MarkGap(a,GapReason.Unknown);
+        Check(Refused(()=>Stage(inventory)),"stale profile receipt blocks global staging");
         Check(store.ReadMatchingPreparationReceipt(a) is null&&store.ReadMatchingPreparationReceipt(b) is not null&&Refused(()=>Write(first)),
             "private journal change invalidates only its matching receipt");
         var refreshed=Compose(a);Write(refreshed);store.MarkServerGap(a.Server,GapReason.Unknown);

@@ -690,6 +690,25 @@ public sealed partial class UnitedCatalogStore
         }
         finally{gate.Release();}
     }
+#if UNITED_ENGINE_DEVELOPMENT
+    internal global::MisioFlix.United.Development.State SharedPreparationState(Guid server)
+        =>new global::MisioFlix.United.Development.EngineStore(DatabasePath).GetState(new(server,Guid.Empty));
+    internal async Task<global::MisioFlix.United.Development.SharedFamilyStageSummary> StageSharedFamilyAsync(
+        global::MisioFlix.United.Development.SharedFamilyInventory inventory,global::MisioFlix.United.Development.State expected,
+        IReadOnlyDictionary<Guid,string> profiles,Func<bool> stillCurrent,CancellationToken cancel)
+    {
+        await DiskGate.WaitAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            using var db=OpenDatabase(true);using var tx=db.BeginTransaction(deferred:false);
+            var result=global::MisioFlix.United.Development.EngineStore.StageSharedFamilyInventory(db,tx,inventory,expected,profiles,cancel,stillCurrent);
+            cancel.ThrowIfCancellationRequested();
+            if(!stillCurrent())throw new IOException("United shared family preparation superseded");
+            tx.Commit();return result;
+        }
+        finally{DiskGate.Release();}
+    }
+#endif
     internal bool IsDurable(UnitedCatalogScope scope,string revision)=>DiskHeadMatches(scope,revision);
     public async Task<UnitedCatalogPacket> ExchangeAsync(UnitedCatalogScope authenticatedScope,int schemaVersion,string? revision,
         Func<CancellationToken,Task<UnitedCatalogProjection>> readCurrentAuthorizedProjection,CancellationToken cancel,

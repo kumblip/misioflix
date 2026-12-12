@@ -198,6 +198,11 @@ async function liveWeb(user,label,context,first=false){
  assert.equal(staged.find(x=>x.profile===admin.id).rows,24);
  assert.equal(staged.find(x=>x.profile===limited.id).rows,12);
  console.log('MF_LIVE_STAGED '+JSON.stringify(staged.map(({profile,...rest})=>rest)));
+ assert.equal(prepared.data.sharedFamily.movies,24);
+ assert.equal(prepared.data.sharedFamily.profiles,2);
+ assert.equal(prepared.data.sharedFamily.projectedNativeRows,36);
+ assert.equal(prepared.data.sharedFamily.unsupportedProjectedRows,0);
+ assert.equal(prepared.data.sharedFamily.unprojectedRoots,0);
  const start=await post(partialPath,{kind:'startup'},admin.token,[200,409]);
  let partialReady=false;
  if(start.status===200){
@@ -363,6 +368,24 @@ async function liveWeb(user,label,context,first=false){
  assert.equal(familyAdmin.episodes,2);assert.equal(familyLimited.episodes,0);
  assert.equal(familyAdmin.collectionRoots,25);assert.equal(familyLimited.collectionRoots,12);
  console.log('MF_LIVE_NATIVE_FAMILIES '+JSON.stringify({adminEpisodes:familyAdmin.episodes,limitedEpisodes:familyLimited.episodes,adminRoots:familyAdmin.collectionRoots,limitedRoots:familyLimited.collectionRoots}));
+ const globalFamily=familyPrepared.sharedFamily;
+ assert.equal(globalFamily.movies,24);assert.equal(globalFamily.series,1);assert.equal(globalFamily.seasons,1);assert.equal(globalFamily.episodes,2);
+ assert.equal(globalFamily.profiles,2);assert.equal(globalFamily.unsupportedProjectedRows,0);
+ const map=JSON.parse(execFileSync('sudo',['python3','-c',[
+   'import glob,json,sqlite3,sys',
+   'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',
+   'assert len(files)==1',
+   'with sqlite3.connect("file:"+files[0]+"?mode=ro",uri=True) as db:',
+   ' rows=list(db.execute("SELECT source_id,kind,root_id,season_id FROM united_preparation_family_map WHERE server=?",(sys.argv[2],)))',
+   ' assert len(rows)==28',
+   ' byid={r[0]:r for r in rows}',
+   ' assert all(byid[r[2]][1]==2 and byid[r[3]][1]==3 and byid[r[3]][2]==r[2] for r in rows if r[1]==4)',
+   ' assert db.execute("SELECT count(*) FROM united_dependency WHERE server=?",(sys.argv[2],)).fetchone()[0]==0',
+   ' assert db.execute("SELECT count(*) FROM united_source_checkpoint WHERE server=?",(sys.argv[2],)).fetchone()[0]==0',
+   ' print(json.dumps({"nodes":len(rows),"episodeIds":[r[0] for r in rows if r[1]==4]}))'
+ ].join('\n'),process.env.MF_LIVE_WORK,server],{encoding:'utf8'}));
+ assert.deepEqual(map.episodeIds.sort(),episodes.map(x=>compact(x.Id)).sort());
+ console.log('MF_LIVE_SHARED_FAMILY '+JSON.stringify({...globalFamily,nodes:map.nodes}));
  const resumeAdmin=familyPrepared.nativeResume.find(x=>compact(x.profile)===admin.id),resumeLimited=familyPrepared.nativeResume.find(x=>compact(x.profile)===limited.id);
  assert.ok(resumeAdmin&&resumeLimited);
  assert.equal(resumeLimited.nextUpRows,0);

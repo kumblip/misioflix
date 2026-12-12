@@ -1,5 +1,12 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+#if UNITED_ENGINE_DEVELOPMENT
+using Jellyfin.Data.Enums;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
+using MisioFlix.United.Development;
+#endif
 
 namespace Jellyfin.Plugin.MisioFlix.Services;
 
@@ -50,6 +57,34 @@ public sealed partial class MisioFlixCatalogService
         cancel.ThrowIfCancellationRequested();EnsurePreparedMarkers(db,server);
         db.WriteSource(PreparedDomain(server),new[]{UnitedCatalogStore.Source(profile,"state",new PreparedMal(account))});
     }
+#if UNITED_ENGINE_DEVELOPMENT
+    private SharedFamilyInventory ReadSharedFamilyInventory(Guid server,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        // Native host query WITHOUT a user: no union of ACL-filtered rows.
+        // Query count is independent of the returned bounded item array.
+        var result=_library.GetItemsResult(new InternalItemsQuery
+        {
+            Recursive=true,IncludeItemTypes=new[]{BaseItemKind.Movie,BaseItemKind.Series,BaseItemKind.Season,BaseItemKind.Episode},
+            Limit=SharedFamilyInventory.Limit+1,EnableTotalRecordCount=true,CollapseBoxSetItems=false
+        });
+        var nodes=new List<SharedFamilyNode>();
+        foreach(var item in result.Items)
+        {
+            cancel.ThrowIfCancellationRequested();
+            nodes.Add(item switch
+            {
+                Movie m=>new(m.Id,ItemAddressKind.Movie,m.Id),
+                Series s=>new(s.Id,ItemAddressKind.Series,s.Id),
+                Season s=>new(s.Id,ItemAddressKind.Season,s.SeriesId),
+                Episode e=>new(e.Id,ItemAddressKind.Episode,e.SeriesId,e.SeasonId),
+                _=>throw new IOException("Unsupported native family item")
+            });
+        }
+        return SharedFamilyInventory.Create(new(server,Guid.Empty),result.TotalRecordCount,nodes,cancel)
+            ??throw new IOException("Incomplete native server family inventory");
+    }
+#endif
     public async Task<object> PrepareUnitedDatabaseAsync(HttpRequest caller,bool refresh,CancellationToken cancel)
     {
         var (origin,auth,uid)=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);var administrator=Guid.Parse(uid);
@@ -114,9 +149,31 @@ public sealed partial class MisioFlixCatalogService
             var report=results.Select(row=>new{profile=row.Profile,records=row.Records,ready=row.Revision is not null&&store.IsDurable(new(server,row.Profile),row.Revision),error=row.Error}).ToArray();
             await VerifyUnitedAdministratorAsync(origin,auth,administrator,cancel).ConfigureAwait(false);
             var profileSetChanged=!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id));
-            return new{background=new{configured=UnitedBackgroundState.Authorization() is not null,freshProfiles=profiles.Count(p=>UnitedBackgroundState.IsFresh(new(server,p),UnitedSourceClock.BackgroundTicket(p)))},complete=!profileSetChanged&&report.Length>0&&report.All(x=>x.ready&&x.error is null),profileSetChanged,profiles=report.Length,prepared=report.Count(x=>x.ready),malRefreshed,malErrors,sharedMetadata=new {fullPages=sharedInput.FullPages,lightPages=sharedInput.LightPages,targetedPages=sharedInput.TargetedPages,reusedRows=sharedInput.ReusedRows,uniqueRows=sharedInput.UniqueRows},database=store.DatabaseSummary(server),
+            var complete=!profileSetChanged&&report.Length>0&&report.All(x=>x.ready&&x.error is null);
 #if UNITED_ENGINE_DEVELOPMENT
-                nativeFamilies,nativeResume,externalSources,
+            SharedFamilyStageSummary? sharedFamily=null;string? sharedFamilyError=null;
+            if(complete)
+            {
+                try
+                {
+                    var current=MisioFlixUnitedChanges.CaptureEngineObservationGuard(server)
+                        ??throw new IOException("United shared observation unavailable");
+                    var expected=store.SharedPreparationState(server);
+                    var inventory=ReadSharedFamilyInventory(server,cancel);
+                    var repeated=ReadSharedFamilyInventory(server,cancel);
+                    if(inventory.Fingerprint!=repeated.Fingerprint||!current())throw new IOException("United shared family changed");
+                    await VerifyUnitedAdministratorAsync(origin,auth,administrator,cancel).ConfigureAwait(false);
+                    if(!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id)))throw new IOException("United profiles changed");
+                    sharedFamily=await store.StageSharedFamilyAsync(inventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel).ConfigureAwait(false);
+                }
+                catch(Exception ex) when(ex is not OperationCanceledException){sharedFamilyError=ex.GetType().Name;complete=false;}
+            }
+            profileSetChanged=!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id));
+            complete=complete&&!profileSetChanged;
+#endif
+            return new{background=new{configured=UnitedBackgroundState.Authorization() is not null,freshProfiles=profiles.Count(p=>UnitedBackgroundState.IsFresh(new(server,p),UnitedSourceClock.BackgroundTicket(p)))},complete,profileSetChanged,profiles=report.Length,prepared=report.Count(x=>x.ready),malRefreshed,malErrors,sharedMetadata=new {fullPages=sharedInput.FullPages,lightPages=sharedInput.LightPages,targetedPages=sharedInput.TargetedPages,reusedRows=sharedInput.ReusedRows,uniqueRows=sharedInput.UniqueRows},database=store.DatabaseSummary(server),
+#if UNITED_ENGINE_DEVELOPMENT
+                nativeFamilies,nativeResume,externalSources,sharedFamily,sharedFamilyError,
 #endif
                 results=report};
         }

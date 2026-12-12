@@ -33,6 +33,7 @@
     <Compile Include="../../development/united-engine/NativeResumeObservation.cs" Link="NativeResumeObservation.cs" />
     <Compile Include="../../development/united-engine/ExternalCatalogObservation.cs" Link="ExternalCatalogObservation.cs" />
     <Compile Include="../../development/united-engine/PreparationSourceReceipt.cs" Link="PreparationSourceReceipt.cs" />
+    <Compile Include="../../development/united-engine/SharedFamilyInventory.cs" Link="SharedFamilyInventory.cs" />
     <Compile Include="../../development/united-engine/MalSources.cs" Link="MalSources.cs" />
     <Compile Include="../../development/united-engine/MalFull.cs" Link="MalFull.cs" />
     <Compile Include="../../development/united-engine/NfoSources.cs" Link="NfoSources.cs" />

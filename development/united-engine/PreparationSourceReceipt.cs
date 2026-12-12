@@ -105,6 +105,10 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
     {
         Validate(scope);if(scope.IsShared)return null;
         using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+        return ReadMatchingPreparationReceipt(db,tx,scope);
+    }
+    private static PreparationSourceReceipt? ReadMatchingPreparationReceipt(SqliteConnection db,SqliteTransaction tx,Scope scope)
+    {
         using(var table=Command(db,tx,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='united_preparation_receipt'"))
             if(table.ExecuteScalar() is null)return null;
         string revision,payload,hash;
