@@ -80,6 +80,9 @@ public sealed partial class MisioFlixCatalogService
             "United projected language values differ from observed source"=>"language-projection",
             "United projected NFO values differ from observed source"=>"nfo-projection",
             "United native common metadata changed or incomplete"=>"native-metadata",
+            "Shared family preparation has stale profile receipt"=>"shared-family-stale-receipt",
+            "Shared family preparation superseded or invalid"=>"shared-family-superseded-or-invalid",
+            "Shared family preparation superseded"=>"shared-family-superseded",
             "Missing United card"=>"missing-card",
             _=>null
         };

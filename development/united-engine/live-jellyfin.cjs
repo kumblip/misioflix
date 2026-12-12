@@ -155,7 +155,26 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  const slice=await post(partialPath,{kind:'slice',revision:limitedState.state.revision,ids:[compact(hidden.Id)]},limited.token,[403,409]);
  assert.ok(!slice.data?.rows?.length,'restricted slice leaked');
  // Prepare durable snapshots before checking the experimental ranked route.
- const prepared=await post('/MisioFlix/api/catalog/united/prepare?refresh=false',undefined,admin.token);
+ // The watcher configuration tick may install roots after the native scan.
+ // A stale receipt must be refused; retry a NEW complete preparation, never
+ // accept a partially staged batch. Keep structural failures fatal.
+ async function prepareStable(label,requireWatchers=false){
+  const deadline=Date.now()+90000;
+  for(;;){
+   const r=await post('/MisioFlix/api/catalog/united/prepare?refresh=false',undefined,admin.token);
+   const v=r.data, w=v?.checkpointReadiness?.nfoWatchers;
+   if(v?.complete&&(!requireWatchers||w?.allCovered===true))return r;
+   const sharedTransient=typeof v?.sharedFamilyError==='string'&&/:(shared-family-stale-receipt|shared-family-superseded|shared-family-superseded-or-invalid)$/.test(v.sharedFamilyError);
+   const profileErrors=(v?.results||[]).filter(x=>x.error).map(x=>x.error);
+   const profileTransient=profileErrors.length>0&&profileErrors.every(x=>/:(private-generation|access-generation|source-generation|native-policy)$/.test(x));
+   const coveragePending=v?.complete&&requireWatchers&&w?.allCovered!==true;
+   assert.ok((sharedTransient&&!profileErrors.length)||profileTransient||coveragePending,JSON.stringify(v));
+   assert.ok(Date.now()<deadline,label+' did not stabilize: '+JSON.stringify(v));
+   console.log('MF_LIVE_PREP_RETRY '+JSON.stringify({label,sharedFamilyError:v?.sharedFamilyError,profileErrors,coveragePending}));
+   await sleep(1000);
+  }
+ }
+ const prepared=await prepareStable('initial',true);
  assert.ok(prepared.data?.complete,JSON.stringify(prepared.data));
  // Inspect the real derived index transaction; no source checkpoint or
  // authorization anchor may be created by this staging step.
@@ -533,11 +552,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  const presentId=compact(animeMovies.find(x=>x.Path.includes('MF NFO Present')).Id);
  const absentId=compact(animeMovies.find(x=>x.Path.includes('MF NFO Absent')).Id);
  assert.ok(!fs.existsSync(path.join(animeRoot,'MF NFO Absent','MF NFO Absent.nfo')));
- const animePrepared=await wait('strict NFO projection preparation',async()=>{
-  const r=await post('/MisioFlix/api/catalog/united/prepare?refresh=false',undefined,admin.token);
-  if(!r.data?.complete){console.log('MF_LIVE_NFO_PREP_RETRY '+JSON.stringify({profiles:r.data?.results||r.data?.report,sharedFamilyError:r.data?.sharedFamilyError}));return null;}
-  return r.data;
- },90000);
+ const animePrepared=(await prepareStable('strict NFO projection',true)).data;
  const nfoAudit=animePrepared.checkpointReadiness.nfoProjection;
  assert.equal(nfoAudit.catalogRows,2);assert.equal(nfoAudit.cards,2);
  assert.equal(nfoAudit.present,2);assert.equal(nfoAudit.missing,2);
