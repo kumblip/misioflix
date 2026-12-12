@@ -671,7 +671,38 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.ok(viewing.withViewingHistory>=3);assert.ok(viewing.withSearchHistory>=3);
  assert.equal(viewing.malMappings,2);assert.equal(viewing.malComparisons,0);
  assert.equal(viewing.historicalArchiveProfiles,0);
- console.log('MF_LIVE_VIEWING_PROJECTION '+JSON.stringify({...viewing,authoritative:false}));
+ const viewingAudit=JSON.parse(execFileSync('sudo',['python3','-c',[
+   'import glob,json,sqlite3,sys',
+   'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',
+   'assert len(files)==1',
+   'with sqlite3.connect("file:"+files[0]+"?mode=ro",uri=True) as db:',
+   ' out=[]',
+   ' for (profile,) in db.execute("SELECT profile FROM profiles WHERE server=?",(sys.argv[2],)):',
+   '  args=(sys.argv[2],profile)',
+   '  tv=[]',
+   '  for item,shared,personal in db.execute("SELECT p.item,s.json,p.personal_json FROM profile_items p JOIN shared_items s ON s.server=p.server AND s.item=p.item AND s.content_hash=p.shared_hash WHERE p.server=? AND p.profile=?",args):',
+   '   common,state=json.loads(shared),json.loads(personal)',
+   '   if common.get("nativeType") not in ("Series","Season"): continue',
+   '   facts={**common.get("facts",{}),**state.get("facts",{})}',
+   '   tv.append({"id":item,"type":common["nativeType"],"facts":facts,"local":state["localWatch"]})',
+   '  receipt=json.loads(db.execute("SELECT payload FROM united_preparation_receipt WHERE server=? AND profile=?",args).fetchone()[0])["Consumption"]["Viewing"]',
+   '  out.append({"profile":profile,"tv":tv,"receipt":receipt})',
+   ' print(json.dumps(out))'
+ ].join('\n'),process.env.MF_LIVE_WORK,server],{encoding:'utf8'}));
+ const viewingAdmin=viewingAudit.find(x=>x.profile===admin.id),viewingLimited=viewingAudit.find(x=>x.profile===limited.id);
+ assert.equal(viewingAdmin.tv.length,2);assert.equal(viewingLimited.tv.length,0);
+ const tvRoot=viewingAdmin.tv.find(x=>x.type==='Series'),tvSeason=viewingAdmin.tv.find(x=>x.type==='Season');
+ const tvSource=source(ownedAudit(admin.id),'watch-history',tvRoot.id);
+ const tvRound=tvSource.Rounds.at(-1),entries=Object.entries(tvRound.Items);
+ for(const tv of [tvRoot,tvSeason]){
+  const scoped=tv.type==='Season'?entries.filter(([key,e])=>compact(e.Season)===tv.id):entries;
+  const watched=scoped.filter(([key,e])=>e.State==='watched').length;
+  assert.ok(watched>0&&watched<scoped.length);
+  assert.equal(tv.facts.remaining,scoped.length-watched);assert.equal(tv.facts.watch_status,'started');
+  assert.equal(tv.local.watchStatus,'started');assert.equal(tv.local.round,tvRound.Number);
+ }
+ assert.equal(viewingAdmin.receipt.Rows+viewingLimited.receipt.Rows,viewing.rows);
+ console.log('MF_LIVE_VIEWING_PROJECTION '+JSON.stringify({...viewing,seriesRemaining:tvRoot.facts.remaining,seasonRemaining:tvSeason.facts.remaining,restricted:true,authoritative:false}));
  // Real collection with one item from an authorized library and one from a
  // library that the limited user cannot access. Do not seed derived indices.
  const collectionName='MF Verified Collection';

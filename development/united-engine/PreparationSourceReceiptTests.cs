@@ -284,6 +284,84 @@ internal static class PreparationSourceReceiptTests
             Refused(()=>ViewingAudit(movieInputs with{Archive=archiveMap with{Progress=new Dictionary<int,MalViewingProgress>{{entryId,new(1,3,true,"watching")}}}},ViewingRow(),linked:account)),
             "stale MAL score and completion progress rejected");
         Check(ViewingAudit(movieInputs with{Archive=archiveMap},ViewingRow()) is {HistoricalArchive:true},"historical archive explicitly unresolved");
+        // A linked archive is independently verified above; exercise the
+        // actual precedence rules with and without a durable local round.
+        Put("watch-history",movie.ToString("N"),JsonSerializer.Serialize(new StoredViewingInput(null,null,[])));
+        JsonElement AnimeViewingRow(int? malId,int? score,string watchState,int count,bool pending=false)
+        {
+            var node=System.Text.Json.Nodes.JsonNode.Parse(ViewingRow().GetRawText())!.AsObject();
+            node["anime"]=true;node["mal_id"]=JsonSerializer.SerializeToNode(malId);
+            var f=node["facts"]!.AsObject();f["rating"]=JsonSerializer.SerializeToNode(score is >0?score:null);f["rating_known"]=score.HasValue;
+            f["completed_count"]=0;f["cycle"]=null;f["watch_status"]="unwatched";
+            var w=node["localWatch"]!.AsObject();w["watchStatus"]=watchState;w["count"]=count;w["round"]=0;w["malPending"]=pending;
+            return JsonSerializer.SerializeToElement(node);
+        }
+        var remote=archiveMap.Progress[entryId];
+        var animeInput=movieInputs with{
+            Facts=new Dictionary<Guid,ViewingFactSource>{{movie,new(null,7)}},
+            Local=new Dictionary<Guid,LocalWatchSource>{{movie,new(movie,"Movie",true,false,null,[new(movie,"Movie",entryId)],[new(movie,remote,null)])}},
+            Archive=archiveMap};
+        var animeView=AnimeViewingRow(entryId,7,"started",2);
+        Check(ViewingAudit(animeInput,animeView,linked:account) is {Rows:1,MalMappings:1,MalComparisons:1,UnknownComparisons:1},
+            "MAL rewatch count floor and started fallback, no fabricated local activity");
+        Check(Refused(()=>ViewingAudit(animeInput,AnimeViewingRow(entryId,7,"watched",2),linked:account))&&
+            Refused(()=>ViewingAudit(animeInput,AnimeViewingRow(entryId,7,"started",1),linked:account)),
+            "MAL rewatch fallback cannot invent completion or discard count");
+        Check(Refused(()=>ViewingAudit(animeInput with{Local=new Dictionary<Guid,LocalWatchSource>{{movie,animeInput.Local[movie] with
+            {Comparisons=[new(movie,remote,true)]}}}},animeView,linked:account)),"MAL unknown comparison cannot become true");
+        // A valid MAL entry with no score field isn't a confirmed unrated entry.
+        Put(domain,"101",rawEntry.Replace("\"score\":7,",""));
+        var unknownScore=animeInput with{Archive=archiveMap with{Scores=new Dictionary<int,int>()},
+            Facts=new Dictionary<Guid,ViewingFactSource>{{movie,new(null,null)}}};
+        Check(ViewingAudit(unknownScore,AnimeViewingRow(entryId,null,"started",2),linked:account) is {Rows:1}&&
+            Refused(()=>ViewingAudit(unknownScore,AnimeViewingRow(entryId,0,"started",2),linked:account)),
+            "missing MAL score remains unknown, not zero");
+        Put(domain,"101",rawEntry);
+        const int notInList=404;
+        var emptyMal=animeInput with{Facts=new Dictionary<Guid,ViewingFactSource>{{movie,new(null,0)}},
+            Local=new Dictionary<Guid,LocalWatchSource>{{movie,new(movie,"Movie",true,false,null,[new(movie,"Movie",notInList)],
+                [new(movie,new(0,null,false,"not_in_list"),null)])}}};
+        Check(ViewingAudit(emptyMal,AnimeViewingRow(notInList,0,"unwatched",0),linked:account) is {UnknownComparisons:1}&&
+            Refused(()=>ViewingAudit(emptyMal,AnimeViewingRow(notInList,null,"unwatched",0),linked:account)),
+            "complete MAL archive proves absent list entry, known zero score");
+        Check(ViewingAudit(emptyMal,AnimeViewingRow(notInList,0,"started",0),true,account) is {ResumeOverrides:1}&&
+            Refused(()=>ViewingAudit(emptyMal,AnimeViewingRow(notInList,0,"unwatched",0),true,account)),
+            "real resume overrides native fallback only without local round");
+        var seasonId=Guid.NewGuid();
+        var seriesHistory=new ViewingSummaryInput("started",3,4,2,6,true,4);
+        var seasonHistory=new ViewingSummaryInput("started",1,4,1,3,true,2);
+        var seriesSearch=new SearchWatchInput("started",3,4,true,false,null);
+        var seasonSearch=new SearchWatchInput("started",1,4,true,false,null);
+        var storedSeries=new Dictionary<Guid,StoredViewingInput>{
+            {series,new(seriesHistory,seriesSearch,[])},{seasonId,new(seasonHistory,seasonSearch,[])}};
+        Put("watch-history",series.ToString("N"),JsonSerializer.Serialize(storedSeries));
+        var seriesInput=new ViewingProjectionInput(new Dictionary<Guid,ViewingFactSource>{{series,new(seriesHistory,null)},{seasonId,new(seasonHistory,null)}},
+            new Dictionary<Guid,LocalWatchSource>{{series,new(series,"Series",false,false,seriesSearch,[],[])},
+                {seasonId,new(series,"Season",false,false,seasonSearch,[],[])}},null,
+            (root,json,scopes)=>JsonSerializer.Deserialize<Dictionary<Guid,StoredViewingInput>>(json)!);
+        JsonElement TvRow(Guid key,string type,ViewingSummaryInput viewing,SearchWatchInput search,int? nativeEpisodes,int remaining)
+        {
+            var node=System.Text.Json.Nodes.JsonNode.Parse(ViewingRow().GetRawText())!.AsObject();
+            node["id"]=key.ToString("N");node["type"]=type;node["nativeType"]=type;
+            node["parent_series_id"]=type=="Season"?series.ToString("N"):"";node["episode_count"]=JsonSerializer.SerializeToNode(nativeEpisodes);
+            var f=node["facts"]!.AsObject();f["id"]=key.ToString("N");f["type"]=type;f["parent_series_id"]=node["parent_series_id"]!.DeepClone();
+            f["watch_status"]=viewing.State;f["episode_count"]=nativeEpisodes??viewing.Total;f["remaining"]=remaining;
+            f["completed_count"]=viewing.Count;f["cycle"]=viewing.Cycle;
+            var w=node["localWatch"]!.AsObject();w["id"]=key.ToString("N");w["type"]=type;w["watchStatus"]=search.State;
+            w["count"]=search.Count;w["round"]=search.Round;w["rootId"]=series.ToString("N");
+            return JsonSerializer.SerializeToElement(node);
+        }
+        var seriesRow=TvRow(series,"Series",seriesHistory,seriesSearch,8,4);
+        var seasonRow=TvRow(seasonId,"Season",seasonHistory,seasonSearch,null,2);
+        ViewingProjectionAudit TvAudit(JsonElement[] rows,ViewingProjectionInput input)
+        {
+            using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+            return EngineStore.VerifyViewingConsumption(db,tx,a,ViewingHeader(),rows,input,0,CancellationToken.None);
+        }
+        Check(TvAudit([seriesRow,seasonRow],seriesInput) is {Rows:2,WithViewingHistory:2,WithSearchHistory:2},
+            "series and season preserve independent counts, cycles and remainder, native total precedence");
+        Check(Refused(()=>TvAudit([seriesRow,TvRow(seasonId,"Season",seasonHistory,seasonSearch,null,4)],seriesInput))&&
+            Refused(()=>TvAudit([seriesRow],seriesInput)),"wrong season remainder or missing season refused");
         Console.WriteLine("All C# preparation source receipt tests passed.");
     }
 }

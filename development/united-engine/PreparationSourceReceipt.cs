@@ -399,7 +399,7 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             else if(archive.Scores.ContainsKey(id))return false;
             var state=status.GetString()??"";var rw=CTrue(info,"is_rewatching");var rewatched=Number("num_times_rewatched");
             var count=rewatched.HasValue?rewatched.Value+((rewatched.Value>0||state=="completed"||rw)?1:0):state=="completed"?1:rw?1:0;
-            if(!archive.Progress.TryGetValue(id,out var progress)||progress!=new MalViewingProgress(count,Number("num_episodes_watched"),rw,state))return false;
+            if(count<0||!archive.Progress.TryGetValue(id,out var progress)||progress!=new MalViewingProgress(count,Number("num_episodes_watched"),rw,state))return false;
             records++;
         }
         return records==archive.Progress.Count&&scores==archive.Scores.Count;
@@ -524,7 +524,9 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
                !Match(facts,"completed_count",completed)||!Match(facts,"cycle",cycle)||!Match(facts,"last_played",lastPlayed))
                 throw new InvalidDataException("United projected viewing facts differ from source");
 
-            if(!local.Anime&&local.Mappings.Count!=0||local.Mappings.Select(x=>x.Target).Distinct().Count()!=local.Mappings.Count||
+            if((!local.Anime&&local.Mappings.Count!=0)||(local.Anime&&type!="Series"&&local.Mappings.Count!=1)||
+               (local.Mappings.Any(m=>m.Type=="Series")&&local.Mappings.Count!=1)||
+               local.Mappings.Select(x=>x.Target).Distinct().Count()!=local.Mappings.Count||
                local.Mappings.Any(m=>m.MalId is <=0||(type=="Series"?(m.Type is not ("Series" or "Season")||m.Type=="Series"&&m.Target!=id):m.Type!=type||m.Target!=id)))
                 throw new InvalidDataException("United viewing MAL mapping invalid");
             mappings=checked(mappings+local.Mappings.Count);

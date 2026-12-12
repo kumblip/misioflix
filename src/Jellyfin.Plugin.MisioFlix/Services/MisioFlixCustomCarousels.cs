@@ -131,7 +131,9 @@ public sealed partial class MisioFlixCatalogService
             cancel.ThrowIfCancellationRequested();
             if(!Guid.TryParse(row.id,out var id) || _library.GetItemById(id) is not BaseItem item)continue;
             if(item is not (Movie or Series or Season))continue;
+#if UNITED_ENGINE_DEVELOPMENT
             int? observedScore=null;
+#endif
             if(row.anime){
                 // Match the MAL identity used by the existing root poster. Unknown is not an unrated title.
                 var mid=row.mal_id;
@@ -142,7 +144,10 @@ public sealed partial class MisioFlixCatalogService
                         else if(malArchive.Complete&&!malArchive.Entries.ContainsKey(mid.Value))score=0;
                     }
                 }
-                row.rating=score is >0?score:null;row.rating_known=score.HasValue;observedScore=score;
+                row.rating=score is >0?score:null;row.rating_known=score.HasValue;
+#if UNITED_ENGINE_DEVELOPMENT
+                observedScore=score;
+#endif
             }
             var history=united is null?_history.ReadViewingHistory(user,item,false)?.summary:united.Summary(_history,user,item);
 #if UNITED_ENGINE_DEVELOPMENT
