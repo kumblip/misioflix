@@ -227,6 +227,14 @@ internal static class PreparationSourceReceiptTests
         Check(Refused(()=>FrameAudit(frames,FrameHeader(),[movieFrame])),"missing recommendation root rejected");
         Check(Refused(()=>FrameAudit(frames,FrameHeader(),[movieFrame,FrameRow(series,false,null,"unwatched",false,"watched")])),
             "hidden actual resume must decorate native recommendation");
+        var hiddenAnimeHeader=JsonSerializer.SerializeToElement(new{schemaVersion=1,server=a.S,profile=a.P,
+            resume=new{items=Array.Empty<object>(),hidden=new[]{new{catalog_id=movie.ToString("N"),next_up=false,position_ticks=100L}}}});
+        var visibleAnimeHeader=JsonSerializer.SerializeToElement(new{schemaVersion=1,server=a.S,profile=a.P,
+            resume=new{hidden=Array.Empty<object>(),items=new[]{new{catalog_id=movie.ToString("N"),next_up=false,position_ticks=100L}}}});
+        var onlyAnime=frames with{Frames=new Dictionary<Guid,RecommendationFrameSource>{{movie,frames.Frames[movie]}}};
+        Check(FrameAudit(onlyAnime,hiddenAnimeHeader,[movieFrame]) is {Resuming:0}&&
+            FrameAudit(onlyAnime,visibleAnimeHeader,[FrameRow(movie,true,101,"unwatched",true,"started")]) is {Resuming:1},
+            "only visible actual resume decorates anime recommendation");
         Put("watch-history",movie.ToString("N"),JsonSerializer.Serialize(frameHistory with{Paused=null}));
         Check(Refused(()=>FrameAudit(frames,FrameHeader(),frameRows)),"stale recommendation summary rejected against durable history");
         Console.WriteLine("All C# preparation source receipt tests passed.");

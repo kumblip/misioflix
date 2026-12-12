@@ -310,13 +310,14 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
                 if(!CTrue(entry,"next_up")&&pos>0){actual.Add(id);if(kind=="items")visible.Add(id);}
             }
         }
-        int summary=0,absent=0,legacy=0,resuming=0;var seen=new HashSet<Guid>();var roots=new HashSet<Guid>();
+        int summary=0,absent=0,legacy=0,resuming=0;var seen=new HashSet<Guid>();var roots=new HashSet<Guid>();var resumeRoots=new HashSet<Guid>();
         foreach(var row in rows)
         {
             cancel.ThrowIfCancellationRequested();
             if(!Guid.TryParseExact(CText(row,"id"),"N",out var id)||id==Guid.Empty||!seen.Add(id)||seen.Count>FullProjectionCodec.MaxRows)
                 throw new InvalidDataException("Invalid recommendation projection identity");
             var frame=CGet(row,"watch");
+            if(CText(row,"type") is "Movie" or "Series")resumeRoots.Add(id);
             if(CText(row,"nativeType") is not ("Movie" or "Series"))
             {
                 if(frame.ValueKind!=JsonValueKind.Undefined)throw new InvalidDataException("United projected recommendation differs from source");
@@ -345,7 +346,7 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             var expected=JsonSerializer.SerializeToElement(new{anime=source.Anime,malId=source.MalId,watchStatus=fallback,resuming=active,localState});
             if(!JsonElement.DeepEquals(expected,frame))throw new InvalidDataException("United projected recommendation differs from source");
         }
-        if(!roots.SetEquals(input.Frames.Keys)||!actual.IsSubsetOf(roots))
+        if(!roots.SetEquals(input.Frames.Keys)||!actual.IsSubsetOf(resumeRoots))
             throw new InvalidDataException("United recommendation coverage differs from source");
         return new(roots.Count,summary,absent,legacy,resuming);
     }

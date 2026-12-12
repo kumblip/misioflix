@@ -665,6 +665,49 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(rec.profiles,2);assert.equal(rec.roots,39);assert.ok(rec.durableSummaries>=1);
  assert.equal(rec.roots,rec.durableSummaries+rec.noHistory+rec.legacyFallbacks);
  console.log('MF_LIVE_RECOMMENDATION_PROJECTION '+JSON.stringify({...rec,authoritative:false}));
+ // Real collection with one item from an authorized library and one from a
+ // library that the limited user cannot access. Do not seed derived indices.
+ const collectionName='MF Verified Collection';
+ const createQuery=new URLSearchParams({name:collectionName,ids:[id,playbackId].join(',')});
+ const createdCollection=await post('/Collections?'+createQuery,undefined,admin.token);
+ const boxId=compact(createdCollection.data?.Id??createdCollection.data?.id);
+ assert.match(boxId,/^[a-f0-9]{32}$/);
+ const nativeCollectionCount=async user=>{
+   const r=await req('/Items?'+new URLSearchParams({UserId:user.id,ParentId:boxId,Recursive:'false',CollapseBoxSetItems:'false',EnableTotalRecordCount:'true',EnableUserData:'false',EnableImages:'false',Limit:'1'}),{token:user.token});
+   return r.data.TotalRecordCount;
+ };
+ await wait('real collection members',async()=>await nativeCollectionCount(admin)===2,30000);
+ const collectionPrepared=(await prepareStable('collection graph',true)).data;
+ const cp=collectionPrepared.checkpointReadiness.collectionProjection;
+ assert.equal(cp.profiles,2);assert.ok(cp.collections>=1);assert.ok(cp.edges>=2);assert.ok(cp.countReads>=1);assert.ok(cp.badges>=2);
+ assert.equal(cp.zeroCounts,0);assert.equal(collectionPrepared.checkpointReadiness.authoritative,false);
+ const collectionAudit=JSON.parse(execFileSync('sudo',['python3','-c',[
+   'import glob,json,sqlite3,sys',
+   'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',
+   'assert len(files)==1',
+   'with sqlite3.connect("file:"+files[0]+"?mode=ro",uri=True) as db:',
+   ' out=[]',
+   ' for (profile,) in db.execute("SELECT profile FROM profiles WHERE server=?",(sys.argv[2],)):',
+   '  args=(sys.argv[2],profile)',
+   '  rows={item:{**json.loads(shared),**json.loads(personal)} for item,shared,personal in db.execute("SELECT p.item,s.json,p.personal_json FROM profile_items p JOIN shared_items s ON s.server=p.server AND s.item=p.item AND s.content_hash=p.shared_hash WHERE p.server=? AND p.profile=?",args)}',
+   '  box=rows.get(sys.argv[3])',
+   '  members=box["member_ids"] if box else []',
+   '  assert all(k in rows and sys.argv[3] in rows[k].get("collection_ids",[]) for k in members)',
+   '  assert set(members)=={k for k,v in rows.items() if sys.argv[3] in v.get("collection_ids",[])}',
+   '  receipt=json.loads(db.execute("SELECT payload FROM united_preparation_receipt WHERE server=? AND profile=?",args).fetchone()[0])["Consumption"]["Collections"]',
+   '  out.append({"profile":profile,"members":members,"visible":list(rows),"cards":{k:rows[k].get("card") for k in sys.argv[4:] if k in rows},"receipt":receipt})',
+   ' assert db.execute("SELECT count(*) FROM united_source_checkpoint WHERE server=?",(sys.argv[2],)).fetchone()[0]==0',
+   ' print(json.dumps(out))'
+ ].join('\n'),process.env.MF_LIVE_WORK,server,boxId,id,playbackId],{encoding:'utf8'}));
+ const adminCollection=collectionAudit.find(x=>x.profile===admin.id),limitedCollection=collectionAudit.find(x=>x.profile===limited.id);
+ assert.deepEqual(adminCollection.members.sort(),[id,playbackId].sort());
+ for(const key of [id,playbackId]){
+  assert.equal(adminCollection.cards[key].memberCollectionName,collectionName);
+  assert.equal(adminCollection.cards[key].memberCollectionCount,2);
+ }
+ assert.ok(!limitedCollection.visible.includes(playbackId)&&!limitedCollection.members.includes(playbackId));
+ assert.equal(adminCollection.receipt.Edges,2);assert.equal(adminCollection.receipt.CountReads,1);
+ console.log('MF_LIVE_COLLECTION_PROJECTION '+JSON.stringify({...cp,adminMembers:adminCollection.members.length,limitedMembers:limitedCollection.members.length,restricted:true,authoritative:false}));
  console.log('MF_LIVE_COMPLETE '+JSON.stringify({partialReady,strictPartial:process.env.MF_REQUIRE_LIVE_PARTIAL==='1'}));
  if(!partialReady&&process.env.MF_REQUIRE_LIVE_PARTIAL==='1')throw Error('F.4c release gate: live bounded partial producer not integrated');
 })().then(()=>{scenarioComplete=true;},error=>{console.error(error.stack||error.message);process.exitCode=1;}).finally(()=>clearTimeout(scenarioDeadline));
