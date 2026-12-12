@@ -71,6 +71,8 @@ jobs:
         run: python3 development/united-engine/test_full_projection_parity.py
       - name: Kompilacja i testy C# United A.2–D.3b.3d
         run: dotnet run --project development/united-engine/EngineTests.csproj --configuration Release
+      - name: Kompilacja testów historii i katalogu
+        run: dotnet build tests/watch-rounds/WatchRounds.csproj --configuration Release
       - name: Kompilacja adaptera zdarzeń Jellyfin 12.4
         run: dotnet build development/united-jellyfin-adapter/AdapterCompile.csproj --configuration Release
       - name: Kompilacja całego pluginu z eksperymentalną integracją
