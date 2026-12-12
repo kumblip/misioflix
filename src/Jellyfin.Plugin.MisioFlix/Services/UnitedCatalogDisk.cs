@@ -221,6 +221,14 @@ END;
         }
         catch{db.Dispose();throw;}
     }
+#if UNITED_ENGINE_DEVELOPMENT
+    internal async Task InitializeDevelopmentStorageAsync(CancellationToken cancel)
+    {
+        await DiskGate.WaitAsync(cancel).ConfigureAwait(false);
+        try{cancel.ThrowIfCancellationRequested();using var db=OpenDatabase(true);}
+        finally{DiskGate.Release();}
+    }
+#endif
     private static string? ReadRevision(SqliteConnection db,SqliteTransaction? tx,UnitedCatalogScope scope)=>
         Scalar(db,tx,"SELECT revision FROM profiles WHERE server=$p0 AND profile=$p1",scope.Server.ToString("N"),scope.Profile.ToString("N")) as string;
     private bool DiskHeadMatches(UnitedCatalogScope scope,string revision)

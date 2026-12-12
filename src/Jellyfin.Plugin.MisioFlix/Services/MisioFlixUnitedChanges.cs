@@ -5,6 +5,12 @@ using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Collections;
 using Microsoft.Extensions.Hosting;
+#if UNITED_ENGINE_DEVELOPMENT
+using MediaBrowser.Controller;
+using MediaBrowser.Controller.Entities;
+using Microsoft.Extensions.Logging;
+using MisioFlix.United.Development;
+#endif
 
 namespace Jellyfin.Plugin.MisioFlix.Services;
 
@@ -18,6 +24,59 @@ public sealed class MisioFlixUnitedChanges : IHostedService
     private readonly ICollectionManager _collections;
     private readonly string _journalPath;
     private readonly UnitedCatalogStore _united;
+#if UNITED_ENGINE_DEVELOPMENT
+    // Native ingress only: no producer, completeness attestation or access lease.
+    private readonly IServerApplicationHost _engineHost;
+    private readonly MisioFlixBackupService _engineBackup;
+    private readonly ILogger<MisioFlixUnitedChanges> _engineLogger;
+    private readonly string _engineDatabasePath;
+    private static EventIngress? _engineIngress;
+    internal static bool ExperimentalIngressActive=>Volatile.Read(ref _engineIngress)?.Status==IngressState.Capturing;
+    private static ItemAddress EngineAddress(BaseItem? item)=>item switch
+    {
+        Movie m=>new(ItemAddressKind.Movie,m.Id,Guid.Empty),
+        Series s=>new(ItemAddressKind.Series,s.Id,Guid.Empty),
+        Season s=>new(ItemAddressKind.Season,s.Id,s.SeriesId),
+        Episode e=>new(ItemAddressKind.Episode,e.Id,e.SeriesId),
+        _=>default
+    };
+    private async Task StartEngineIngressAsync(CancellationToken cancel)
+    {
+        if(Plugin.Instance?.Configuration.Enabled!=true)return;
+        EventIngress? ingress=null;
+        try
+        {
+            if(!Guid.TryParse(_engineHost.SystemId,out var server)||server==Guid.Empty)
+                throw new InvalidOperationException("Unknown Jellyfin server identity");
+            // Initialize the legacy schema and permissions only after rollback point.
+            await _engineBackup.EnsureUnitedMigrationBackupAsync(cancel).ConfigureAwait(false);
+            await _united.InitializeDevelopmentStorageAsync(cancel).ConfigureAwait(false);
+            ingress=new EventIngress(new EngineStore(_engineDatabasePath),server);
+            if(Interlocked.CompareExchange(ref _engineIngress,ingress,null) is not null)
+                throw new InvalidOperationException("Experimental ingress already attached");
+            // Listeners already attached: earlier events covered by restart gap.
+            ingress.Start();
+            _engineLogger.LogInformation("MisioFlix experimental native journal active; reconciliation still required");
+        }
+        catch(OperationCanceledException) when(cancel.IsCancellationRequested)
+        {
+            if(ingress is not null)Interlocked.CompareExchange(ref _engineIngress,null,ingress);
+            throw;
+        }
+        catch(Exception ex)
+        {
+            if(ingress is not null)Interlocked.CompareExchange(ref _engineIngress,null,ingress);
+            _engineLogger.LogError(ex,"MisioFlix experimental native journal unavailable; authorized full catalogue remains available");
+        }
+    }
+    private void StopEngineIngress()
+    {
+        var ingress=Interlocked.Exchange(ref _engineIngress,null);
+        if(ingress is null)return;
+        try{ingress.Stop();}
+        catch(Exception ex){_engineLogger.LogError(ex,"MisioFlix experimental journal restart barrier failed");}
+    }
+#endif
     private CancellationTokenSource? _journalStop;
     private Task? _journalWorker;
     private long _savedVersion=-1;
@@ -50,8 +109,21 @@ public sealed class MisioFlixUnitedChanges : IHostedService
         if(changed)UnitedSourceClock.TouchShared();
     }
     private static void NfoChanged(object sender,FileSystemEventArgs args)=>UnitedSourceClock.TouchShared("nfo-file");
-    public MisioFlixUnitedChanges(ILibraryManager library,IUserDataManager data,IUserManager users,ICollectionManager collections,IApplicationPaths paths)
-        { _library=library;_data=data;_users=users;_collections=collections;_journalPath=Path.Combine(paths.DataPath,"misioflix","united-changes.json");_united=new UnitedCatalogStore(Path.Combine(paths.DataPath,"misioflix","united-database-v1")); }
+    public MisioFlixUnitedChanges(ILibraryManager library,IUserDataManager data,IUserManager users,ICollectionManager collections,IApplicationPaths paths
+#if UNITED_ENGINE_DEVELOPMENT
+        ,IServerApplicationHost engineHost,MisioFlixBackupService engineBackup,ILogger<MisioFlixUnitedChanges> engineLogger
+#endif
+        )
+    {
+        _library=library;_data=data;_users=users;_collections=collections;
+        _journalPath=Path.Combine(paths.DataPath,"misioflix","united-changes.json");
+        var directory=Path.Combine(paths.DataPath,"misioflix","united-database-v1");
+        _united=new UnitedCatalogStore(directory);
+#if UNITED_ENGINE_DEVELOPMENT
+        _engineHost=engineHost;_engineBackup=engineBackup;_engineLogger=engineLogger;
+        _engineDatabasePath=Path.Combine(directory,UnitedCatalogStore.DatabaseName);
+#endif
+    }
     private void RestoreJournal()
     {
         try{var file=new FileInfo(_journalPath);if(file.Exists&&file.Length<=4*1024*1024)
@@ -78,26 +150,61 @@ public sealed class MisioFlixUnitedChanges : IHostedService
         try{while(await timer.WaitForNextTickAsync(cancel).ConfigureAwait(false)){try{WatchConfiguration();}catch(InvalidOperationException){_configurationStamp=null;UnitedSourceClock.TouchShared();}await FlushJournalAsync(cancel).ConfigureAwait(false);await _united.RefreshDueCarouselSnapshotsAsync(cancel).ConfigureAwait(false);}}
         catch(OperationCanceledException) when(cancel.IsCancellationRequested){}
     }
-    private static void LibraryChanged<T>(object? sender,T args)=>UnitedSourceClock.TouchShared();
+    private static void LibraryChanged<T>(object? sender,T args)
+    {
+        UnitedSourceClock.TouchShared();
+#if UNITED_ENGINE_DEVELOPMENT
+        Volatile.Read(ref _engineIngress)?.Uncertain();
+#endif
+    }
+    private static void StructureChanged(object? sender,ItemChangeEventArgs args)
+    {
+        UnitedSourceClock.TouchShared();
+#if UNITED_ENGINE_DEVELOPMENT
+        Volatile.Read(ref _engineIngress)?.Library(EngineAddress(args.Item));
+#endif
+    }
     private static void MetadataChanged(object? sender,ItemChangeEventArgs args)
     {
         if(args.Item is Movie or Series or Season)UnitedSourceClock.TouchMetadata(args.Item.Id);
         else if(args.Item is Episode episode&&episode.SeriesId!=Guid.Empty&&episode.SeasonId!=Guid.Empty)
         {UnitedSourceClock.TouchMetadata(episode.SeasonId);UnitedSourceClock.TouchMetadata(episode.SeriesId);}
         else UnitedSourceClock.TouchShared();
+#if UNITED_ENGINE_DEVELOPMENT
+        Volatile.Read(ref _engineIngress)?.Library(EngineAddress(args.Item));
+#endif
     }
-    private static void UserDataChanged(object? sender,UserDataSaveEventArgs args)=>UnitedSourceClock.TouchNativeProfile(args.UserId,args.Item switch { Episode ep=>ep.SeriesId, Season season=>season.SeriesId, Movie movie=>movie.Id, Series series=>series.Id, _=>Guid.Empty });
-    public Task StartAsync(CancellationToken cancel)
+    private static void UserDataChanged(object? sender,UserDataSaveEventArgs args)
     {
-        _library.ItemAdded+=LibraryChanged;_library.ItemUpdated+=MetadataChanged;_library.ItemRemoved+=LibraryChanged;
+        UnitedSourceClock.TouchNativeProfile(args.UserId,args.Item switch { Episode ep=>ep.SeriesId, Season season=>season.SeriesId, Movie movie=>movie.Id, Series series=>series.Id, _=>Guid.Empty });
+#if UNITED_ENGINE_DEVELOPMENT
+        Volatile.Read(ref _engineIngress)?.Native(args.UserId,EngineAddress(args.Item));
+#endif
+    }
+#if UNITED_ENGINE_DEVELOPMENT
+    public async Task StartAsync(CancellationToken cancel)
+#else
+    public Task StartAsync(CancellationToken cancel)
+#endif
+    {
+        _library.ItemAdded+=StructureChanged;_library.ItemUpdated+=MetadataChanged;_library.ItemRemoved+=StructureChanged;
         _collections.CollectionCreated+=LibraryChanged;_collections.ItemsAddedToCollection+=LibraryChanged;_collections.ItemsRemovedFromCollection+=LibraryChanged;
         _users.OnUserUpdated+=LibraryChanged;_data.UserDataSaved+=UserDataChanged;
-        RestoreJournal();UnitedSourceClock.SetActive(true);WatchConfiguration();_journalStop=new();_journalWorker=JournalLoopAsync(_journalStop.Token);return Task.CompletedTask;
+#if UNITED_ENGINE_DEVELOPMENT
+        await StartEngineIngressAsync(cancel).ConfigureAwait(false);
+#endif
+        RestoreJournal();UnitedSourceClock.SetActive(true);WatchConfiguration();_journalStop=new();_journalWorker=JournalLoopAsync(_journalStop.Token);
+#if !UNITED_ENGINE_DEVELOPMENT
+        return Task.CompletedTask;
+#endif
     }
     public async Task StopAsync(CancellationToken cancel)
     {
         UnitedSourceClock.SetActive(false);
-        _library.ItemAdded-=LibraryChanged;_library.ItemUpdated-=MetadataChanged;_library.ItemRemoved-=LibraryChanged;
+#if UNITED_ENGINE_DEVELOPMENT
+        StopEngineIngress();
+#endif
+        _library.ItemAdded-=StructureChanged;_library.ItemUpdated-=MetadataChanged;_library.ItemRemoved-=StructureChanged;
         _collections.CollectionCreated-=LibraryChanged;_collections.ItemsAddedToCollection-=LibraryChanged;_collections.ItemsRemovedFromCollection-=LibraryChanged;
         _users.OnUserUpdated-=LibraryChanged;_data.UserDataSaved-=UserDataChanged;
         _journalStop?.Cancel();if(_journalWorker is not null)await _journalWorker.ConfigureAwait(false);_journalStop?.Dispose();DisposeNfoWatchers();

@@ -44,7 +44,7 @@ public sealed partial class MisioFlixCatalogService
             var clock=UnitedSourceClock.Current(profile);var ticket=UnitedSourceClock.Ticket(profile);
             var account=_mal.LinkedMalAccountId(uid);
             var loopback=Plugin.Instance?.Configuration.JellyfinLoopbackUrl;
-            bool Current()=>clock.Active&&UnitedEngineScheduleCurrent(profile)&&Plugin.Instance?.Configuration.Enabled==true&&
+            bool Current()=>MisioFlixUnitedChanges.ExperimentalIngressActive&&clock.Active&&UnitedEngineScheduleCurrent(profile)&&Plugin.Instance?.Configuration.Enabled==true&&
                 Plugin.Instance?.Configuration.JellyfinLoopbackUrl==loopback&&
                 caller.Headers.Authorization.ToString()==auth&&
                 UnitedSourceClock.Current(profile)==clock&&UnitedSourceClock.Ticket(profile)==ticket&&
@@ -134,7 +134,7 @@ public sealed partial class MisioFlixCatalogService
             var scope=new Scope(server,profile);var nativeScope=new UnitedCatalogScope(server,profile);
             var clock=UnitedSourceClock.Current(profile);var ticket=UnitedSourceClock.Ticket(profile);
             var account=_mal.LinkedMalAccountId(uid);var loopback=Plugin.Instance?.Configuration.JellyfinLoopbackUrl;
-            bool Current()=>clock.Active&&UnitedEngineScheduleCurrent(profile)&&Plugin.Instance?.Configuration.Enabled==true&&
+            bool Current()=>MisioFlixUnitedChanges.ExperimentalIngressActive&&clock.Active&&UnitedEngineScheduleCurrent(profile)&&Plugin.Instance?.Configuration.Enabled==true&&
                 Plugin.Instance?.Configuration.JellyfinLoopbackUrl==loopback&&caller.Headers.Authorization.ToString()==auth&&
                 UnitedSourceClock.Current(profile)==clock&&UnitedSourceClock.Ticket(profile)==ticket&&_mal.LinkedMalAccountId(uid)==account;
             if(!Current())return null;

@@ -149,18 +149,39 @@ async function liveWeb(user,label,context,first=false){
     '  if "profiles" not in tables: continue',
     '  anchors=db.execute("SELECT count(*) FROM united_read_anchor").fetchone()[0] if "united_read_anchor" in tables else 0',
     '  profiles=db.execute("SELECT count(*) FROM profiles").fetchone()[0]',
-    '  out.append({"profiles":profiles,"anchors":anchors,"engineStateTable":"united_engine_state" in tables})',
+    '  states=list(db.execute("SELECT scope,head,cursor,gap,prepared FROM united_engine_state")) if "united_engine_state" in tables else []',
+    '  out.append({"profiles":profiles,"anchors":anchors,"engineStateTable":"united_engine_state" in tables,"states":len(states),"allUnprepared":bool(states) and all(r[3]==1 and r[4]==0 for r in states)})',
     'print(json.dumps(out))'
   ].join('\n'),process.env.MF_LIVE_WORK],{encoding:'utf8'}));
-  assert.ok(audit.some(x=>x.profiles>=2&&x.anchors===0),'startup refused despite a populated experimental read anchor, or missing durable database');
+  assert.ok(audit.some(x=>x.profiles>=2&&x.anchors===0&&x.engineStateTable&&x.allUnprepared),'expected native ingress with unprepared scopes, not a fabricated seal');
   console.log('MF_LIVE_PARTIAL_UNAVAILABLE '+JSON.stringify({status:start.status,reason:'experimental producer not wired to live durable preparation',audit}));
   const fallback=await sync(admin,server,null,{startup:true,acceptGzip:true,label:'safe-full-fallback'});
   verifyTitles(fallback.state,['A','B']);
+ }
+ // Observe the actual durable native ingress, never insert a synthetic event.
+ function journal(id){
+  return JSON.parse(execFileSync('sudo',['python3','-c',[
+   'import glob, json, sqlite3, sys',
+   'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',
+   'assert len(files)==1',
+   'with sqlite3.connect("file:"+files[0]+"?mode=ro",uri=True) as db:',
+   ' events=list(db.execute("SELECT scope,sequence,kind,source_id FROM united_change_log WHERE server=? AND domain=2 AND root=? ORDER BY scope,sequence",(sys.argv[2],sys.argv[3])))',
+   ' states=list(db.execute("SELECT scope,gap,prepared FROM united_engine_state WHERE server=?",(sys.argv[2],)))',
+   ' shared=db.execute("SELECT count(*) FROM united_change_log WHERE server=? AND scope=? AND domain=1",(sys.argv[2],"0"*32)).fetchone()[0]',
+   ' print(json.dumps({"events":events,"states":states,"shared":shared}))'
+  ].join('\n'),process.env.MF_LIVE_WORK,server,id],{encoding:'utf8'}));
  }
  // Native user-data mutation; verify the exact changed row and the other user's unchanged history.
  const item=list.find(i=>i.Name.startsWith('MF Fixture A '));const id=compact(item.Id);
  await post('/Users/'+admin.id+'/PlayedItems/'+id,undefined,admin.token);
  const changed=await wait('played update',async()=>{const next=await sync(admin,server,unchanged.state,{fresh:true,label:'played'});return next.state.entries.get(id)?.row.watch_status==='watched'?next:null;},60000);
+ const beforeRestart=await wait('durable native journal',async()=>{
+  const j=journal(id);return j.events.some(e=>e[0]===admin.id&&e[2]===3&&e[3]===id)?j:null;
+ },10000);
+ assert.ok(beforeRestart.shared>0,'library scan must record real shared metadata events');
+ assert.ok(beforeRestart.events.every(e=>e[0]===admin.id),'private event crossed profile boundary');
+ assert.ok(beforeRestart.states.every(e=>e[1]===1&&e[2]===0),'unreconciled ingress must not mark scope prepared');
+ console.log('MF_LIVE_JOURNAL '+JSON.stringify({nativeEvents:beforeRestart.events.length,sharedEvents:beforeRestart.shared,privateScopeOnly:true,unprepared:true}));
  assert.notEqual(changed.state.revision,unchanged.state.revision);
  assert.equal(changed.reply.data.mode,'delta');assert.deepEqual(changed.reply.data.changed.map(r=>r.id),[id]);
  const otherAfter=await sync(limited,server,limitedState.state,{label:'limited-after-play'});
@@ -170,6 +191,10 @@ async function liveWeb(user,label,context,first=false){
  await wait('Jellyfin restart',async()=>{const r=await req('/MisioFlix/api/health',{token:admin.token});return r.data?.enabled;});
  const restart=await sync(admin,server,changed.state,{label:'after-server-restart'});
  verifyTitles(restart.state,['A','B']);assert.equal(restart.state.entries.get(id)?.row.watch_status,'watched');
+ const afterRestart=journal(id);
+ assert.ok(beforeRestart.events.every(e=>afterRestart.events.some(x=>JSON.stringify(x)===JSON.stringify(e))),'restart lost native journal events');
+ assert.ok(afterRestart.states.every(e=>e[1]===1&&e[2]===0),'restart must preserve continuity gap');
+ console.log('MF_LIVE_JOURNAL_RESTART '+JSON.stringify({retainedNativeEvents:afterRestart.events.length,gap:true}));
  const browser=await chromium.launch({headless:true});
  const context=await browser.newContext({viewport:{width:800,height:900},locale:'pl-PL'});
  try{
