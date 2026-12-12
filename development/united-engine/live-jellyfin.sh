@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+work="$(mktemp -d "$RUNNER_TEMP/mf-live.XXXXXXXX")"
+mkdir -p "$work/config" "$work/cache" "$work/media/A" "$work/media/B"
+# No real media, public metadata, personal accounts or server mounts.
+ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=blue:s=320x240:r=10 -t 1 -c:v libx264 -pix_fmt yuv420p "$work/clip.mp4"
+ffmpeg -hide_banner -loglevel error -f lavfi -i color=c=blue:s=320x480 -frames:v 1 -threads 1 "$work/poster.jpg"
+for lib in A B; do
+  for i in $(seq -w 1 12); do
+    name="MF Fixture $lib $i"
+    dir="$work/media/$lib/$name"
+    mkdir -p "$dir"
+    cp "$work/clip.mp4" "$dir/$name.mp4"
+    cp "$work/poster.jpg" "$dir/poster.jpg"
+    printf '<movie><title>%s</title><plot>Local test fixture</plot><year>2025</year><genre>Drama</genre><lockdata>true</lockdata></movie>' "$name" > "$dir/$name.nfo"
+  done
+done
+mkdir -p "$work/config/plugins/MisioFlix_0.4.279.0" "$work/config/plugins/configurations"
+cp src/Jellyfin.Plugin.MisioFlix/bin/Release/net10.0/Jellyfin.Plugin.MisioFlix.dll "$work/config/plugins/MisioFlix_0.4.279.0/"
+# Jellyfin normally resolves its own assemblies, including SQLite.
+cat > "$work/config/plugins/configurations/Jellyfin.Plugin.MisioFlix.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<PluginConfiguration>
+  <Enabled>true</Enabled>
+  <AutoCheckUpdates>false</AutoCheckUpdates>
+  <AutoSyncNfoCollections>false</AutoSyncNfoCollections>
+  <AutoRefreshLanguageFlags>false</AutoRefreshLanguageFlags>
+  <JellyfinLoopbackUrl>http://127.0.0.1:8096</JellyfinLoopbackUrl>
+</PluginConfiguration>
+XML
+docker run -d --name mf-united-live -p 127.0.0.1:18096:8096 \
+  -v "$work/config:/config" -v "$work/cache:/cache" -v "$work/media:/media:ro" jellyfin/jellyfin:12.4.0
+MF_LIVE_ORIGIN=http://127.0.0.1:18096 node development/united-engine/live-jellyfin.cjs

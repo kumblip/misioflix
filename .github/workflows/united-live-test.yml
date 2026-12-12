@@ -1,0 +1,34 @@
+name: United — rzeczywisty Jellyfin F.4c
+on:
+  push:
+    branches: [united-engine-test]
+permissions:
+  contents: read
+jobs:
+  jellyfin-live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Kompilacja eksperymentalnego pluginu
+        run: dotnet build src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj --configuration Release -p:UnitedEngineDevelopment=true
+      - name: Pobranie Jellyfin 12.4.0
+        run: docker pull jellyfin/jellyfin:12.4.0
+      - name: Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/mf-live-browser" --no-audit --no-fund --no-package-lock playwright@1.51.1
+          "$RUNNER_TEMP/mf-live-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: F.4c — rzeczywisty serwer, uprawnienia, restart i pełna strona
+        run: NODE_PATH="$RUNNER_TEMP/mf-live-browser/node_modules" bash development/united-engine/live-jellyfin.sh
+      - name: Logi serwera po niepowodzeniu
+        if: failure()
+        run: docker logs --tail 200 mf-united-live 2>&1 || true
+      - name: Usunięcie izolowanego serwera
+        if: always()
+        run: docker rm -f mf-united-live || true
