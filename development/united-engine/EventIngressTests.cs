@@ -30,10 +30,28 @@ internal static class EventIngressTests
         var otherBefore=store.GetState(other);var preStart=store.GetState(a);
         var ingress=new EventIngress(store,server);
         Check(ingress.Native(a.Profile,ep)==IngressResult.Offline,"not recording before startup barrier");
+        Check(ingress.CaptureObservationGuard() is null,"no observation guard before startup");
         ingress.Start();
         Check(ingress.Status==IngressState.Capturing&&store.GetState(a).Gap&&store.GetState(b).Gap&&store.GetState(a.Shared).Gap&&store.GetState(other)==otherBefore,"startup isolates server and marks continuity gap");
         Check(store.GetState(a).Generation==preStart.Generation,"startup preserves projection generation");
         ReconcileAll();
+        // A callback must invalidate the guard even while blocked by another
+        // SQLite writer. Holding that transaction models reconciliation's
+        // final guard check without waiting on the callback's owner lock.
+        var observation=ingress.CaptureObservationGuard()??throw new Exception("Missing live observation");
+        Check(observation(),"quiet ingress guard current");
+        Task<IngressResult> waiting;
+        using(var blocker=new SqliteConnection($"Data Source={path};Pooling=False;Default Timeout=10"))
+        {
+            blocker.Open();using var tx=blocker.BeginTransaction(deferred:false);
+            waiting=Task.Run(()=>ingress.Native(a.Profile,ep));
+            Check(SpinWait.SpinUntil(()=>!observation(),TimeSpan.FromSeconds(3)),"queued callback invalidates observation before SQLite write");
+            Check(!waiting.IsCompleted&&ingress.CaptureObservationGuard() is null,"no guard while ingress operation waits for writer");
+            tx.Rollback();
+        }
+        Check(waiting.GetAwaiter().GetResult()==IngressResult.Recorded&&!observation()&&ingress.CaptureObservationGuard()?.Invoke()==true,
+            "completed event never revives old guard; fresh capture available");
+        Reconcile(a);
         var key=Guid.NewGuid();
         Check(ingress.Native(a.Profile,ep,key)==IngressResult.Recorded,"episode notification");
         Check(ingress.Native(a.Profile,ep,key)==IngressResult.Duplicate,"replay with stable ID");
@@ -72,7 +90,9 @@ internal static class EventIngressTests
         ReconcileAll();
         long head=store.GetState(a).Head;
         Sql("CREATE TRIGGER reject_intake BEFORE INSERT ON united_change_log BEGIN SELECT RAISE(ABORT,'test fault'); END;");
+        var beforeFault=ingress.CaptureObservationGuard()??throw new Exception("Missing pre-fault guard");
         Check(ingress.Native(a.Profile,mov)==IngressResult.Faulted&&ingress.Status==IngressState.Faulted&&store.GetState(a).Head==head&&store.GetState(a).Gap&&store.GetState(b).Gap,"failed insert is not acknowledged, all scopes uncertain");
+        Check(!beforeFault()&&ingress.CaptureObservationGuard() is null,"faulted ingress cannot authorize an observation");
         Sql("DROP TRIGGER reject_intake;");
         Check(ingress.Native(a.Profile,mov)==IngressResult.Faulted&&store.GetState(a).Head==head,"fault is sticky after DB recovers");
         ingress.Stop();
@@ -82,7 +102,9 @@ internal static class EventIngressTests
         Check(fresh.Native(a.Profile,mov)==IngressResult.Faulted&&fresh.Status==IngressState.Faulted&&fresh.Counters.Failures==2,"failure to persist gap must keep host faulted");
         Sql("DROP TRIGGER reject_intake; DROP TRIGGER reject_gap;");
         fresh.Stop();
-        var last=new EventIngress(store,server);last.Start();ReconcileAll();last.Stop();
+        var last=new EventIngress(store,server);last.Start();ReconcileAll();
+        var beforeStop=last.CaptureObservationGuard()??throw new Exception("Missing pre-stop guard");last.Stop();
+        Check(!beforeStop()&&last.CaptureObservationGuard() is null,"stop revokes observation guard");
         Check(last.Status==IngressState.Stopped&&store.GetState(a).Gap&&last.Native(a.Profile,mov)==IngressResult.Offline,"stop barrier and late callbacks");
         Check(store.GetState(other)==otherBefore,"all failure paths isolate server");
         try{last.Start();throw new Exception("ingress restarted");}catch(InvalidOperationException){}

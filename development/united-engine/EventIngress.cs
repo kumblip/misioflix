@@ -18,19 +18,43 @@ internal enum IngressResult { Recorded, Duplicate, Gap, Offline, Faulted, Unchan
 internal sealed partial class EventIngress(EngineStore store,Guid server)
 {
     private readonly object _gate=new();
-    private IngressState _state=IngressState.New;
+    private volatile IngressState _state=IngressState.New;
+    // Invalidate before acquiring _gate or waiting for the SQLite writer.
+    // The guard itself must never acquire either lock. A global per-ingress
+    // epoch is deliberately conservative across profiles and on no-op events.
+    private object _observationEpoch=new();
+    private int _operations;
+    internal Guid Server=>server;
+    private void BeginOperation()
+    {
+        Interlocked.Increment(ref _operations);
+        Interlocked.Exchange(ref _observationEpoch,new object());
+    }
+    private void EndOperation()=>Interlocked.Decrement(ref _operations);
+    internal Func<bool>? CaptureObservationGuard()
+    {
+        var epoch=Volatile.Read(ref _observationEpoch);
+        bool Current()=>_state==IngressState.Capturing&&Volatile.Read(ref _operations)==0&&
+            ReferenceEquals(Volatile.Read(ref _observationEpoch),epoch);
+        return Current()?Current:null;
+    }
     private long _recorded,_duplicates,_gaps,_failures;
     internal IngressState Status { get { lock(_gate)return _state; } }
     internal (long Recorded,long Duplicates,long Gaps,long Failures) Counters
     { get { lock(_gate)return (_recorded,_duplicates,_gaps,_failures); } }
     internal void Start()
     {
-        lock(_gate)
+        BeginOperation();
+        try
         {
-            if(_state!=IngressState.New)throw new InvalidOperationException("Ingress is single use");
-            try{store.Initialize();store.MarkServerRestart(server);_state=IngressState.Capturing;}
-            catch{_state=IngressState.Faulted;_failures++;throw;}
+            lock(_gate)
+            {
+                if(_state!=IngressState.New)throw new InvalidOperationException("Ingress is single use");
+                try{store.Initialize();store.MarkServerRestart(server);_state=IngressState.Capturing;}
+                catch{_state=IngressState.Faulted;_failures++;throw;}
+            }
         }
+        finally{EndOperation();}
     }
     // Used only by a future host which will check Status at its processing/publication boundary.
     // A failed append can never be treated as an acknowledged event, even if marking the gap fails.
@@ -42,12 +66,17 @@ internal sealed partial class EventIngress(EngineStore store,Guid server)
     }
     private IngressResult Run(Func<IngressResult> action)
     {
-        lock(_gate)
+        BeginOperation();
+        try
         {
-            if(_state==IngressState.Faulted)return IngressResult.Faulted;
-            if(_state!=IngressState.Capturing)return IngressResult.Offline;
-            try{return action();}catch(Exception){return Fail();}
+            lock(_gate)
+            {
+                if(_state==IngressState.Faulted)return IngressResult.Faulted;
+                if(_state!=IngressState.Capturing)return IngressResult.Offline;
+                try{return action();}catch(Exception){return Fail();}
+            }
         }
+        finally{EndOperation();}
     }
     private IngressResult Append(Scope scope,Domain domain,ItemAddress item,Guid? stableEventId)
     {
@@ -79,15 +108,20 @@ internal sealed partial class EventIngress(EngineStore store,Guid server)
     internal IngressResult Uncertain(Guid? profile=null)=>Run(()=>Gap(profile));
     internal void Stop()
     {
-        lock(_gate)
+        BeginOperation();
+        try
         {
-            if(_state==IngressState.Stopped)return;
-            if(_state==IngressState.New){_state=IngressState.Stopped;return;}
-            bool faulted=_state==IngressState.Faulted;
-            _state=IngressState.Stopped;
-            try{store.MarkServerRestart(server);}
-            catch{_state=IngressState.Faulted;_failures++;throw;}
-            if(faulted)_state=IngressState.Faulted;
+            lock(_gate)
+            {
+                if(_state==IngressState.Stopped)return;
+                if(_state==IngressState.New){_state=IngressState.Stopped;return;}
+                bool faulted=_state==IngressState.Faulted;
+                _state=IngressState.Stopped;
+                try{store.MarkServerRestart(server);}
+                catch{_state=IngressState.Faulted;_failures++;throw;}
+                if(faulted)_state=IngressState.Faulted;
+            }
         }
+        finally{EndOperation();}
     }
 }

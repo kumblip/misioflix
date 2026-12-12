@@ -35,6 +35,21 @@ public sealed class MisioFlixUnitedChanges : IHostedService
     private static EventIngress? CurrentIngress=>Volatile.Read(ref _engineBinding)?.Ingress;
     internal static bool ExperimentalIngressActive=>CurrentIngress?.Status==IngressState.Capturing;
 
+    // Capture outside SQLite's writer transaction. The returned guard only
+    // reads volatile state; it is safe inside a projection write. This binds
+    // the actual server/ingress instance and the legacy source-notice clock.
+    // It does not attest coverage of any domain or grant access.
+    internal static Func<bool>? CaptureEngineObservationGuard(Guid server)
+    {
+        var binding=Volatile.Read(ref _engineBinding);
+        if(binding is null||binding.Ingress.Server!=server)return null;
+        var source=UnitedSourceClock.CaptureEngineObservationGuard();
+        var ingress=binding.Ingress.CaptureObservationGuard();
+        if(source is null||ingress is null)return null;
+        bool Current()=>ReferenceEquals(Volatile.Read(ref _engineBinding),binding)&&source()&&ingress();
+        return Current()?Current:null;
+    }
+
     // The existing source owner locks remain in charge of mutation ordering.
     // The experimental ingress replaces the legacy SQLite transaction, never
     // appends an event after committing source data. Absence of the binding

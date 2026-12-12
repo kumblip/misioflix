@@ -43,8 +43,24 @@ internal static class UnitedSourceClock
         // The previous process may have missed changes while stopped. Historical
         // entries are durable audit/recovery hints, never a recovered access proof.
     }
+#if UNITED_ENGINE_DEVELOPMENT
+    // All source notifications invalidate a captured host observation. Derived
+    // publications do not alter source coverage; timed reads still check the
+    // actual next boundary. This epoch is intentionally global and volatile.
+    private static object EngineObservationEpoch=new();
+    internal static Func<bool>? CaptureEngineObservationGuard()
+    {
+        var epoch=Volatile.Read(ref EngineObservationEpoch);
+        bool Current()=>Volatile.Read(ref active)&&ReferenceEquals(Volatile.Read(ref EngineObservationEpoch),epoch);
+        return Current()?Current:null;
+    }
+#endif
     private static void Notice(string kind,Guid profile=default,Guid item=default)
     {
+#if UNITED_ENGINE_DEVELOPMENT
+        if(kind is not ("united-prepared" or "united-background" or "carousel-time"))
+            Volatile.Write(ref EngineObservationEpoch,new object());
+#endif
         var version=++sequence;
         if(profile==Guid.Empty)sharedNotice=version;
         else if(ProfileNotices.Count>=256&&!ProfileNotices.ContainsKey(profile)){ProfileNotices.Clear();sharedNotice=version;}

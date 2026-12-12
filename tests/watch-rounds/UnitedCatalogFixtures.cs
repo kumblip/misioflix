@@ -109,6 +109,13 @@ internal static class UnitedCatalogFixtures
         var outside=await store.ExchangeAsync(b,1,null,_=>Task.FromResult(Project(b,9)),default);
         Check(outside.Mode=="full"&&outside.HeaderJson.Contains(b.Profile.ToString("N")),"rating patch stays profile-scoped");
         UnitedSourceClock.SetActive(true);var beforeA=UnitedSourceClock.Current(a.Profile);var beforeB=UnitedSourceClock.Current(b.Profile);
+#if UNITED_ENGINE_DEVELOPMENT
+        var observationGuard=UnitedSourceClock.CaptureEngineObservationGuard()??throw new Exception("Missing source guard");
+        UnitedSourceClock.NotifyProfile(a.Profile,"united-prepared");
+        Check(observationGuard(),"derived publication does not invalidate source observation");
+        UnitedSourceClock.NotifyProfile(a.Profile,"mal");
+        Check(!observationGuard()&&UnitedSourceClock.CaptureEngineObservationGuard()?.Invoke()==true,"source notice revokes old observation");
+#endif
         UnitedSourceClock.TouchManualWatchlist(a.Profile);var manual=UnitedSourceClock.Current(a.Profile);
         Check(manual.Profile!=beforeA.Profile&&manual.ManualWatchlist!=beforeA.ManualWatchlist&&manual.NonManual==beforeA.NonManual&&manual.Native==beforeA.Native&&manual.Shared==beforeA.Shared&&manual.History==beforeA.History&&UnitedSourceClock.Current(b.Profile)==beforeB,"manual watchlist invalidation is isolated from other sources and profiles");
         UnitedSourceClock.TouchProfile(a.Profile);Check(UnitedSourceClock.Current(a.Profile).NonManual!=manual.NonManual&&UnitedSourceClock.Current(a.Profile).History!=manual.History&&UnitedSourceClock.Current(b.Profile)==beforeB,"private mutation clock isolated");

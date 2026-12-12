@@ -603,12 +603,16 @@ public sealed partial class UnitedCatalogStore
                 // navigation, background refresh or unchanged sync.
                 if(stageReadIndices)
                 {
-                    if(!MisioFlixUnitedChanges.ExperimentalIngressActive)throw new IOException("United experimental ingress unavailable");
+                    var observation=MisioFlixUnitedChanges.CaptureEngineObservationGuard(scope.Server);
+                    if(observation is null)throw new IOException("United experimental observation unavailable");
                     using var db=OpenDatabase(true);using var tx=db.BeginTransaction(deferred:false);
+                    if(!observation())throw new IOException("United experimental observation superseded");
                     global::MisioFlix.United.Development.EngineStore.StageUnsealedReadIndices(db,tx,
                         new global::MisioFlix.United.Development.Scope(scope.Server,scope.Profile),
                         saved.Revision,saved.HeaderJson,saved.Entries.Count,cancel);
-                    cancel.ThrowIfCancellationRequested();tx.Commit();
+                    cancel.ThrowIfCancellationRequested();
+                    if(!observation())throw new IOException("United experimental observation superseded");
+                    tx.Commit();
                 }
 #endif
                 using var header=JsonDocument.Parse(saved.HeaderJson);
