@@ -85,8 +85,10 @@ CREATE TABLE IF NOT EXISTS united_preparation_family_map (
         var scope=inventory.Scope;
         var verified=SharedFamilyInventory.Create(scope,inventory.Nodes.Length,inventory.Nodes,cancel);
         if(verified is null||verified.Fingerprint!=inventory.Fingerprint||profiles.Count==0||profiles.Count>4096||
-           expected.Prepared||!expected.Gap||!stillCurrent()||Read(db,tx,scope)!=expected)
-            throw new InvalidDataException("Shared family preparation superseded or invalid");
+           expected.Prepared||!expected.Gap)
+            throw new InvalidDataException("Shared family preparation invalid");
+        if(!stillCurrent()||Read(db,tx,scope)!=expected)
+            throw new InvalidDataException("Shared family preparation superseded");
         var byId=verified.Nodes.ToDictionary(x=>x.Id);
         var visibleRoots=new HashSet<Guid>();int projected=0,unsupported=0;
         foreach(var (profile,revision) in profiles.OrderBy(x=>x.Key))

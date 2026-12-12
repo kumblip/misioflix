@@ -164,9 +164,9 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
    const r=await post('/MisioFlix/api/catalog/united/prepare?refresh=false',undefined,admin.token);
    const v=r.data, w=v?.checkpointReadiness?.nfoWatchers;
    if(v?.complete&&(!requireWatchers||w?.allCovered===true))return r;
-   const sharedTransient=typeof v?.sharedFamilyError==='string'&&/:(shared-family-stale-receipt|shared-family-superseded|shared-family-superseded-or-invalid)$/.test(v.sharedFamilyError);
+   const sharedTransient=typeof v?.sharedFamilyError==='string'&&/:(shared-family-stale-receipt|shared-family-superseded|shared-observation-unavailable|shared-observation-changed|shared-external-changed|nfo-recheck-changed|profile-set-changed)$/.test(v.sharedFamilyError);
    const profileErrors=(v?.results||[]).filter(x=>x.error).map(x=>x.error);
-   const profileTransient=profileErrors.length>0&&profileErrors.every(x=>/:(private-generation|access-generation|source-generation|native-policy)$/.test(x));
+   const profileTransient=profileErrors.length>0&&profileErrors.every(x=>/:(private-generation|access-generation|source-generation|native-policy|external-observation-changed)$/.test(x));
    const coveragePending=v?.complete&&requireWatchers&&w?.allCovered!==true;
    assert.ok((sharedTransient&&!profileErrors.length)||profileTransient||coveragePending,JSON.stringify(v));
    assert.ok(Date.now()<deadline,label+' did not stabilize: '+JSON.stringify(v));
