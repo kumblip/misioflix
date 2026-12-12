@@ -92,6 +92,16 @@ public sealed class MisioFlixMalService
         return ArchiveDb.ReadSourceRecord(domain,user,"meta") is { } row?UnitedCatalogStore.ReadSourceValue<ArchiveMeta>(row).Revision:"absent";
     }
 #if UNITED_ENGINE_DEVELOPMENT
+    // Unlike the legacy LinkedMalAccountId convenience method, distinguish a
+    // missing token file from unreadable/corrupt or not-yet-identified data.
+    // Read only the public link identity; do not hash or retain credentials.
+    internal global::MisioFlix.United.Development.MalLinkObservation? ReadUnitedMalLinkForObservation(string userId)
+    {
+        try{return global::MisioFlix.United.Development.MalLinkObservation.ParseLinkedIdentity(File.ReadAllText(TokenPath(userId)));}
+        catch(FileNotFoundException){return new(0,null);}
+        catch(DirectoryNotFoundException){return new(0,null);}
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){return null;}
+    }
     // Verify the exact selected status receipts against the CURRENT local
     // account archive. No HTTP, cache hydration, migration or full read.
     // The returned guard compares metadata at wire publication: all

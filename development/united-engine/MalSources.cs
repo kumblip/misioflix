@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 
@@ -23,8 +26,93 @@ internal static class MalSourceKey
     }
 }
 
+// The link identity is deliberately separate from archive content and OAuth
+// credentials. A missing file may mean disconnected; malformed contents do not.
+internal sealed record MalLinkObservation(int Account,string? Username)
+{
+    internal static MalLinkObservation? ParseLinkedIdentity(string json)
+    {
+        try
+        {
+            using var doc=JsonDocument.Parse(json);var root=doc.RootElement;
+            if(root.ValueKind!=JsonValueKind.Object||
+               root.EnumerateObject().Count(p=>p.Name=="MalUserId")!=1||
+               root.EnumerateObject().Count(p=>p.Name=="MalUsername")>1||
+               !root.TryGetProperty("MalUserId",out var id)||id.ValueKind!=JsonValueKind.Number||
+               !id.TryGetInt32(out int account)||account<=0)return null;
+            string? username=null;
+            if(root.TryGetProperty("MalUsername",out var name))
+            {
+                if(name.ValueKind==JsonValueKind.String)username=name.GetString();
+                else if(name.ValueKind!=JsonValueKind.Null)return null;
+            }
+            return new(account,username);
+        }
+        catch(JsonException){return null;}
+    }
+    internal bool MatchesHeader(JsonElement header)
+    {
+        if(header.ValueKind!=JsonValueKind.Object||!header.TryGetProperty("malAccount",out var account)||
+           account.ValueKind!=JsonValueKind.Number||!account.TryGetInt32(out int id)||id!=Account||
+           !header.TryGetProperty("malConnection",out var connection)||connection.ValueKind!=JsonValueKind.Object||
+           !connection.TryGetProperty("connected",out var connected)||
+           connected.ValueKind!=(Account>0?JsonValueKind.True:JsonValueKind.False)||
+           !connection.TryGetProperty("malUserId",out var linked)||
+           !connection.TryGetProperty("username",out var name))return false;
+        return (Account>0?linked.ValueKind==JsonValueKind.Number&&linked.TryGetInt32(out int actual)&&actual==Account:
+            linked.ValueKind==JsonValueKind.Null)&&
+            (Username is null?name.ValueKind==JsonValueKind.Null:name.ValueKind==JsonValueKind.String&&name.GetString()==Username);
+    }
+}
+
+// Read-only storage evidence, not a projection checkpoint, remote freshness
+// proof or permission grant. No archive from a previously linked account is
+// used when the caller has independently established the disconnected state.
+internal sealed record MalArchiveObservation(Scope Scope,int Account,int Records,string Fingerprint);
+
 internal sealed partial class EngineStore
 {
+    internal static MalArchiveObservation? ObserveMalArchive(SqliteConnection db,SqliteTransaction tx,
+        Scope scope,int account,CancellationToken cancel=default)
+    {
+        Validate(scope);cancel.ThrowIfCancellationRequested();
+        if(scope.IsShared||account<0)return null;
+        using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        void Field(string value)
+        {
+            var bytes=Encoding.UTF8.GetBytes(value);
+            Span<byte> size=stackalloc byte[4];
+            BinaryPrimitives.WriteInt32LittleEndian(size,bytes.Length);
+            hash.AppendData(size);hash.AppendData(bytes);
+        }
+        Field("mf-mal-archive-v1");Field(scope.S);Field(scope.P);Field(account.ToString(CultureInfo.InvariantCulture));
+        MalArchiveObservation Result(int count)=>new(scope,account,count,Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant());
+        if(account==0)return Result(0);
+        var domain="mal-archive:"+scope.P+":"+account.ToString(CultureInfo.InvariantCulture);
+        using(var marker=Command(db,tx,"SELECT 1 FROM source_migrations WHERE domain=$d",("$d",domain)))
+            if(marker.ExecuteScalar() is null)return null;
+        var raw=ReadArchiveRow(db,tx,domain,scope.P,"meta");
+        if(raw is null)return null;
+        try
+        {
+            var meta=ParseMeta(raw,account);
+            if(!meta.Complete||meta.FullReadStarted==DateTimeOffset.MinValue||meta.FullReadStarted>meta.BaseAsOf)return null;
+            Field("meta");Field(raw);int count=0;
+            using(var cmd=Command(db,tx,"SELECT record_key,json FROM source_records WHERE domain=$d AND owner=$p AND record_key<>'meta' ORDER BY record_key COLLATE BINARY",("$d",domain),("$p",scope.P)))
+            using(var r=cmd.ExecuteReader())while(r.Read())
+            {
+                cancel.ThrowIfCancellationRequested();
+                var key=r.GetString(0);var json=r.GetString(1);
+                if(!int.TryParse(key,NumberStyles.None,CultureInfo.InvariantCulture,out int id)||id<=0||
+                   key!=id.ToString(CultureInfo.InvariantCulture))return null;
+                ValidateMalEntry(json,id);Field(key);Field(json);count=checked(count+1);
+            }
+            cancel.ThrowIfCancellationRequested();return Result(count);
+        }
+        catch(Exception ex) when(ex is JsonException or ArgumentException or InvalidOperationException or
+            KeyNotFoundException or FormatException or OverflowException){return null;}
+    }
+
     internal enum MalResult { Unchanged, Recorded, Gap, Superseded }
     private sealed record ArchiveMeta(int Account,bool Complete,DateTimeOffset AsOf,string Username,
         DateTimeOffset FullReadStarted,DateTimeOffset BaseAsOf,string Revision);

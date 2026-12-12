@@ -82,7 +82,7 @@ public sealed partial class MisioFlixCatalogService
                     var backgroundTicket=UnitedSourceClock.BackgroundTicket(profile);
                     var saved=await store.PrepareDurableAsync(scope,ct=>BuildUnitedProjectionAsync(caller,origin,auth,user,scope,new UnitedInputPages{Shared=sharedInput},ct,administrator),cancel
 #if UNITED_ENGINE_DEVELOPMENT
-                        ,stageReadIndices:true
+                        ,stageReadIndices:true,observeMalLink:()=>_mal.ReadUnitedMalLinkForObservation(user)
 #endif
                         ).ConfigureAwait(false);
                     sharedInput.Reuse=true;

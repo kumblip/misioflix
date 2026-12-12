@@ -585,19 +585,30 @@ public sealed partial class UnitedCatalogStore
         finally{gate.Release();}
     }
 
-    internal async Task<(string Revision,int Count,int IncompatibleLibraries)> PrepareDurableAsync(UnitedCatalogScope scope,Func<CancellationToken,Task<UnitedCatalogProjection>> build,CancellationToken cancel,Func<bool>? stillCurrent=null,bool stageReadIndices=false)
+    internal async Task<(string Revision,int Count,int IncompatibleLibraries)> PrepareDurableAsync(UnitedCatalogScope scope,Func<CancellationToken,Task<UnitedCatalogProjection>> build,CancellationToken cancel,Func<bool>? stillCurrent=null,bool stageReadIndices=false
+#if UNITED_ENGINE_DEVELOPMENT
+        ,Func<global::MisioFlix.United.Development.MalLinkObservation?>? observeMalLink=null
+#endif
+        )
     {
 #if UNITED_ENGINE_DEVELOPMENT
         Func<bool>? observation=null;
         global::MisioFlix.United.Development.OwnedSourceObservation? ownedBefore=null;
+        global::MisioFlix.United.Development.MalLinkObservation? malLink=null;
+        global::MisioFlix.United.Development.MalArchiveObservation? malBefore=null;
         if(stageReadIndices)
         {
             observation=MisioFlixUnitedChanges.CaptureEngineObservationGuard(scope.Server);
             if(observation is null)throw new IOException("United experimental observation unavailable");
+            malLink=observeMalLink?.Invoke();
+            if(malLink is null)throw new IOException("United MAL link observation unavailable");
             using var db=OpenDatabase(false);using var tx=db.BeginTransaction(deferred:true);
             ownedBefore=global::MisioFlix.United.Development.EngineStore.ObserveOwnedSources(db,tx,
                 new global::MisioFlix.United.Development.Scope(scope.Server,scope.Profile),cancel);
-            if(ownedBefore is null||!observation())throw new IOException("United owned source observation incomplete or superseded");
+            malBefore=global::MisioFlix.United.Development.EngineStore.ObserveMalArchive(db,tx,
+                new global::MisioFlix.United.Development.Scope(scope.Server,scope.Profile),malLink.Account,cancel);
+            if(ownedBefore is null||malBefore is null||!observation())
+                throw new IOException("United owned or MAL source observation incomplete or superseded");
         }
 #endif
         var result=await ProjectAsync(scope,build,cancel,null,null,null,stillCurrent).ConfigureAwait(false);
@@ -616,13 +627,21 @@ public sealed partial class UnitedCatalogStore
                 // navigation, background refresh or unchanged sync.
                 if(stageReadIndices)
                 {
-                    if(observation is null||ownedBefore is null||!observation())
+                    if(observation is null||ownedBefore is null||malLink is null||malBefore is null||
+                       !observation()||observeMalLink?.Invoke()!=malLink||!observation())
                         throw new IOException("United experimental observation superseded");
+                    using(var headerCheck=JsonDocument.Parse(saved.HeaderJson))
+                        if(!malLink.MatchesHeader(headerCheck.RootElement))throw new IOException("United MAL connection differs from projection");
+                    // File reads are outside the writer transaction. The ingress
+                    // guard covers managed account changes while SQLite is held.
                     using var db=OpenDatabase(true);using var tx=db.BeginTransaction(deferred:false);
                     if(!observation())throw new IOException("United experimental observation superseded");
                     var ownedAfter=global::MisioFlix.United.Development.EngineStore.ObserveOwnedSources(db,tx,
                         new global::MisioFlix.United.Development.Scope(scope.Server,scope.Profile),cancel);
                     if(!ownedBefore.Matches(ownedAfter))throw new IOException("United owned source observation changed");
+                    var malAfter=global::MisioFlix.United.Development.EngineStore.ObserveMalArchive(db,tx,
+                        new global::MisioFlix.United.Development.Scope(scope.Server,scope.Profile),malLink.Account,cancel);
+                    if(malBefore!=malAfter)throw new IOException("United MAL archive observation changed");
                     // Still only unsealed staging: do not persist these digests
                     // as authoritative projection checkpoints or a read anchor.
                     global::MisioFlix.United.Development.EngineStore.StageUnsealedReadIndices(db,tx,
