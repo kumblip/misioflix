@@ -19,17 +19,26 @@
   const trace=(event,counts)=>globalThis.MisioFlixDiagnosticSession?.united?.(event,counts);
   const phase=name=>globalThis.MisioFlixDiagnosticSession?.start?.('united.'+name)||(()=>{});
   const rotate=(x,n)=>(x>>>n)|(x<<(32-n));
+  // Synchronous SHA has no await or externally supplied callback while these
+  // buffers are in use. Reuse bounded scratch for small UTF-8 records; large
+  // inputs still allocate only their actual encoded length.
+  const hashScratch=new Uint8Array(16384),hashInput=new DataView(hashScratch.buffer);
+  const hashTail=new Uint8Array(128),hashPadded=new DataView(hashTail.buffer),W=new Uint32Array(64);
   function sha256(value){
-    const bytes=encoder.encode(value),n=bytes.length,full=n-n%64;
-    // Process the original UTF-8 bytes directly; only the final one/two
-    // blocks require padding. Keep the eight chaining words in scalars.
-    const input=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
-    const tail=new Uint8Array(n%64<56?64:128);tail.set(bytes.subarray(full));tail[n%64]=128;
-    const padded=new DataView(tail.buffer);padded.setUint32(tail.length-8,Math.floor(n/0x20000000));padded.setUint32(tail.length-4,n*8);
-    const W=new Uint32Array(64);
+    let bytes,n,input;
+    if(typeof value==='string'&&value.length<=5461&&typeof encoder.encodeInto==='function'){
+      const encoded=encoder.encodeInto(value,hashScratch);
+      need(encoded.read===value.length,'Incomplete United UTF-8 input');
+      bytes=hashScratch;n=encoded.written;input=hashInput;
+    }else{
+      bytes=encoder.encode(value);n=bytes.length;input=new DataView(bytes.buffer,bytes.byteOffset,n);
+    }
+    const full=n-n%64,tailLength=n%64<56?64:128;
+    hashTail.fill(0,0,tailLength);hashTail.set(bytes.subarray(full,n));hashTail[n%64]=128;
+    hashPadded.setUint32(tailLength-8,Math.floor(n/0x20000000));hashPadded.setUint32(tailLength-4,n*8);
     let h0=0x6a09e667,h1=0xbb67ae85,h2=0x3c6ef372,h3=0xa54ff53a,h4=0x510e527f,h5=0x9b05688c,h6=0x1f83d9ab,h7=0x5be0cd19;
-    for(let i=0;i<full+tail.length;i+=64){
-      const v=i<full?input:padded,offset=i<full?i:i-full;
+    for(let i=0;i<full+tailLength;i+=64){
+      const v=i<full?input:hashPadded,offset=i<full?i:i-full;
       for(let j=0;j<16;j++)W[j]=v.getUint32(offset+j*4);
       for(let j=16;j<64;j++){const a=W[j-15],b=W[j-2];W[j]=(W[j-16]+(rotate(a,7)^rotate(a,18)^(a>>>3))+W[j-7]+(rotate(b,17)^rotate(b,19)^(b>>>10)))>>>0;}
       let a=h0,b=h1,c=h2,d=h3,e=h4,f=h5,g=h6,h=h7;
@@ -54,12 +63,20 @@
   const sessionKey=s=>s&&guid(s.server)&&guid(s.profile)&&typeof s.session==='string'&&s.session.length?JSON.stringify([s.server,s.profile,s.session]):null;
   const diskKey=s=>s.server+':'+s.profile;
   const manifest=(headerHash,entries)=>headerHash+'\n'+[...entries].sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0).map(([id,e])=>id+':'+e.hash+'\n').join('');
-  async function parseEntry(e){
+  function checkEntryEnvelope(e){
     need(plain(e)&&guid(e.id)&&hash(e.hash)&&typeof e.json==='string'&&e.json.length<=1024*1024,'Invalid United record envelope');
-    need(await digest(e.json)===e.hash,'United record checksum mismatch');
+  }
+  function checkedEntry(e,actualHash){
+    need(actualHash===e.hash,'United record checksum mismatch');
     const row=JSON.parse(e.json);
     need(plain(row)&&row.id===e.id&&types.has(row.type)&&typeof row.title==='string'&&Array.isArray(row.library_ids)&&row.library_ids.every(guid)&&new Set(row.library_ids).size===row.library_ids.length,'Invalid United record');
     return {id:e.id,hash:e.hash,json:e.json,row:frozen(row)};
+  }
+  async function parseEntry(e){
+    checkEntryEnvelope(e);return checkedEntry(e,await digest(e.json));
+  }
+  function parseEntrySync(e){
+    checkEntryEnvelope(e);return checkedEntry(e,sha256(e.json));
   }
   async function decodeHeader(json,expected){
     need(typeof json==='string'&&json.length<=MAX_HEADER_BYTES,'Invalid United header');const h=JSON.parse(json);
@@ -131,14 +148,27 @@
     for(const id of packet.removed){need(guid(id)&&entries.has(id)&&!touched.has(id),'Invalid removal');touched.add(id);entries.delete(id);}
     // Bound payload before parsing and hash only new/changed records; unchanged records retain object identity.
     let incoming=0;for(const e of packet.changed){need(plain(e)&&typeof e.json==='string','Invalid record');incoming+=6*e.json.length+1024;need(incoming<=MAX_BYTES,'United data budget exceeded');}
-    const hashBudget=cooperativeHashBudget();
+    const hashBudget=cooperativeHashBudget(),syncHash=!globalThis.crypto?.subtle;
+    const reuse=e=>{
+      const old=baseline?.entries.get(e.id);
+      return old&&old.id===e.id&&old.hash===e.hash&&old.json===e.json?old:null;
+    };
+    function accept(entry){
+      need(!touched.has(entry.id),'Duplicate United update');touched.add(entry.id);
+      const old=entries.get(entry.id)||baseline?.entries.get(entry.id);
+      entries.set(entry.id,old?.hash===entry.hash?old:entry);
+    }
     for(let i=0;i<packet.changed.length;i+=64){
-      const batch=await Promise.all(packet.changed.slice(i,i+64).map(e=>{
-        const old=baseline?.entries.get(e.id);
-        return old&&old.id===e.id&&old.hash===e.hash&&old.json===e.json?old:parseEntry(e);
-      }));
-      for(const entry of batch){need(!touched.has(entry.id),'Duplicate United update');touched.add(entry.id);const old=entries.get(entry.id)||baseline?.entries.get(entry.id);entries.set(entry.id,old?.hash===entry.hash?old:entry);}
-      if(i+64<packet.changed.length){const pause=hashBudget?.();if(pause)await pause;}
+      const end=Math.min(i+64,packet.changed.length);
+      // HTTP: no per-row Promise, Promise.all array or async continuation
+      // for a synchronous checksum. HTTPS keeps parallel native WebCrypto.
+      if(syncHash){
+        for(let j=i;j<end;j++){const e=packet.changed[j];accept(reuse(e)||parseEntrySync(e));}
+      }else{
+        const batch=await Promise.all(packet.changed.slice(i,end).map(e=>reuse(e)||parseEntry(e)));
+        for(const entry of batch)accept(entry);
+      }
+      if(end<packet.changed.length){const pause=hashBudget?.();if(pause)await pause;}
     }
     recordsEnd();const relationsEnd=phase("decodeRelations");
     need(entries.size===packet.count&&entries.size<=MAX_ROWS,'United count mismatch');
@@ -273,24 +303,32 @@
     // unreferenced metadata merely because its hash lies between two keys.
     // Small/sparse sets and older IDB implementations retain point reads.
     function readSharedRows(s,key,rows,safe,done){
-      const server=key.split(':')[0],prefix=server+':',positions=new Map(),changed=new Array(rows.length);
+      const server=key.split(':')[0],prefix=server+':',positions=new Map();
       need(rows.length<=MAX_ROWS,'United disk row count exceeded');
+      const changed=new Array(rows.length);
       let bytes=0;
       for(let i=0;i<rows.length;i++){
         const row=rows[i];
         need(row?.key===key&&guid(row.id)&&hash(row.hash)&&typeof row.sharedKey==='string'&&row.sharedKey.startsWith(prefix)&&hash(row.sharedKey.slice(prefix.length)),'Invalid United disk row');
-        let group=positions.get(row.sharedKey);if(!group){group=[];positions.set(row.sharedKey,group);}group.push(i);
+        // Most shared hashes belong to exactly one row in this profile.
+        // Avoid allocating a separate array for every single-row group.
+        const group=positions.get(row.sharedKey);
+        if(group===undefined)positions.set(row.sharedKey,i);
+        else if(typeof group==='number')positions.set(row.sharedKey,[group,i]);
+        else group.push(i);
       }
       const keys=[...positions.keys()].sort();
       if(!keys.length){done(changed);return;}
       function consume(k,entry){
         need(entry?.key===k&&entry.refs>0&&typeof entry.json==='string'&&entry.json.length<=6*1024*1024+4096,'Missing United shared record');
         const shared=JSON.parse(entry.json);
-        for(const i of positions.get(k)){
+        const group=positions.get(k);
+        function restore(i){
           const {id,hash,layout}=rows[i],json=joinDiskObject(shared,layout);
           bytes+=6*json.length+1024;need(bytes<=MAX_BYTES,'United data budget exceeded');
           changed[i]={id,hash,json};rows[i]=null;
         }
+        if(typeof group==='number')restore(group);else for(const i of group)restore(i);
       }
       function dispatch(groups){
         const points=groups.filter(g=>g.length===1),bulk=groups.filter(g=>g.length>1);
@@ -467,14 +505,18 @@
       },
       read:key=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{
         if(!value){done(null);return;}need(value.format===3,'Invalid United disk format');
-        readReq(s.rows.getAll(range(key)),safe,rows=>readReq(s.malEntries.getAll(range(key)),safe,mal=>{
+        let changed=null,mal=null;
+        function finish(){
+          if(changed===null||mal===null)return;
           const headerJson=joinDiskHeader(value.headerLayout,new Map(mal.map(x=>[x.part,x.value])));
-          readSharedRows(s,key,rows,safe,changed=>{
-            const external=JSON.parse(headerJson).carouselIndexHash!==undefined;
-            const carouselViews=external?mal.filter(x=>x.part.startsWith('carousel:')).map(x=>({key:x.part.slice(9),membersJson:x.value})):undefined;
-            done({...value.packet,headerJson,changed,removed:[],carouselViews,removedCarouselViews:external?[]:undefined});
-          });
-        }));
+          const external=JSON.parse(headerJson).carouselIndexHash!==undefined;
+          const carouselViews=external?mal.filter(x=>x.part.startsWith('carousel:')).map(x=>({key:x.part.slice(9),membersJson:x.value})):undefined;
+          done({...value.packet,headerJson,changed,removed:[],carouselViews,removedCarouselViews:external?[]:undefined});
+        }
+        // Independent reads within one consistent transaction. Start both
+        // before waiting for the shared row reconstruction.
+        readReq(s.rows.getAll(range(key)),safe,rows=>readSharedRows(s,key,rows,safe,result=>{changed=result;finish();}));
+        readReq(s.malEntries.getAll(range(key)),safe,result=>{mal=result;finish();});
       })),
       readViews:(key,revision)=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>done(value?.packet?.revision===revision?value.viewIndexes||[]:[]))),
       writeViews:(key,revision,indexes)=>tx('readwrite',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{if(value?.packet?.revision!==revision){done(false);return;}s.snapshots.put({...value,viewIndexes:indexes});done(true);})),

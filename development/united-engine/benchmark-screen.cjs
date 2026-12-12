@@ -21,14 +21,14 @@ const meta={schemaVersion:1,server:session.server,profile:session.profile,malAcc
 const fullGzip=gzipSync(fullBody,{level:4});
 assert.equal(gunzipSync(fullGzip).toString('utf8'),fullBody);
 console.log('MF_SCREEN_COMPRESSION '+JSON.stringify({rawBytes:Buffer.byteLength(fullBody),gzipBytes:fullGzip.length,level:4,synthetic:true}));
-let traffic=[],serverDelay=0,deny=false,compressed=false;
+let traffic=[],serverDelay=0,deny=false,compressed=false,referenceCatalog=null;
 const send=(res,body,type='application/json',cache='no-store',status=200)=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':cache,'Content-Length':Buffer.byteLength(body)});res.end(body);};
 const html='<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}.hero{height:40px}.mf-home-shelf-scroll{display:flex;width:100%;height:240px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;margin-bottom:44px}.mf-home-card{flex:0 0 160px;height:240px}.mf-home-poster{display:block;width:160px;height:240px;position:relative}.mf-home-cover{width:100%;height:100%;object-fit:cover}</style>'+assets.map(x=>'<script src="/'+x+'"></script>').join('')+'<script src="/renderer.js"></script><main id="root"></main>';
 const server=http.createServer(async(req,res)=>{
  try{
   const url=new URL(req.url,'http://fixture');
   if(url.pathname==='/')return send(res,html,'text/html');
-  if(assets.includes(url.pathname.slice(1)))return send(res,fs.readFileSync(path.join(web,url.pathname.slice(1))),'text/javascript');
+  if(assets.includes(url.pathname.slice(1)))return send(res,fs.readFileSync(referenceCatalog&&url.pathname==='/united-catalog.js'?referenceCatalog:path.join(web,url.pathname.slice(1))),'text/javascript');
   if(url.pathname==='/renderer.js')return send(res,rendererFixture,'text/javascript');
   if(url.pathname==='/config'){traffic.push({kind:'config',bytes:0});return send(res,JSON.stringify({session,libraries:header.libraries}));}
   if(url.pathname.startsWith('/Items/')){const size=Number(url.searchParams.get('maxHeight')),img=images.get(size);assert.ok(img);traffic.push({kind:'poster',bytes:img.length,id:url.pathname.split('/')[2]});setTimeout(()=>send(res,img,'image/png','public,max-age=3600'),80);return;}
@@ -111,6 +111,7 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false}={}){
 }
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://mf-screen.test:'+server.address().port;
  const desktop={viewport:{width:800,height:600},dpr:1},mobile={viewport:{width:320,height:600},dpr:2,cpu:4};
+ const reference=process.env.MF_SCREEN_REFERENCE_CATALOG;
  try{
   for(const device of [desktop,mobile]){
    const samples=3;
@@ -139,6 +140,24 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false}={}){
    finally{if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
   }
   compressed=false;
+  // Same saved format-3 database, same runner, alternating restore order.
+  // Reference always seeds the data to verify backwards compatibility.
+  if(reference)for(const device of [desktop,mobile])for(let i=0;i<3;i++){
+   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-f3b3-restore-'));let browser;
+   try{
+    referenceCatalog=reference;browser=await launch(dir,device);
+    await run(browser.page,origin,'restore-seed-reference');await browser.ctx.close();browser=null;
+    for(const old of (i%2?[false,true]:[true,false])){
+     referenceCatalog=old?reference:null;browser=await launch(dir,device);
+     const result=await run(browser.page,origin,old?'restore-reference':'restore-current');
+     assert.equal(result.requests.unchanged,1);assert.equal(result.requests.full||0,0);
+     const cdp=await browser.ctx.newCDPSession(browser.page);
+     const before=await cdp.send('Runtime.getHeapUsage');await cdp.send('HeapProfiler.collectGarbage');const after=await cdp.send('Runtime.getHeapUsage');await cdp.detach();
+     console.log('MF_RESTORE_HEAP '+JSON.stringify({label:result.label,viewport:result.viewport,usedBytes:before.usedSize,afterGcBytes:after.usedSize}));
+     await browser.ctx.close();browser=null;
+    }
+   }finally{referenceCatalog=null;if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
+  }
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-f3a-slow-'));let browser;try{serverDelay=1000;browser=await launch(dir,desktop);await run(browser.page,origin,'synthetic-server-delay');}finally{if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
  }finally{await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});

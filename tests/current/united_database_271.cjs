@@ -271,3 +271,27 @@ test('F.2b.2 chunked empty full write rolls back all earlier chunks and revision
   assert.deepEqual((await storage.read(key)).changed,[...s.entries.values()]);
  }finally{delete global.indexedDB;delete global.IDBKeyRange;}
 });
+
+test('F.3b.3 shared restore preserves several rows with the same exact shared key and rejects tampering',async()=>{
+ const f=simulatedIDB();global.indexedDB=f.api;global.IDBKeyRange=f.range;
+ const name='mf-f3b3-group',storage=U.indexedDBStorage({dbName:name}),key=S+':'+A;
+ // IDs are normally shared fields; use raw rows whose only differing
+ // field is the private identity to exercise a repeated shared hash.
+ const rows=[{id:I,type:'Movie',title:'A',library_ids:[L]},{id:J,type:'Movie',title:'A',library_ids:[L]}];
+ const s=snapshot(header(A),rows);await storage.write(key,packet(s),10000);
+ const records=f.dbs.get(name).data.get('rows'),shared=f.dbs.get(name).data.get('shared');
+ const first=records.get(JSON.stringify([key,I])).value,second=records.get(JSON.stringify([key,J])).value;
+ // Preserve exact raw bytes while placing each row's ID in its private layout.
+ const a=shared.get(JSON.stringify(first.sharedKey)).value,b=shared.get(JSON.stringify(second.sharedKey)).value;
+ const fields=JSON.parse(a.json),other=JSON.parse(b.json),idA=fields.id,idB=other.id;
+ delete fields.id;delete other.id;assert.deepEqual(fields,other);
+ const commonKey=S+':'+U.sha256(JSON.stringify(fields));
+ first.sharedKey=second.sharedKey=commonKey;
+ first.layout=first.layout.map(x=>Array.isArray(x)&&x[1]==='id'?idA:x);
+ second.layout=second.layout.map(x=>Array.isArray(x)&&x[1]==='id'?idB:x);
+ shared.set(JSON.stringify(commonKey),{key:commonKey,value:{key:commonKey,refs:2,json:JSON.stringify(fields)}});
+ const restored=await storage.read(key);assert.deepEqual(restored.changed,[...s.entries.values()]);
+ await U.decode(restored,null,{server:S,profile:A});
+ shared.get(JSON.stringify(commonKey)).value.json=JSON.stringify({...fields,title:'"title":"tampered"'});
+ await assert.rejects(U.decode(await storage.read(key),null,{server:S,profile:A}),/checksum/);
+});

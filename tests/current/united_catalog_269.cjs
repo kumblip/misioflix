@@ -1085,3 +1085,24 @@ test('Startup gate timeout and cancellation are bounded and remove listeners',as
  c.abort();await assert.rejects(p,/superseded/);assert.equal(cancel.reason(),'cancelled');
  const stopped=U.createStartupGate();stopped.release('preview-stopped');assert.equal(await stopped.wait(),'preview-stopped');
 });
+
+test('SHA reusable scratch is byte-exact over padding, UTF-8, size transitions and repeated calls',()=>{
+ const samples=['','a','ą','日本語','😀','\ud800','\udc00','\ud800x','x\udc00'];
+ for(const n of [1,55,56,57,63,64,65,119,120,127,128,129,5460,5461,5462,16384,100000]){
+  samples.push('x'.repeat(n),'界'.repeat(n),'😀'.repeat(n));
+ }
+ for(let pass=0;pass<2;pass++)for(const value of (pass?samples.slice().reverse():samples)){
+  assert.equal(U.sha256(value),H(value));assert.equal(U.sha256('short'),H('short'));
+ }
+});
+test('HTTP synchronous decode verifies every row and rejects a corrupted row or manifest',async()=>{
+ const original=Object.getOwnPropertyDescriptor(globalThis,'crypto');
+ Object.defineProperty(globalThis,'crypto',{configurable:true,value:undefined});
+ try{
+  const s=snapshot(header(),rows(130)),scope={server:S,profile:A};
+  const valid=await U.decode(packet(s),null,scope);assert.equal(valid.entries.size,130);assert.ok(Object.isFrozen(valid.entries.values().next().value.row));
+  const corrupt=packet(s);corrupt.changed[100]={...corrupt.changed[100],json:corrupt.changed[100].json.replace('Tytuł','FAŁSZ')};
+  await assert.rejects(U.decode(corrupt,null,scope),/record checksum mismatch/);
+  await assert.rejects(U.decode({...packet(s),revision:'a'.repeat(64)},null,scope),/manifest checksum mismatch/);
+ }finally{if(original)Object.defineProperty(globalThis,'crypto',original);else delete globalThis.crypto;}
+});
