@@ -404,7 +404,7 @@
     if(!state)return false;
     const had=!!state.partialProposalNodes?.size;
     for(const node of state.partialProposalNodes?.values()||[])node.remove();
-    state.partialProposalNodes=null;state.partialProposalCards=null;
+    state.partialProposalNodes=null;state.partialProposalCards=null;state.partialProposalAttempt=null;
     if(!keepOrder)state.partialProposalOrders=null;
     return had;
   }
@@ -572,15 +572,18 @@
   // Temporary preview sections never enter recommendationRows, retained
   // cards, search pools or the full catalogue. Normal render owns controls.
   async function previewRecommendations(state,area,alive){
-    if(!partialCurrent(state)||!alive()||area.hidden)return;
+    if(!partialCurrent(state)||!alive()||area.hidden||state.partialProposalAttempt)return;
+    // Reserve this attempt before the first await. A view switch cancels only
+    // proposal work, not the shared reader, queue or authorized library reads.
+    const attempt={};state.partialProposalAttempt=attempt;
     const reader=state.partial,startup=await partialStartup(state);
-    if(!startup||!partialCurrent(state)||state.partial!==reader||!alive()||area.hidden)return;
+    if(!startup||!partialCurrent(state)||state.partial!==reader||state.partialProposalAttempt!==attempt||!alive()||area.hidden)return;
     const filters={anime:recommendationIncludeAnime,audio:recommendationAudioMode,subtitles:recommendationSubtitlesMode,watch:recommendationWatchMode};
     const prefs=homePreferences;
     const matches=()=>alive()&&!area.hidden&&homePreferences===prefs&&
       filters.anime===recommendationIncludeAnime&&filters.audio===recommendationAudioMode&&
       filters.subtitles===recommendationSubtitlesMode&&filters.watch===recommendationWatchMode;
-    const current=()=>partialCurrent(state)&&state.partial===reader&&matches();
+    const current=()=>partialCurrent(state)&&state.partial===reader&&state.partialProposalAttempt===attempt&&matches();
     const adapter=window.MisioFlixUnitedViews,rules=window.MisioFlixCatalogRules;
     const queue=state.partialQueue,plans=adapter.partialProposalPlans(startup,prefs,homeViewSaved()?.rails||new Map());
     if(!queue||!plans.length)return;
@@ -2848,6 +2851,9 @@
   // Existing single-shelf API stays the fallback and handles paging/shuffle.
   async function loadInitialShelfRowsBatch(selected,skipRestore=false){
     selected=selected.filter(row=>row.section.isConnected&&!row.busy);
+    // A slow retained authorization must not hold any other visible shelf.
+    // loadShelf still validates its own retained entry before trying a preview.
+    if(partialCurrent(unitedState)){for(const row of selected)void loadShelf(row,'latest',true);return;}
     if(!skipRestore&&typeof restoreRetainedShelf==='function'){
       const warm=selected.filter(row=>retainedShelves.has(shelfRetentionKey(row))),cold=selected.filter(row=>!warm.includes(row));
       if(warm.length){
@@ -5223,7 +5229,7 @@
       const libraries=homeRoot?.querySelector('#mf-home-rows');
       if(!recommendations||!libraries)return;
       const showProposals=mode==='recommendations';
-      if(!showProposals)stopUnitedPartial(unitedState);
+      if(!showProposals)clearPartialProposalNodes(unitedState);
       // Apply both in one synchronous event; never allow both kinds of shelves.
       recommendations.hidden=!showProposals;
       libraries.hidden=showProposals;
@@ -5242,6 +5248,10 @@
       closeGenrePicker();
       if(!showProposals&&typeof libraryChoicesReady!=='undefined'&&libraryChoicesReady){if(libraryFilters.watch!=='all'&&!libraryFilterIndex)renderLibraryRows();else renderLibraryRows(true);}
       if(showProposals&&!recommendationInitialized){const serial=epoch;void Promise.resolve(prepareRecommendations(serial));}
+      else if(showProposals&&!recommendationCatalogReady&&homePreferencesReady){
+        const serial=epoch,generation=recommendationCatalogGeneration,state=unitedState;
+        if(partialCurrent(state))void previewRecommendations(state,recommendations,()=>isCurrent(serial)&&recommendations.isConnected&&generation===recommendationCatalogGeneration).catch(()=>{});
+      }
       if(showProposals){for(const row of recommendationRows.values())if(row.syncAnchor)row.rail?.sync();}else{for(const row of rows.values())if(row.syncAnchor)row.rail?.sync();}
     }
     // Initial visual state agrees with the Home mount's visible sections.
@@ -6381,12 +6391,15 @@
     area.replaceChildren(own('p','mf-home-empty','Wczytywanie propozycji…'));
     try{
       area.replaceChildren(own('p','mf-home-empty','Wczytywanie katalogu propozycji…'));
-      if(librariesReadyPromise)await librariesReadyPromise;
       if(homePreferencesPromise)await homePreferencesPromise;
       if(!alive())return;
       if(!homePreferencesReady)throw Error('Nie udało się odczytać preferencji');
-      const partial=unitedState;
+      // Startup metadata already binds proposal plans to authorized libraries.
+      // Do not wait for unrelated registry UI work before dispatching previews.
+      const partial=unitedRuntime();
       if(partialCurrent(partial))void previewRecommendations(partial,area,alive).catch(()=>{});
+      if(librariesReadyPromise)await librariesReadyPromise;
+      if(!alive())return;
       const data=await getRecommendationCatalog();
       if(!alive())return;
       if(recommendationWatchMode!=='all'&&watchIndexFresh())await refreshRecommendationWatchStatuses(true);

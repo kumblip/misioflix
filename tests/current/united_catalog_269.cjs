@@ -1229,3 +1229,32 @@ test('F.3b.6c residual rank extension reuses existing 25-row receipt without cla
  const more=proposalV.extendPartialProposal(f.startup,p,plan,filters,proposalRules,U.sha256,first);
  assert.equal(first.items.length,10);assert.equal(more.items.length,16);assert.equal(more.hasMore,false);assert.deepEqual(more.items.slice(0,10),first.items);
 });
+
+test('F.3b.6d every eligible library starts independently of retained authorization during partial startup',async()=>{
+ const src=require('node:fs').readFileSync(require('node:path').join(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const a=src.indexOf('  async function loadInitialShelfRowsBatch('),b=src.indexOf('  async function fetchShelfData(',a);
+ const rows=Array.from({length:12},(_,i)=>({id:i,section:{isConnected:true},busy:false}));
+ const started=[],state={};
+ const fn=new Function('partialCurrent','unitedState','loadShelf','restoreRetainedShelf',src.slice(a,b)+';return loadInitialShelfRowsBatch;')(s=>s===state,state,row=>{started.push(row.id);return new Promise(()=>{});},()=>{throw Error('group restore must not run');});
+ await fn(rows);assert.deepEqual(started,rows.map(r=>r.id));
+});
+test('F.3b.6d view switches cancel only proposal attempts, including late startup results',async()=>{
+ const src=require('node:fs').readFileSync(require('node:path').join(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const a=src.indexOf('  function clearPartialProposalNodes('),b=src.indexOf('  function canKeepPartialProposals(',a);
+ const c=src.indexOf('  async function previewRecommendations('),d=src.indexOf('  function unitedRuntime(',c);
+ let release,reads=0,plans=0;const startup=new Promise(r=>release=r),state={partial:{},partialQueue:{},store:{ready:()=>false}},area={hidden:false};
+ const deps={partialCurrent:s=>s===state,partialStartup:()=>{reads++;return startup;},recommendationIncludeAnime:true,recommendationAudioMode:'all',recommendationSubtitlesMode:'all',recommendationWatchMode:'all',homePreferences:{},homeViewSaved:()=>null,window:{MisioFlixUnitedViews:{partialProposalPlans(){plans++;return [];}}}};
+ const api=new Function(...Object.keys(deps),src.slice(a,b)+src.slice(c,d)+';return {clearPartialProposalNodes,previewRecommendations};')(...Object.values(deps));
+ const first=api.previewRecommendations(state,area,()=>true);await api.previewRecommendations(state,area,()=>true);assert.equal(reads,1);
+ const reader=state.partial,queue=state.partialQueue;area.hidden=true;api.clearPartialProposalNodes(state);
+ assert.equal(state.partial,reader);assert.equal(state.partialQueue,queue);
+ area.hidden=false;const second=api.previewRecommendations(state,area,()=>true);assert.equal(reads,2);release({revision:'r'});await Promise.all([first,second]);assert.equal(plans,1);
+});
+test('F.3b.6d proposals dispatch before unrelated library registry completion',async()=>{
+ const src=require('node:fs').readFileSync(require('node:path').join(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const a=src.indexOf('  async function initializeRecommendations('),b=src.indexOf('  function applyRecommendationCatalog(',a);
+ let release,alive=true,preview=0,full=0;const area={isConnected:true,replaceChildren(){}},state={};
+ const deps={homeRoot:{querySelector:()=>area},recommendationInitialized:false,recommendationCatalogGeneration:0,isCurrent:()=>alive,syncPinButtons(){},own(){},homePreferencesPromise:Promise.resolve(),homePreferencesReady:true,librariesReadyPromise:new Promise(r=>release=r),unitedRuntime:()=>state,partialCurrent:s=>s===state,previewRecommendations:async()=>{preview++;},getRecommendationCatalog:async()=>{full++;}};
+ const fn=new Function(...Object.keys(deps),src.slice(a,b)+';return initializeRecommendations;')(...Object.values(deps));
+ const work=fn(1);await new Promise(r=>setImmediate(r));assert.equal(preview,1);assert.equal(full,0);alive=false;release();await work;assert.equal(full,0);
+});
