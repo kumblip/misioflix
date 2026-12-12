@@ -411,6 +411,10 @@
   // Adopt only the authenticated generation that supplied this preview.
   // reconcile compares complete card payloads (including action closures),
   // never just IDs. The full view supplies the real continuation boundary.
+  function clearPartialShelfState(row){
+    delete row.partialRevision;delete row.partialPageRequested;delete row.partialItems;
+    delete row.partialExtension;delete row.partialExpanded;
+  }
   function commitPartialShelf(state,row){
     if(!row.partialPreview||row.busy||!row.section.isConnected||row.filtered||row.mode!=='latest'||
       !row.rail||!state.views||!unitedSessionAlive(state)||state.dirty||state.reconciliationPending||
@@ -418,10 +422,11 @@
     const scope=row.lib.id;
     const path=scope==='collections'?'/home/collections?':'/home/shelf?libraryId='+encodeURIComponent(scope)+'&';
     try{
-      const data=state.views.read(path+'mode=latest&startIndex=0&limit='+SHELF_LIMIT);
+      const depth=Math.min(25,Math.max(SHELF_LIMIT,row.offset||0));
+      const data=state.views.read(path+'mode=latest&startIndex=0&limit='+depth);
       if(!data||!Array.isArray(data.items)||!row.rail.reconcile(data.items,'latest'))return false;
       const requested=row.partialPageRequested;
-      row.partialPreview=false;row.partialReload=false;delete row.partialRevision;delete row.partialPageRequested;
+      row.partialPreview=false;row.partialReload=false;clearPartialShelfState(row);
       row.loaded=true;row.offset=Number.isInteger(data.nextStartIndex)&&data.nextStartIndex>0?data.nextStartIndex:data.items.length;
       row.hasMore=!!data.hasMore&&data.items.length>0;
       if(!data.items.length&&!row.scroll.childElementCount)row.scroll.appendChild(own('p','mf-home-empty','Brak pozycji w tej bibliotece.'));
@@ -446,7 +451,7 @@
         hadPreview=true;
         if(repaint&&commitPartialShelf(state,row))continue;
         row.partialPreview=false;row.partialReload=true;row.loaded=false;row.offset=0;row.hasMore=false;
-        delete row.partialRevision;delete row.partialPageRequested;
+        clearPartialShelfState(row);
         row.rail?.clear();row.scroll.replaceChildren(own('p','mf-home-empty','Ładowanie…'));
       }
       if(repaint&&row.partialReload&&!state.dirty&&row.section.isConnected&&!row.busy){
@@ -502,6 +507,36 @@
       return shelf?{...shelf,previewRevision:startup.revision}:null;
     }catch(error){if(/^HTTP (401|403)$/.test(error.message)){stopUnitedPartial(state,false,true);throw error;}return null;}
     },()=>partialPriority(row.section),current);
+  }
+  // Demand-driven bounded extension, sharing the initial preview scheduler.
+  // Full publication can win at any await; stale responses never alter DOM.
+  async function expandPartialShelf(state,row){
+    if(!partialCurrent(state)||!row.partialPreview||row.partialExpanded||row.partialExtension||
+      row.busy||!row.section.isConnected||row.filtered||row.mode!=='latest'||!row.rail||
+      !row.partialItems?.length||row.partialItems.length>10||!state.partialQueue)return;
+    const reader=state.partial,queue=state.partialQueue,revision=row.partialRevision,previous=row.partialItems,token={};
+    row.partialExtension=token;row.partialExpanded=true;
+    const current=()=>partialCurrent(state)&&state.partial===reader&&row.partialPreview&&row.partialExtension===token&&
+      row.partialRevision===revision&&row.partialItems===previous&&row.section.isConnected&&!row.filtered&&row.mode==='latest'&&!row.busy;
+    try{
+      const startup=await partialStartup(state);
+      if(!current()||!startup||startup.revision!==revision)return;
+      await queue.enqueue(async()=>{
+        if(!current())return;
+        const p=await reader.latest('library:'+row.lib.id,revision,25);
+        if(!current())return;
+        const data=window.MisioFlixUnitedViews.extendPartialShelf(startup,p,row.lib.id,previous);
+        if(!data){stopUnitedPartial(state,false,true);return;}
+        if(data.items.length<=previous.length)return;
+        if(!row.rail.reconcile(data.items,'latest'))return;
+        row.partialItems=data.items;row.offset=data.items.length;row.hasMore=false;
+        row.partialPageRequested=false;
+        noteStartupRail(row.scroll,1);
+        globalThis.window?.MisioFlixDiagnosticSession?.united?.('preview-shelf-expanded',{rows:row.offset});
+      },()=>-1,current);
+    }catch(error){
+      if(current()&&/^HTTP (401|403|409)$/.test(error.message))stopUnitedPartial(state,false,true);
+    }finally{if(row.partialExtension===token)delete row.partialExtension;}
   }
   // Temporary preview sections never enter recommendationRows, retained
   // cards, search pools or the full catalogue. Normal render owns controls.
@@ -1607,7 +1642,11 @@
   function shelfNextPage(row){
     // A ranked prefix has no verified continuation. Remember demand without
     // pretending hasMore is known; the authoritative handoff may satisfy it.
-    if(row.partialPreview){row.partialPageRequested=true;return;}
+    if(row.partialPreview){
+      row.partialPageRequested=true;
+      if(!row.partialExpanded&&!row.partialExtension)return expandPartialShelf(unitedState,row);
+      return;
+    }
     return row.isGenre?loadRecommendationPage(row,false):loadShelf(row,row.mode,false);
   }
   // Horizontal adapter: retain the existing paged source and direct-child
@@ -2899,7 +2938,7 @@
     const serial=epoch;
     row.busy=true;row.unitedShuffle=reset&&row.loaded&&mode==='random';
     if(reset&&row.loaded){delete row.syncAnchor;delete row.syncScroll;row.retainedRail=null;}
-    if(reset&&row.partialPreview){row.partialPreview=false;delete row.partialRevision;delete row.partialPageRequested;}
+    if(reset&&row.partialPreview){row.partialPreview=false;clearPartialShelfState(row);}
     const stamp=shelfReadStamp(row),copy={...row};
     const superseded=()=>{if(shelfReadCurrent(row,stamp))return false;
       if(reset){row.loaded=false;row.mode=mode;row.retainedShelf=null;}
@@ -2913,10 +2952,10 @@
     try{
       const u=unitedState;let data=partialCurrent(u)?await partialInitialShelf(u,row,mode,reset):null;
       if(data&&partialCurrent(u)&&isCurrent(serial)&&row.section.isConnected){
-        row.partialPreview=true;row.partialRevision=data.previewRevision;acceptShelfResponse(row,{...data,hasMore:false},mode,start);return;
+        row.partialPreview=true;row.partialRevision=data.previewRevision;row.partialItems=data.items;acceptShelfResponse(row,{...data,hasMore:false},mode,start);return;
       }
       if(row.partialPreview)row.partialPreview=false;
-      delete row.partialRevision;delete row.partialPageRequested;
+      clearPartialShelfState(row);
       row.partialReload=false;
       data=await fetchShelfData(copy,mode,start,reset,serial);
       if(!isCurrent(serial)||!row.section.isConnected||superseded()||!data)return;

@@ -1145,3 +1145,38 @@ test('F.3b.6 same-revision preview handoff adopts exact cards and queues only ve
  row.partialPreview=true;row.partialRevision='r';state.partial={invalidate(){}};
  ctx.stopUnitedPartial(state,false,true);assert.equal(removed,4);assert.equal(saved,1);
 });
+
+test('F.3b.6b ranked extension verifies 25-card proof and exact existing prefix',async()=>{
+ const V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js');
+ const r=Array.from({length:30},(_,i)=>({...rows(2)[0],id:id(16000+i),library_ids:[M],shelf_ids:[M],date_added:new Date(Date.UTC(2020,0,i+1)).toISOString(),card:{id:id(16000+i),type:'Movie',anime:false,title:'Title '+i}}));
+ const a=snapshot(header(),r),{coverage,...meta}=header(),common={server:S,profile:A,revision:a.revision,malAccount:42,reconciliationPending:false},startup={kind:'startup',...common,metadata:meta};
+ const p={kind:'latest',...common,key:'library:'+M,offset:0,nextOffset:null,limit:25,rows:r.slice().reverse().slice(0,25)};
+ const first=V.partialShelf(startup,{...p,limit:10,rows:p.rows.slice(0,10)},M,10);
+ const extended=V.extendPartialShelf(startup,p,M,first.items);
+ assert.equal(extended.items.length,25);assert.equal(extended.hasMore,false);assert.equal(extended.nextStartIndex,25);
+ assert.equal(V.extendPartialShelf(startup,{...p,limit:10},M,first.items),undefined);
+ assert.equal(V.extendPartialShelf(startup,{...p,revision:'a'.repeat(64)},M,first.items),undefined);
+ assert.equal(V.extendPartialShelf(startup,{...p,rows:[p.rows[1],p.rows[0],...p.rows.slice(2)]},M,first.items),undefined);
+ assert.equal(V.extendPartialShelf(startup,p,M,[{...first.items[0],title:'wrong'},...first.items.slice(1)]),undefined);
+ assert.equal(V.extendPartialShelf(startup,{...p,rows:p.rows.slice(0,5)},M,first.items),undefined);
+});
+test('F.3b.6b extension deduplicates reads, never persists previews, preserves depth and discards late results',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const src=fs.readFileSync(require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
+ const start=src.indexOf('  function clearPartialProposalNodes('),end=src.indexOf('  // Temporary preview sections',start);
+ const first=Array.from({length:10},(_,i)=>({id:id(16500+i)})),all=Array.from({length:25},(_,i)=>({id:id(16500+i)}));
+ let finish,reads=0,painted=0,saved=0,limit,denied=0;
+ const row={partialPreview:true,partialRevision:'r',partialItems:first,partialPageRequested:true,offset:10,mode:'latest',lib:{id:M},section:{isConnected:true},busy:false,rail:{reconcile(items){painted++;assert.equal(items.length,25);return new Map();},clear(){}},scroll:{childElementCount:25,replaceChildren(){}}};
+ let ready=false;
+ const state={partial:{latest(key,rev,n){reads++;assert.equal(n,25);return new Promise(r=>finish=r);},invalidate(){}},partialStart:Promise.resolve({revision:'r'}),partialQueue:U.createPreviewQueue(3),store:{ready:()=>ready,revision:()=> 'r'},views:{read(p){limit=p;return {items:all,nextStartIndex:25,hasMore:true};}}};
+ const ctx={rows:new Map([[M,row]]),clearTimeout,queueMicrotask,own:()=>({}),blockUnitedPresentation(){denied++;},unitedSessionAlive:()=>true,document:{hidden:false},window:{MisioFlixUnitedViews:{extendPartialShelf:()=>({items:all})}},SHELF_LIMIT:10,rememberInitialShelf(){saved++;},syncShelfSort(){},noteStartupRail(){},shelfCanPage:()=>false,shelfNextPage(){},loadShelf(){}};
+ vm.runInNewContext(src.slice(start,end),ctx);
+ const p=ctx.expandPartialShelf(state,row);await new Promise(r=>setImmediate(r));assert.equal(reads,1);
+ await ctx.expandPartialShelf(state,row);assert.equal(reads,1);finish({});await p;
+ assert.equal(row.offset,25);assert.equal(row.hasMore,false);assert.equal(row.partialPageRequested,false);assert.equal(saved,0);assert.equal(painted,1);
+ ready=true;ctx.stopUnitedPartial(state,true);assert.match(limit,/limit=25$/);assert.equal(saved,1);assert.equal(row.offset,25);assert.equal(row.hasMore,true);assert.equal(row.partialItems,undefined);
+ ready=false;row.partialPreview=true;row.partialRevision='r';row.partialItems=first;row.offset=10;row.partialPageRequested=true;
+ state.partialStart=Promise.resolve({revision:'r'});state.partial={latest(){return new Promise(r=>finish=r);},invalidate(){}};state.partialQueue=U.createPreviewQueue(3);
+ const late=ctx.expandPartialShelf(state,row);await new Promise(r=>setImmediate(r));ctx.stopUnitedPartial(state,false,true);finish({});await late;
+ assert.equal(painted,2);assert.equal(row.partialItems,undefined);assert.equal(denied,1);
+});

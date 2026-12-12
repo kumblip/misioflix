@@ -128,13 +128,20 @@
       '/home/shelf?libraryId='+encodeURIComponent(scope)+'&limit='+limit);
     if(page.kind==='latest'){
       // Do not mistake a ranked prefix for the complete library, or silently
-      // repair an incorrectly ranked server prefix. No continuation until
-      // the full synchronized store takes over.
-      if(limit!==10||page.rows.length>10||!result||
-        !result.items.every((card,i)=>card.id===page.rows[i]?.id))return undefined;
+      // repair an incorrectly ranked server prefix. The expanded prefix
+      // is still not a proof of further continuation.
+      if(![10,25].includes(limit)||(page.limit??10)!==limit||page.rows.length>limit||!result||
+        result.items.length!==page.rows.length||!result.items.every((card,i)=>card.id===page.rows[i]?.id))return undefined;
       return {...result,hasMore:false};
     }
     return result;
+  }
+  function extendPartialShelf(startup,page,scope,previous){
+    if(page?.kind!=='latest'||page.limit!==25||!Array.isArray(previous)||previous.length<1||previous.length>10)return undefined;
+    const shelf=partialShelf(startup,page,scope,25);
+    if(!shelf||shelf.items.length<previous.length||
+      !previous.every((item,i)=>item===shelf.items[i]||JSON.stringify(item)===JSON.stringify(shelf.items[i])))return undefined;
+    return shelf;
   }
   // Proposal views are complete bounded membership sets, not ranked prefixes.
   // Match the exact current saved predicate and the same client residual rules.
@@ -513,5 +520,5 @@
     for(const key of prior)if(available.has(key)){retained.push(available.get(key));available.delete(key);}
     return retained.concat([...available.values()]);
   }
-  return Object.freeze({create,supports,required,reconcileRailEntries,captureViewAnchor,resolveViewAnchor,listingReturnPhase,mergeListingOrder,proposalGenreIndex,createProposalPredicateMemo,partialShelf,partialProposalPlans,partialProposal,partialProposalRankKey,partialRankedProposal,partialPrefixRequest,partialFilteredPrefix,seededProposalOrder,adoptSeededProposalOrder,adoptProposalOrder});
+  return Object.freeze({create,supports,required,reconcileRailEntries,captureViewAnchor,resolveViewAnchor,listingReturnPhase,mergeListingOrder,proposalGenreIndex,createProposalPredicateMemo,partialShelf,extendPartialShelf,partialProposalPlans,partialProposal,partialProposalRankKey,partialRankedProposal,partialPrefixRequest,partialFilteredPrefix,seededProposalOrder,adoptSeededProposalOrder,adoptProposalOrder});
 });
