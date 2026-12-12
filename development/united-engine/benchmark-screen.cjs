@@ -98,7 +98,7 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
   const settled=events.find(e=>e.event==='home-screen-settled');
   const resource=performance.getEntriesByType('resource').filter(e=>e.startTime>=begin&&new URL(e.name).pathname.startsWith('/Items/'));
   const result={marks,phases,workerMetrics,gateReason:gate?.reason(),settled,peakPartial:peak,partialError,stats:store.stats(),longTasks:longTasks.filter(x=>x.at>=begin).map(x=>x.duration/1000),posterResources:resource.length,posterTransferBytes:resource.reduce((s,e)=>s+e.transferSize,0),secure:isSecureContext,viewport:{w:innerWidth,h:innerHeight,dpr:devicePixelRatio}};
-  screen.stop();layout.stop();posters.stop();po.disconnect();await store.flush();result.durableSeconds=now();result.durableRevision=await disk.readRevision(cfg.session.server+':'+cfg.session.profile);return result;
+  screen.stop();layout.stop();posters.stop();po.disconnect();await store.flush();result.durableSeconds=now();result.publishedRevision=store.revision();result.durableRevision=await disk.readRevision(cfg.session.server+':'+cfg.session.profile);return result;
  },{warm,preview,gated,worker,wireWorker});
  page.off('pageerror',listener);assert.deepEqual(errors,[]);assert.ok(result.settled&&result.settled.loaded===result.settled.posters&&result.settled.rails===2,JSON.stringify(result));assert.ok(result.marks['home-screen-all-posters']>=result.marks.catalogReady);assert.ok(result.peakPartial<=3);assert.equal(result.partialError,null);
  const reqs=traffic.slice(at);const summary={label,...result,requests:reqs.reduce((a,x)=>(a[x.kind]=(a[x.kind]||0)+1,a),{}),wireBytes:reqs.reduce((s,x)=>s+x.bytes,0)};
@@ -108,7 +108,7 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
  // the visible first two shelves may be fetched. Allow a preview then commit.
  const allowed=new Set(header.libraries.flatMap(lib=>data.filter(r=>r.library_ids.includes(lib.id)).slice(-Math.ceil(result.viewport.w/160)).map(r=>r.id)));
  assert.ok(reqs.filter(x=>x.kind==='poster').every(x=>allowed.has(x.id)),'unexpected offscreen poster request');
- if(expectWire){assert.ok(result.marks['united-wire-worker-decoded']>0,'wire worker not used');assert.ok(result.marks['united-persist-worker-saved']>0,'worker write not used');assert.equal(result.durableRevision,result.stats.revision||result.durableRevision);assert.ok(result.durableRevision);assert.equal(summary.requests.full,1);}
+ if(expectWire){assert.ok(result.marks['united-wire-worker-decoded']>0,'wire worker not used');assert.ok(result.marks['united-persist-worker-saved']>0,'worker write not used');assert.equal(result.durableRevision,result.publishedRevision);assert.ok(result.durableRevision);assert.equal(summary.requests.full,1);}
  if(expectWorker){assert.ok(result.marks['united-disk-worker-restored']>0,'dedicated worker did not restore');assert.equal(summary.requests.unchanged,1);assert.equal(summary.requests.full||0,0);}
 
  console.log('MF_SCREEN_BENCH '+JSON.stringify(summary));return summary;
@@ -197,9 +197,20 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
       const store=U.create({getSession:()=>cfg.session,storage:disk,transport:async()=>{throw Error('HTTP 403');}});
       try{await store.open();}catch(e){blockedReady=/403/.test(e.message)&&!store.ready();}
      }finally{window.Worker=Original;}
-     return {aborted,immutable,workerDenied,fallback,blockedReady};
+     const wireDisk=U.indexedDBStorage({dbName:'mf-f3a-screen',wireWorker:true});
+     // Use the already restored exact canonical records for a real worker
+     // decode test. Corrupt only one checksum, never the active snapshot.
+     const full={schemaVersion:U.SCHEMA,mode:'full',baseRevision:null,revision:candidate.revision,headerJson:candidate.headerJson,count:candidate.entries.size,changed:[...candidate.entries.values()].map(({id,hash,json})=>({id,hash,json})),removed:[],...(candidate.carouselViews?{carouselViews:[...candidate.carouselViews].map(([key,membersJson])=>({key,membersJson})),removedCarouselViews:[]}:{}),sourceRevision:123,accessRevision:456,reconciliationPending:true};
+     const validBlob=new Blob([JSON.stringify(full)]),wire=await wireDisk.decodeFull(key,validBlob,new AbortController().signal);
+     const wireValid=wire.state.revision===candidate.revision&&wire.response.sourceRevision===123&&wire.response.accessRevision===456&&wire.response.reconciliationPending;
+     full.changed[0].hash='a'.repeat(64);let wireCorrupt=false;
+     try{await wireDisk.decodeFull(key,new Blob([JSON.stringify(full)]),new AbortController().signal);}catch(e){wireCorrupt=/checksum/.test(e.message);}
+     const wc=new AbortController(),pending=wireDisk.decodeFull(key,validBlob,wc.signal);wc.abort();let wireAbort=false;try{await pending;}catch(e){wireAbort=/superseded/.test(e.message);}
+     let wireFallback=false;
+     try{window.Worker=class{constructor(){throw Error('blocked worker');}};wireFallback=(await wireDisk.decodeFull(key,validBlob,new AbortController().signal))===undefined;}finally{window.Worker=Original;}
+     return {aborted,immutable,workerDenied,fallback,blockedReady,wireValid,wireCorrupt,wireAbort,wireFallback};
     });
-    assert.deepEqual(outcome,{aborted:true,immutable:true,workerDenied:true,fallback:true,blockedReady:true});
+    assert.deepEqual(outcome,{aborted:true,immutable:true,workerDenied:true,fallback:true,blockedReady:true,wireValid:true,wireCorrupt:true,wireAbort:true,wireFallback:true});
     console.log('MF_WORKER_SAFETY '+JSON.stringify(outcome));
    }finally{if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
   }
