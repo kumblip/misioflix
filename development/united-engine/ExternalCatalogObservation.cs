@@ -13,6 +13,7 @@ internal sealed class NfoContentObservation(CancellationToken cancel)
 {
     private readonly Dictionary<string,string?> _files=new(OperatingSystem.IsWindows()?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal);
     private const int MaxCandidates=300000,MaxFileBytes=3000000;
+    private readonly Dictionary<Guid,FolderNfoCheck> _folders=new();
     private static string Digest(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
     private bool _sealed;
     private byte[]? Load(string path)
@@ -36,7 +37,11 @@ internal sealed class NfoContentObservation(CancellationToken cancel)
         catch(DirectoryNotFoundException){return null;}
     }
     private bool _verified;
-    internal static string PathDigest(string path)=>Digest(Encoding.UTF8.GetBytes(Key(path)));
+    internal static string PathDigest(string path)
+    {
+        var key=Key(path);
+        return Digest(Encoding.UTF8.GetBytes(OperatingSystem.IsWindows()?key.ToUpperInvariant():key));
+    }
     private static string Key(string path)
     {
         if(!Path.IsPathFullyQualified(path)||!Path.GetExtension(path).Equals(".nfo",StringComparison.OrdinalIgnoreCase))
@@ -58,6 +63,19 @@ internal sealed class NfoContentObservation(CancellationToken cancel)
         if(_files[path]!=(bytes is null?null:Digest(bytes)))throw new IOException("United NFO content changed during read");
         return bytes;
     }
+    // This is the actual classifier input, including a negative result.
+    // These identities came from the authorized listing, not a path guess.
+    internal string ClassifyFolder(Guid folder,string path)
+    {
+        if(folder==Guid.Empty||!Path.IsPathFullyQualified(path))throw new IOException("Invalid United folder classifier input");
+        var tv=Path.Combine(path,"tvshow.nfo");var movie=Path.Combine(path,"movie.nfo");
+        var tvExists=Read(tv) is not null;var movieExists=Read(movie) is not null;
+        var check=new FolderNfoCheck(folder,PathDigest(tv),PathDigest(movie),tvExists?"Series":movieExists?"Movie":"");
+        if(_folders.TryGetValue(folder,out var previous)&&previous!=check)throw new IOException("United folder classification changed");
+        if(!_folders.ContainsKey(folder)&&_folders.Count>=MaxCandidates/2)throw new IOException("United folder classification budget exceeded");
+        _folders[folder]=check;
+        return check.Type;
+    }
     internal NfoContentEvidence? Seal()
     {
         if(_sealed)return null;
@@ -68,19 +86,39 @@ internal sealed class NfoContentObservation(CancellationToken cancel)
             if(expected!=(bytes is null?null:Digest(bytes)))return null;
         }
         _verified=true;
-        return Evidence(VerifiedFiles());
+        return Evidence(VerifiedFiles(),VerifiedFolders());
+    }
+    internal FolderNfoCheck[] VerifiedFolders()
+    {
+        if(!_verified)throw new InvalidOperationException("United NFO observation not verified");
+        return _folders.Values.OrderBy(x=>x.Folder).ToArray();
     }
     internal NfoObservedFile[] VerifiedFiles()
     {
         if(!_verified)throw new InvalidOperationException("United NFO observation not verified");
         return _files.Select(x=>new NfoObservedFile(PathDigest(x.Key),x.Value)).OrderBy(x=>x.Key,StringComparer.Ordinal).ToArray();
     }
-    internal static NfoContentEvidence Evidence(IReadOnlyCollection<NfoObservedFile> files)
+    internal static NfoContentEvidence Evidence(IReadOnlyCollection<NfoObservedFile> files,IReadOnlyCollection<FolderNfoCheck>? folders=null)
     {
         if(files.Select(x=>x.Key).Distinct(StringComparer.Ordinal).Count()!=files.Count)
             throw new InvalidDataException("Duplicate NFO observation key");
-        var entries=files.Select(x=>new{key=x.Key,content=x.Content}).OrderBy(x=>x.key,StringComparer.Ordinal);
-        return new(files.Count,files.Count(x=>x.Content is not null),Digest(JsonSerializer.SerializeToUtf8Bytes(entries)));
+        var entries=files.Select(x=>new{key=x.Key,content=x.Content}).OrderBy(x=>x.key,StringComparer.Ordinal).ToArray();
+        var checks=(folders??Array.Empty<FolderNfoCheck>()).OrderBy(x=>x.Folder).ToArray();
+        if(checks.Length>MaxCandidates/2||checks.Select(x=>x.Folder).Distinct().Count()!=checks.Length)
+            throw new InvalidDataException("Duplicate or excessive folder classification");
+        var byKey=files.ToDictionary(x=>x.Key,StringComparer.Ordinal);
+        foreach(var f in checks)
+        {
+            if(f.Folder==Guid.Empty||f.TvKey==f.MovieKey||
+               !byKey.TryGetValue(f.TvKey,out var tv)||!byKey.TryGetValue(f.MovieKey,out var movie)||
+               f.Type!=(tv.Content is not null?"Series":movie.Content is not null?"Movie":""))
+                throw new InvalidDataException("Folder classification differs from observed NFO files");
+        }
+        // Keep the old digest for ordinary native-only observations. Any
+        // folder evidence is bound into the same durable NFO receipt.
+        var hash=checks.Length==0?Digest(JsonSerializer.SerializeToUtf8Bytes(entries)):
+            Digest(JsonSerializer.SerializeToUtf8Bytes(new{version="mf-nfo-folder-v1",entries,checks}));
+        return new(files.Count,files.Count(x=>x.Content is not null),hash);
     }
 }
 

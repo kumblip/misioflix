@@ -272,7 +272,7 @@ public sealed partial class MisioFlixCatalogService
                 {
                     if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||!seen.Add(id))continue;
                     var type=Text(Get(item,"Type"));var key=id.ToString("N");
-                    if(type=="Folder")type=AnimeFolderMediaType(_library.GetItemById(id)?.Path);
+                    if(type=="Folder")type=AnimeFolderMediaType(_library.GetItemById(id)?.Path,id);
                     if(view.category=="collections"?type!="BoxSet":type is not ("Movie" or "Series"))continue;
                     if(!source.TryGetValue(key,out var row)||row.type!=type||view.category=="anime"&&!row.anime)
                     {
@@ -489,7 +489,7 @@ public sealed partial class MisioFlixCatalogService
                !ReferenceEquals(flags,observedLanguageSnapshot)||configurationBefore is null||configurationBefore!=UnitedCatalogConfigurationDigest())
                 throw new IOException("United external source observation changed");
             input.ExternalEvidence=new(new(scope.Server,scope.Profile),nfoEvidence,languageBefore,configurationBefore);
-            input.NfoDependencies=new(new(scope.Server,scope.Profile),nfoEvidence,nfoObservation.VerifiedFiles());
+            input.NfoDependencies=new(new(scope.Server,scope.Profile),nfoEvidence,nfoObservation.VerifiedFiles(),nfoObservation.VerifiedFolders());
         }
 #endif
         var finalEpoch=UnitedSourceClock.Current(scope.Profile);

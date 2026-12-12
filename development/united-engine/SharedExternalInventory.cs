@@ -5,10 +5,11 @@ namespace MisioFlix.United.Development;
 
 internal sealed record NfoObservedFile(string Key,string? Content);
 internal sealed record NativeNfoCandidate(Guid Item,string Key);
-internal sealed record ProfileNfoObservation(Scope Scope,NfoContentEvidence Evidence,NfoObservedFile[] Files);
+internal sealed record FolderNfoCheck(Guid Folder,string TvKey,string MovieKey,string Type);
+internal sealed record ProfileNfoObservation(Scope Scope,NfoContentEvidence Evidence,NfoObservedFile[] Files,FolderNfoCheck[]? Folders=null);
 internal enum SharedExternalKind { Nfo=1,Language=2 }
 internal sealed record SharedExternalEdge(SharedExternalKind Kind,string Source,Guid Root,string? Content);
-internal sealed record SharedExternalSummary(int NfoCandidates,int NfoPresent,int NfoEdges,int UnmappedNfo,int LanguageRecords,int LanguageEdges,int UnmappedLanguage,int NativeWithoutPath);
+internal sealed record SharedExternalSummary(int NfoCandidates,int NfoPresent,int NfoEdges,int UnmappedNfo,int LanguageRecords,int LanguageEdges,int UnmappedLanguage,int NativeWithoutPath,int FolderChecks=0,int FolderSources=0,int UnattributedNfo=0);
 
 // Conservative candidate graph, not a proof of watcher coverage, stream
 // scan completeness, or semantic consumption by every producer. Empty root
@@ -60,18 +61,35 @@ internal sealed record SharedExternalInventory(Scope Scope,string FamilyFingerpr
         if(!seenCandidates.Select(x=>x.Key).ToHashSet(StringComparer.Ordinal).SetEquals(nativeKeys))
             throw new InvalidDataException("Unbound native NFO observation");
         var seenProfiles=new HashSet<Guid>();
-        int profileFiles=0;
+        int profileFiles=0,folderChecks=0;
+        var folderSources=new HashSet<string>(StringComparer.Ordinal);
+        var unattributed=new HashSet<string>(StringComparer.Ordinal);
         foreach(var profile in profiles)
         {
             cancel.ThrowIfCancellationRequested();
             profileFiles=checked(profileFiles+profile.Files.Length);
             if(profileFiles>4*Limit||profile.Scope.Server!=scope.Server||profile.Scope.IsShared||!seenProfiles.Add(profile.Scope.Profile)||
-               NfoContentObservation.Evidence(profile.Files)!=profile.Evidence)
+               NfoContentObservation.Evidence(profile.Files,profile.Folders)!=profile.Evidence)
                 throw new InvalidDataException("Invalid profile NFO observation");
+            var checkedKeys=new HashSet<string>(StringComparer.Ordinal);
+            foreach(var folder in profile.Folders??Array.Empty<FolderNfoCheck>())
+            {
+                cancel.ThrowIfCancellationRequested();
+                if(++folderChecks>Limit)throw new InvalidDataException("Folder dependency budget exceeded");
+                checkedKeys.Add(folder.TvKey);checkedKeys.Add(folder.MovieKey);
+            }
+            folderSources.UnionWith(checkedKeys);
             foreach(var file in profile.Files)
             {
                 cancel.ThrowIfCancellationRequested();AddFile(file);
-                if(!nativeKeys.Contains(file.Key))Add(SharedExternalKind.Nfo,file.Key,Guid.Empty,file.Content);
+                if(!nativeKeys.Contains(file.Key))
+                {
+                    // A folder classifier is not a family-root dependency.
+                    // Preserve conservative unknown-root handling even when
+                    // its profile-specific classification provenance is known.
+                    Add(SharedExternalKind.Nfo,file.Key,Guid.Empty,file.Content);
+                    if(!checkedKeys.Contains(file.Key))unattributed.Add(file.Key);
+                }
             }
         }
         var languages=new Dictionary<Guid,string>();
@@ -91,9 +109,10 @@ internal sealed record SharedExternalInventory(Scope Scope,string FamilyFingerpr
         var ordered=edges.OrderBy(x=>x.Kind).ThenBy(x=>x.Source,StringComparer.Ordinal).ThenBy(x=>x.Root).ToArray();
         var nfo=ordered.Where(x=>x.Kind==SharedExternalKind.Nfo).ToArray();var lang=ordered.Where(x=>x.Kind==SharedExternalKind.Language).ToArray();
         var summary=new SharedExternalSummary(contents.Count,contents.Count(x=>x.Value is not null),nfo.Length,nfo.Count(x=>x.Root==Guid.Empty),
-            language.Count,lang.Length,lang.Count(x=>x.Root==Guid.Empty),nativeWithoutPath);
-        var fingerprint=ProjectionRowCodec.Hash(JsonSerializer.Serialize(new{version="mf-shared-external-v1",server=scope.S,
-            family=family.Fingerprint,configuration=configuration.ToLowerInvariant(),language,summary,edges=ordered}));
+            language.Count,lang.Length,lang.Count(x=>x.Root==Guid.Empty),nativeWithoutPath,folderChecks,folderSources.Count,unattributed.Count);
+        var fingerprint=ProjectionRowCodec.Hash(JsonSerializer.Serialize(new{version="mf-shared-external-v2",server=scope.S,
+            family=family.Fingerprint,configuration=configuration.ToLowerInvariant(),language,summary,edges=ordered,
+            folders=profiles.OrderBy(x=>x.Scope.Profile).Select(x=>new{profile=x.Scope.P,checks=(x.Folders??Array.Empty<FolderNfoCheck>()).OrderBy(f=>f.Folder)})}));
         return new(scope,family.Fingerprint,configuration.ToLowerInvariant(),language,profiles.OrderBy(x=>x.Scope.Profile).ToArray(),ordered,nativeWithoutPath,fingerprint,summary);
     }
 }
@@ -112,6 +131,15 @@ CREATE TABLE IF NOT EXISTS united_preparation_external_map(
  PRIMARY KEY(server,kind,source_key,root_id),
  FOREIGN KEY(server) REFERENCES united_preparation_external_state(server) ON DELETE CASCADE
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS united_preparation_folder_nfo(
+ server TEXT NOT NULL, profile TEXT NOT NULL, folder_id TEXT NOT NULL,
+ tv_key TEXT NOT NULL, movie_key TEXT NOT NULL, media_type TEXT NOT NULL,
+ PRIMARY KEY(server,profile,folder_id),
+ FOREIGN KEY(server) REFERENCES united_preparation_external_state(server) ON DELETE CASCADE,
+ FOREIGN KEY(server,profile) REFERENCES profiles(server,profile) ON DELETE CASCADE
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS united_preparation_folder_tv ON united_preparation_folder_nfo(server,tv_key);
+CREATE INDEX IF NOT EXISTS united_preparation_folder_movie ON united_preparation_folder_nfo(server,movie_key);
 """;
     internal static SharedExternalSummary StageSharedExternalInventory(SqliteConnection db,SqliteTransaction tx,
         SharedExternalInventory inventory,State expected,IReadOnlyDictionary<Guid,string> profiles,
@@ -136,7 +164,8 @@ CREATE TABLE IF NOT EXISTS united_preparation_external_map(
             {
                 var source=receipt.Sources.Single(x=>x.Kind==kind);return source.Records==count&&source.Fingerprint==hash;
             }
-            if(!Match(PreparationSourceKind.Nfo,profile.Evidence.Candidates,profile.Evidence.Fingerprint)||
+            if(NfoContentObservation.Evidence(profile.Files,profile.Folders)!=profile.Evidence||
+               !Match(PreparationSourceKind.Nfo,profile.Evidence.Candidates,profile.Evidence.Fingerprint)||
                !Match(PreparationSourceKind.Language,inventory.Language.Count,inventory.Language.Fingerprint)||
                !Match(PreparationSourceKind.Configuration,1,inventory.Configuration))
                 throw new InvalidDataException("Shared external observations differ from profile receipt");
@@ -144,6 +173,7 @@ CREATE TABLE IF NOT EXISTS united_preparation_external_map(
         }
         Run(db,tx,SharedExternalStageDdl);
         Run(db,tx,"DELETE FROM united_preparation_external_map WHERE server=$s",("$s",scope.S));
+        Run(db,tx,"DELETE FROM united_preparation_folder_nfo WHERE server=$s",("$s",scope.S));
         Run(db,tx,"INSERT INTO united_preparation_external_state(server,family_hash,fingerprint,journal_json,profiles_json,configuration_hash,language_hash,edge_count,summary_json) VALUES($s,$family,$hash,$j,$p,$c,$l,$n,$summary) ON CONFLICT(server) DO UPDATE SET family_hash=excluded.family_hash,fingerprint=excluded.fingerprint,journal_json=excluded.journal_json,profiles_json=excluded.profiles_json,configuration_hash=excluded.configuration_hash,language_hash=excluded.language_hash,edge_count=excluded.edge_count,summary_json=excluded.summary_json",
             ("$s",scope.S),("$family",inventory.FamilyFingerprint),("$hash",inventory.Fingerprint),("$j",JsonSerializer.Serialize(expected)),
             ("$p",JsonSerializer.Serialize(receiptHashes.OrderBy(x=>x.Key))),("$c",inventory.Configuration),("$l",inventory.Language.Fingerprint),
@@ -156,6 +186,16 @@ CREATE TABLE IF NOT EXISTS united_preparation_external_map(
                 insert.Parameters["$k"].Value=(int)edge.Kind;insert.Parameters["$id"].Value=edge.Source;
                 insert.Parameters["$r"].Value=edge.Root.ToString("N");insert.Parameters["$h"].Value=(object?)edge.Content??DBNull.Value;insert.ExecuteNonQuery();
             }
+        using(var insert=Command(db,tx,"INSERT INTO united_preparation_folder_nfo(server,profile,folder_id,tv_key,movie_key,media_type) VALUES($s,$p,$id,$tv,$movie,$type)",
+            ("$s",scope.S),("$p",""),("$id",""),("$tv",""),("$movie",""),("$type","")))
+            foreach(var profile in inventory.Profiles)
+                foreach(var folder in profile.Folders??Array.Empty<FolderNfoCheck>())
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    insert.Parameters["$p"].Value=profile.Scope.P;insert.Parameters["$id"].Value=folder.Folder.ToString("N");
+                    insert.Parameters["$tv"].Value=folder.TvKey;insert.Parameters["$movie"].Value=folder.MovieKey;insert.Parameters["$type"].Value=folder.Type;
+                    insert.ExecuteNonQuery();
+                }
         if(!stillCurrent()||Read(db,tx,scope)!=expected)throw new InvalidDataException("Shared external preparation superseded");
         return inventory.Summary;
     }

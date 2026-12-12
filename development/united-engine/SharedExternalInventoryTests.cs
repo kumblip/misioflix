@@ -33,6 +33,20 @@ internal static class SharedExternalInventoryTests
         Check(Refused(()=>Build(keys:[..candidates,candidates[0]])),"duplicate native dependency refused");
         Check(Refused(()=>Build(profiles:[P(observed) with{Evidence=new(2,1,H('a'))}])),"profile NFO digest mismatch refused");
         Check(Refused(()=>Build(profiles:[P(observed) with{Scope=new(Guid.NewGuid(),profile.Profile)}])),"other server profile refused");
+        var folder=Guid.NewGuid();var checks=new[]{new FolderNfoCheck(folder,H('d'),H('c'),"")};
+        var folderFiles=new[]{files[0],files[1],observed[1]};
+        var classified=new ProfileNfoObservation(profile,NfoContentObservation.Evidence(folderFiles,checks),folderFiles,checks);
+        var classifiedGraph=Build(profiles:[classified]);
+        Check(classifiedGraph.Summary is {FolderChecks:1,FolderSources:2,UnmappedNfo:1,UnattributedNfo:0},
+            "negative classification explains candidate without inventing family root");
+        Check(classifiedGraph.Edges.Contains(new(SharedExternalKind.Nfo,H('d'),Guid.Empty,null)),
+            "classification still requires conservative invalidation");
+        Check(Refused(()=>Build(profiles:[classified with{Folders=[]}])),"folder provenance bound into NFO receipt");
+        Check(Refused(()=>NfoContentObservation.Evidence(folderFiles,[checks[0] with{Type="Movie"}])),"classification must match candidate presence");
+        Check(Refused(()=>NfoContentObservation.Evidence(folderFiles,[checks[0],checks[0]])),"duplicate folder check refused");
+        var other=new Scope(scope.Server,Guid.NewGuid());
+        var unresolved=Build(profiles:[classified,P(observed) with{Scope=other}]);
+        Check(unresolved.Summary.UnattributedNfo==1,"one profile cannot explain another profile's unresolved candidate");
         Console.WriteLine("All C# shared external inventory tests passed.");
     }
 }

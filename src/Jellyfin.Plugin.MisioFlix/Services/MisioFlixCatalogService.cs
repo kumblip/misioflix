@@ -391,7 +391,7 @@ public sealed partial class MisioFlixCatalogService
                 if (itemType == "Folder")
                 {
                     if (!isAnime && united is null) continue;
-                    itemType = AnimeFolderMediaType(mediaPath);
+                    itemType = AnimeFolderMediaType(mediaPath,guid);
                     if (itemType.Length == 0) continue;
                 }
                 if (united is not null)
@@ -1122,8 +1122,15 @@ public sealed partial class MisioFlixCatalogService
     // In Jellyfin mixed libraries a tvshow folder may be a generic Folder item.
     // No guessed labels and no raw filesystem scan: one authorized item ID and
     // one trusted NFO file under the administrator-configured anime root.
-    private static string AnimeFolderMediaType(string? path)
+    private static string AnimeFolderMediaType(string? path,Guid folder=default)
     {
+#if UNITED_ENGINE_DEVELOPMENT
+        if(UnitedSourceTrace.Current?.NfoObservation is { } observation)
+        {
+            if(string.IsNullOrWhiteSpace(path))throw new IOException("Missing United folder classifier path");
+            return observation.ClassifyFolder(folder,path);
+        }
+#endif
         if(!string.IsNullOrWhiteSpace(path)){UnitedSourceTrace.Current?.Track(path);UnitedSourceTrace.Current?.Track(Path.Combine(path,"tvshow.nfo"));UnitedSourceTrace.Current?.Track(Path.Combine(path,"movie.nfo"));}
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return string.Empty;
         if (File.Exists(Path.Combine(path, "tvshow.nfo"))) return "Series";
@@ -1137,7 +1144,7 @@ public sealed partial class MisioFlixCatalogService
         if (!Guid.TryParse(Text(Get(item, "Id")), out var id)) return null;
         var local = _library.GetItemById(id);
         if (local is null) return null;
-        var type = AnimeFolderMediaType(local.Path);
+        var type = AnimeFolderMediaType(local.Path,id);
         if (type.Length == 0) return null; // Never invent a media kind for an arbitrary folder.
         var anime = category == "anime";
         var nfo = anime ? ReadNfo(local.Path, type) : null;

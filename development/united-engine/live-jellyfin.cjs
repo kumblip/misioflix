@@ -436,6 +436,29 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  ].join('\n'),process.env.MF_LIVE_WORK,server],{encoding:'utf8'}));
  assert.equal(externalAudit.nfoEdges,externalMap.nfoEdges);assert.equal(externalAudit.languageEdges,28);assert.equal(externalAudit.missingLanguage,4);
  console.log('MF_LIVE_SHARED_EXTERNAL '+JSON.stringify({...externalMap,missingLanguage:externalAudit.missingLanguage}));
+ const folderAudit=JSON.parse(execFileSync('sudo',['python3','-c',[
+   'import glob,json,sqlite3,sys',
+   'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',
+   'assert len(files)==1',
+   'with sqlite3.connect("file:"+files[0]+"?mode=ro",uri=True) as db:',
+   ' args=(sys.argv[2],)',
+   ' rows=list(db.execute("SELECT profile,folder_id,tv_key,movie_key,media_type FROM united_preparation_folder_nfo WHERE server=?",args))',
+   ' keys=set()',
+   ' for profile,folder,tv,movie,kind in rows:',
+   '  assert len(profile)==32 and len(folder)==32 and len(tv)==64 and len(movie)==64 and tv!=movie',
+   '  assert db.execute("SELECT 1 FROM united_preparation_receipt WHERE server=? AND profile=?",(sys.argv[2],profile)).fetchone()',
+   '  tvRows=list(db.execute("SELECT content_hash FROM united_preparation_external_map WHERE server=? AND kind=1 AND source_key=?",(sys.argv[2],tv)))',
+   '  movieRows=list(db.execute("SELECT content_hash FROM united_preparation_external_map WHERE server=? AND kind=1 AND source_key=?",(sys.argv[2],movie)))',
+   '  assert tvRows and movieRows',
+   '  assert kind==("Series" if any(r[0] is not None for r in tvRows) else "Movie" if any(r[0] is not None for r in movieRows) else "")',
+   '  keys.update((tv,movie))',
+   ' unresolved={r[0] for r in db.execute("SELECT source_key FROM united_preparation_external_map WHERE server=? AND kind=1 AND root_id=?", (sys.argv[2],"0"*32))}',
+   ' print(json.dumps({"checks":len(rows),"sources":len(keys),"unmapped":len(unresolved),"unexplainedAtLeast":len(unresolved-keys),"negative":sum(r[4]=="" for r in rows),"profiles":len({r[0] for r in rows})}))'
+ ].join('\n'),process.env.MF_LIVE_WORK,server],{encoding:'utf8'}));
+ assert.equal(folderAudit.checks,externalMap.folderChecks);assert.equal(folderAudit.sources,externalMap.folderSources);
+ assert.equal(folderAudit.unmapped,externalMap.unmappedNfo);assert.ok(externalMap.unattributedNfo>=folderAudit.unexplainedAtLeast);
+ assert.ok(folderAudit.checks>0&&folderAudit.negative>0,'Expected actual negative folder classifier observations');
+ console.log('MF_LIVE_FOLDER_NFO '+JSON.stringify({...folderAudit,unattributed:externalMap.unattributedNfo}));
  const resumeAdmin=familyPrepared.nativeResume.find(x=>compact(x.profile)===admin.id),resumeLimited=familyPrepared.nativeResume.find(x=>compact(x.profile)===limited.id);
  assert.ok(resumeAdmin&&resumeLimited);
  assert.equal(resumeLimited.nextUpRows,0);

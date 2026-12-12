@@ -22,6 +22,14 @@ internal static class ExternalCatalogObservationTests
             var created=New();created.Track(absent);File.WriteAllText(absent,"<season/>");
             Check(created.Seal() is null,"new fallback candidate detected");
             var deleted=New();deleted.Track(absent);File.Delete(absent);Check(deleted.Seal() is null,"removed candidate detected");
+            var folderId=Guid.NewGuid();var folderPath=Path.Combine(folder,"classified");Directory.CreateDirectory(folderPath);
+            var negative=New();Check(negative.ClassifyFolder(folderId,folderPath)==""&&negative.Seal() is {Candidates:2,Present:0}&&
+                negative.VerifiedFolders().Single().Type=="","absent files yield observed negative folder classification");
+            var creating=New();_=creating.ClassifyFolder(folderId,folderPath);File.WriteAllText(Path.Combine(folderPath,"movie.nfo"),"<movie/>");
+            Check(creating.Seal() is null,"new NFO invalidates negative folder observation");
+            var movieCheck=New();Check(movieCheck.ClassifyFolder(folderId,folderPath)=="Movie"&&movieCheck.Seal() is not null,"movie folder classification observed");
+            File.WriteAllText(Path.Combine(folderPath,"tvshow.nfo"),"<tvshow/>");
+            var seriesCheck=New();Check(seriesCheck.ClassifyFolder(folderId,folderPath)=="Series"&&seriesCheck.Seal() is not null,"series classifier retains priority with both files");
             var id=Guid.NewGuid();var at=DateTimeOffset.UnixEpoch;
             var row=new LanguageSourceRow(id,"audio",null,true,null,false);
             string Disk(string? pl="audio",bool partial=true,DateTimeOffset? updated=null)=>JsonSerializer.Serialize(new{Schema=2,UpdatedUtc=updated??at,Items=new Dictionary<Guid,object>{{id,new{id=id.ToString("N"),pl,en=(string?)null,partial,other_audio=(bool?)null,other_subtitles=false}}}});

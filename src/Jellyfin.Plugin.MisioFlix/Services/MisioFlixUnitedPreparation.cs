@@ -215,7 +215,8 @@ public sealed partial class MisioFlixCatalogService
                 {
                     nfoCandidates=sharedExternal.NfoCandidates,nfoPresent=sharedExternal.NfoPresent,nfoEdges=sharedExternal.NfoEdges,
                     unmappedNfo=sharedExternal.UnmappedNfo,languageRecords=sharedExternal.LanguageRecords,languageEdges=sharedExternal.LanguageEdges,
-                    unmappedLanguage=sharedExternal.UnmappedLanguage,nativeWithoutPath=sharedExternal.NativeWithoutPath
+                    unmappedLanguage=sharedExternal.UnmappedLanguage,nativeWithoutPath=sharedExternal.NativeWithoutPath,
+                    folderChecks=sharedExternal.FolderChecks,folderSources=sharedExternal.FolderSources,unattributedNfo=sharedExternal.UnattributedNfo
                 },privateDependencies=privateDependencies.Select(x=>new{profile=x.Profile,history=x.History,watchlist=x.Watchlist,mal=x.Mal,collections=x.Collections,unresolved=x.Unresolved}),
 #endif
                 results=report};
