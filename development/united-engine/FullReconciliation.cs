@@ -27,18 +27,35 @@ internal sealed partial class EngineStore
     private static Checkpoint[] FullCheckpoints(FullSourceObservation source)
         =>source.Checkpoints.Select(c=>c with {Fingerprint=c.Fingerprint.ToLowerInvariant()}).OrderBy(c=>c.Domain).ToArray();
 
+    // The host may bind a cheap, synchronous observation-generation guard.
+    // It must not read SQLite, perform I/O or acquire source-owner locks
+    // while the writer transaction is held. This is not an ACL or a
+    // substitute for authoritative domain coverage or the durable batch CAS.
+    private sealed class FullObservationSupersededException : Exception { }
+    private static void CheckFullObservation(Func<bool>? stillCurrent,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(stillCurrent is not null&&!stillCurrent())throw new FullObservationSupersededException();
+    }
+
     // Shared reset deliberately has no replay receipt. Profiles behind this
     // reset must reconcile, not consume an imagined empty incremental delta.
-    internal CommitResult ReconcileShared(FullSourceObservation source,CancellationToken cancel=default)
+    internal CommitResult ReconcileShared(FullSourceObservation source,CancellationToken cancel=default,Func<bool>? stillCurrent=null)
     {
         var batch=source.Batch;Validate(batch.Scope);cancel.ThrowIfCancellationRequested();
         if(!batch.Scope.IsShared||!ValidFullSources(source))return CommitResult.Ineligible;
         var prepared=new Prepared([new(DeltaKind.Reset,batch.Scope.Server)],FullCheckpoints(source),
             source.Fingerprints,source.Dependencies);
-        return Commit(batch,prepared,(db,tx)=>{
-            cancel.ThrowIfCancellationRequested();ClearFullIndices(db,tx,batch.Scope);
-            cancel.ThrowIfCancellationRequested();
-        },(db,tx)=>cancel.ThrowIfCancellationRequested());
+        try
+        {
+            CheckFullObservation(stillCurrent,cancel);
+            return Commit(batch,prepared,(db,tx)=>{
+                CheckFullObservation(stillCurrent,cancel);
+                ClearFullIndices(db,tx,batch.Scope);
+                CheckFullObservation(stillCurrent,cancel);
+            },(db,tx)=>CheckFullObservation(stillCurrent,cancel));
+        }
+        catch(FullObservationSupersededException){return CommitResult.Superseded;}
     }
 
     private static void InsertFullRows(SqliteConnection db,SqliteTransaction tx,Scope scope,
@@ -70,12 +87,14 @@ internal sealed partial class EngineStore
     }
 
     internal ProjectionCommit ReconcileProfile(FullProfileObservation observed,Func<DateTimeOffset> clock,
-        CancellationToken cancel=default)
+        CancellationToken cancel=default,Func<bool>? stillCurrent=null)
     {
         ArgumentNullException.ThrowIfNull(clock);
         var source=observed.Sources;var batch=source.Batch;var scope=batch.Scope;Validate(scope);
         cancel.ThrowIfCancellationRequested();
         if(scope.IsShared||!ValidFullSources(source))return new(CommitResult.Ineligible);
+        try{CheckFullObservation(stillCurrent,cancel);}
+        catch(FullObservationSupersededException){return new(CommitResult.Superseded);}
         // No stale producer should even start a full materialization.
         using(var db=Open())
         using(var tx=db.BeginTransaction(deferred:true))
@@ -146,11 +165,14 @@ internal sealed partial class EngineStore
         var result=new HeaderWriteResult(snapshot.Revision,snapshot.HeaderJson,snapshot.Entries.Count,next,partition.Mal.Count);
         void CheckClock()
         {
-            cancel.ThrowIfCancellationRequested();var at=clock();
+            CheckFullObservation(stillCurrent,cancel);var at=clock();
             if(at<now||(next is long due&&due<=at.ToUnixTimeMilliseconds()))
                 throw new InvalidDataException("Full projection crossed temporal boundary");
         }
-        var status=Commit(batch,prepared,(db,tx)=>{
+        CommitResult status;
+        try
+        {
+        status=Commit(batch,prepared,(db,tx)=>{
             CheckClock();
             // Replace derived partitions of THIS scope only. Authoritative
             // source_records/source_migrations and other profiles are untouched.
@@ -187,6 +209,8 @@ internal sealed partial class EngineStore
         },(db,tx)=>{
             CheckClock();SealProjection(db,tx,batch,result,checkpoints,unknown);CheckClock();
         });
+        }
+        catch(FullObservationSupersededException){return new(CommitResult.Superseded);}
         return new(status,status==CommitResult.Committed?result:null);
     }
 }

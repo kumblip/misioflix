@@ -70,7 +70,13 @@ internal static class FullReconciliationTests
         Sql("INSERT INTO source_migrations VALUES('watch-history'); INSERT INTO source_records VALUES('watch-history','"+a.P+"','"+movie.ToString("N")+"','{\"progress\":42}');");
         store.Register(a);store.Register(b);
         Check(store.ReconcileShared(CaptureFull(a.Shared,false))==CommitResult.Ineligible,"incomplete shared observation refused");
-        Check(store.ReconcileShared(CaptureFull(a.Shared))==CommitResult.Committed,"initial shared reset");
+        var sharedBefore=store.GetState(a.Shared);var sharedObservation=CaptureFull(a.Shared);
+        Check(store.ReconcileShared(sharedObservation,stillCurrent:()=>false)==CommitResult.Superseded&&store.GetState(a.Shared)==sharedBefore,"stale shared observation refused before write");
+        int sharedGuardCalls=0;
+        Check(store.ReconcileShared(sharedObservation,stillCurrent:()=>++sharedGuardCalls<4)==CommitResult.Superseded&&
+            store.GetState(a.Shared)==sharedBefore&&Scalar("SELECT count(*) FROM united_source_checkpoint WHERE "+IndexWhere(a.Shared))=="0"&&
+            Scalar("SELECT count(*) FROM united_source_fingerprint WHERE "+IndexWhere(a.Shared))=="0","late shared observation loss rolls back checkpoints and fingerprints");
+        Check(store.ReconcileShared(sharedObservation,stillCurrent:()=>true)==CommitResult.Committed,"initial shared reset");
         var initial=Observe(a,rows);
         Check(store.ReconcileProfile(initial with {Sources=initial.Sources with {Complete=false}},()=>now).Status==CommitResult.Ineligible&&Rev(a)=="","incomplete initial observation cannot publish");
         Check(store.ReconcileProfile(initial with {Rows=[seasonRow]},()=>now).Status==CommitResult.Ineligible&&Rev(a)=="","orphan season refused");
@@ -78,7 +84,15 @@ internal static class FullReconciliationTests
         Check(store.ReconcileProfile(initial with {Header=Header(b)},()=>now).Status==CommitResult.Ineligible&&Rev(a)=="","wrong scope refused");
         var credential=JsonNode.Parse(movieRow.GetRawText())!.AsObject();credential["token"]="fixture";
         Check(store.ReconcileProfile(initial with {Rows=[JsonSerializer.SerializeToElement(credential),rootRow,seasonRow,boxRow]},()=>now).Status==CommitResult.Ineligible&&Rev(a)=="","credential field refused");
-        var result=store.ReconcileProfile(initial,()=>now);
+        var privateBefore=store.GetState(a);
+        Check(store.ReconcileProfile(initial,()=>now,stillCurrent:()=>false).Status==CommitResult.Superseded&&
+            store.GetState(a)==privateBefore&&Rev(a)=="","stale profile observation refused before write");
+        int profileGuardCalls=0;
+        var guarded=store.ReconcileProfile(initial,()=>now,stillCurrent:()=>++profileGuardCalls<4);
+        Check(guarded.Status==CommitResult.Superseded&&guarded.Header is null&&store.GetState(a)==privateBefore&&Rev(a)==""&&
+            store.ReadProjectionSeal(a) is null&&Scalar("SELECT count(*) FROM united_source_checkpoint WHERE "+IndexWhere(a))=="0"&&
+            Scalar("SELECT count(*) FROM profile_items WHERE "+ScopeWhere(a))=="0","late profile observation loss rolls back rows, seal and checkpoints");
+        var result=store.ReconcileProfile(initial,()=>now,stillCurrent:()=>true);
         Check(result.Status==CommitResult.Committed&&result.Header!.Count==4&&result.Header.NextCheck==Ms(2)&&Rev(a)==result.Header.Revision,"initial complete projection and deadline");
         Check(View(a,"library:collections")!=""&&View(a,"library:collections")!="[]"&&View(a,"library:"+collectionLib.ToString("N"))!="[]"&&View(a,emptyKey)=="[]"&&View(a,key)=="[]","collections and explicit empty views");
         Check(Due(a)==Ms(2).ToString()&&store.ReadProjectionSeal(a)?.PendingUnknowns[movie]==1,"complete temporal index and pending map");
@@ -102,6 +116,11 @@ internal static class FullReconciliationTests
         Check(store.Append(a,new(Guid.NewGuid(),Domain.NativeUser,EventKind.Invalidate,movie))==AppendResult.Added,"new event during full source capture");
         Check(store.ReconcileProfile(replacement,()=>now.AddDays(2)).Status==CommitResult.Superseded&&Rev(a)==oldRev,"stale full capture refused");
         replacement=replacement with {Sources=CaptureFull(a) with {Fingerprints=[],Dependencies=[]}};
+        var beforeGuardedRepair=store.GetState(a);profileGuardCalls=0;
+        var cancelledRepair=store.ReconcileProfile(replacement,()=>now.AddDays(2),stillCurrent:()=>++profileGuardCalls<4);
+        Check(cancelledRepair.Status==CommitResult.Superseded&&cancelledRepair.Header is null&&store.GetState(a)==beforeGuardedRepair&&
+            Rev(a)==oldRev&&Mal(a)==oldMal&&Due(a)==Ms(2).ToString()&&Rev(b)==bRev&&store.GetState(b)==bState,
+            "late guard loss during replacement preserves old projection and sibling");
         var repaired=store.ReconcileProfile(replacement,()=>now.AddDays(2));
         Check(repaired.Status==CommitResult.Committed&&repaired.Header!.Count==1&&Count(a)=="1"&&repaired.Header.NextCheck==Ms(4)&&View(a,key)!="[]"&&View(a,"library:collections")=="[]","full replacement recalculates membership and drops absent rows");
         Check(store.ReadProjectionSeal(a)?.Revision==repaired.Header!.Revision&&store.GetState(a).Cursor==replacement.Sources.Batch.Base.Head&&
