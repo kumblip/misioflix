@@ -105,12 +105,15 @@
     const ids=new Set();for(const lib of h.libraries){need(plain(lib)&&guid(lib.id)&&typeof lib.name==='string'&&typeof lib.category==='string'&&!ids.has(lib.id),'Invalid library');ids.add(lib.id);}
     return {header:privateWorker?h:freezeParsed(h),headerHash:await digest(json),ids};
   }
-  function checkRelations(entries,libraries){
+  function checkLocalRelations(row,libraries){
+    need(row.library_ids.every(id=>libraries.has(id)),'United row references inaccessible library');
+    if(row.shelf_ids!==undefined)need(Array.isArray(row.shelf_ids)&&row.shelf_ids.every(id=>row.library_ids.includes(id)),'Invalid shelf membership');
+    if(row.card!==undefined)need(plain(row.card)&&row.card.id===row.id&&row.card.type===row.type,'Invalid United card');
+    if(row.cardVariants!==undefined)need(plain(row.cardVariants)&&Object.values(row.cardVariants).every(c=>plain(c)&&c.id===row.id&&c.type===row.type),'Invalid United card variant');
+  }
+  function checkRelations(entries,libraries,privateWorker=false){
     for(const {row} of entries.values()){
-      need(row.library_ids.every(id=>libraries.has(id)),'United row references inaccessible library');
-      if(row.shelf_ids!==undefined)need(Array.isArray(row.shelf_ids)&&row.shelf_ids.every(id=>row.library_ids.includes(id)),'Invalid shelf membership');
-      if(row.card!==undefined)need(plain(row.card)&&row.card.id===row.id&&row.card.type===row.type,'Invalid United card');
-      if(row.cardVariants!==undefined)need(plain(row.cardVariants)&&Object.values(row.cardVariants).every(c=>plain(c)&&c.id===row.id&&c.type===row.type),'Invalid United card variant');
+      if(!privateWorker)checkLocalRelations(row,libraries);
       if(row.type==='Season')need(guid(row.parent_series_id)&&entries.get(row.parent_series_id)?.row.type==='Series','Orphaned season');
       if(row.collection_ids!==undefined)need(Array.isArray(row.collection_ids)&&row.collection_ids.every(id=>guid(id)&&entries.get(id)?.row.type==='BoxSet'),'Invalid collection reference');
       if(row.member_ids!==undefined)need(row.type==='BoxSet'&&Array.isArray(row.member_ids)&&row.member_ids.every(id=>guid(id)&&entries.has(id)),'Invalid collection member');
@@ -155,6 +158,7 @@
       need(baseline&&packet.baseRevision===baseline.revision&&packet.changed.length===0&&packet.removed.length===0&&packet.revision===baseline.revision&&(packet.headerJson===''||packet.headerJson===baseline.headerJson)&&packet.count===baseline.entries.size&&baseline.header.server===session.server&&baseline.header.profile===session.profile,'Invalid unchanged packet');
       return {...baseline,changed:[],removed:[]};
     }
+    if(privateWorker)need(packet.mode==='full'&&!baseline&&typeof onVerifiedBatch==='function','Invalid private United decode');
     if(packet.mode==='full')need(packet.baseRevision===null&&packet.removed.length===0&&packet.headerJson!=='','Invalid full snapshot');
     else need(baseline&&packet.baseRevision===baseline.revision&&baseline.header.server===session.server&&baseline.header.profile===session.profile,'United delta base mismatch');
     // Negotiated compact headers refer ONLY to the verified matching base.
@@ -176,8 +180,18 @@
     };
     function accept(entry){
       need(!touched.has(entry.id),'Duplicate United update');touched.add(entry.id);
-      const old=entries.get(entry.id)||baseline?.entries.get(entry.id);
-      entries.set(entry.id,old?.hash===entry.hash?old:entry);
+      if(privateWorker){
+        // Verify local fields while the full parsed row still exists. Keep
+        // only cross-row relations and the hash for the final manifest.
+        // The raw frame is independently rebuilt by the private receiver.
+        const row=entry.row;checkLocalRelations(row,ids);
+        const links={type:row.type};
+        for(const k of ['parent_series_id','collection_ids','member_ids'])if(row[k]!==undefined)links[k]=row[k];
+        entries.set(entry.id,{hash:entry.hash,row:links});
+      }else{
+        const old=entries.get(entry.id)||baseline?.entries.get(entry.id);
+        entries.set(entry.id,old?.hash===entry.hash?old:entry);
+      }
     }
     for(let i=0;i<packet.changed.length;i+=64){
       const end=Math.min(i+64,packet.changed.length);
@@ -190,12 +204,15 @@
         for(const entry of batch)accept(entry);
       }
       if(onVerifiedBatch)await onVerifiedBatch(packet.changed.slice(i,end));
+      // Only a one-shot worker owns this packet. Never mutate public input.
+      if(privateWorker)packet.changed.fill(null,i,end);
       if(end<packet.changed.length){const pause=hashBudget?.();if(pause)await pause;}
     }
     recordsEnd();const relationsEnd=phase("decodeRelations");
     need(entries.size===packet.count&&entries.size<=MAX_ROWS,'United count mismatch');
-    let bytes=6*headerJson.length;for(const e of entries.values())bytes+=6*e.json.length+1024;
-    need(bytes<=MAX_BYTES,'United data budget exceeded');checkRelations(entries,ids);
+    let bytes=6*headerJson.length;
+    if(privateWorker)bytes+=incoming;else for(const e of entries.values())bytes+=6*e.json.length+1024;
+    need(bytes<=MAX_BYTES,'United data budget exceeded');checkRelations(entries,ids,privateWorker);
     if(header.carouselNextCheck!==undefined)need(Number.isSafeInteger(header.carouselNextCheck)&&header.carouselNextCheck>=0,'Invalid United carousel deadline');
     if(header.carouselIndex!==undefined){
       need(plain(header.carouselIndex),'Invalid United carousel index');
@@ -243,15 +260,18 @@
     }
     return apply(raw,tree);
   }
-  function splitDiskObject(raw,kind,parsed=undefined){
+  // Only the private persistence preparation shares immutable tokens.
+  // The persisted layout is unchanged; callers of diskCodec get fresh arrays.
+  const layoutTokens=new Map([...new Set([...diskTechnical,...diskCard,...diskFacts])].map(name=>[name,Object.freeze(['s',name])]));
+  function splitDiskObject(raw,kind,parsed=undefined,compact=false){
     const members=parsed===undefined?rawMembers(raw):parsed;if(!members)return {shared:{},layout:raw};
     const shared=Object.create(null),layout=[];
     for(const {name,member,prefix,value} of members){
       const fields=kind==='row'?diskTechnical:kind==='card'?diskCard:kind==='facts'?diskFacts:null;
-      if(fields?.has(name)){shared[name]=member;layout.push(['s',name]);continue;}
+      if(fields?.has(name)){shared[name]=member;layout.push(compact?layoutTokens.get(name):['s',name]);continue;}
       const nested=kind==='row'&&name==='facts'?'facts':kind==='row'&&name==='card'?'card':kind==='row'&&name==='cardVariants'?'variants':kind==='variants'&&(name==='anime'||name==='movies')?'card':null;
       const nestedMembers=nested?rawMembers(value):null;
-      if(nestedMembers!==null){const part=splitDiskObject(value,nested,nestedMembers);shared[name]=part.shared;layout.push(['n',name,prefix,part.layout]);}
+      if(nestedMembers!==null){const part=splitDiskObject(value,nested,nestedMembers,compact);shared[name]=part.shared;layout.push(['n',name,prefix,part.layout]);}
       else layout.push(member);
     }
     return {shared,layout};
@@ -423,12 +443,12 @@
       globalThis.onmessage=null;
       try{
         need(data?.protocol===DISK_WORKER_PROTOCOL&&['restore','wire','save-full'].includes(data.kind)&&typeof data.dbName==='string'&&guid(data.server)&&guid(data.profile),'Invalid United worker request');
-        const scope={server:data.server,profile:data.profile},disk=indexedDBStorage({dbName:data.dbName,maxProfiles:data.maxProfiles,maxBytes:data.maxBytes}),at=performance.now();
+        const scope={server:data.server,profile:data.profile},disk=indexedDBStorage({dbName:data.dbName,maxProfiles:data.maxProfiles,maxBytes:data.maxBytes,[PRIVATE_WORKER]:data.kind==='save-full'}),at=performance.now();
         let raw;
         if(data.kind==='restore')raw=await disk.read(diskKey(scope));
         else{
           need(data.blob instanceof Blob&&data.blob.size<=2*MAX_BYTES,'Invalid United wire blob');
-          raw=JSON.parse(await data.blob.text());
+          raw=JSON.parse(await data.blob.text());data.blob=null;
           need(raw?.mode==='full','Invalid United cold response');
         }
         const readMs=performance.now()-at;
@@ -629,7 +649,7 @@
       const server=key.split(':')[0];need(guid(server)&&guid(key.split(':')[1])&&key.split(':').length===2,'Invalid United disk scope');
       const changed=[],hashBudget=cooperativeHashBudget(),syncHash=!globalThis.crypto?.subtle;
       function split(e){
-        const {shared,layout}=splitDiskObject(e.json,'row'),json=JSON.stringify(shared);
+        const {shared,layout}=splitDiskObject(e.json,'row',undefined,true),json=JSON.stringify(shared);
         return {e,layout,json};
       }
       function record({e,layout,json},hashValue){
@@ -643,6 +663,9 @@
         }else changed.push(...await Promise.all(packet.changed.slice(i,end).map(async e=>{
           const part=split(e);return record(part,await digest(part.json));
         })));
+        // A private save worker owns the immutable Blob's decoded packet.
+        // Keep only prepared rows as it progresses; public packets are intact.
+        if(options[PRIVATE_WORKER]===true)packet.changed.fill(null,i,end);
         if(end<packet.changed.length){const pause=hashBudget?.();if(pause)await pause;}
       }
       const header=splitDiskHeader(packet.headerJson),headerHash=await digest(packet.headerJson);
@@ -710,10 +733,15 @@
                 // or issue two requests per previous/new shared key.
                 s.shared.clear();
                 const refs=new Map();
-                putChunks(prepared.changed,({row,json})=>{
+                function* drainPrepared(){
+                  for(let i=0;i<prepared.changed.length;i++){
+                    const value=prepared.changed[i];prepared.changed[i]=null;yield value;
+                  }
+                }
+                putChunks(drainPrepared(),({row,json})=>{
                   const old=refs.get(row.sharedKey);need(!old||old.json===json,'Conflicting United shared metadata');refs.set(row.sharedKey,{key:row.sharedKey,json,refs:(old?.refs||0)+1});
                   return s.rows.put(row);
-                },safe,()=>putChunks(refs.values(),value=>s.shared.put(value),safe,finish));
+                },safe,()=>putChunks(refs.values(),value=>{refs.delete(value.key);return s.shared.put(value);},safe,finish));
               }else{
                 for(const {row} of prepared.changed)s.rows.put(row);
                 adjustReferences(s,oldRows,prepared.changed,safe);finish();

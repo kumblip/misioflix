@@ -4,7 +4,7 @@
 const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),vm=require('node:vm');
 const {chromium}=require('playwright');
 const {gzipSync,gunzipSync}=require('node:zlib');
-const {fixture,snapshot,packet,header,session}=require('./benchmark-startup.cjs');
+const {fixture,snapshot,packet,header:baseHeader,session}=require('./benchmark-startup.cjs');
 const web=path.resolve(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web');
 const home=fs.readFileSync(path.join(web,'home.js'),'utf8'),posters=fs.readFileSync(path.join(__dirname,'benchmark-posters.cjs'),'utf8');
 const start=posters.indexOf('const rendererFixture='),end=posters.indexOf('const reference=',start);
@@ -14,9 +14,11 @@ const rendererFixture=vm.runInNewContext(posters.slice(start,end)+'\nrendererFix
 const pngStart=posters.indexOf("const zlib=require('node:zlib');"),pngEnd=posters.indexOf('for(const size of [120,160',pngStart);
 const sizedPoster=vm.runInNewContext(posters.slice(pngStart,pngEnd)+'\nsizedPoster',{require,Buffer});
 const images=new Map([120,160,240,320,480,640,720,800,960,1200,1440,1920].map(n=>[n,sizedPoster(n)]));
-const scale=process.argv.includes('--scale'),n=scale?Number(process.argv[process.argv.indexOf('--scale')+1]):15000;
+const stress=process.argv.includes('--stress'),scale=process.argv.includes('--scale')||stress;
+const n=scale?Number(process.argv[process.argv.indexOf(stress?'--stress':'--scale')+1]):15000;
 assert.ok(!scale||[30000,60000].includes(n),'invalid scale size');
-const data=fixture(n),full=snapshot(data),fullBody=JSON.stringify(packet(full)),unchangedBody=JSON.stringify(packet(full,full));
+const header=stress?{...baseHeader,libraries:Array.from({length:12},(_,i)=>({id:(100+i).toString(16).padStart(32,'0'),name:'Library '+i,category:i%2?'anime':'movies'}))}:baseHeader;
+const data=fixture(n).map((r,i)=>stress?{...r,library_ids:[header.libraries[i%12].id],shelf_ids:[header.libraries[i%12].id]}:r),full=snapshot(data,header),fullBody=JSON.stringify(packet(full)),unchangedBody=JSON.stringify(packet(full,full));
 const assets=['united-catalog.js','united-views.js','diagnostics.js'];
 const common={server:session.server,profile:session.profile,revision:full.revision,malAccount:42,reconciliationPending:false};
 const proposalKey='genre:'+JSON.stringify([['genre 0'],false,true,[],[]]);
@@ -104,7 +106,7 @@ async function memoryRun(page,dir,operation){
 async function run(page,origin,label,{warm=false,preview=true,gated=false,worker=true,expectWorker=false,wireWorker=false,expectWire=false,reusePreview=true,expandPreview=false}={}){
  const at=traffic.length;const errors=[];const listener=e=>errors.push(String(e));page.on('pageerror',listener);
  if(!warm)await page.goto(origin,{waitUntil:'domcontentloaded'});
- const result=await page.evaluate(async({warm,preview,gated,worker,wireWorker,reusePreview,expandPreview})=>{
+ const result=await page.evaluate(async({warm,preview,gated,worker,wireWorker,reusePreview,expandPreview,stress})=>{
   const D=window.MisioFlixDiagnostics,U=window.MisioFlixUnited,V=window.MisioFlixUnitedViews,R=window.__mfRenderer,root=document.querySelector('#root');
   const begin=warm?performance.now():0,marks={},events=[],longTasks=[];
   const now=()=>Math.round((performance.now()-begin)*100)/100/1000;
@@ -156,7 +158,7 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
   const reader=U.createPartialReader({getSession:()=>cfg.session,storage:disk,transport:transport('/partial')});
   const queue=U.createPreviewQueue(3);
   const opening=store.open().then(()=>{stamp('catalogReady');committed=true;});
-  const early=preview&&!warm?(async()=>{try{const startup=await reader.startup();startupProof=startup;stamp('partialAuthorized');await Promise.all(rails.slice(0,2).map((row,i)=>queue.enqueue(async()=>{active++;peak=Math.max(peak,active);try{const p=await reader.latest('library:'+row.lib.id,startup.revision);if(!committed){const shelf=V.partialShelf(startup,p,row.lib.id,10);if(shelf){row.previewRevision=startup.revision;paint(row,shelf.items,1);}}}finally{active--; }},()=>i,()=>!committed)));}catch(e){partialError=String(e);}})():Promise.resolve();
+  const early=preview&&!warm?(async()=>{try{const startup=await reader.startup();startupProof=startup;stamp('partialAuthorized');await Promise.all(rails.slice(0,stress?rails.length:2).map((row,i)=>queue.enqueue(async()=>{active++;peak=Math.max(peak,active);try{const p=await reader.latest('library:'+row.lib.id,startup.revision);if(!committed){const shelf=V.partialShelf(startup,p,row.lib.id,10);if(shelf){row.previewRevision=startup.revision;paint(row,shelf.items,1);}}}finally{active--; }},()=>i,()=>!committed)));}catch(e){partialError=String(e);}})():Promise.resolve();
   const extension=expandPreview?(async()=>{
     await early;assertBrowser(!committed,'catalog completed before requested extension');
     const row=rails[0],startup=startupProof,previous=row.entries.map(e=>e.item);
@@ -175,6 +177,7 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
   for(const [i,row] of rails.entries()){
     const at=performance.now(),shelf=views.read('/home/shelf?libraryId='+row.lib.id+'&limit='+(row.expandedDepth||10)),readEnd=performance.now();
     paint(row,shelf.items,2);railPhases.push({i,at:(at-begin)/1000,read:(readEnd-at)/1000,paint:(performance.now()-readEnd)/1000});
+    if(stress&&i+1<rails.length)await (globalThis.scheduler?.yield?globalThis.scheduler.yield():new Promise(r=>setTimeout(r,0)));
   }
   stamp('committedRails');screen.tasksSettled();
   await early;queue.close();reader.invalidate();gate?.release('finished');
@@ -184,7 +187,7 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
   const resource=performance.getEntriesByType('resource').filter(e=>e.startTime>=begin&&new URL(e.name).pathname.startsWith('/Items/'));
   const result={marks,phases,workerMetrics,railPhases,posterLoader:R.stats(),previewCards,reusedCards,reusedPosters,expandedCards,expansionPreserved,longTaskTimeline:longTasks.filter(x=>x.at>=begin).map(x=>({at:(x.at-begin)/1000,duration:x.duration/1000})),gateReason:gate?.reason(),settled,peakPartial:peak,partialError,stats:store.stats(),longTasks:longTasks.filter(x=>x.at>=begin).map(x=>x.duration/1000),posterResources:resource.length,posterTransferBytes:resource.reduce((s,e)=>s+e.transferSize,0),secure:isSecureContext,viewport:{w:innerWidth,h:innerHeight,dpr:devicePixelRatio}};
   screen.stop();layout.stop();posters.stop();priority.stop();po.disconnect();await store.flush();result.durableSeconds=now();result.publishedRevision=store.revision();result.durableRevision=await disk.readRevision(cfg.session.server+':'+cfg.session.profile);return result;
- },{warm,preview,gated,worker,wireWorker,reusePreview,expandPreview});
+ },{warm,preview,gated,worker,wireWorker,reusePreview,expandPreview,stress});
  page.off('pageerror',listener);assert.deepEqual(errors,[]);assert.equal(result.stats.rows,n,'all catalog records must be committed');assert.ok(result.settled&&result.settled.loaded===result.settled.posters&&result.settled.rails===2,JSON.stringify(result));assert.ok(result.marks['home-screen-all-posters']>=result.marks.catalogReady);assert.ok(result.peakPartial<=3);assert.equal(result.partialError,null);
  assert.ok(result.marks['home-screen-visible-all-posters']<=result.marks['home-screen-all-posters'],'visual marker missing or later than committed screen');
  if(reusePreview&&result.previewCards)assert.equal(result.reusedCards,result.previewCards,'identical preview cards were rebuilt');
@@ -194,9 +197,10 @@ async function run(page,origin,label,{warm=false,preview=true,gated=false,worker
  else assert.equal((summary.requests.full||0)+(summary.requests.unchanged||0),1);
  // Offscreen rails repeat the two fixture libraries; no unique images beyond
  // the visible first two shelves may be fetched. Allow a preview then commit.
- const allowed=new Set(header.libraries.flatMap(lib=>data.filter(r=>r.library_ids.includes(lib.id)).slice(-Math.ceil(result.viewport.w/160)).map(r=>r.id)));
+ const allowed=new Set(header.libraries.slice(0,stress?2:header.libraries.length).flatMap(lib=>data.filter(r=>r.library_ids.includes(lib.id)).slice(-Math.ceil(result.viewport.w/160)).map(r=>r.id)));
  assert.ok(reqs.filter(x=>x.kind==='poster').every(x=>allowed.has(x.id)),'unexpected offscreen poster request');
  if(expandPreview){assert.equal(result.expandedCards,25);assert.equal(result.expansionPreserved,10);assert.equal(summary.requests['latest-expanded'],1);assert.ok(result.marks['preview-extension-ready']<result.marks.catalogReady);assert.equal(result.reusedCards,35);}
+ if(stress&&!warm){assert.equal(summary.requests.latest,12,'all independent previews must be requested');assert.equal(result.previewCards,120,'all 12 previews must complete');assert.equal(result.reusedCards,120,'all preview nodes must survive');assert.equal(result.peakPartial,3,'rolling concurrency must reach three');assert.equal(result.railPhases.length,12);}
  if(expectWire){assert.ok(result.marks['united-wire-worker-decoded']>0,'wire worker not used');assert.ok(result.marks['united-persist-worker-saved']>0,'worker write not used');assert.equal(result.durableRevision,result.publishedRevision);assert.ok(result.durableRevision);assert.equal(summary.requests.full,1);}
  if(expectWorker){assert.ok(result.marks['united-disk-worker-restored']>0,'dedicated worker did not restore');assert.equal(summary.requests.unchanged,1);assert.equal(summary.requests.full||0,0);}
 
@@ -267,13 +271,13 @@ async function proposalHandoff(page,mode){
  try{
   if(scale){
    compressed=true;
-   for(const device of [desktop,mobile]){
+   for(const device of (stress?[{...mobile,cpu:6}]:[desktop,mobile])){
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mf-f4a-scale-'));let browser;
     try{
      browser=await launch(dir,device);
-     await memoryRun(browser.page,dir,()=>run(browser.page,origin,'scale-cold',{gated:!!device.cpu,wireWorker:true,expectWire:true}));
-     await run(browser.page,origin,'scale-ram',{warm:true});await browser.ctx.close();browser=null;
-     browser=await launch(dir,device);await run(browser.page,origin,'scale-restore',{expectWorker:true});
+     await memoryRun(browser.page,dir,()=>run(browser.page,origin,stress?'stress-cold':'scale-cold',{gated:!!device.cpu,wireWorker:true,expectWire:true}));
+     await run(browser.page,origin,stress?'stress-ram':'scale-ram',{warm:true});await browser.ctx.close();browser=null;
+     browser=await launch(dir,device);await run(browser.page,origin,stress?'stress-restore':'scale-restore',{expectWorker:true});
     }finally{if(browser)await browser.ctx.close();fs.rmSync(dir,{recursive:true,force:true});}
    }
    return;

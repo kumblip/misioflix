@@ -400,3 +400,50 @@ test('F.3b.7c full replacement proves exclusive row ownership, rebuilds referenc
   const restored=await U.decode(await storage.read(other),null,{server:S,profile:B});assert.equal(restored.revision,c.revision);
  }finally{delete global.indexedDB;delete global.IDBKeyRange;}
 });
+
+// Exercise the actual one-shot worker with a private Blob and bounded ACKs.
+// This is a message-loop fixture; real Chromium covers the native Worker.
+test('F.4b compact worker verifies local and cross-row relations before final publication',async()=>{
+ const savedMessage=Object.getOwnPropertyDescriptor(globalThis,'onmessage'),savedPost=Object.getOwnPropertyDescriptor(globalThis,'postMessage');
+ async function execute(list){
+  const snap=snapshot(header(A),list),scope={server:S,profile:A},receiver=U.workerCodec.createWorkerReceiver(scope);
+  const original=packet(snap),blob=new Blob([JSON.stringify(original)]);let batches=0,terminal;
+  const done=new Promise((resolve,reject)=>{
+   globalThis.postMessage=message=>{
+    try{
+     if(message.kind==='batch'){receiver.consume(message.index,message.buffer);batches++;queueMicrotask(()=>globalThis.onmessage?.({data:{protocol:message.protocol,kind:'ack',index:message.index}}));}
+     else{terminal=message;resolve();}
+    }catch(error){reject(error);}
+   };
+  });
+  U.installDiskWorker();
+  const work=globalThis.onmessage({data:{protocol:4,kind:'wire',dbName:'mf-f4b-private',...scope,blob}});
+  await Promise.all([done,work]);
+  if(terminal.kind==='restore-error')return {error:terminal.message,batches};
+  const restored=receiver.finish(terminal.metadata,terminal.batches);
+  assert.deepEqual(restored,await U.decode(original,null,scope));return {batches,restored};
+ }
+ try{
+  const movie=row(),series={...row(1,J),type:'Series',card:undefined,facts:undefined,cardVariants:undefined};
+  const season={...row(1,id(1002)),type:'Season',parent_series_id:J,card:undefined,facts:undefined,cardVariants:undefined};
+  const collection={id:id(1003),type:'BoxSet',title:'Box',library_ids:[L],member_ids:[I,J]};
+  const list=[{...movie,collection_ids:[collection.id]},series,season,collection,...Array.from({length:130},(_,i)=>row(1,id(2000+i)))];
+  const valid=await execute(list);assert.ok(valid.batches>=3);
+  assert.equal(valid.restored.entries.size,list.length);
+  for(const [index,patch,expected] of [
+   [0,{library_ids:[id(999)]},/inaccessible library/],
+   [0,{shelf_ids:[id(999)]},/shelf membership/],
+   [0,{card:{id:J,type:'Movie'}},/Invalid United card/],
+   [0,{cardVariants:{anime:{id:I,type:'Series'}}},/card variant/],
+   [2,{parent_series_id:I},/Orphaned season/],
+   [0,{collection_ids:[J]},/collection reference/],
+   [3,{member_ids:[id(999)]},/collection member/]
+  ]){
+   const bad=list.map((r,i)=>i===index?{...r,...patch}:r),result=await execute(bad);
+   assert.match(result.error,expected);
+  }
+ }finally{
+  if(savedMessage)Object.defineProperty(globalThis,'onmessage',savedMessage);else delete globalThis.onmessage;
+  if(savedPost)Object.defineProperty(globalThis,'postMessage',savedPost);else delete globalThis.postMessage;
+ }
+});

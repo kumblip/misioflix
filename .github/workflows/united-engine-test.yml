@@ -1,4 +1,4 @@
-name: United — skalowanie F.4a
+name: United — słabe urządzenia F.4b
 
 on:
   push:
@@ -65,6 +65,8 @@ jobs:
             node --max-old-space-size=4096 development/united-engine/benchmark-startup.cjs "$size"
             NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node --max-old-space-size=4096 development/united-engine/benchmark-screen.cjs --scale "$size"
           done
+      - name: F.4b 12 niezależnych karuzel — 60000 rekordów, CPU 6x
+        run: NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node --max-old-space-size=4096 development/united-engine/benchmark-screen.cjs --stress 60000
       - name: Wersja SDK
         run: dotnet --info
       - name: Testy SQLite

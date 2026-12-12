@@ -11,7 +11,7 @@ function fixture(n){
  return {id:key,nativeType:type,type,title,anime,library_ids:[lib],shelf_ids:[lib],genres:['Fantasy','Genre '+(i%31)],date_added:new Date(Date.UTC(2020,0,1)+i*86400000).toISOString(),pl_audio:i%3===0,en_subtitles:i%2===0,card:{id:key,type,anime,title,description:'Synthetic metadata '.repeat(24),hasPrimary:true,userRating:i%11},watch:{watchStatus:'unwatched',count:0,anime},facts:{id:key,type,watch_status:'unwatched',remaining:12,rating:i%11}};});
  return rows;
 }
-function snapshot(rows){const headerJson=JSON.stringify(header),entries=new Map(rows.map(r=>{const json=JSON.stringify(r);return [r.id,{id:r.id,json,hash:H(json)}];}));return {headerJson,entries,revision:H(U.manifest(H(headerJson),entries))};}
+function snapshot(rows,h=header){const headerJson=JSON.stringify(h),entries=new Map(rows.map(r=>{const json=JSON.stringify(r);return [r.id,{id:r.id,json,hash:H(json)}];}));return {headerJson,entries,revision:H(U.manifest(H(headerJson),entries))};}
 function packet(s,prior){return {schemaVersion:1,mode:prior?.revision===s.revision?'unchanged':prior?'delta':'full',baseRevision:prior?.revision||null,revision:s.revision,headerJson:s.headerJson,count:s.entries.size,changed:[...s.entries.values()].filter(e=>prior?.entries.get(e.id)?.hash!==e.hash),removed:prior?[...prior.entries.keys()].filter(k=>!s.entries.has(k)):[]};}
 async function run(n){
  let data=fixture(n),current=snapshot(data),previous=null,stored=null,requests=0,wire=0,fullDiskReads=0,phases={},phaseCounts={};
