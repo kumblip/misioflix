@@ -527,6 +527,38 @@
       stats:()=>({active,waiting:waiting.length,closed,limit})
     });
   }
+  // One bounded, optional head start for authenticated visible previews.
+  // Never grants access or changes catalog validation; cancellation releases
+  // listeners and rejects a pending wait rather than dispatching a stale sync.
+  function createStartupGate(maxWait=900){
+    need(Number.isFinite(maxWait)&&maxWait>=0&&maxWait<=1500,'Invalid United startup gate');
+    let released=false,timer=null,finish,reason=null;
+    const watched=new Map(),done=new Promise(resolve=>{finish=resolve;});
+    function release(why='released'){
+      if(released)return;released=true;reason=why;clearTimeout(timer);
+      for(const [area,listener] of watched)area.removeEventListener('load',listener,true);
+      watched.clear();finish(why);
+    }
+    function visible(img){
+      if(!img?.isConnected||!img.complete||!img.naturalWidth||!img.matches?.('img.mf-home-cover'))return false;
+      const r=img.getBoundingClientRect(),w=img.ownerDocument?.defaultView;
+      return !!w&&r.width>0&&r.height>0&&r.right>0&&r.bottom>0&&r.left<w.innerWidth&&r.top<w.innerHeight;
+    }
+    function watch(area){
+      if(released||!area?.isConnected||watched.has(area))return;
+      const listener=e=>{if(visible(e.target))release('poster');};
+      watched.set(area,listener);area.addEventListener('load',listener,true);
+      if([...area.querySelectorAll('img.mf-home-cover')].some(visible))release('poster');
+    }
+    async function wait(signal){
+      if(signal?.aborted){release('cancelled');throw Error('United session superseded');}
+      if(!released&&timer===null)timer=setTimeout(()=>release('timeout'),maxWait);
+      const abort=()=>release('cancelled');signal?.addEventListener('abort',abort,{once:true});
+      try{const result=await done;need(!signal?.aborted,'United session superseded');return result;}
+      finally{signal?.removeEventListener('abort',abort);}
+    }
+    return Object.freeze({wait,watch,release,reason:()=>reason});
+  }
   function createPartialReader({getSession,transport,storage=null,onError=()=>{}}){
     need(typeof getSession==='function'&&typeof transport==='function','Missing United partial adapter');
     let epoch=0;const controllers=new Set();
@@ -850,5 +882,5 @@
       reset:async()=>{bind();const disk=scope?diskKey(scope):null;clear('reset');await writes;persistedRevision=null;persistenceError=null;if(storage&&disk)await storage.remove(disk);}
     });
   }
-  return Object.freeze({create,createPartialReader,createPreviewQueue,indexedDBStorage,sha256,digest,manifest,decode,SCHEMA,MAX_ROWS,MAX_BYTES,diskCodec:Object.freeze({splitDiskObject,joinDiskObject,splitDiskHeader,joinDiskHeader,patchHeader})});
+  return Object.freeze({create,createPartialReader,createPreviewQueue,createStartupGate,indexedDBStorage,sha256,digest,manifest,decode,SCHEMA,MAX_ROWS,MAX_BYTES,diskCodec:Object.freeze({splitDiskObject,joinDiskObject,splitDiskHeader,joinDiskHeader,patchHeader})});
 });

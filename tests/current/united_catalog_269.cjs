@@ -1068,3 +1068,20 @@ test('F.2b session change during a cooperative HTTP yield cannot publish the old
  assert.equal(store.ready(),false);release();await job.catch(()=>{});
  assert.equal(store.ready(),false);assert.throws(()=>store.get(id(1000)),/not authorized/);
 });
+
+test('Startup gate releases on first visible loaded preview, ignores offscreen or broken images',async()=>{
+ const gate=U.createStartupGate(1000),listeners=new Set();
+ const image={isConnected:true,complete:true,naturalWidth:100,matches:()=>true,ownerDocument:{defaultView:{innerWidth:320,innerHeight:600}},getBoundingClientRect:()=>({width:100,height:150,left:0,right:100,top:700,bottom:850})};
+ const area={isConnected:true,querySelectorAll:()=>[image],addEventListener:(_e,fn)=>listeners.add(fn),removeEventListener:(_e,fn)=>listeners.delete(fn)};
+ gate.watch(area);const ready=gate.wait();assert.equal(gate.reason(),null);
+ image.getBoundingClientRect=()=>({width:100,height:150,left:0,right:100,top:50,bottom:200});image.naturalWidth=0;
+ for(const fn of listeners)fn({target:image});assert.equal(gate.reason(),null);
+ image.naturalWidth=100;for(const fn of listeners)fn({target:image});
+ assert.equal(await ready,'poster');assert.equal(listeners.size,0);assert.equal(await gate.wait(),'poster');
+});
+test('Startup gate timeout and cancellation are bounded and remove listeners',async()=>{
+ const gate=U.createStartupGate(5);assert.equal(await gate.wait(),'timeout');
+ const c=new AbortController(),cancel=U.createStartupGate(1000),p=cancel.wait(c.signal);
+ c.abort();await assert.rejects(p,/superseded/);assert.equal(cancel.reason(),'cancelled');
+ const stopped=U.createStartupGate();stopped.release('preview-stopped');assert.equal(await stopped.wait(),'preview-stopped');
+});

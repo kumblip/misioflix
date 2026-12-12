@@ -411,6 +411,7 @@
   function stopUnitedPartial(state,repaint=false,suspend=false){
     if(!state)return;
     const wasPartial=!!state.partial;
+    state.startupGate?.release('preview-stopped');state.startupGate=null;
     state.partialQueue?.close();state.partialQueue=null;
     if(wasPartial){state.partial.invalidate();state.partial=null;state.partialStart=null;}
     clearTimeout(state.partialTimer);state.partialTimer=0;
@@ -442,7 +443,7 @@
         return null;
       });
     }
-    const p=await state.partialStart;return partialCurrent(state)?p:null;
+    const p=await state.partialStart;if(!p)state.startupGate?.release('no-preview');return partialCurrent(state)?p:null;
   }
   function partialPriority(section){
     if(!section?.isConnected||!section.getClientRects().length)return Number.MAX_SAFE_INTEGER;
@@ -551,11 +552,20 @@
     const getSession=()=>{const current=registryIdentity();if(current!==identity||owner!==currentToken())return null;const [server,profile,session]=JSON.parse(current);return {server,profile,session};};
     const storage=window.MisioFlixUnited.indexedDBStorage();
     const store=window.MisioFlixUnited.create({
-      getSession,transport:(body,{signal})=>requestUnshared('/catalog/united/sync','POST',body,120000,signal),
+      getSession,transport:async(body,{signal})=>{
+        // Only a no-baseline startup, with an already requested authorized
+        // preview on the narrow home screen, may receive the bounded delay.
+        if(body.startup&&state.partialStart&&partialCurrent(state)&&homeRoot?.isConnected&&window.innerWidth<=768&&state.startupGate){
+          await state.startupGate.wait(signal);
+          if(signal.aborted||!unitedSessionAlive(state))throw Error('Zmieniono sesję Jellyfin');
+        }
+        return requestUnshared('/catalog/united/sync','POST',body,120000,signal);
+      },
       storage,requireCoverage:window.MisioFlixUnitedViews.required
     });
     if(unitedPartialEnabled()&&window.MisioFlixUnited.createPartialReader){
       state.partialQueue=window.MisioFlixUnited.createPreviewQueue(3);
+      if(window.innerWidth<=768&&window.MisioFlixUnited.createStartupGate)state.startupGate=window.MisioFlixUnited.createStartupGate(900);
       state.partial=window.MisioFlixUnited.createPartialReader({getSession,storage,
         transport:(body,{signal})=>requestUnshared('/catalog/united/partial','POST',body,15000,signal)});
       // A preview is not an access lease. Do not retain it indefinitely if
@@ -928,6 +938,7 @@
     try {
       const result = await fetch(API + path, {
         method, cache:'no-store', signal:control.signal,
+        ...(path==='/catalog/united/partial'?{priority:'high'}:path==='/catalog/united/sync'&&payload?.startup&&unitedState?.partialStart&&window.innerWidth<=768?{priority:'low'}:{}),
         headers: {...authHeader(), ...(payload ? {'Content-Type':'application/json'} : {})},
         ...(payload ? {body:JSON.stringify(payload)} : {})
       });
@@ -7157,7 +7168,7 @@
   }
 
   let startupProbe=null,startupPosterPriority=null;
-  function noteStartupRail(area,kind){startupProbe?.note(area,kind);startupPosterPriority?.note(area);visiblePosterLoader?.note?.(area);}
+  function noteStartupRail(area,kind){startupProbe?.note(area,kind);startupPosterPriority?.note(area);visiblePosterLoader?.note?.(area);if(kind===1&&partialCurrent(unitedState))unitedState.startupGate?.watch(area);}
   function mount(host){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.mount');try{
     if(mounting)return;
     mounting=true;

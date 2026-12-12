@@ -306,7 +306,7 @@ internal static class UnitedCatalogFixtures
         var changes=expanded!.ToDictionary(id=>id,id=>Row(id,"watched"));
         var next=await store.ExchangeAsync(scope,1,first.Revision,_=>throw new Exception("expanded private patch must not fully project"),default,
             patchPrivateRows:(_,_,_)=>Task.FromResult<UnitedWatchlistPatch?>(new(scope,new Dictionary<Guid,DateTimeOffset?>(),new Probe(),PersonalRows:changes)));
-        Check(next.Mode=="delta"&&next.Count==known.Count&&next.Changed.Select(x=>x.Id).ToHashSet().SetEquals(expanded.Select(id=>id.ToString("N"))),"only expanded families in delta");
+        Check(next.Mode=="delta"&&next.Count==known.Count&&next.Changed.Select(x=>x.Id).ToHashSet().SetEquals(expanded!.Select(id=>id.ToString("N"))),"only expanded families in delta");
         Check(!next.Changed.Any(x=>x.Id==unrelated.ToString("N")),"unrelated production untouched");
         Check(UnitedFamilyRecovery.Expand(original,new HashSet<Guid>(),known)?.SetEquals(new[]{a,seasonA})==true,"transient extra change reverted during full audit");
         Check(UnitedFamilyRecovery.Expand(original,new HashSet<Guid>{Guid.NewGuid()},known) is null,"unknown root rejected");
