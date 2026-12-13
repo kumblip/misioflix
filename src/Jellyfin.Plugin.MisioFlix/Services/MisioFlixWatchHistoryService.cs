@@ -738,7 +738,28 @@ public sealed partial class MisioFlixWatchHistoryService : IHostedService
     public bool IsLocallyWatched(Guid userId, BaseItem item,bool requireComplete=false)
     { try{return Read(userId,item,false)?.State=="watched";}catch(Exception ex) when(!requireComplete){_log.LogWarning(ex,"MisioFlix watch history unavailable for native resume filtering");return false;} }
     public sealed record ResumeCandidate(Guid Catalog,Guid Item,long Position,DateTimeOffset LastPlayback);
-    public ResumeCandidate[] ResumeCandidates(Guid userId,bool requireComplete=false)
+#if UNITED_ENGINE_DEVELOPMENT
+    internal static global::MisioFlix.United.Development.ResumeNativeIdentity? ObserveResumeIdentity(BaseItem? item)
+        =>item switch
+        {
+            Movie m=>new(m.Id,m.Id,"Movie",0,0),
+            Episode e=>new(e.Id,e.SeriesId,"Episode",e.ParentIndexNumber??int.MaxValue,e.IndexNumber??int.MaxValue),
+            _=>null
+        };
+    internal static global::MisioFlix.United.Development.StoredResumeTitle ObserveStoredResumeHistory(Guid root,string json)
+    {
+        var title=JsonSerializer.Deserialize<Title>(json)??throw new IOException("Invalid stored resume history");
+        if(root==Guid.Empty||title.Rounds.Count==0)throw new IOException("Invalid stored resume round");
+        var latest=title.Rounds[^1];
+        return new(latest.LastPlayback,latest.Items.Select(x=>new global::MisioFlix.United.Development.StoredResumeEntry(
+            x.Key,x.Value.State,x.Value.Position,x.Value.LastStarted)).ToArray());
+    }
+#endif
+    public ResumeCandidate[] ResumeCandidates(Guid userId,bool requireComplete=false
+#if UNITED_ENGINE_DEVELOPMENT
+        ,Action<Guid,Guid,BaseItem?>? observeLookup=null
+#endif
+        )
     {
         try { lock(_gate) {
             if(!Db.TryGetValue(userId,out var titles))return Array.Empty<ResumeCandidate>();
@@ -746,7 +767,15 @@ public sealed partial class MisioFlixWatchHistoryService : IHostedService
             foreach(var (id,t) in titles) {
                 if(t.FinaleRulesVersion<176 && _users.GetUserById(userId) is User user && _library.GetItemById(id) is BaseItem root)UpgradeFinales(user,root,t);
                 var r=t.Rounds[^1];if(r.LastPlayback is not DateTimeOffset last)continue;
-                var next=r.Items.Where(k=>k.Value.State!="watched").Select(k=>(Item:_library.GetItemById(k.Key),Entry:k.Value))
+                BaseItem? Resolve(Guid item)
+                {
+                    var native=_library.GetItemById(item);
+#if UNITED_ENGINE_DEVELOPMENT
+                    observeLookup?.Invoke(id,item,native);
+#endif
+                    return native;
+                }
+                var next=r.Items.Where(k=>k.Value.State!="watched").Select(k=>(Item:Resolve(k.Key),Entry:k.Value))
                     .Where(x=>x.Item is Movie or Episode)
                     .OrderByDescending(x=>x.Entry.State=="started").ThenByDescending(x=>x.Entry.LastStarted)
                     .ThenBy(x=>x.Item is Episode ep?ep.ParentIndexNumber??int.MaxValue:0)

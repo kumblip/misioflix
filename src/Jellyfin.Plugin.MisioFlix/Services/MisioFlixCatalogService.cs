@@ -2460,7 +2460,8 @@ public sealed partial class MisioFlixCatalogService
         var nativeResumeRoots = actualOnly ? result.Select(x => Guid.TryParse(x.catalog_id, out var root) ? root : Guid.Empty).ToHashSet() : null;
         var historyCandidates=_history.ResumeCandidates(Guid.Parse(userId)
 #if UNITED_ENGINE_DEVELOPMENT
-            ,requireComplete:observation is not null
+            ,requireComplete:observation is not null,
+            observeLookup:observation is null?null:(root,id,media)=>observation.RecordHistoryLookup(root,id,MisioFlixWatchHistoryService.ObserveResumeIdentity(media))
 #endif
             ).Where(x => !actualOnly || x.Position > 0 || nativeResumeRoots!.Contains(x.Catalog)).ToArray();
 #if UNITED_ENGINE_DEVELOPMENT
@@ -2499,13 +2500,19 @@ public sealed partial class MisioFlixCatalogService
         var watchedForReplay=observation is null?null:new Dictionary<Guid,bool>();
 #endif
         result.RemoveAll(x=>{
-            var watched=Guid.TryParse(x.id,out var id) && _library.GetItemById(id) is BaseItem media && _history.IsLocallyWatched(Guid.Parse(userId),media
+            var valid=Guid.TryParse(x.id,out var id);
+            var media=valid?_library.GetItemById(id):null;
+            var watched=media is not null && _history.IsLocallyWatched(Guid.Parse(userId),media
 #if UNITED_ENGINE_DEVELOPMENT
                 ,requireComplete:observation is not null
 #endif
                 );
 #if UNITED_ENGINE_DEVELOPMENT
-            if(watchedForReplay is not null)watchedForReplay.Add(id,watched);
+            if(watchedForReplay is not null)
+            {
+                watchedForReplay.Add(id,watched);
+                observation!.RecordWatchedDecision(id,MisioFlixWatchHistoryService.ObserveResumeIdentity(media),watched);
+            }
 #endif
             return watched;
         });

@@ -693,9 +693,11 @@ public sealed partial class UnitedCatalogStore
                         headerJson,RowElements(),privateInput.Recommendations??throw new IOException("United recommendation consumption missing"),cancel);
                     var viewing=global::MisioFlix.United.Development.EngineStore.VerifyViewingConsumption(db,tx,engineScope,
                         headerJson,RowElements(),privateInput.Viewing??throw new IOException("United viewing consumption missing"),malLink.Account,cancel);
+                    var resumeHistory=global::MisioFlix.United.Development.EngineStore.VerifyResumeHistoryConsumption(db,tx,engineScope,
+                        producer.ResumeHistory??throw new IOException("United resume history proof missing"),cancel);
                     var receipt=global::MisioFlix.United.Development.EngineStore.ComposePreparationReceipt(
                         journal,saved.Revision,saved.Entries.Count,ownedBefore,malLink,malBefore,producer,consumption with
-                        {HistoryPreferences=historyPreferences,Collections=collections,Recommendations=recommendations,Viewing=viewing});
+                        {HistoryPreferences=historyPreferences,Collections=collections,Recommendations=recommendations,Viewing=viewing,ResumeHistory=resumeHistory});
                     global::MisioFlix.United.Development.EngineStore.WritePreparationReceipt(db,tx,receipt,cancel,observation);
                     cancel.ThrowIfCancellationRequested();
                     if(!observation())throw new IOException("United experimental observation superseded");

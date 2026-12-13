@@ -486,6 +486,29 @@ internal static class PreparationSourceReceiptTests
         Check(CandidateAudit(seasonPending,[series,seasonId],authorized:seasonAuthorized) is {Eligible:1,Excluded:1},"ambiguous season verified against sibling mappings");
         Check(Refused(()=>CandidateAudit(seasonPending with{Candidates=[seasonCandidate with{Ambiguous=false}]},[series,seasonId],authorized:seasonAuthorized)),
             "false unique season mapping rejected");
+        var resumeTime=DateTimeOffset.UnixEpoch.AddDays(1);
+        var earlierEpisode=Guid.NewGuid();var missingEpisode=Guid.NewGuid();
+        var nativeEpisode=new ResumeNativeIdentity(episode,series,"Episode",1,2);
+        var earlierNative=new ResumeNativeIdentity(earlierEpisode,series,"Episode",1,1);
+        var nativeMovie=new ResumeNativeIdentity(movie,movie,"Movie",0,0);
+        var storedResume=new Dictionary<Guid,StoredResumeTitle>{
+            {series,new(resumeTime,[new(earlierEpisode,"unwatched",0,null),new(episode,"started",250,resumeTime),new(missingEpisode,"started",900,resumeTime)])},
+            {movie,new(null,[new(movie,"watched",0,null)])}};
+        var historyProof=new ResumeHistoryProof([new(series,episode,250,resumeTime)],
+            [new(series,earlierEpisode,earlierNative),new(series,episode,nativeEpisode),new(series,missingEpisode,null)],
+            [new(movie,nativeMovie,true),new(episode,nativeEpisode,false)],(_,_)=>throw new NotSupportedException());
+        ResumeHistoryAudit HistoryResumeAudit(ResumeHistoryProof proof,IReadOnlyDictionary<Guid,StoredResumeTitle>? titles=null)
+            =>EngineStore.VerifyResumeHistory(a,proof,titles??storedResume,CancellationToken.None);
+        Check(HistoryResumeAudit(historyProof) is {HistoryRecords:2,Candidates:1,Lookups:3,WatchedDecisions:2},"resume independently selects started episode with actual position");
+        Check(Refused(()=>HistoryResumeAudit(historyProof with{Candidates=[]})),"omitted resume root refused");
+        Check(Refused(()=>HistoryResumeAudit(historyProof with{Candidates=[new(series,earlierEpisode,0,resumeTime)]})),"incorrect next episode refused");
+        Check(Refused(()=>HistoryResumeAudit(historyProof with{Candidates=[new(series,episode,251,resumeTime)]})),"altered resume position refused");
+        Check(Refused(()=>HistoryResumeAudit(historyProof with{Lookups=historyProof.Lookups.Take(2).ToArray()})),"unresolved native lookup cannot be omitted");
+        Check(Refused(()=>HistoryResumeAudit(historyProof with{Watched=[new(movie,nativeMovie,false),new(episode,nativeEpisode,false)]})),"false watched decision refused");
+        Check(Refused(()=>HistoryResumeAudit(historyProof with{Watched=[new(movie,nativeMovie,true),new(episode,nativeEpisode,true)]})),"false watched exclusion refused");
+        Check(HistoryResumeAudit(historyProof with{Watched=[..historyProof.Watched,new(Guid.NewGuid(),null,false)]}).WatchedDecisions==3,"missing native item remains explicitly unresolved");
+        Check(Refused(()=>HistoryResumeAudit(historyProof with{Lookups=[..historyProof.Lookups,new(series,episode,nativeEpisode)]})),"duplicate native lookup refused");
+        Check(Refused(()=>HistoryResumeAudit(historyProof with{Watched=[..historyProof.Watched,new(Guid.NewGuid(),null,true)]})),"missing native item cannot prove watched");
         Console.WriteLine("All C# preparation source receipt tests passed.");
     }
 }

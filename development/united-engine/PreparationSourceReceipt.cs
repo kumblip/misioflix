@@ -10,7 +10,7 @@ namespace MisioFlix.United.Development;
 // coverage. No conversion to FullSourceObservation is provided here.
 internal sealed record ProducerSourceObservation(Scope Scope,NativeListingEvidence Listing,NativeFamilyEvidence Family,
     NativeResumeEvidence Resume,ExternalCatalogEvidence External,string Policy,PrivateProjectionInput? Private=null,
-    ProjectionConsumptionCoverage? Projection=null);
+    ProjectionConsumptionCoverage? Projection=null,ResumeHistoryProof? ResumeHistory=null);
 
 // These checks are tied to the exact durable revision, alongside the owned
 // source audits. They are evidence of tested fields, NOT a domain checkpoint.
@@ -32,7 +32,9 @@ internal sealed record PrivateConsumptionAudit(int WatchlistEntries,int Projecte
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     RecommendationProjectionAudit? Recommendations=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    ViewingProjectionAudit? Viewing=null);
+    ViewingProjectionAudit? Viewing=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    ResumeHistoryAudit? ResumeHistory=null);
 
 internal sealed record ViewingSummaryInput(string State,int Count,int Round,int Watched,int Total,bool Activity,int Cycle);
 internal sealed record SearchWatchInput(string State,int Count,int Round,bool Activity,bool Pending,string? Paused);
@@ -135,6 +137,8 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             h.PlaybackRoots>=0&&h.PlaybackRoots<=h.HistoryRecords&&h.ProjectedHistory>=0&&h.ProjectedHistory<=h.PlaybackRoots&&h.ProjectedHistory<=r.Rows&&
             h.PreferenceRecords==r.Sources.Single(s=>s.Kind==PreparationSourceKind.Preferences).Records&&h.PreferenceRecords is >=0 and <=1&&
             h.SupportedCarousels>=0&&h.UnsupportedCarousels>=0)&&
+           (r.Consumption.ResumeHistory is not { } rh||rh.HistoryRecords==r.Sources.Single(s=>s.Kind==PreparationSourceKind.History).Records&&
+            rh.Candidates>=0&&rh.Candidates<=rh.HistoryRecords&&rh.Lookups>=rh.Candidates&&rh.WatchedDecisions>=0&&ReceiptHash(rh.Fingerprint))&&
            (r.Consumption.Collections is not { } c||c.Roots>=0&&c.Collections>=0&&c.Roots+c.Collections<=r.Rows&&
             c.Edges>=0&&c.UnprojectedEdges>=0&&c.CountReads>=0&&c.CountReads<=c.Roots&&c.Badges>=0&&c.Badges<=c.Roots&&c.ZeroCounts>=0&&c.ZeroCounts<=c.CountReads)&&
            (r.Consumption.Recommendations is not { } f||f.Roots>=0&&f.Roots<=r.Rows&&f.DurableSummaries>=0&&f.NoHistory>=0&&f.LegacyFallbacks>=0&&
@@ -314,6 +318,8 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         if(projections!=expected.Count)blockers.Add("projection-consumption");
         if(receipts.Count(r=>r.Projection?.ResumeOutput is not null)!=expected.Count)
             blockers.Add("resume-header-consumption");
+        if(receipts.Count(r=>r.Consumption?.ResumeHistory is not null)!=expected.Count)
+            blockers.Add("resume-history-coverage");
         if(receipts.Count(r=>r.Consumption?.Viewing?.Pending is not null)!=expected.Count)
             blockers.Add("pending-mal-header-consumption");
         if(receipts.Count(r=>r.Consumption?.Viewing?.Pending?.Coverage is not null)!=expected.Count)
@@ -466,6 +472,85 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         }
         catch(PlanCoverageException){throw new InvalidDataException("United projected MAL archive differs from stored source");}
     }
+    // All stored titles are consumed, including titles no longer visible.
+    // Native identity/index lookups were captured before the SQLite writer.
+    internal static ResumeHistoryAudit VerifyResumeHistory(Scope scope,ResumeHistoryProof proof,
+        IReadOnlyDictionary<Guid,StoredResumeTitle> stored,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        InvalidDataException Invalid()=>new("United durable resume history differs from observed inputs");
+        if(scope.IsShared||stored.Count>PrivateDependencyInventory.Limit||proof.Candidates.Length>100000||
+           proof.Lookups.Length>1000000||proof.Watched.Length>300000)throw Invalid();
+        bool ValidNative(ResumeNativeIdentity n,Guid item)=>n.Item==item&&n.Root!=Guid.Empty&&
+            (n.Type=="Movie"?n.Root==item&&n.Season==0&&n.Episode==0:n.Type=="Episode"&&n.Root!=item);
+        var lookups=new Dictionary<(Guid,Guid),ResumeNativeIdentity?>();
+        foreach(var l in proof.Lookups)
+            if(l.Catalog==Guid.Empty||l.Item==Guid.Empty||l.Native is { } n&&!ValidNative(n,l.Item)||
+               !lookups.TryAdd((l.Catalog,l.Item),l.Native))throw Invalid();
+        var expected=new Dictionary<Guid,ResumeHistoryInput>();
+        var decisions=new Dictionary<Guid,ResumeWatchedDecision>();
+        foreach(var d in proof.Watched)
+            if(d.Item==Guid.Empty||d.Native is { } n&&!ValidNative(n,d.Item)||d.Native is null&&d.Watched||!decisions.TryAdd(d.Item,d))throw Invalid();
+        var matchedWatched=new HashSet<Guid>();
+        var watchedByRoot=decisions.Values.Where(d=>d.Native is not null).ToLookup(d=>d.Native!.Root);
+        int entries=0;
+        foreach(var (root,title) in stored)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(root==Guid.Empty||title.Entries is null||title.LastPlayback==DateTimeOffset.MinValue)throw Invalid();
+            var items=new Dictionary<Guid,StoredResumeEntry>();
+            var eligible=new List<(StoredResumeEntry Entry,ResumeNativeIdentity Native)>();
+            foreach(var entry in title.Entries)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if(++entries>1000000||entry.Item==Guid.Empty||entry.Position<0||
+                   entry.State is not ("watched" or "unwatched" or "started")||!items.TryAdd(entry.Item,entry))throw Invalid();
+                if(title.LastPlayback is null||entry.State=="watched")continue;
+                if(!lookups.Remove((root,entry.Item),out var native))throw Invalid();
+                if(native is not null)eligible.Add((entry,native));
+            }
+            if(title.LastPlayback is { } last&&eligible.Count>0)
+            {
+                var best=eligible.OrderByDescending(x=>x.Entry.State=="started").ThenByDescending(x=>x.Entry.LastStarted)
+                    .ThenBy(x=>x.Native.Season).ThenBy(x=>x.Native.Episode).First();
+                if(!expected.TryAdd(root,new(root,best.Entry.Item,best.Entry.Position,last)))throw Invalid();
+            }
+            foreach(var d in watchedByRoot[root])
+            {
+                if(d.Watched!=(items.TryGetValue(d.Item,out var entry)&&entry.State=="watched"))throw Invalid();
+                matchedWatched.Add(d.Item);
+            }
+        }
+        if(lookups.Count!=0||decisions.Values.Any(d=>d.Watched&&!matchedWatched.Contains(d.Item))||
+           expected.Count!=proof.Candidates.Length)throw Invalid();
+        var seen=new HashSet<Guid>();
+        DateTimeOffset? previous=null;
+        foreach(var candidate in proof.Candidates)
+        {
+            if(!seen.Add(candidate.Catalog)||!expected.TryGetValue(candidate.Catalog,out var e)||e!=candidate||
+               previous is { } at&&candidate.LastPlayback>at)throw Invalid();
+            previous=candidate.LastPlayback;
+        }
+        return new(stored.Count,expected.Count,proof.Lookups.Length,decisions.Count,
+            ReceiptDigest(JsonSerializer.Serialize(new{version="mf-resume-history-v1",scope=scope.P,
+                candidates=proof.Candidates,lookups=proof.Lookups.OrderBy(x=>x.Catalog).ThenBy(x=>x.Item),
+                watched=proof.Watched.OrderBy(x=>x.Item)})));
+    }
+    internal static ResumeHistoryAudit VerifyResumeHistoryConsumption(SqliteConnection db,SqliteTransaction tx,
+        Scope scope,ResumeHistoryProof proof,CancellationToken cancel)
+    {
+        var stored=new Dictionary<Guid,StoredResumeTitle>();
+        using(var c=Command(db,tx,"SELECT record_key,json FROM source_records WHERE domain='watch-history' AND owner=$p ORDER BY record_key",("$p",scope.P)))
+        using(var r=c.ExecuteReader())while(r.Read())
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(stored.Count>=PrivateDependencyInventory.Limit||!Guid.TryParseExact(r.GetString(0),"N",out var id)||id==Guid.Empty||
+               !stored.TryAdd(id,proof.ReadStored(id,r.GetString(1))))
+                throw new InvalidDataException("United durable resume history identity differs");
+        }
+        return VerifyResumeHistory(scope,proof,stored,cancel);
+    }
+
     internal static HistoryPreferencesAudit VerifyHistoryPreferencesConsumption(SqliteConnection db,SqliteTransaction tx,
         Scope scope,JsonElement header,IEnumerable<string> rows,HistoryPreferencesInput input,CancellationToken cancel)
     {

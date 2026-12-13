@@ -417,6 +417,14 @@ public sealed partial class MisioFlixCatalogService
                         historyCandidates=privateConsumption.Sum(x=>x.Viewing?.Pending?.Coverage?.HistoryCandidates??0),
                         excludedCandidates=privateConsumption.Sum(x=>x.Viewing?.Pending?.Coverage?.Excluded??0)
                     },
+                    resumeHistory=sharedFamily is null?null:new
+                    {
+                        profiles=privateConsumption.Count(x=>x.ResumeHistory is not null),
+                        historyRecords=privateConsumption.Sum(x=>x.ResumeHistory?.HistoryRecords??0),
+                        candidates=privateConsumption.Sum(x=>x.ResumeHistory?.Candidates??0),
+                        nativeLookups=privateConsumption.Sum(x=>x.ResumeHistory?.Lookups??0),
+                        watchedDecisions=privateConsumption.Sum(x=>x.ResumeHistory?.WatchedDecisions??0)
+                    },
                     resumeOutput=sharedFamily is null?null:new
                     {
                         profiles=resumeOutputs.Count,sourceRows=resumeOutputs.Sum(x=>x.SourceRows),

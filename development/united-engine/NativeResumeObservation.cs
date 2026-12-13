@@ -5,6 +5,14 @@ namespace MisioFlix.United.Development;
 
 internal enum NativeResumeKind { Resume, ResumableFallback, NextUp }
 internal sealed record ResumeHistoryInput(Guid Catalog,Guid Item,long Position,DateTimeOffset LastPlayback);
+internal sealed record ResumeNativeIdentity(Guid Item,Guid Root,string Type,int Season,int Episode);
+internal sealed record ResumeHistoryLookup(Guid Catalog,Guid Item,ResumeNativeIdentity? Native);
+internal sealed record ResumeWatchedDecision(Guid Item,ResumeNativeIdentity? Native,bool Watched);
+internal sealed record StoredResumeEntry(Guid Item,string State,long Position,DateTimeOffset? LastStarted);
+internal sealed record StoredResumeTitle(DateTimeOffset? LastPlayback,StoredResumeEntry[] Entries);
+internal sealed record ResumeHistoryProof(ResumeHistoryInput[] Candidates,ResumeHistoryLookup[] Lookups,ResumeWatchedDecision[] Watched,
+    Func<Guid,string,StoredResumeTitle> ReadStored);
+internal sealed record ResumeHistoryAudit(int HistoryRecords,int Candidates,int Lookups,int WatchedDecisions,string Fingerprint);
 internal sealed record RemovedResumeInput(Guid ResumeId,DateTimeOffset RemovedAtUtc);
 internal sealed record ResumeVisibilityInput(IReadOnlyCollection<Guid> Hidden,IReadOnlyDictionary<Guid,RemovedResumeInput> Removed)
 {
@@ -80,6 +88,32 @@ internal sealed class NativeResumeObservation(Scope scope,Func<Guid,Guid?>? reso
     private readonly HashSet<Guid> _replayRoots=new();
     private ResumeVisibilityInput? _replayVisibility;
     private bool _replayVerified;
+    private readonly Dictionary<(Guid Catalog,Guid Item),ResumeHistoryLookup> _historyLookups=new();
+    private readonly Dictionary<Guid,ResumeWatchedDecision> _watchedDecisions=new();
+    internal void RecordHistoryLookup(Guid catalog,Guid item,ResumeNativeIdentity? native)
+    {
+        if(!Current(scope.Profile)||catalog==Guid.Empty||item==Guid.Empty||_historyLookups.Count>=1000000||
+           native is not null&&native.Item!=item||!_historyLookups.TryAdd((catalog,item),new(catalog,item,native)))
+            throw new InvalidDataException("United resume history lookup invalid");
+    }
+    internal void RecordWatchedDecision(Guid item,ResumeNativeIdentity? native,bool watched)
+    {
+        if(!Current(scope.Profile)||item==Guid.Empty||_watchedDecisions.Count>=300000||
+           native is not null&&native.Item!=item||native is null&&watched||!_watchedDecisions.TryAdd(item,new(item,native,watched)))
+            throw new InvalidDataException("United resume watched identity invalid");
+    }
+    internal ResumeHistoryProof HistoryProof(Func<Guid,string,StoredResumeTitle> readStored)
+    {
+        if(!_sealed||!_replayVerified||_failed||!_watchedDecisions.Keys.ToHashSet().SetEquals(_replay.Select(r=>Guid.Parse(r.id))))
+            throw new InvalidDataException("United resume history proof incomplete");
+        foreach(var row in _replay)
+        {
+            var decision=_watchedDecisions[Guid.Parse(row.id)];
+            if(decision.Native is { } native&&(native.Root!=Guid.Parse(row.catalog_id)||native.Type!=row.resume_type))
+                throw new InvalidDataException("United resume watched root differs");
+        }
+        return new(_history.Values.ToArray(),_historyLookups.Values.ToArray(),_watchedDecisions.Values.ToArray(),readStored);
+    }
     private static double Numeric(JsonElement v)=>v.ValueKind==JsonValueKind.Number&&v.TryGetDouble(out var n)?n:0;
     private static string TextValue(JsonElement v)=>v.ValueKind==JsonValueKind.String?v.GetString()??"":v.ValueKind==JsonValueKind.Number?v.ToString():"";
     private static int? Positive(JsonElement v)=>v.ValueKind==JsonValueKind.Number&&v.TryGetInt32(out var n)&&n>0?n:null;
@@ -122,6 +156,8 @@ internal sealed class NativeResumeObservation(Scope scope,Func<Guid,Guid?>? reso
             (hidden.Contains(root)?invisible:items).Add(row);
         }
         if(!JsonElement.DeepEquals(output,JsonSerializer.SerializeToElement(new{items,hidden=invisible})))return Refuse();
+        if(_watchedDecisions.Count!=0&&(_watchedDecisions.Count!=locallyWatched.Count||
+            _watchedDecisions.Any(x=>!locallyWatched.TryGetValue(x.Key,out var value)||value!=x.Value.Watched)))return Refuse();
         _replayVerified=true;return true;
     }
     private readonly Dictionary<NativeResumeKind,Traversal> _queries=new();
