@@ -164,9 +164,14 @@ internal sealed partial class EngineStore
     // A future authoritative producer must establish independent domain
     // coverage and invoke the real CAS writer; never synthesize checkpoints
     // from these receipts or infer source continuity from a digest.
-    internal static readonly string[] UnprovenPublicationDomains=
-        ["authoritative-publication-not-integrated","nfo-event-delivery","pending-mal-output-consumption",
-         "resume-output-consumption","shared-metadata-coverage","source-consumption-proof"];
+    internal static IReadOnlyList<string> UnprovenPublicationDomains { get; } = Array.AsReadOnly(new[]
+        {"authoritative-publication-not-integrated","nfo-event-delivery","pending-mal-output-consumption",
+         "resume-output-consumption","shared-metadata-coverage","source-consumption-proof"});
+
+    internal static bool ValidPublicationBlockers(string[]? blockers)
+        =>blockers is not null&&!blockers.Any(string.IsNullOrWhiteSpace)&&
+          blockers.Distinct(StringComparer.Ordinal).Count()==blockers.Length&&
+          UnprovenPublicationDomains.All(x=>blockers.Contains(x,StringComparer.Ordinal));
 
     internal static bool ValidPublicationManifest(FinalPreparationManifest? manifest,Guid server,IReadOnlyCollection<Guid> profiles)
     {
@@ -184,9 +189,7 @@ internal sealed partial class EngineStore
            manifest.Watchers is null||manifest.Coverage is not {CrossChecked:true} coverage||
            coverage.Profiles!=profiles.Count||coverage.ReceiptProfiles!=profiles.Count||
            coverage.ProjectionProfiles!=profiles.Count||coverage.PrivateProfiles!=profiles.Count||
-           coverage.Rows<0||coverage.SourceDigests!=11L*profiles.Count||coverage.Blockers is null||
-           coverage.Blockers.Any(string.IsNullOrWhiteSpace)||coverage.Blockers.Distinct(StringComparer.Ordinal).Count()!=coverage.Blockers.Length||
-           !UnprovenPublicationDomains.All(x=>coverage.Blockers.Contains(x,StringComparer.Ordinal)))
+           coverage.Rows<0||coverage.SourceDigests!=11L*profiles.Count||!ValidPublicationBlockers(coverage.Blockers))
             return false;
         return true;
     }
@@ -270,7 +273,7 @@ internal sealed partial class EngineStore
            !receipts.Select(r=>r.Scope.Profile).ToHashSet().SetEquals(profiles.Keys)||
            !dependencies.Select(d=>d.Profile).ToHashSet().SetEquals(profiles.Keys)||
            !coverage.CrossChecked||coverage.Profiles!=profiles.Count||
-           !coverage.Blockers.Contains("authoritative-publication-not-integrated"))
+           !ValidPublicationBlockers(coverage.Blockers))
             throw new InvalidDataException("United final preparation coverage incomplete");
         VerifyFinalFamily(db,tx,family,expected,profiles,cancel);
         VerifyFinalMetadata(db,tx,family,expected,nativeFields,metadata,cancel);
@@ -300,6 +303,8 @@ internal sealed partial class EngineStore
         var contentHash=PreparationContentHash(db,tx,scope,profiles.Keys.ToArray(),cancel);
         var manifest=new FinalPreparationManifest(2,scope.Server,expected,stamps.ToArray(),family.Fingerprint,metadata.Fingerprint,
             external.Fingerprint,family.Nodes.Length,external.Edges.Length,external.Summary.FolderChecks,privateEdges,watchers,coverage,false,contentHash);
+        if(!ValidPublicationManifest(manifest,scope.Server,profiles.Keys.ToArray()))
+            throw new InvalidDataException("United final preparation manifest coverage invalid");
         var payload=JsonSerializer.Serialize(manifest);var fingerprint=ReceiptDigest(payload);
         Run(db,tx,"CREATE TABLE IF NOT EXISTS united_preparation_final_audit(server TEXT PRIMARY KEY,payload TEXT NOT NULL,payload_hash TEXT NOT NULL) WITHOUT ROWID");
         Run(db,tx,"INSERT INTO united_preparation_final_audit(server,payload,payload_hash) VALUES($s,$j,$h) ON CONFLICT(server) DO UPDATE SET payload=excluded.payload,payload_hash=excluded.payload_hash",

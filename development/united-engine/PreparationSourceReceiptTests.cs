@@ -121,6 +121,21 @@ internal static class PreparationSourceReceiptTests
             cmd.Parameters.AddWithValue("$s",a.S);cmd.Parameters.AddWithValue("$p",raw);cmd.Parameters.AddWithValue("$h",corrupt?hash:digest);
             cmd.ExecuteNonQuery();
         }
+        Check(gateBlockers.Length==6&&EngineStore.UnprovenPublicationDomains is not string[],
+            "publication domain registry is fixed and read-only");
+        foreach(var missing in gateBlockers)
+        {
+            var incomplete=gateBlockers.Where(x=>x!=missing).ToArray();
+            Check(!EngineStore.ValidPublicationBlockers(incomplete),"seal refuses missing domain "+missing);
+            StoreManifest(gateManifest with{Coverage=gateCoverage with{Blockers=incomplete}});
+            var denied=store.InspectCheckpointPublication(a.Server,registry);
+            Check(denied is {Status:"invalid",ManifestCurrent:false,PublicationAllowed:false}&&
+                gateBlockers.All(x=>denied.Blockers.Contains(x)),"gate refuses missing domain "+missing);
+        }
+        Check(!EngineStore.ValidPublicationBlockers(null)&&!EngineStore.ValidPublicationBlockers([..gateBlockers," "])&&
+            !EngineStore.ValidPublicationBlockers([..gateBlockers,gateBlockers[0]])&&
+            EngineStore.ValidPublicationBlockers([..gateBlockers,"additional-blocker"]),
+            "publication blocker validation rejects malformed lists and preserves additional restrictions");
         StoreManifest(gateManifest,true);
         Check(store.InspectCheckpointPublication(a.Server,registry) is {Status:"invalid",ManifestCurrent:false,PublicationAllowed:false},
             "publication gate rejects corrupted manifest hash");
