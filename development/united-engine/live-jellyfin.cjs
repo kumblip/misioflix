@@ -919,6 +919,32 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(removedPrepared.checkpointReadiness.nativeResumeRecheck.rechecked,true);
  console.log('MF_LIVE_RESUME_VISIBILITY_POSITIVE '+JSON.stringify({hidden:hiddenPrepared.checkpointReadiness.resumeVisibility,
      removed:removedPrepared.checkpointReadiness.resumeVisibility,hiddenOutput:hiddenPrepared.checkpointReadiness.resumeOutput.hiddenRows,restricted:true,authoritative:false}));
+ // Last scenario: delete only the disposable limited Jellyfin user.
+ // The native registry, not a fabricated SQL deletion, drives retirement.
+ await req('/Users/'+limited.id,{method:'DELETE',token:admin.token});
+ await wait('native user removed',async()=>{
+   const r=await req('/Users',{token:admin.token});
+   return Array.isArray(r.data)&&r.data.every(u=>compact(u.Id)!==limited.id);
+ },30000);
+ const retiredPrepared=(await prepareStable('retired native profile')).data;
+ assert.equal(retiredPrepared.profiles,1);
+ assert.equal(retiredPrepared.checkpointReadiness.publicationGate.profiles,1);
+ assert.equal(retiredPrepared.checkpointReadiness.publicationGate.publicationAllowed,false);
+ assert.equal(retiredPrepared.checkpointReadiness.publicationGate.manifestCurrent,true);
+ const retiredAudit=JSON.parse(execFileSync('sudo',['python3','-c',[
+   'import glob,json,sqlite3,sys',
+   'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',
+   'assert len(files)==1',
+   'with sqlite3.connect("file:"+files[0]+"?mode=ro",uri=True) as db:',
+   ' args=(sys.argv[2],sys.argv[3])',
+   ' retired=db.execute("SELECT count(*) FROM united_retired_scope WHERE server=? AND scope=?",args).fetchone()[0]',
+   ' state=db.execute("SELECT prepared,gap FROM united_engine_state WHERE server=? AND scope=?",args).fetchone()',
+   ' active=db.execute("SELECT count(*) FROM united_engine_state e WHERE server=? AND scope<>? AND NOT EXISTS (SELECT 1 FROM united_retired_scope r WHERE r.server=e.server AND r.scope=e.scope)",(sys.argv[2],"0"*32)).fetchone()[0]',
+   ' checkpoints=db.execute("SELECT count(*) FROM united_source_checkpoint WHERE server=?",(sys.argv[2],)).fetchone()[0]',
+   ' print(json.dumps({"retired":retired,"state":state,"active":active,"checkpoints":checkpoints}))'
+ ].join('\n'),process.env.MF_LIVE_WORK,server,limited.id],{encoding:'utf8'}));
+ assert.deepEqual(retiredAudit,{retired:1,state:[0,1],active:1,checkpoints:0});
+ console.log('MF_LIVE_NATIVE_REGISTRY '+JSON.stringify({...retiredAudit,manifestCurrent:true,authoritative:false}));
  console.log('MF_LIVE_COMPLETE '+JSON.stringify({partialReady,strictPartial:process.env.MF_REQUIRE_LIVE_PARTIAL==='1'}));
  if(!partialReady&&process.env.MF_REQUIRE_LIVE_PARTIAL==='1')throw Error('F.4c release gate: live bounded partial producer not integrated');
 })().then(()=>{scenarioComplete=true;},error=>{console.error(error.stack||error.message);process.exitCode=1;}).finally(()=>clearTimeout(scenarioDeadline));

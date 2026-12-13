@@ -145,6 +145,16 @@ internal static class PreparationSourceReceiptTests
         StoreManifest(gateManifest);
         Check(store.InspectCheckpointPublication(a.Server,registry) is {Status:"superseded",ManifestCurrent:false,PublicationAllowed:false},
             "publication gate rejects mismatched profile receipt hash");
+        var additional=new Scope(a.Server,Guid.NewGuid());
+        store.Register(additional);
+        var registryDenied=store.InspectCheckpointPublication(a.Server,registry);
+        Check(registryDenied is {Status:"superseded",ManifestCurrent:false,PublicationAllowed:false}&&
+            registryDenied.Blockers.Contains("publication-profile-registry-changed"),
+            "publication gate rejects stale subset even when manifest and supplied registry agree");
+        Check(store.SynchronizeFullServerRegistry(a.Server,registry,()=>true),
+            "explicit native registry reconciliation retires extra scope");
+        Check(!store.InspectCheckpointPublication(a.Server,registry).Blockers.Contains("publication-profile-registry-changed"),
+            "retired scope no longer blocks active registry comparison");
         Check(Scalar("SELECT count(*) FROM united_source_checkpoint")==0,"publication gate creates no authoritative checkpoint");
         var empty=SharedFamilyInventory.Create(a.Shared,0,[])!;
         int stageCalls=0;

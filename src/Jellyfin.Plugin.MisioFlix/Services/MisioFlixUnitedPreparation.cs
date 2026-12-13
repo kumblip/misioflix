@@ -90,6 +90,7 @@ public sealed partial class MisioFlixCatalogService
             "United native resume recheck superseded"=>"native-resume-recheck-superseded",
             "United private source observation superseded"=>"private-source-superseded",
             "United final preparation superseded"=>"final-preparation-superseded",
+            "United final preparation profile registry changed"=>"profile-set-changed",
             "United native metadata staging superseded"=>"native-metadata-superseded",
             "United native metadata durable evidence superseded"=>"native-metadata-superseded",
             "United checkpoint publication gate inconsistent"=>"publication-gate-inconsistent",
@@ -260,10 +261,16 @@ public sealed partial class MisioFlixCatalogService
                 {
                     var current=MisioFlixUnitedChanges.CaptureEngineObservationGuard(server)
                         ??throw new IOException("United shared observation unavailable");
-                    if(!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id))||
-                       !store.SynchronizeEngineRegistry(server,profiles,current,cancel)||
-                       !profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id))||!current())
+                    if(!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id)))
+                        throw new IOException("United profiles changed");
+                    if(!store.SynchronizeEngineRegistry(server,profiles,current,cancel))
+                    {
+                        if(!current())throw new IOException("United shared family or NFO candidates changed");
                         throw new IOException("United native registry changed or incomplete");
+                    }
+                    if(!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id)))
+                        throw new IOException("United profiles changed");
+                    if(!current())throw new IOException("United shared family or NFO candidates changed");
                     var expected=store.SharedPreparationState(server);
                     var config=UnitedCatalogConfigurationDigest()??throw new IOException("United configuration unavailable");
                     var languageSnapshot=_languageIndex;

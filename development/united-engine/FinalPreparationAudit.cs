@@ -226,6 +226,8 @@ internal sealed partial class EngineStore
             var manifest=JsonSerializer.Deserialize<FinalPreparationManifest>(payload);
             if(!ValidPublicationManifest(manifest,server,profiles))
                 return Refuse("invalid","publication-manifest-coverage",fingerprint);
+            if(!FullServerRegistryMatches(db,tx,server,profiles,cancel))
+                return Refuse("superseded","publication-profile-registry-changed",fingerprint);
             if(Read(db,tx,scope)!=manifest!.Shared)
                 return Refuse("superseded","publication-shared-generation",fingerprint);
             foreach(var p in manifest.Profiles)
@@ -275,6 +277,8 @@ internal sealed partial class EngineStore
            !coverage.CrossChecked||coverage.Profiles!=profiles.Count||
            !ValidPublicationBlockers(coverage.Blockers))
             throw new InvalidDataException("United final preparation coverage incomplete");
+        if(!FullServerRegistryMatches(db,tx,scope.Server,profiles.Keys,cancel))
+            throw new InvalidDataException("United final preparation profile registry changed");
         VerifyFinalFamily(db,tx,family,expected,profiles,cancel);
         VerifyFinalMetadata(db,tx,family,expected,nativeFields,metadata,cancel);
         var hashes=new Dictionary<Guid,string>();
