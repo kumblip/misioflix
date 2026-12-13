@@ -255,13 +255,13 @@ internal sealed partial class EngineStore
     internal const int FullServerProfileLimit=64;
     internal const long FullServerBytesLimit=2*FullProjectionCodec.MaxSnapshotBytes;
     // The durable registry is a conservative lower bound on host coverage.
-    // Never silently omit a registered profile; stale/deleted registrations
-    // require explicit lifecycle reconciliation, not a partial server reset.
+    // Never silently omit an active registered profile. Only an explicit
+    // trusted native registry reconciliation may retire a historical identity.
     private static bool FullServerRegistryMatches(SqliteConnection db,SqliteTransaction tx,
         Guid server,IEnumerable<Guid> profiles,CancellationToken cancel)
     {
         var expected=profiles.Select(p=>p.ToString("N")).ToHashSet(StringComparer.Ordinal);
-        using var c=Command(db,tx,"SELECT scope FROM united_engine_state WHERE server=$s AND scope<>$p",Args(new Scope(server,Guid.Empty)));
+        using var c=Command(db,tx,"SELECT e.scope FROM united_engine_state e WHERE e.server=$s AND e.scope<>$p AND NOT EXISTS (SELECT 1 FROM united_retired_scope r WHERE r.server=e.server AND r.scope=e.scope)",Args(new Scope(server,Guid.Empty)));
         using var r=c.ExecuteReader();
         while(r.Read())
         {

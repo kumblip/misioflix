@@ -75,7 +75,65 @@ internal sealed partial class EngineStore
         Run(db,tx,EngineSql.Schema);tx.Commit(); // PRAGMA user_version deliberately untouched
     }
     private static void Ensure(SqliteConnection db,SqliteTransaction tx,Scope scope)
-    {Run(db,tx,EngineSql.Ensure,Args(scope.Shared));if(!scope.IsShared)Run(db,tx,EngineSql.Ensure,Args(scope));}
+    {
+        Run(db,tx,EngineSql.Ensure,Args(scope.Shared));
+        if(!scope.IsShared)
+        {
+            Run(db,tx,EngineSql.Ensure,Args(scope));
+            // A new event or explicit registration for a retired identity is
+            // conservative evidence it may be active again. Never reuse its seal.
+            if(Run(db,tx,"DELETE FROM united_retired_scope WHERE server=$s AND scope=$p",Args(scope))!=0)
+                Run(db,tx,EngineSql.Invalidate,Args(scope));
+        }
+    }
+    private static bool RetiredScope(SqliteConnection db,SqliteTransaction tx,Scope scope)
+    {
+        if(scope.IsShared)return false;
+        using var c=Command(db,tx,"SELECT 1 FROM united_retired_scope WHERE server=$s AND scope=$p",Args(scope));
+        return c.ExecuteScalar() is not null;
+    }
+
+    // Only the trusted host may supply the entire current native user set.
+    // Preserve identity, serial, history and v1 projection: retiring a scope
+    // invalidates its v2 state but is not a request to delete user data.
+    internal bool SynchronizeFullServerRegistry(Guid server,IReadOnlyCollection<Guid> profiles,
+        Func<bool> stillCurrent,CancellationToken cancel=default)
+    {
+        ArgumentNullException.ThrowIfNull(stillCurrent);
+        cancel.ThrowIfCancellationRequested();
+        var active=profiles.ToHashSet();
+        if(server==Guid.Empty||active.Count is <1 or >4096||active.Count!=profiles.Count||active.Contains(Guid.Empty)||!stillCurrent())return false;
+        using var db=Open();using var tx=db.BeginTransaction(deferred:false);
+        if(!stillCurrent())return false;
+        var shared=new Scope(server,Guid.Empty);
+        var known=new List<Guid>();
+        using(var c=Command(db,tx,"SELECT scope FROM united_engine_state WHERE server=$s AND scope<>$p",Args(shared)))
+        using(var r=c.ExecuteReader())while(r.Read())
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(known.Count>=16384||!Guid.TryParseExact(r.GetString(0),"N",out var id)||id==Guid.Empty)return false;
+            known.Add(id);
+        }
+        foreach(var id in active)
+        {
+            cancel.ThrowIfCancellationRequested();
+            Ensure(db,tx,new(server,id));
+        }
+        foreach(var id in known.Where(id=>!active.Contains(id)))
+        {
+            cancel.ThrowIfCancellationRequested();
+            var scope=new Scope(server,id);
+            if(Run(db,tx,"INSERT INTO united_retired_scope(server,scope) VALUES($s,$p) ON CONFLICT DO NOTHING",Args(scope))==0)continue;
+            Run(db,tx,EngineSql.Invalidate,Args(scope));
+            foreach(var sql in new[]{EngineSql.ClearCheckpoints,EngineSql.ClearFingerprints,EngineSql.ClearDependencies})
+                Run(db,tx,sql,Args(scope));
+            ClearTemporalCoverage(db,tx,scope);
+            Run(db,tx,"DELETE FROM united_temporal_due WHERE server=$s AND scope=$p",Args(scope));
+        }
+        cancel.ThrowIfCancellationRequested();
+        if(!stillCurrent()||!FullServerRegistryMatches(db,tx,server,active,cancel))return false;
+        tx.Commit();return true;
+    }
     private static State Read(SqliteConnection db,SqliteTransaction tx,Scope scope)
     {
         using var cmd=Command(db,tx,EngineSql.State,Args(scope));using var r=cmd.ExecuteReader();
@@ -165,6 +223,7 @@ internal sealed partial class EngineStore
     internal Batch? Capture(Scope scope,bool reconcile=false)
     {
         Validate(scope);using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+        if(RetiredScope(db,tx,scope))return null;
         var state=Read(db,tx,scope);var shared=scope.IsShared?state:Read(db,tx,scope.Shared);
         if(!scope.IsShared && (!shared.Prepared||shared.Gap||shared.Head!=shared.Cursor))return null;
         if(!scope.IsShared && !HasCheckpointCoverage(db,tx,scope.Shared,shared))
@@ -215,6 +274,7 @@ internal sealed partial class EngineStore
            dependencies.Length>100_000||dependencies.Any(d=>!Enum.IsDefined(d.Kind)||d.Source==Guid.Empty||d.Dependent==Guid.Empty)||dependencies.Select(d=>(d.Kind,d.Source,d.Dependent)).Distinct().Count()!=dependencies.Length||
            (deltas.Any(d=>d.Kind==DeltaKind.Reset)&&(!batch.Reconcile||deltas.Length!=1)))
             throw new ArgumentException("Invalid prepared metadata");
+        if(RetiredScope(db,tx,batch.Scope))return CommitResult.Ineligible;
         var current=Read(db,tx,batch.Scope);var shared=batch.Scope.IsShared?current:Read(db,tx,batch.Scope.Shared);
         if(current!=batch.Base||shared!=batch.Shared)return CommitResult.Superseded;
         if(!batch.Scope.IsShared&&(!shared.Prepared||shared.Gap||shared.Head!=shared.Cursor))return CommitResult.Ineligible;

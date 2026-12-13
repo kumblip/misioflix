@@ -712,6 +712,9 @@ public sealed partial class UnitedCatalogStore
         finally{gate.Release();}
     }
 #if UNITED_ENGINE_DEVELOPMENT
+    internal bool SynchronizeEngineRegistry(Guid server,IReadOnlyCollection<Guid> profiles,Func<bool> stillCurrent,CancellationToken cancel)
+        =>new global::MisioFlix.United.Development.EngineStore(DatabasePath).SynchronizeFullServerRegistry(server,profiles,stillCurrent,cancel);
+
      internal global::MisioFlix.United.Development.State SharedPreparationState(Guid server)
         =>new global::MisioFlix.United.Development.EngineStore(DatabasePath).GetState(new(server,Guid.Empty));
     internal async Task<(global::MisioFlix.United.Development.SharedFamilyStageSummary Family,global::MisioFlix.United.Development.PrivateDependencyStageSummary[] Private,global::MisioFlix.United.Development.SharedExternalSummary External,global::MisioFlix.United.Development.PreparationSourceReceipt[] Receipts,global::MisioFlix.United.Development.PreparationCoverageSummary Coverage,global::MisioFlix.United.Development.FinalPreparationAudit Audit,global::MisioFlix.United.Development.CheckpointPublicationGate PublicationGate)> StageSharedFamilyAsync(

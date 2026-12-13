@@ -206,6 +206,27 @@ internal static class FullReconciliationTests
             "new registration after capture refuses reset without replacing existing seals");
         Check(store.CaptureFullServer(serverA.Server,[serverA.Profile,serverB.Profile,addedProfile.Profile])?.Profiles.Count==3,
             "fresh capture includes newly registered profile");
+        var priorRegistry=store.CaptureFullServer(serverA.Server,[serverA.Profile,serverB.Profile,addedProfile.Profile])!;
+        var oldBState=store.GetState(serverB);var oldBRevision=Rev(serverB);
+        int registryChecks=0;
+        Check(!store.SynchronizeFullServerRegistry(serverA.Server,[serverA.Profile,addedProfile.Profile],()=>++registryChecks<3)&&
+            store.GetState(serverB)==oldBState&&store.ReadProjectionSeal(serverB) is not null,
+            "late native registry guard loss rolls back retirement");
+        Check(store.SynchronizeFullServerRegistry(serverA.Server,[serverA.Profile,addedProfile.Profile],()=>true)&&
+            store.GetState(serverB) is {Prepared:false,Gap:true}&&store.ReadProjectionSeal(serverB) is null&&Rev(serverB)==oldBRevision&&
+            CheckpointCount()==18&&store.ReadProjectionSeal(serverA) is not null,
+            "retirement invalidates only removed profile v2 state and preserves its data");
+        Check(store.CaptureFullServer(serverA.Server,[serverA.Profile,addedProfile.Profile])?.Profiles.Count==2&&
+            store.CaptureFullServer(serverA.Server,[serverA.Profile,serverB.Profile,addedProfile.Profile]) is null&&
+            store.Capture(serverB,true) is null,"retired profile excluded from active registry and single scope capture");
+        var retiredState=store.GetState(serverB);
+        store.Register(serverB);
+        Check(store.GetState(serverB).Serial>retiredState.Serial&&store.GetState(serverB).Gap&&
+            store.CaptureFullServer(serverA.Server,[serverA.Profile,addedProfile.Profile]) is null&&
+            store.CaptureFullServer(serverA.Server,[serverA.Profile,serverB.Profile,addedProfile.Profile])?.Profiles.Count==3,
+            "registration reactivates identity without resurrecting its seal");
+        Check(store.ReadProjectionSeal(serverB) is null&&store.GetState(serverB)!=priorRegistry.Profiles.Single(p=>p.Scope==serverB).Base,
+            "retirement and reactivation cannot replay earlier private base");
         Console.WriteLine("All C# full reconciliation tests passed.");
     }
 }

@@ -20,6 +20,10 @@ CREATE TABLE IF NOT EXISTS united_engine_state (
  CHECK((gap=0 AND gap_reason=0) OR (gap=1 AND gap_reason<>0)),
  CHECK(prepared=1 OR gap=1),
  PRIMARY KEY(server,scope)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS united_retired_scope (
+ server TEXT NOT NULL, scope TEXT NOT NULL CHECK(scope<>'00000000000000000000000000000000'),
+ PRIMARY KEY(server,scope),
+ FOREIGN KEY(server,scope) REFERENCES united_engine_state(server,scope)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS united_change_log (
  server TEXT NOT NULL, scope TEXT NOT NULL, sequence INTEGER NOT NULL CHECK(sequence>0),
  event_id TEXT NOT NULL, domain INTEGER NOT NULL CHECK(domain BETWEEN 1 AND 9),

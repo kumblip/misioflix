@@ -260,6 +260,10 @@ public sealed partial class MisioFlixCatalogService
                 {
                     var current=MisioFlixUnitedChanges.CaptureEngineObservationGuard(server)
                         ??throw new IOException("United shared observation unavailable");
+                    if(!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id))||
+                       !store.SynchronizeEngineRegistry(server,profiles,current,cancel)||
+                       !profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id))||!current())
+                        throw new IOException("United native registry changed or incomplete");
                     var expected=store.SharedPreparationState(server);
                     var config=UnitedCatalogConfigurationDigest()??throw new IOException("United configuration unavailable");
                     var languageSnapshot=_languageIndex;
