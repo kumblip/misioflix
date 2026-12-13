@@ -115,6 +115,35 @@ internal static class NativeResumeObservationTests
         Check(VisibilityRefused(visibleProof,ResumeVisibilityEvidence.Capture(new(scope.Server,Guid.NewGuid()),visibility!)),"visibility recheck refuses foreign profile");
         Check(ResumeVisibilityEvidence.Capture(scope,new(visibility!.Hidden,new Dictionary<Guid,RemovedResumeInput>{{root,visibility.Removed[root] with{RemovedAtUtc=visibility.Removed[root].RemovedAtUtc.ToOffset(TimeSpan.FromHours(2))}}}))==visibleProof,"visibility fingerprint normalizes equivalent timestamps");
         Check(first!.Visibility==emptyProof,"native traversal seals the exact consumed visibility evidence");
+        NativeResumeEvidence Replayed(bool watched=false,bool removed=false,bool history=false)
+        {
+            var o=Replay(removed:removed,history:history);
+            o.RecordWatchedDecision(id,new(id,id,"Movie",0,0),watched);
+            o.RecordWatchedDecision(episode,new(episode,root,"Episode",1,2),false);
+            var expected=Output(watched||removed?[]:[movieEntry],
+                history?[Entry(episode,root,50,false,500,"Episode",DateTimeOffset.UnixEpoch.ToString("O"),1,2)]:[nextEntry]);
+            if(!o.VerifyReplay(scope.Profile,new Dictionary<Guid,bool>{{id,watched},{episode,false}},expected,default))
+                throw new Exception("Repeated replay fixture");
+            return o.Seal()??throw new Exception("Repeated resume evidence missing");
+        }
+        var nativeProof=Replayed();var repeatProof=Replayed();
+        bool RecheckRefused(NativeResumeEvidence? a,NativeResumeEvidence? b)
+        {
+            try{NativeResumeEvidence.VerifyRepeated(scope,a,b);return false;}
+            catch(InvalidDataException){return true;}
+        }
+        NativeResumeEvidence.VerifyRepeated(scope,nativeProof,repeatProof);
+        Check(nativeProof.CompleteForRecheck(scope)&&nativeProof==repeatProof,"native recheck matches independently replayed traversal");
+        Check(nativeProof.Records==2,"native recheck counts all source rows");
+        Check(RecheckRefused(nativeProof,Replayed(watched:true)),"native recheck rejects changed watched decision");
+        Check(RecheckRefused(nativeProof,Replayed(removed:true)),"native recheck rejects changed removal output");
+        Check(RecheckRefused(nativeProof,Replayed(history:true)),"native recheck rejects changed history candidate");
+        Check(RecheckRefused(nativeProof,nativeProof with{Fingerprint=first.Fingerprint}),"native recheck rejects same-count changed page digest");
+        Check(RecheckRefused(nativeProof,nativeProof with{OutputFingerprint=null}),"native recheck rejects missing output proof");
+        Check(RecheckRefused(nativeProof,nativeProof with{DecisionFingerprint=null}),"native recheck rejects missing decisions proof");
+        Check(RecheckRefused(nativeProof,nativeProof with{Scope=new(scope.Server,Guid.NewGuid())}),"native recheck rejects foreign profile");
+        Check(RecheckRefused(first,first),"native recheck cannot accept non-replayed observations");
+        Check(RecheckRefused(nativeProof,null),"native recheck rejects missing repeated observation");
         Console.WriteLine("All C# native resume observation tests passed.");
     }
 }

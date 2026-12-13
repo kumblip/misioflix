@@ -91,7 +91,23 @@ internal sealed record ResumeVisibilityInput(IReadOnlyCollection<Guid> Hidden,IR
 
 internal sealed record NativeResumeEvidence(Scope Scope,int ResumeRows,int FallbackRows,int NextUpRows,int HistoryCandidates,
     int HistoryAuthorized,int HiddenRoots,int RemovedRoots,string Fingerprint,bool ReplayVerified=false,
-    ResumeVisibilityEvidence? Visibility=null);
+    ResumeVisibilityEvidence? Visibility=null,string? OutputFingerprint=null,string? DecisionFingerprint=null)
+{
+    internal int Records=>checked(ResumeRows+FallbackRows+NextUpRows+HistoryCandidates);
+    internal bool CompleteForRecheck(Scope scope)
+        =>Scope==scope&&scope.Server!=Guid.Empty&&!scope.IsShared&&ReplayVerified&&
+          ResumeRows is >=0 and <=100000&&FallbackRows is >=0 and <=100000&&NextUpRows is >=0 and <=100000&&
+          HistoryCandidates is >=0 and <=100000&&HistoryAuthorized>=0&&HistoryAuthorized<=HistoryCandidates&&
+          HiddenRoots is >=0 and <=100000&&RemovedRoots is >=0 and <=100000&&
+          Visibility is { } visibility&&visibility.Scope==scope&&visibility.HiddenRoots==HiddenRoots&&visibility.RemovedRoots==RemovedRoots&&
+          SharedExternalInventory.Hash(visibility.Fingerprint)&&SharedExternalInventory.Hash(Fingerprint)&&
+          SharedExternalInventory.Hash(OutputFingerprint)&&SharedExternalInventory.Hash(DecisionFingerprint);
+    internal static void VerifyRepeated(Scope scope,NativeResumeEvidence? consumed,NativeResumeEvidence? repeated)
+    {
+        if(consumed is null||repeated is null||!consumed.CompleteForRecheck(scope)||!repeated.CompleteForRecheck(scope)||consumed!=repeated)
+            throw new InvalidDataException("United native resume source or output changed after profile preparation");
+    }
+}
 
 // Receipts of the actual consumed native pages and local visibility inputs.
 // No credential, raw media DTO, checkpoint, or authorization grant is retained.
@@ -113,6 +129,7 @@ internal sealed class NativeResumeObservation(Scope scope,Func<Guid,Guid?>? reso
     private readonly HashSet<Guid> _replayRoots=new();
     private ResumeVisibilityInput? _replayVisibility;
     private bool _replayVerified;
+    private string? _outputFingerprint,_decisionFingerprint;
     private readonly Dictionary<(Guid Catalog,Guid Item),ResumeHistoryLookup> _historyLookups=new();
     private readonly Dictionary<Guid,ResumeWatchedDecision> _watchedDecisions=new();
     internal void RecordHistoryLookup(Guid catalog,Guid item,ResumeNativeIdentity? native)
@@ -183,6 +200,14 @@ internal sealed class NativeResumeObservation(Scope scope,Func<Guid,Guid?>? reso
         if(!JsonElement.DeepEquals(output,JsonSerializer.SerializeToElement(new{items,hidden=invisible})))return Refuse();
         if(_watchedDecisions.Count!=0&&(_watchedDecisions.Count!=locallyWatched.Count||
             _watchedDecisions.Any(x=>!locallyWatched.TryGetValue(x.Key,out var value)||value!=x.Value.Watched)))return Refuse();
+        // Bind the actual ordered output, plus every lookup and local
+        // watched decision (including rows which the output excluded).
+        _outputFingerprint=Digest(new{items,hidden=invisible});
+        _decisionFingerprint=Digest(new{
+            replay=_replay,locallyWatched=locallyWatched.OrderBy(x=>x.Key),
+            lookups=_historyLookups.Values.OrderBy(x=>x.Catalog).ThenBy(x=>x.Item),
+            watched=_watchedDecisions.Values.OrderBy(x=>x.Item)
+        });
         _replayVerified=true;return true;
     }
     private readonly Dictionary<NativeResumeKind,Traversal> _queries=new();
@@ -305,8 +330,9 @@ internal sealed class NativeResumeObservation(Scope scope,Func<Guid,Guid?>? reso
         _sealed=true;
         return new(scope,_queries[NativeResumeKind.Resume].Total,_queries.GetValueOrDefault(NativeResumeKind.ResumableFallback)?.Total??0,
             _queries[NativeResumeKind.NextUp].Total,_history.Count,_authorized,_hidden,_removed,
-            Digest(new{version="mf-native-resume-v1",server=scope.S,profile=scope.P,fallback=_fallbackRequired,
+            Digest(new{version="mf-native-resume-v2",server=scope.S,profile=scope.P,fallback=_fallbackRequired,
                 queries=_queries.OrderBy(x=>x.Key).Select(x=>new{kind=(int)x.Key,x.Value.Total,x.Value.Pages}),
-                history=_history.Values.OrderBy(x=>x.Item),historyPages=_historyPages,visibility=_visibility,replay=_replayVerified}),_replayVerified,_visibilityEvidence);
+                history=_history.Values.OrderBy(x=>x.Item),historyPages=_historyPages,visibility=_visibility,replay=_replayVerified,
+                output=_outputFingerprint,decisions=_decisionFingerprint}),_replayVerified,_visibilityEvidence,_outputFingerprint,_decisionFingerprint);
     }
 }

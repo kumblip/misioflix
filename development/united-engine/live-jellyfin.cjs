@@ -535,6 +535,12 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.ok(!readiness.blockers.includes('resume-history-coverage'));
  assert.deepEqual(readiness.resumeVisibility,{profiles:2,hiddenRoots:0,removedRoots:0,rechecked:true});
  assert.ok(!readiness.blockers.includes('resume-visibility-coverage'));
+ const nativeRecheck=readiness.nativeResumeRecheck;
+ assert.equal(nativeRecheck.profiles,globalFamily.profiles);assert.equal(nativeRecheck.rechecked,true);
+ for(const key of ['resumeRows','fallbackRows','nextUpRows','historyCandidates','historyAuthorized'])
+    assert.equal(nativeRecheck[key],familyPrepared.nativeResume.reduce((n,x)=>n+x[key],0));
+ assert.ok(!readiness.blockers.includes('native-resume-recheck-coverage'));
+ console.log('MF_LIVE_NATIVE_RESUME_RECHECK '+JSON.stringify(nativeRecheck));
   assert.ok(familyPrepared.nativeResume.every(x=>x.replayVerified===true));
  const coverage=readiness.coverage;
  assert.ok(coverage);
@@ -716,6 +722,10 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  const hp=playbackPrepared.checkpointReadiness.historyPreferencesProjection;
  assert.ok(hp.historyRecords>=2);
  assert.equal(hp.playbackRoots,1);assert.equal(hp.projectedHistory,1);
+ const playbackResumeRecheck=playbackPrepared.checkpointReadiness.nativeResumeRecheck;
+ assert.equal(playbackResumeRecheck.rechecked,true);
+ assert.ok(playbackResumeRecheck.historyCandidates>=1&&playbackResumeRecheck.historyAuthorized>=1);
+ console.log('MF_LIVE_NATIVE_RESUME_RECHECK_PLAYBACK '+JSON.stringify(playbackResumeRecheck));
  assert.equal(hp.supportedCarousels,1);assert.equal(hp.unsupportedCarousels,1);
  assert.ok(playbackPrepared.checkpointReadiness.blockers.includes('unsupported-carousel-definitions'));
  assert.equal(playbackPrepared.checkpointReadiness.authoritative,false);
@@ -853,6 +863,8 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(removedPrepared.nativeResume.find(x=>compact(x.profile)===limited.id).removedRoots,0);
  assert.equal(removedPrepared.checkpointReadiness.resumeOutput.hiddenRows,0);
  assert.equal(removedPrepared.checkpointReadiness.publicationGate.publicationAllowed,false);
+ assert.equal(hiddenPrepared.checkpointReadiness.nativeResumeRecheck.rechecked,true);
+ assert.equal(removedPrepared.checkpointReadiness.nativeResumeRecheck.rechecked,true);
  console.log('MF_LIVE_RESUME_VISIBILITY_POSITIVE '+JSON.stringify({hidden:hiddenPrepared.checkpointReadiness.resumeVisibility,
      removed:removedPrepared.checkpointReadiness.resumeVisibility,hiddenOutput:hiddenPrepared.checkpointReadiness.resumeOutput.hiddenRows,restricted:true,authoritative:false}));
  console.log('MF_LIVE_COMPLETE '+JSON.stringify({partialReady,strictPartial:process.env.MF_REQUIRE_LIVE_PARTIAL==='1'}));

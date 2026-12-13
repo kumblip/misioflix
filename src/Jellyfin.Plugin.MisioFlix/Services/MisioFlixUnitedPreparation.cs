@@ -310,9 +310,29 @@ public sealed partial class MisioFlixCatalogService
                         throw new IOException("United NFO watcher coverage count differs");
                     await VerifyUnitedAdministratorAsync(origin,auth,administrator,cancel).ConfigureAwait(false);
                     if(!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id)))throw new IOException("United profiles changed");
+                    // Repeat the actual native user-scoped traversal, including
+                    // every terminal page, authorized history lookup and output
+                    // replay. Run outside the SQLite writer, under the same
+                    // administrator authorization and observation guard.
+                    var repeatedResume=new Dictionary<Guid,NativeResumeEvidence>();
+                    foreach(var profile in profiles)
+                    {
+                        cancel.ThrowIfCancellationRequested();
+                        if(!current())throw new IOException("United native resume recheck superseded");
+                        await VerifyUnitedAdministratorAsync(origin,auth,administrator,cancel).ConfigureAwait(false);
+                        var observation=new NativeResumeObservation(new(server,profile),
+                            id=>_library.GetItemById(id) is MediaBrowser.Controller.Entities.TV.Episode ep?ep.SeriesId:null);
+                        await ReadResumeAsync(origin,auth,profile.ToString("N"),cancel,observation:observation).ConfigureAwait(false);
+                        var evidence=observation.Seal()??throw new IOException("United repeated native resume incomplete");
+                        // The first pass proves local selection against SQLite.
+                        // Repeated native identities and watched decisions must
+                        // be complete and match that pass's bound digest.
+                        _=observation.HistoryProof(MisioFlixWatchHistoryService.ObserveStoredResumeHistory);
+                        repeatedResume.Add(profile,evidence);
+                    }
                     var resumeVisibility=await RecheckUnitedResumeVisibilityAsync(server,profiles,cancel).ConfigureAwait(false);
                     if(!current())throw new IOException("United resume visibility observation superseded");
-                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility).ConfigureAwait(false);
+                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility,repeatedResume).ConfigureAwait(false);
                     foreach(var receipt in staged.Receipts)
                         privateConsumption.Add(receipt.Consumption??throw new IOException("United private consumption receipt missing or superseded"));
                     sharedFamily=staged.Family;privateDependencies=staged.Private;sharedExternal=staged.External;
@@ -417,6 +437,16 @@ public sealed partial class MisioFlixCatalogService
                         candidateCoverageProfiles=privateConsumption.Count(x=>x.Viewing?.Pending?.Coverage is not null),
                         historyCandidates=privateConsumption.Sum(x=>x.Viewing?.Pending?.Coverage?.HistoryCandidates??0),
                         excludedCandidates=privateConsumption.Sum(x=>x.Viewing?.Pending?.Coverage?.Excluded??0)
+                    },
+                    nativeResumeRecheck=sharedFamily is null?null:new
+                    {
+                        profiles=privateConsumption.Count(x=>x.NativeResume is not null),
+                        resumeRows=privateConsumption.Sum(x=>(long)(x.NativeResume?.ResumeRows??0)),
+                        fallbackRows=privateConsumption.Sum(x=>(long)(x.NativeResume?.FallbackRows??0)),
+                        nextUpRows=privateConsumption.Sum(x=>(long)(x.NativeResume?.NextUpRows??0)),
+                        historyCandidates=privateConsumption.Sum(x=>(long)(x.NativeResume?.HistoryCandidates??0)),
+                        historyAuthorized=privateConsumption.Sum(x=>(long)(x.NativeResume?.HistoryAuthorized??0)),
+                        rechecked=complete&&privateConsumption.Count(x=>x.NativeResume is not null)==profiles.Length
                     },
                     resumeVisibility=sharedFamily is null?null:new
                     {

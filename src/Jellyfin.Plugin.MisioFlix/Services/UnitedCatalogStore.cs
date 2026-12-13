@@ -718,7 +718,8 @@ public sealed partial class UnitedCatalogStore
         global::MisioFlix.United.Development.SharedFamilyInventory inventory,global::MisioFlix.United.Development.SharedExternalInventory external,global::MisioFlix.United.Development.State expected,
         IReadOnlyDictionary<Guid,string> profiles,Func<bool> stillCurrent,CancellationToken cancel,
         IReadOnlyDictionary<Guid,string> nativeFields,IReadOnlyDictionary<Guid,string> repeatedFields,global::MisioFlix.United.Development.NfoWatcherCoverage watchers,
-        IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.ResumeVisibilityEvidence> resumeVisibility)
+        IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.ResumeVisibilityEvidence> resumeVisibility,
+        IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.NativeResumeEvidence> repeatedResume)
     {
         await DiskGate.WaitAsync(cancel).ConfigureAwait(false);
         try
@@ -740,8 +741,12 @@ public sealed partial class UnitedCatalogStore
                 ??throw new IOException("United private consumption receipt missing or superseded")).ToArray();
             if(resumeVisibility.Count!=profiles.Count||!resumeVisibility.Keys.ToHashSet().SetEquals(profiles.Keys))
                 throw new IOException("United resume visibility profile coverage differs");
+            if(repeatedResume.Count!=profiles.Count||!repeatedResume.Keys.ToHashSet().SetEquals(profiles.Keys))
+                throw new IOException("United native resume recheck profile coverage differs");
             foreach(var receipt in receipts)
             {
+                global::MisioFlix.United.Development.NativeResumeEvidence.VerifyRepeated(receipt.Scope,receipt.Consumption?.NativeResume,
+                    repeatedResume[receipt.Scope.Profile]);
                 global::MisioFlix.United.Development.ResumeVisibilityEvidence.Verify(receipt.Scope,receipt.Consumption?.ResumeVisibility,
                     resumeVisibility[receipt.Scope.Profile]);
                 if(receipt.Revision!=profiles[receipt.Scope.Profile]||receipt.Journal.Shared!=expected)
