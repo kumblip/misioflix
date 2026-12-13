@@ -240,7 +240,7 @@ internal static class PreparationSourceReceiptTests
         {
             using var db=Open();using var tx=db.BeginTransaction(deferred:true);
             var ds=EngineStore.ReadPrivateSourceDigests(db,tx,a,link,default);
-            return first with{Sources=[..ds,..first.Sources.Skip(4)]};
+            return first with{Revision=hash,Journal=Journal(a),Sources=[..ds,..first.Sources.Skip(4)]};
         }
         void VerifySource(PreparationSourceReceipt receipt,MalLinkObservation? link)
         {
