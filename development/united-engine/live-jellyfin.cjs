@@ -539,6 +539,33 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.deepEqual({profiles:coverage.profiles,receiptProfiles:coverage.receiptProfiles,projectionProfiles:coverage.projectionProfiles,privateProfiles:coverage.privateProfiles,rows:coverage.rows,sourceDigests:coverage.sourceDigests,crossChecked:coverage.crossChecked},
    {profiles:2,receiptProfiles:2,projectionProfiles:2,privateProfiles:2,rows:38,sourceDigests:22,crossChecked:true});
  assert.deepEqual(coverage.blockers,readiness.blockers);
+ const finalAudit=readiness.finalAudit;
+ assert.ok(finalAudit&&finalAudit.authoritative===false);
+ assert.equal(finalAudit.profiles,globalFamily.profiles);assert.equal(finalAudit.familyNodes,map.nodes);
+ assert.equal(finalAudit.metadataRecords,map.nodes);
+ assert.equal(finalAudit.externalEdges,externalMap.nfoEdges+externalMap.languageEdges);
+ assert.equal(finalAudit.folderChecks,externalMap.folderChecks);
+ assert.equal(finalAudit.privateEdges,deps.reduce((n,d)=>n+d.history+d.watchlist+d.mal+d.collections,0));
+ assert.equal(finalAudit.blockers,readiness.blockers.length);assert.match(finalAudit.fingerprint,/^[0-9a-f]{64}$/);
+ const finalStored=JSON.parse(execFileSync('sudo',['python3','-c',[
+   'import glob,json,sqlite3,sys,hashlib',
+   'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',
+   'with sqlite3.connect("file:"+files[0]+"?mode=ro",uri=True) as db:',
+   ' row=db.execute("SELECT payload,payload_hash FROM united_preparation_final_audit WHERE server=?",(sys.argv[2],)).fetchone()',
+   ' assert row and hashlib.sha256(row[0].encode()).hexdigest()==row[1]',
+   ' payload=json.loads(row[0])',
+   ' assert payload["Version"]==1 and not payload["Authoritative"]',
+   ' for p in payload["Profiles"]:',
+   '  args=(sys.argv[2],p["Profile"].replace("-",""))',
+   '  receipt=db.execute("SELECT revision,payload_hash FROM united_preparation_receipt WHERE server=? AND profile=?",args).fetchone()',
+   '  assert receipt==(p["Revision"],p["ReceiptHash"])',
+   '  dep=db.execute("SELECT fingerprint FROM united_preparation_dependency_state WHERE server=? AND profile=?",args).fetchone()',
+   '  assert dep==(p["DependencyHash"],)',
+   ' assert db.execute("SELECT count(*) FROM united_source_checkpoint WHERE server=?",(sys.argv[2],)).fetchone()[0]==0',
+   ' print(json.dumps({"fingerprint":row[1],"profiles":len(payload["Profiles"]),"blockers":payload["Coverage"]["Blockers"]}))'
+ ].join('\n'),process.env.MF_LIVE_WORK,server],{encoding:'utf8'}));
+ assert.deepEqual(finalStored,{fingerprint:finalAudit.fingerprint,profiles:globalFamily.profiles,blockers:readiness.blockers});
+ console.log('MF_LIVE_FINAL_PREPARATION '+JSON.stringify(finalAudit));
  const coverageReceipts=JSON.parse(execFileSync('sudo',['python3','-c',[
    'import glob,json,sqlite3,sys',
    'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',

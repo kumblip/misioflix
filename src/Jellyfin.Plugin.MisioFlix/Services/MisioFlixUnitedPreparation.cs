@@ -244,7 +244,7 @@ public sealed partial class MisioFlixCatalogService
             PrivateDependencyStageSummary[] privateDependencies=[];SharedExternalSummary? sharedExternal=null;
             NfoWatcherCoverage? watcherCoverage=null;
             SharedNativeMetadataAudit? nativeMetadata=null;
-            PreparationCoverageSummary? coverage=null;
+            PreparationCoverageSummary? coverage=null;FinalPreparationAudit? finalAudit=null;
             if(complete)
             {
                 try
@@ -310,7 +310,7 @@ public sealed partial class MisioFlixCatalogService
                         throw new IOException("United NFO watcher coverage count differs");
                     await VerifyUnitedAdministratorAsync(origin,auth,administrator,cancel).ConfigureAwait(false);
                     if(!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id)))throw new IOException("United profiles changed");
-                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields).ConfigureAwait(false);
+                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage).ConfigureAwait(false);
                     foreach(var receipt in staged.Receipts)
                         privateConsumption.Add(receipt.Consumption??throw new IOException("United private consumption receipt missing or superseded"));
                     sharedFamily=staged.Family;privateDependencies=staged.Private;sharedExternal=staged.External;
@@ -320,8 +320,7 @@ public sealed partial class MisioFlixCatalogService
                     languageConsumption=staged.Receipts.Select(r=>r.Projection!.Language).ToList();
                     nfoConsumption=staged.Receipts.Select(r=>r.Projection!.Nfo).ToList();
                     resumeOutputs=staged.Receipts.Select(r=>r.Projection!.ResumeOutput??throw new IOException("United projected resume differs from observed output")).ToList();
-                    coverage=EngineStore.SummarizePreparationCoverage(server,results.ToDictionary(x=>x.Profile,x=>x.Revision!),
-                        staged.Receipts,sharedFamily,sharedExternal,nativeMetadata,watcherCoverage,privateDependencies);
+                    coverage=staged.Coverage;finalAudit=staged.Audit;
                 }
                 catch(Exception ex) when(ex is not OperationCanceledException){sharedFamilyError=PreparationFailure(ex);complete=false;}
             }
@@ -430,6 +429,12 @@ public sealed partial class MisioFlixCatalogService
                         profiles=resumeOutputs.Count,sourceRows=resumeOutputs.Sum(x=>x.SourceRows),
                         visibleRows=resumeOutputs.Sum(x=>x.VisibleRows),hiddenRows=resumeOutputs.Sum(x=>x.HiddenRows),
                         excludedRows=resumeOutputs.Sum(x=>x.ExcludedRows)
+                    },
+                    finalAudit=!complete||finalAudit is null?null:new
+                    {
+                        authoritative=false,profiles=finalAudit.Profiles,familyNodes=finalAudit.FamilyNodes,metadataRecords=finalAudit.MetadataRecords,
+                        externalEdges=finalAudit.ExternalEdges,folderChecks=finalAudit.FolderChecks,privateEdges=finalAudit.PrivateEdges,
+                        blockers=finalAudit.Blockers,fingerprint=finalAudit.Fingerprint
                     },
                     coverage=!complete||coverage is null?null:new
                     {

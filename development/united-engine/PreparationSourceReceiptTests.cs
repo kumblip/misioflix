@@ -75,6 +75,27 @@ internal static class PreparationSourceReceiptTests
             "late native metadata guard loss rolls back");
         StageMetadata(commit:false);
         Check(Scalar("SELECT count(*) FROM united_source_checkpoint")==0,"native metadata staging grants no authority");
+        var finalProfiles=new Dictionary<Guid,string>{{a.Profile,rev},{b.Profile,rev}};
+        void VerifyFinalMaps(bool metadataOnly=false)
+        {
+            using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+            if(!metadataOnly)EngineStore.VerifyFinalFamily(db,tx,inventory,first.Journal.Shared,finalProfiles,CancellationToken.None);
+            EngineStore.VerifyFinalMetadata(db,tx,inventory,first.Journal.Shared,nativeFields,metadataStaged,CancellationToken.None);
+        }
+        VerifyFinalMaps();Check(true,"final audit verifies exact durable family and metadata rows");
+        Sql($"UPDATE united_preparation_family_map SET root_id='{movie:N}' WHERE source_id='{episode:N}'");
+        Check(Refused(()=>VerifyFinalMaps()),"final audit rejects same-count family substitution");
+        Sql($"UPDATE united_preparation_family_map SET root_id='{series:N}' WHERE source_id='{episode:N}'");
+        Sql($"UPDATE united_preparation_native_metadata_map SET content_hash='{rev}' WHERE source_id='{movie:N}'");
+        Check(Refused(()=>VerifyFinalMaps(true)),"final audit rejects same-count metadata substitution");
+        Sql($"UPDATE united_preparation_native_metadata_map SET content_hash='{hash}' WHERE source_id='{movie:N}'");
+        Sql($"DELETE FROM united_preparation_native_metadata_map WHERE source_id='{episode:N}'");
+        Check(Refused(()=>VerifyFinalMaps(true)),"final audit rejects missing metadata row");
+        Sql($"INSERT INTO united_preparation_native_metadata_map VALUES('{a.S}','{episode:N}','{hash}')");
+        Sql($"UPDATE united_preparation_family_state SET profiles_json='[]' WHERE server='{a.S}'");
+        Check(Refused(()=>VerifyFinalMaps()),"final audit rejects profile set mismatch");
+        Stage(inventory);
+        VerifyFinalMaps();Check(true,"final audit accepts restored exact staging");
         var empty=SharedFamilyInventory.Create(a.Shared,0,[])!;
         int stageCalls=0;
         Check(Refused(()=>Stage(empty,()=>++stageCalls<3))&&Scalar("SELECT count(*) FROM united_preparation_family_map")==3,

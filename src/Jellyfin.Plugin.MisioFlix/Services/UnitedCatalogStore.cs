@@ -714,17 +714,17 @@ public sealed partial class UnitedCatalogStore
 #if UNITED_ENGINE_DEVELOPMENT
      internal global::MisioFlix.United.Development.State SharedPreparationState(Guid server)
         =>new global::MisioFlix.United.Development.EngineStore(DatabasePath).GetState(new(server,Guid.Empty));
-    internal async Task<(global::MisioFlix.United.Development.SharedFamilyStageSummary Family,global::MisioFlix.United.Development.PrivateDependencyStageSummary[] Private,global::MisioFlix.United.Development.SharedExternalSummary External,global::MisioFlix.United.Development.PreparationSourceReceipt[] Receipts)> StageSharedFamilyAsync(
+    internal async Task<(global::MisioFlix.United.Development.SharedFamilyStageSummary Family,global::MisioFlix.United.Development.PrivateDependencyStageSummary[] Private,global::MisioFlix.United.Development.SharedExternalSummary External,global::MisioFlix.United.Development.PreparationSourceReceipt[] Receipts,global::MisioFlix.United.Development.PreparationCoverageSummary Coverage,global::MisioFlix.United.Development.FinalPreparationAudit Audit)> StageSharedFamilyAsync(
         global::MisioFlix.United.Development.SharedFamilyInventory inventory,global::MisioFlix.United.Development.SharedExternalInventory external,global::MisioFlix.United.Development.State expected,
         IReadOnlyDictionary<Guid,string> profiles,Func<bool> stillCurrent,CancellationToken cancel,
-        IReadOnlyDictionary<Guid,string> nativeFields,IReadOnlyDictionary<Guid,string> repeatedFields)
+        IReadOnlyDictionary<Guid,string> nativeFields,IReadOnlyDictionary<Guid,string> repeatedFields,global::MisioFlix.United.Development.NfoWatcherCoverage watchers)
     {
         await DiskGate.WaitAsync(cancel).ConfigureAwait(false);
         try
         {
             using var db=OpenDatabase(true);using var tx=db.BeginTransaction(deferred:false);
             var result=global::MisioFlix.United.Development.EngineStore.StageSharedFamilyInventory(db,tx,inventory,expected,profiles,cancel,stillCurrent);
-            global::MisioFlix.United.Development.EngineStore.StageNativeMetadata(db,tx,inventory,expected,nativeFields,repeatedFields,cancel,stillCurrent);
+            var metadata=global::MisioFlix.United.Development.EngineStore.StageNativeMetadata(db,tx,inventory,expected,nativeFields,repeatedFields,cancel,stillCurrent);
             var privateMaps=profiles.OrderBy(x=>x.Key).Select(x=>global::MisioFlix.United.Development.EngineStore.StagePrivateDependencies(db,tx,
                 new(inventory.Scope.Server,x.Key),x.Value,expected,cancel,stillCurrent)).ToArray();
             cancel.ThrowIfCancellationRequested();
@@ -745,7 +745,13 @@ public sealed partial class UnitedCatalogStore
             }
             cancel.ThrowIfCancellationRequested();
             if(!stillCurrent())throw new IOException("United shared external preparation superseded");
-            tx.Commit();return (result,privateMaps,sharedExternal,receipts);
+            var coverage=global::MisioFlix.United.Development.EngineStore.SummarizePreparationCoverage(inventory.Scope.Server,profiles,receipts,
+                result,sharedExternal,metadata,watchers,privateMaps);
+            var audit=global::MisioFlix.United.Development.EngineStore.SealFinalPreparation(db,tx,inventory,external,expected,profiles,nativeFields,
+                metadata,receipts,privateMaps,watchers,coverage,cancel,stillCurrent);
+            cancel.ThrowIfCancellationRequested();
+            if(!stillCurrent())throw new IOException("United final preparation superseded");
+            tx.Commit();return (result,privateMaps,sharedExternal,receipts,coverage,audit);
         }
         finally{DiskGate.Release();}
     }
