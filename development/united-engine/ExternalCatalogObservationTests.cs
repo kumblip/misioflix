@@ -145,12 +145,12 @@ internal static class ExternalCatalogObservationTests
             }
             Check(!MetadataRefused(metadataProof,[id],allNative,allCommon),"shared metadata matches authorized subset of global family");
             Check(metadataProof is {NativeRecords:1,CommonRows:1},"shared metadata counts native and common rows separately");
-            foreach(var (label,changed) in new[]{
+            foreach(var (label,changedCore) in new[]{
                 ("title",SharedMetadataConsumption.Core("Movie","Changed","Description",["Drama"],"2024")),
                 ("description",SharedMetadataConsumption.Core("Movie","Native","Changed",["Drama"],"2024")),
                 ("genres",SharedMetadataConsumption.Core("Movie","Native","Description",["Comedy"],"2024")),
                 ("year",SharedMetadataConsumption.Core("Movie","Native","Description",["Drama"],"2025"))})
-                Check(MetadataRefused(metadataProof,[id],new Dictionary<Guid,string>{{id,changed}},allCommon),"shared metadata rejects changed "+label);
+                Check(MetadataRefused(metadataProof,[id],new Dictionary<Guid,string>{{id,changedCore}},allCommon),"shared metadata rejects changed "+label);
             Check(MetadataRefused(metadataProof,[id],allNative,new Dictionary<Guid,string>{{id,ProjectionRowCodec.Hash(ProjectionRowCodec.SplitRow(Edit("title","Changed").GetRawText()).Technical)}}),
                 "shared metadata rejects same-count stored common substitution");
             Check(MetadataRefused(metadataProof,[],allNative,allCommon),"shared metadata rejects omitted authorized row");
