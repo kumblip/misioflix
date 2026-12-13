@@ -725,6 +725,7 @@ public sealed partial class UnitedCatalogStore
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.NativeResumeEvidence> repeatedResume,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.MalLinkObservation> repeatedMalLinks,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.PreparationAccessObservation> repeatedPolicies,
+        IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.NativeFamilyEvidence> repeatedFamilies,
         IReadOnlyDictionary<Guid,string> coreFields)
     {
         await DiskGate.WaitAsync(cancel).ConfigureAwait(false);
@@ -746,6 +747,7 @@ public sealed partial class UnitedCatalogStore
                 global::MisioFlix.United.Development.EngineStore.ReadMatchingPreparationReceipt(db,tx,new(inventory.Scope.Server,x.Key))
                 ??throw new IOException("United private consumption receipt missing or superseded")).ToArray();
             global::MisioFlix.United.Development.EngineStore.VerifyRepeatedAccessPolicies(inventory.Scope.Server,receipts,repeatedPolicies,cancel);
+            global::MisioFlix.United.Development.EngineStore.VerifyRepeatedNativeFamilies(inventory.Scope.Server,receipts,repeatedFamilies,cancel);
             if(resumeVisibility.Count!=profiles.Count||!resumeVisibility.Keys.ToHashSet().SetEquals(profiles.Keys))
                 throw new IOException("United resume visibility profile coverage differs");
             if(repeatedResume.Count!=profiles.Count||!repeatedResume.Keys.ToHashSet().SetEquals(profiles.Keys))

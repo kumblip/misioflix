@@ -35,6 +35,21 @@ internal static class PreparationSourceReceiptTests
         }
         bool Refused(Action action){try{action();return false;}catch(InvalidDataException){return true;}}
         var first=Compose(a);var second=Compose(b);
+        var families=new Dictionary<Guid,NativeFamilyEvidence>{{a.Profile,new(a,0,0,0,hash)},{b.Profile,new(b,0,0,0,hash)}};
+        EngineStore.VerifyRepeatedNativeFamilies(a.Server,[first,second],families,default);
+        Check(true,"final native family recheck accepts exact profile-bound digests");
+        families[b.Profile]=new(b,0,0,0,rev);
+        Check(Refused(()=>EngineStore.VerifyRepeatedNativeFamilies(a.Server,[first,second],families,default)),
+            "final native family recheck rejects same-count changed content");
+        families[b.Profile]=new(b,1,0,0,hash);
+        Check(Refused(()=>EngineStore.VerifyRepeatedNativeFamilies(a.Server,[first,second],families,default)),
+            "final native family recheck rejects changed episode count");
+        families[b.Profile]=new(a,0,0,0,hash);
+        Check(Refused(()=>EngineStore.VerifyRepeatedNativeFamilies(a.Server,[first,second],families,default)),
+            "final native family recheck rejects substituted scope");
+        families.Remove(b.Profile);
+        Check(Refused(()=>EngineStore.VerifyRepeatedNativeFamilies(a.Server,[first,second],families,default)),
+            "final native family recheck rejects omitted profile");
         var policies=new Dictionary<Guid,PreparationAccessObservation>{{a.Profile,new(a,hash)},{b.Profile,new(b,hash)}};
         EngineStore.VerifyRepeatedAccessPolicies(a.Server,[first,second],policies,default);
         Check(true,"final native policy recheck accepts exact profile-bound digests");

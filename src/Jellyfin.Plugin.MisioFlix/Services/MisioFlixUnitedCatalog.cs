@@ -226,6 +226,53 @@ public sealed partial class MisioFlixCatalogService
         return new {changed};
     }
 
+#if UNITED_ENGINE_DEVELOPMENT
+    internal sealed record UnitedNativeFamilyShape(IReadOnlyDictionary<Guid,bool> Roots,IReadOnlyDictionary<Guid,Guid> Seasons);
+    private async Task<global::MisioFlix.United.Development.NativeFamilyEvidence> ReadUnitedNativeFamilyAsync(
+        Uri origin,string auth,global::MisioFlix.United.Development.Scope scope,UnitedNativeFamilyShape shape,
+        CancellationToken ct,IReadOnlyDictionary<Guid,(Guid Id,string Name)[]>? consumedMemberships=null)
+    {
+        var family=new global::MisioFlix.United.Development.NativeFamilyObservation(scope,shape.Roots,shape.Seasons);
+        var uid=scope.Profile.ToString("N");
+        var user=_users.GetUserById(scope.Profile)??throw new UnauthorizedAccessException("United user missing");
+        foreach(var root in shape.Roots.Keys)
+        {
+            ct.ThrowIfCancellationRequested();
+            // The first pass hashes the actual consumed memberships. The
+            // final pass reads Jellyfin again, without using that cache.
+            var found=consumedMemberships is null
+                ?_collections.GetCollectionsContainingItem(user,root).Select(x=>(x.Id,x.Name)).ToArray()
+                :consumedMemberships.TryGetValue(root,out var cached)?cached:throw new InvalidOperationException("United collection observation incomplete");
+            if(!family.CollectionMembership(scope.Profile,root,found,ct))
+                throw new InvalidOperationException("United collection observation incomplete");
+        }
+        int offset=0;
+        while(true)
+        {
+            ct.ThrowIfCancellationRequested();
+            using var episodePage=await GetJsonAsync(origin,
+                $"Items?UserId={Uri.EscapeDataString(uid)}&Recursive=true&IncludeItemTypes=Episode&EnableUserData=true&EnableImages=false&EnableTotalRecordCount=true&SortBy=SortName&SortOrder=Ascending&StartIndex={offset}&Limit=400",auth,ct).ConfigureAwait(false);
+            var items=Get(episodePage.RootElement,"Items");
+            if(items.ValueKind!=JsonValueKind.Array)throw new HttpRequestException("Invalid United episode observation");
+            var addresses=new List<global::MisioFlix.United.Development.NativeEpisodeAddress>();
+            foreach(var item in items.EnumerateArray())
+            {
+                ct.ThrowIfCancellationRequested();
+                if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||
+                   _library.GetItemById(id) is not MediaBrowser.Controller.Entities.TV.Episode ep)
+                    throw new InvalidOperationException("United episode identity unavailable");
+                addresses.Add(new(ep.Id,ep.SeriesId,ep.SeasonId,ep.IndexNumber,ep.ParentIndexNumber));
+            }
+            if(!family.Page(scope.Profile,offset,items,Get(episodePage.RootElement,"TotalRecordCount"),addresses,ct))
+                throw new HttpRequestException("Incomplete United episode observation");
+            if(addresses.Count==0)break;
+            offset=checked(offset+addresses.Count);
+        }
+
+        return family.Seal()??throw new InvalidOperationException("Incomplete United family observation");
+    }
+#endif
+
     private async Task<UnitedCatalogProjection> BuildUnitedProjectionAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedInputPages input,CancellationToken ct,Guid? preparingAdministrator=null,bool background=false)
     {
         await EnsureLanguageIndexAsync(ct).ConfigureAwait(false);
@@ -443,38 +490,13 @@ public sealed partial class MisioFlixCatalogService
 #if UNITED_ENGINE_DEVELOPMENT
         if(input.NativeObservation is not null)
         {
-            // The main listing intentionally omits episodes. One separate
-            // authorized traversal per profile, only in admin preparation.
-            // No per-series HTTP round trips and no copies of episode rows.
-            var family=new global::MisioFlix.United.Development.NativeFamilyObservation(
-                new(scope.Server,scope.Profile),roots.ToDictionary(x=>Guid.Parse(x.id),x=>x.type=="Series"),
+            // Retain only the exact root/season identities for a fresh final
+            // native read; no duplicate DTOs, cached memberships or credentials.
+            var shape=new UnitedNativeFamilyShape(
+                roots.ToDictionary(x=>Guid.Parse(x.id),x=>x.type=="Series"),
                 source.Values.Where(x=>x.type=="Season").ToDictionary(x=>Guid.Parse(x.id),x=>Guid.Parse(x.parent_series_id)));
-            foreach(var (root,found) in memberships)
-                if(!family.CollectionMembership(scope.Profile,root,found,ct))
-                    throw new InvalidOperationException("United collection observation incomplete");
-            int offset=0;
-            while(true)
-            {
-                ct.ThrowIfCancellationRequested();
-                using var episodePage=await GetJsonAsync(origin,
-                    $"Items?UserId={Uri.EscapeDataString(uid)}&Recursive=true&IncludeItemTypes=Episode&EnableUserData=true&EnableImages=false&EnableTotalRecordCount=true&SortBy=SortName&SortOrder=Ascending&StartIndex={offset}&Limit=400",auth,ct).ConfigureAwait(false);
-                var items=Get(episodePage.RootElement,"Items");
-                if(items.ValueKind!=JsonValueKind.Array)throw new HttpRequestException("Invalid United episode observation");
-                var addresses=new List<global::MisioFlix.United.Development.NativeEpisodeAddress>();
-                foreach(var item in items.EnumerateArray())
-                {
-                    ct.ThrowIfCancellationRequested();
-                    if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||
-                       _library.GetItemById(id) is not MediaBrowser.Controller.Entities.TV.Episode ep)
-                        throw new InvalidOperationException("United episode identity unavailable");
-                    addresses.Add(new(ep.Id,ep.SeriesId,ep.SeasonId,ep.IndexNumber,ep.ParentIndexNumber));
-                }
-                if(!family.Page(scope.Profile,offset,items,Get(episodePage.RootElement,"TotalRecordCount"),addresses,ct))
-                    throw new HttpRequestException("Incomplete United episode observation");
-                if(addresses.Count==0)break;
-                offset=checked(offset+addresses.Count);
-            }
-            input.NativeFamilyEvidence=family.Seal()??throw new InvalidOperationException("Incomplete United family observation");
+            input.NativeFamilyShape=shape;
+            input.NativeFamilyEvidence=await ReadUnitedNativeFamilyAsync(origin,auth,new(scope.Server,scope.Profile),shape,ct,memberships).ConfigureAwait(false);
         }
 #endif
         var finalViews=await GetHomeLibrariesAsync(origin,auth,uid,ct).ConfigureAwait(false);
