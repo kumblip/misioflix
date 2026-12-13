@@ -584,7 +584,10 @@ public sealed partial class MisioFlixCatalogService
                         new(memberships,observedCollectionCounts??throw new IOException("United collection count observation missing")),
                         new(capture.RecommendationInputs,MisioFlixWatchHistoryService.ObserveStoredRecommendation),
                         new(capture.ViewingFactInputs,capture.LocalWatchInputs,capture.ObserveViewingArchive(_malArchive,uid),
-                            MisioFlixWatchHistoryService.ObserveStoredViewing))):null
+                            MisioFlixWatchHistoryService.ObserveStoredViewing)),
+                    new(input.NativeConsumption??throw new IOException("United native consumption missing"),
+                        input.LanguageConsumption??throw new IOException("United language consumption missing"),
+                        input.NfoConsumption??throw new IOException("United NFO consumption missing"))):null
 #endif
         };
     }

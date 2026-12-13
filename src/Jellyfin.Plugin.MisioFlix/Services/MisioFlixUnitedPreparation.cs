@@ -115,6 +115,7 @@ public sealed partial class MisioFlixCatalogService
             "United projected viewing facts differ from source"=>"viewing-facts",
             "United projected local watch differs from source"=>"local-watch",
             "United projected viewing coverage differs from source"=>"viewing-coverage",
+            "United preparation coverage mismatch"=>"coverage-mismatch",
             "Missing United card"=>"missing-card",
             _=>null
         };
@@ -238,6 +239,7 @@ public sealed partial class MisioFlixCatalogService
             PrivateDependencyStageSummary[] privateDependencies=[];SharedExternalSummary? sharedExternal=null;
             NfoWatcherCoverage? watcherCoverage=null;
             SharedNativeMetadataAudit? nativeMetadata=null;
+            PreparationCoverageSummary? coverage=null;
             if(complete)
             {
                 try
@@ -304,10 +306,16 @@ public sealed partial class MisioFlixCatalogService
                     await VerifyUnitedAdministratorAsync(origin,auth,administrator,cancel).ConfigureAwait(false);
                     if(!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id)))throw new IOException("United profiles changed");
                     var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel).ConfigureAwait(false);
-                    foreach(var result in results)
-                        privateConsumption.Add(store.PrivatePreparationConsumption(new(server,result.Profile))
-                            ??throw new IOException("United private consumption receipt missing or superseded"));
+                    foreach(var receipt in staged.Receipts)
+                        privateConsumption.Add(receipt.Consumption??throw new IOException("United private consumption receipt missing or superseded"));
                     sharedFamily=staged.Family;privateDependencies=staged.Private;sharedExternal=staged.External;
+                    // Report only the durable receipt counters, verified in
+                    // the staging transaction against the normalized rows.
+                    nativeConsumption=staged.Receipts.Select(r=>r.Projection?.Native??throw new IOException("United native consumption missing")).ToList();
+                    languageConsumption=staged.Receipts.Select(r=>r.Projection!.Language).ToList();
+                    nfoConsumption=staged.Receipts.Select(r=>r.Projection!.Nfo).ToList();
+                    coverage=EngineStore.SummarizePreparationCoverage(server,results.ToDictionary(x=>x.Profile,x=>x.Revision!),
+                        staged.Receipts,sharedFamily,sharedExternal,nativeMetadata,watcherCoverage,privateDependencies);
                 }
                 catch(Exception ex) when(ex is not OperationCanceledException){sharedFamilyError=PreparationFailure(ex);complete=false;}
             }
@@ -392,16 +400,8 @@ public sealed partial class MisioFlixCatalogService
                         unknownComparisons=privateConsumption.Sum(x=>x.Viewing?.UnknownComparisons??0),unprojectedMappings=privateConsumption.Sum(x=>x.Viewing?.UnprojectedMappings??0),
                         resumeOverrides=privateConsumption.Sum(x=>x.Viewing?.ResumeOverrides??0),historicalArchiveProfiles=privateConsumption.Count(x=>x.Viewing?.HistoricalArchive==true)
                     },
-                    blockers=(watcherCoverage?.AllCovered==true?Array.Empty<string>():new[]{"nfo-watcher-coverage"})
-                        .Concat(privateConsumption.Any(x=>x.Viewing is null)?new[]{"viewing-consumption"}:Array.Empty<string>())
-                        .Concat(privateConsumption.Any(x=>x.Viewing?.UnprojectedMappings>0)?new[]{"unprojected-viewing-mal-mappings"}:Array.Empty<string>())
-                        .Concat(privateConsumption.Any(x=>x.Collections is null||x.Recommendations is null)?new[]{"derived-consumption"}:Array.Empty<string>())
-                        .Concat(privateConsumption.Any(x=>x.Collections?.UnprojectedEdges>0||x.Collections?.ZeroCounts>0)?new[]{"unresolved-collection-projection"}:Array.Empty<string>())
-                        .Concat(privateConsumption.Any(x=>x.Recommendations?.LegacyFallbacks>0)?new[]{"legacy-recommendation-history"}:Array.Empty<string>())
-                        .Concat(privateConsumption.Any(x=>x.HistoryPreferences is null)?new[]{"history-preferences-consumption"}:Array.Empty<string>())
-                        .Concat(privateConsumption.Any(x=>x.HistoryPreferences?.UnsupportedCarousels>0)?new[]{"unsupported-carousel-definitions"}:Array.Empty<string>())
-                        .Concat(privateConsumption.Any(x=>x.HistoricalMalUsed)?new[]{"historical-mal-consumption"}:Array.Empty<string>())
-                        .Concat(new[]{"source-consumption-proof","shared-metadata-coverage","authoritative-publication-not-integrated"}).ToArray(),
+                    coverage=complete?coverage:null,
+                    blockers=complete&&coverage is not null?coverage.Blockers:new[]{"preparation-incomplete","source-consumption-proof","shared-metadata-coverage","authoritative-publication-not-integrated"},
                     nfoWatchers=watcherCoverage is null?null:new
                     {
                         registrationCurrent=watcherCoverage.RegistrationCurrent,roots=watcherCoverage.Roots,

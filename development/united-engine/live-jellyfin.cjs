@@ -516,6 +516,30 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(watches.outside,0);assert.equal(watches.covered+watches.uncertainPaths,watches.candidates);
  assert.ok(watches.roots>=4,'native A/B/C libraries plus configured watcher root');
  assert.ok(readiness.blockers.includes('source-consumption-proof')&&readiness.blockers.includes('shared-metadata-coverage'));
+ assert.ok(readiness.blockers.includes('resume-output-consumption')&&readiness.blockers.includes('pending-mal-output-consumption')&&readiness.blockers.includes('nfo-event-delivery'));
+ const coverage=readiness.coverage;
+ assert.ok(coverage);
+ assert.deepEqual({profiles:coverage.profiles,receiptProfiles:coverage.receiptProfiles,projectionProfiles:coverage.projectionProfiles,privateProfiles:coverage.privateProfiles,rows:coverage.rows,sourceDigests:coverage.sourceDigests,crossChecked:coverage.crossChecked},
+   {profiles:2,receiptProfiles:2,projectionProfiles:2,privateProfiles:2,rows:38,sourceDigests:22,crossChecked:true});
+ assert.deepEqual(coverage.blockers,readiness.blockers);
+ const coverageReceipts=JSON.parse(execFileSync('sudo',['python3','-c',[
+   'import glob,json,sqlite3,sys',
+   'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',
+   'assert len(files)==1',
+   'with sqlite3.connect("file:"+files[0]+"?mode=ro",uri=True) as db:',
+   ' out=[]',
+   ' for payload,revision,row_count in db.execute("SELECT r.payload,p.revision,p.row_count FROM united_preparation_receipt r JOIN profiles p ON p.server=r.server AND p.profile=r.profile WHERE r.server=?",(sys.argv[2],)):',
+   '  r=json.loads(payload); assert r["Revision"]==revision and r["Rows"]==row_count',
+   '  assert r["Projection"]["Native"]["Rows"]==row_count',
+   '  assert r["Projection"]["Language"]["Rows"]==r["Projection"]["Native"]["NativeMedia"]',
+   '  assert r["Projection"]["Nfo"]["Cards"]==r["Projection"]["Native"]["AnimeCards"]',
+   '  assert r["Consumption"]["Viewing"]["Rows"]==r["Projection"]["Native"]["NativeMedia"]',
+   '  out.append(row_count)',
+   ' assert db.execute("SELECT count(*) FROM united_source_checkpoint WHERE server=?",(sys.argv[2],)).fetchone()[0]==0',
+   ' print(json.dumps(out))'
+ ].join('\n'),process.env.MF_LIVE_WORK,server],{encoding:'utf8'}));
+ assert.equal(coverageReceipts.length,2);assert.equal(coverageReceipts.reduce((a,b)=>a+b,0),coverage.rows);
+ console.log('MF_LIVE_SOURCE_COVERAGE '+JSON.stringify({...coverage,authoritative:false}));
  assert.equal(readiness.nativeCommonMetadata.records,globalFamily.movies+globalFamily.series+globalFamily.seasons+globalFamily.episodes);
  assert.deepEqual(readiness.nativeCommonMetadata.fields,['Name','Overview','Genres','DateCreated','ProductionYear','CommunityRating','RunTimeTicks','IndexNumber','ParentIndexNumber','OriginalTitle']);
  assert.match(readiness.nativeCommonMetadata.fingerprint,/^[0-9a-f]{64}$/);

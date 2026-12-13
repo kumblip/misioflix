@@ -710,11 +710,9 @@ public sealed partial class UnitedCatalogStore
         finally{gate.Release();}
     }
 #if UNITED_ENGINE_DEVELOPMENT
-    internal global::MisioFlix.United.Development.PrivateConsumptionAudit? PrivatePreparationConsumption(UnitedCatalogScope scope)
-        =>new global::MisioFlix.United.Development.EngineStore(DatabasePath).ReadMatchingPreparationReceipt(new(scope.Server,scope.Profile))?.Consumption;
-    internal global::MisioFlix.United.Development.State SharedPreparationState(Guid server)
+     internal global::MisioFlix.United.Development.State SharedPreparationState(Guid server)
         =>new global::MisioFlix.United.Development.EngineStore(DatabasePath).GetState(new(server,Guid.Empty));
-    internal async Task<(global::MisioFlix.United.Development.SharedFamilyStageSummary Family,global::MisioFlix.United.Development.PrivateDependencyStageSummary[] Private,global::MisioFlix.United.Development.SharedExternalSummary External)> StageSharedFamilyAsync(
+    internal async Task<(global::MisioFlix.United.Development.SharedFamilyStageSummary Family,global::MisioFlix.United.Development.PrivateDependencyStageSummary[] Private,global::MisioFlix.United.Development.SharedExternalSummary External,global::MisioFlix.United.Development.PreparationSourceReceipt[] Receipts)> StageSharedFamilyAsync(
         global::MisioFlix.United.Development.SharedFamilyInventory inventory,global::MisioFlix.United.Development.SharedExternalInventory external,global::MisioFlix.United.Development.State expected,
         IReadOnlyDictionary<Guid,string> profiles,Func<bool> stillCurrent,CancellationToken cancel)
     {
@@ -730,7 +728,20 @@ public sealed partial class UnitedCatalogStore
             var sharedExternal=global::MisioFlix.United.Development.EngineStore.StageSharedExternalInventory(db,tx,external,expected,profiles,cancel,stillCurrent);
             cancel.ThrowIfCancellationRequested();
             if(!stillCurrent())throw new IOException("United shared external preparation superseded");
-            tx.Commit();return (result,privateMaps,sharedExternal);
+            // All profile receipts and coverage counters come from this same
+            // snapshot, not independent post-commit reads across generations.
+            var receipts=profiles.OrderBy(x=>x.Key).Select(x=>
+                global::MisioFlix.United.Development.EngineStore.ReadMatchingPreparationReceipt(db,tx,new(inventory.Scope.Server,x.Key))
+                ??throw new IOException("United private consumption receipt missing or superseded")).ToArray();
+            foreach(var receipt in receipts)
+            {
+                if(receipt.Revision!=profiles[receipt.Scope.Profile]||receipt.Journal.Shared!=expected)
+                    throw new IOException("United private consumption receipt missing or superseded");
+                global::MisioFlix.United.Development.EngineStore.VerifyPreparationProjectionShape(db,tx,receipt,cancel);
+            }
+            cancel.ThrowIfCancellationRequested();
+            if(!stillCurrent())throw new IOException("United shared external preparation superseded");
+            tx.Commit();return (result,privateMaps,sharedExternal,receipts);
         }
         finally{DiskGate.Release();}
     }

@@ -9,7 +9,14 @@ namespace MisioFlix.United.Development;
 // traversal cannot establish a server-wide source snapshot or dependency
 // coverage. No conversion to FullSourceObservation is provided here.
 internal sealed record ProducerSourceObservation(Scope Scope,NativeListingEvidence Listing,NativeFamilyEvidence Family,
-    NativeResumeEvidence Resume,ExternalCatalogEvidence External,string Policy,PrivateProjectionInput? Private=null);
+    NativeResumeEvidence Resume,ExternalCatalogEvidence External,string Policy,PrivateProjectionInput? Private=null,
+    ProjectionConsumptionCoverage? Projection=null);
+
+// These checks are tied to the exact durable revision, alongside the owned
+// source audits. They are evidence of tested fields, NOT a domain checkpoint.
+internal sealed record ProjectionConsumptionCoverage(NativeProjectionAudit Native,LanguageProjectionAudit Language,NfoProjectionAudit Nfo);
+internal sealed record PreparationCoverageSummary(int Profiles,int ReceiptProfiles,int ProjectionProfiles,int PrivateProfiles,long Rows,
+    long SourceDigests,bool CrossChecked,string[] Blockers);
 internal sealed record PrivateProjectionInput(IReadOnlyDictionary<Guid,DateTimeOffset> Watchlist,MalArchiveConsumed? Archive,
     HistoryPreferencesInput? HistoryPreferences=null,IReadOnlyDictionary<int,string>? PremiereDates=null,
     CollectionProjectionInput? Collections=null,RecommendationProjectionInput? Recommendations=null,ViewingProjectionInput? Viewing=null);
@@ -67,7 +74,9 @@ internal sealed record PreparationSourceDigest(PreparationSourceKind Kind,int Re
 internal sealed record PreparationSourceReceipt(int Version,Scope Scope,string Revision,int Rows,PreparationJournalState Journal,
     PreparationSourceDigest[] Sources,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    PrivateConsumptionAudit? Consumption=null);
+    PrivateConsumptionAudit? Consumption=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    ProjectionConsumptionCoverage? Projection=null);
 
 internal sealed partial class EngineStore
 {
@@ -102,6 +111,7 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
           ReceiptHash(r.Revision)&&r.Rows is >=0 and <=60000&&r.Sources is {Length:11}&&
           r.Sources.All(s=>s is not null&&s.Records>=0&&ReceiptHash(s.Fingerprint))&&
           r.Sources.Select(s=>s.Kind).SequenceEqual(Enum.GetValues<PreparationSourceKind>())&&
+          (r.Projection is null||ValidProjectionCoverage(r.Projection,r.Rows))&&
           (r.Consumption is null||r.Consumption.WatchlistEntries>=0&&r.Consumption.ProjectedPlans>=0&&
            r.Consumption.ProjectedPlans<=r.Rows&&r.Consumption.ProjectedPlans<=r.Consumption.WatchlistEntries&&
            r.Consumption.LinkedMalRecords==r.Sources.Single(s=>s.Kind==PreparationSourceKind.MalArchive).Records&&
@@ -122,6 +132,116 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             v.MalMappings>=0&&v.MalComparisons>=0&&v.MalComparisons<=v.MalMappings&&
             v.UnknownComparisons>=0&&v.UnknownComparisons<=v.MalComparisons&&v.UnprojectedMappings>=0&&v.UnprojectedMappings<=v.MalMappings&&
             v.ResumeOverrides>=0&&v.ResumeOverrides<=v.Rows&&v.HistoricalArchive==r.Consumption.HistoricalMalUsed));
+
+    private static bool ValidProjectionCoverage(ProjectionConsumptionCoverage coverage,int rows)
+    {
+        if(coverage.Native is not { } n||coverage.Language is not { } l||coverage.Nfo is not { } f)return false;
+        return n.Rows==rows&&n.NativeMedia>=0&&n.Folders>=0&&n.Collections>=0&&
+            (long)n.NativeMedia+n.Folders+n.Collections==rows&&n.Cards>=0&&n.NativeCards>=0&&n.AnimeCards>=0&&
+            (long)n.NativeCards+n.AnimeCards==n.Cards&&n.Cards<=3L*rows&&
+            l.Rows==n.NativeMedia&&l.Indexed>=0&&l.Unknown>=0&&(long)l.Indexed+l.Unknown==l.Rows&&
+            f.CatalogRows>=0&&f.CatalogRows<=n.NativeMedia+n.Folders&&f.Cards==n.AnimeCards&&
+            f.Missing>=0&&f.Present>=0&&(long)f.Missing+f.Present==(long)f.CatalogRows+f.Cards&&
+            f.MalAirCandidates>=0&&f.MalAirCandidates<=f.CatalogRows&&f.MalAirEnriched>=0&&f.MalAirEnriched<=f.MalAirCandidates;
+    }
+
+    // Recount the actual normalized storage shape, independently of the
+    // producer counters. Common and personal portions are not interchangeable.
+    // Called with matching receipts in the same writer transaction as the
+    // family/dependency/external maps; no new authority or state advancement.
+    internal static void VerifyPreparationProjectionShape(SqliteConnection db,SqliteTransaction tx,PreparationSourceReceipt receipt,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(receipt.Projection is not { } projection)return; // old receipts stay diagnostic-only
+        if(!ValidProjectionCoverage(projection,receipt.Rows))throw new InvalidDataException("United preparation coverage mismatch");
+        int rows=0,media=0,folders=0,collections=0,roots=0,nativeRoots=0,cards=0,animeCards=0,animeRows=0;
+        int facts=0,local=0,watch=0,history=0,flags=0,plans=0;
+        using var c=Command(db,tx,"SELECT p.item,s.json,p.personal_json FROM profile_items p JOIN shared_items s ON s.server=p.server AND s.item=p.item AND s.content_hash=p.shared_hash WHERE p.server=$s AND p.profile=$p",Args(receipt.Scope));
+        using var r=c.ExecuteReader();
+        while(r.Read())
+        {
+            cancel.ThrowIfCancellationRequested();
+            using var common=JsonDocument.Parse(r.GetString(1));using var personal=JsonDocument.Parse(r.GetString(2));
+            var a=common.RootElement;var b=personal.RootElement;
+            if(++rows>receipt.Rows||CText(a,"id")!=r.GetString(0))throw new InvalidDataException("United preparation coverage mismatch");
+            var native=CText(a,"nativeType");var type=CText(a,"type");
+            bool isMedia=native is "Movie" or "Series" or "Season";
+            bool isRoot=type is "Movie" or "Series";
+            if(isMedia)media++;else if(native=="Folder")folders++;else if(native=="BoxSet")collections++;else throw new InvalidDataException("United preparation coverage mismatch");
+            if(isRoot)roots++;if(native is "Movie" or "Series")nativeRoots++;
+            if(CTrue(b,"anime"))animeRows++;
+            if(CGet(a,"flags").ValueKind==JsonValueKind.Object)flags++;
+            if(CGet(a,"facts").ValueKind==JsonValueKind.Object&&CGet(b,"facts").ValueKind==JsonValueKind.Object)facts++;
+            if(CGet(b,"localWatch").ValueKind==JsonValueKind.Object)local++;
+            if(CGet(b,"watch").ValueKind==JsonValueKind.Object)watch++;
+            if(CGet(b,"history").ValueKind==JsonValueKind.Object)history++;
+            if(CGet(b,"plannedAt").ValueKind==JsonValueKind.String)plans++;
+            void Card(JsonElement value)
+            {
+                if(value.ValueKind!=JsonValueKind.Object||CGet(value,"anime").ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    throw new InvalidDataException("United preparation coverage mismatch");
+                cards++;if(CTrue(value,"anime"))animeCards++;
+            }
+            if(CGet(b,"card") is var card&&card.ValueKind!=JsonValueKind.Undefined)Card(card);
+            var variants=CGet(b,"cardVariants");if(variants.ValueKind!=JsonValueKind.Undefined)
+            {
+                if(variants.ValueKind!=JsonValueKind.Object)throw new InvalidDataException("United preparation coverage mismatch");
+                foreach(var variant in variants.EnumerateObject())Card(variant.Value);
+            }
+        }
+        var n=projection.Native;var l=projection.Language;var f=projection.Nfo;var p=receipt.Consumption;
+        if(rows!=receipt.Rows||n.NativeMedia!=media||n.Folders!=folders||n.Collections!=collections||
+           n.Cards!=cards||n.AnimeCards!=animeCards||l.Rows!=flags||f.CatalogRows!=animeRows||
+           facts!=media||local!=media||watch!=nativeRoots||
+           p is not null&&(p.ProjectedPlans!=plans||
+              p.HistoryPreferences is { } h&&h.ProjectedHistory!=history||
+              p.Collections is { } co&&(co.Roots!=roots||co.Collections!=collections)||
+              p.Recommendations is { } re&&re.Roots!=nativeRoots||
+              p.Viewing is { } v&&v.Rows!=media))
+            throw new InvalidDataException("United preparation coverage mismatch");
+    }
+
+    internal static PreparationCoverageSummary SummarizePreparationCoverage(Guid server,IReadOnlyDictionary<Guid,string> expected,
+        IReadOnlyCollection<PreparationSourceReceipt> receipts,SharedFamilyStageSummary? family,SharedExternalSummary? external,
+        SharedNativeMetadataAudit? nativeMetadata,NfoWatcherCoverage? watchers,IReadOnlyCollection<PrivateDependencyStageSummary> dependencies)
+    {
+        var blockers=new SortedSet<string>(StringComparer.Ordinal)
+        {
+            // Existing audits deliberately do not prove these output and
+            // ingress domains. Never infer them from matching counts.
+            "source-consumption-proof","shared-metadata-coverage","authoritative-publication-not-integrated",
+            "resume-output-consumption","pending-mal-output-consumption","nfo-event-delivery"
+        };
+        bool setMatches=server!=Guid.Empty&&expected.Count>0&&expected.Keys.All(x=>x!=Guid.Empty)&&
+            receipts.Count==expected.Count&&receipts.Select(x=>x.Scope.Profile).Distinct().Count()==receipts.Count&&
+            receipts.All(r=>r.Scope.Server==server&&expected.TryGetValue(r.Scope.Profile,out var revision)&&r.Revision==revision&&ValidReceipt(r));
+        if(!setMatches)blockers.Add("profile-receipt-coverage");
+        int projections=receipts.Count(r=>r.Projection is not null);
+        int privates=receipts.Count(r=>r.Consumption is {HistoryPreferences:not null,Collections:not null,Recommendations:not null,Viewing:not null});
+        if(projections!=expected.Count)blockers.Add("projection-consumption");
+        if(privates!=expected.Count)blockers.Add("private-consumption");
+        if(watchers?.AllCovered!=true)blockers.Add("nfo-watcher-coverage");
+        if(family is null||family.Profiles!=expected.Count||external is null||nativeMetadata is null||
+           nativeMetadata.Records!=(long)family.Movies+family.Series+family.Seasons+family.Episodes||
+           watchers?.Candidates!=external.NfoCandidates)blockers.Add("shared-source-coverage");
+        if(family?.UnsupportedProjectedRows>0)blockers.Add("unsupported-native-projection");
+        if(family?.UnprojectedRoots>0)blockers.Add("unprojected-native-roots");
+        if(external?.UnattributedNfo>0||external?.NativeWithoutPath>0||external?.UnmappedLanguage>0)blockers.Add("unresolved-external-dependencies");
+        if(dependencies.Count!=expected.Count||!dependencies.Select(x=>x.Profile).ToHashSet().SetEquals(expected.Keys))blockers.Add("private-dependency-coverage");
+        if(dependencies.Any(x=>x.Unresolved>0))blockers.Add("unresolved-private-dependencies");
+        if(receipts.Any(r=>r.Consumption?.Viewing?.UnprojectedMappings>0))blockers.Add("unprojected-viewing-mal-mappings");
+        if(receipts.Any(r=>r.Consumption?.Collections is { } c&&(c.UnprojectedEdges>0||c.ZeroCounts>0)))blockers.Add("unresolved-collection-projection");
+        if(receipts.Any(r=>r.Consumption?.Recommendations?.LegacyFallbacks>0))blockers.Add("legacy-recommendation-history");
+        if(receipts.Any(r=>r.Consumption?.HistoryPreferences?.UnsupportedCarousels>0))blockers.Add("unsupported-carousel-definitions");
+        if(receipts.Any(r=>r.Consumption?.HistoricalMalUsed==true))blockers.Add("historical-mal-consumption");
+        if(setMatches&&projections==expected.Count&&family is not null&&
+           (receipts.Sum(r=>(long)r.Projection!.Native.NativeMedia)!=family.ProjectedNativeRows||
+            receipts.Sum(r=>(long)r.Projection!.Native.Folders)!=family.UnsupportedProjectedRows))
+            blockers.Add("cross-profile-projection-coverage");
+        return new(expected.Count,receipts.Count,projections,privates,receipts.Sum(r=>(long)r.Rows),
+            receipts.Sum(r=>(long)r.Sources.Length),setMatches&&projections==expected.Count&&privates==expected.Count&&
+            !blockers.Contains("cross-profile-projection-coverage")&&!blockers.Contains("shared-source-coverage")&&!blockers.Contains("private-dependency-coverage"),blockers.ToArray());
+    }
 
     internal static PreparationSourceReceipt ComposePreparationReceipt(PreparationJournalState journal,string revision,int rows,
         OwnedSourceObservation owned,MalLinkObservation link,MalArchiveObservation mal,ProducerSourceObservation producer,
@@ -155,7 +275,7 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         };
         if(!ReceiptHash(mal.Fingerprint)||link.Account<0||mal.Records<0||link.Account==0&&mal.Records!=0)
             throw new InvalidDataException("Invalid MAL preparation evidence");
-        var receipt=new PreparationSourceReceipt(1,scope,revision,rows,journal,digests,consumption);
+        var receipt=new PreparationSourceReceipt(1,scope,revision,rows,journal,digests,consumption,producer.Projection);
         if(!ValidReceipt(receipt))throw new InvalidDataException("Invalid preparation receipt");
         return receipt;
     }
@@ -596,7 +716,7 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         using var db=Open();using var tx=db.BeginTransaction(deferred:true);
         return ReadMatchingPreparationReceipt(db,tx,scope);
     }
-    private static PreparationSourceReceipt? ReadMatchingPreparationReceipt(SqliteConnection db,SqliteTransaction tx,Scope scope)
+    internal static PreparationSourceReceipt? ReadMatchingPreparationReceipt(SqliteConnection db,SqliteTransaction tx,Scope scope)
     {
         using(var table=Command(db,tx,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='united_preparation_receipt'"))
             if(table.ExecuteScalar() is null)return null;

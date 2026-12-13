@@ -362,6 +362,50 @@ internal static class PreparationSourceReceiptTests
             "series and season preserve independent counts, cycles and remainder, native total precedence");
         Check(Refused(()=>TvAudit([seriesRow,TvRow(seasonId,"Season",seasonHistory,seasonSearch,null,4)],seriesInput))&&
             Refused(()=>TvAudit([seriesRow],seriesInput)),"wrong season remainder or missing season refused");
+        // A receipt can predate projection audits. It remains readable for
+        // diagnostics but cannot satisfy aggregate coverage.
+        var cov=new ProjectionConsumptionCoverage(new(0,0,0,0,0,0,0),new(0,0,0),new(0,0,0,0));
+        var emptyConsumption=new PrivateConsumptionAudit(0,0,0,false,null,
+            new(0,0,0,1,0,0),new(0,0,0,0,0,0,0),new(0,0,0,0,0),new(0,0,0,0,0,0,0,0,false));
+        var completeA=Compose(a) with{Projection=cov,Consumption=emptyConsumption};
+        var completeB=Compose(b) with{Projection=cov,Consumption=emptyConsumption};
+        // Restore a matching head for the isolated coverage fixture.
+        Sql($"UPDATE profiles SET revision='{rev}' WHERE profile='{a.P}';");
+        Write(completeA);Write(completeB);
+        Check(store.ReadMatchingPreparationReceipt(a)?.Projection==cov,"projection consumption durable and revision bound");
+        Check(Refused(()=>Write(completeA with{Projection=cov with{Language=new(1,0,1)}}))&&
+            Refused(()=>Write(completeA with{Projection=cov with{Nfo=new(0,1,0,1)}})),"inconsistent projection counts rejected");
+        void Shape(PreparationSourceReceipt r)
+        {
+            using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+            EngineStore.VerifyPreparationProjectionShape(db,tx,r,CancellationToken.None);
+        }
+        Shape(completeA);
+        Check(Refused(()=>Shape(completeA with{Rows=1,Projection=new(new(1,1,0,0,1,1,0),new(1,0,1),new(0,0,0,0))})),
+            "producer counters cannot fabricate stored projection rows");
+        var expected=new Dictionary<Guid,string>{{a.Profile,rev},{b.Profile,rev}};
+        var family=new SharedFamilyStageSummary(0,0,0,0,2,0,0,0);
+        var external=new SharedExternalSummary(0,0,0,0,0,0,0,0);
+        var metadata=new SharedNativeMetadataAudit(0,hash);
+        var watchers=new NfoWatcherCoverage(true,0,0,0,0,0,0,0);
+        var dependencies=new[]{new PrivateDependencyStageSummary(a.Profile,0,0,0,0,0,hash),new PrivateDependencyStageSummary(b.Profile,0,0,0,0,0,hash)};
+        PreparationCoverageSummary Summary(PreparationSourceReceipt[] receipts,SharedFamilyStageSummary? f=null,PrivateDependencyStageSummary[]? deps=null)
+            =>EngineStore.SummarizePreparationCoverage(a.Server,expected,receipts,f??family,external,metadata,watchers,deps??dependencies);
+        var all=Summary([completeA,completeB]);
+        Check(all.CrossChecked&&all.SourceDigests==22&&all.ProjectionProfiles==2&&all.PrivateProfiles==2&&
+            all.Blockers.Contains("authoritative-publication-not-integrated")&&all.Blockers.Contains("resume-output-consumption"),
+            "all profile coverage checked without promoting incomplete authority");
+        Check(!Summary([completeA,completeA]).CrossChecked&&Summary([completeA,completeA]).Blockers.Contains("profile-receipt-coverage")&&
+            !Summary([completeA,completeB with{Revision=hash}]).CrossChecked,"duplicate profile or mismatched revision refused");
+        Check(!Summary([completeA,completeB with{Projection=null}]).CrossChecked&&
+            Summary([completeA,completeB with{Consumption=null}]).Blockers.Contains("private-consumption"),"older incomplete receipts cannot satisfy coverage");
+        Check(!Summary([completeA,completeB],family with{ProjectedNativeRows=1}).CrossChecked&&
+            !Summary([completeA,completeB],deps:[dependencies[0],dependencies[0]]).CrossChecked,"cross-profile rows and dependency identities checked");
+        var unresolved=Summary([completeA,completeB with{Consumption=emptyConsumption with{HistoryPreferences=new(0,0,0,1,0,1)}}],
+            deps:[dependencies[0] with{Unresolved=1},dependencies[1]]);
+        Check(unresolved.Blockers.Contains("unsupported-carousel-definitions")&&unresolved.Blockers.Contains("unresolved-private-dependencies"),
+            "unresolved inputs explicitly preserved as blockers");
+        Check(Scalar("SELECT count(*) FROM united_source_checkpoint")==0,"coverage does not create authoritative checkpoints");
         Console.WriteLine("All C# preparation source receipt tests passed.");
     }
 }
