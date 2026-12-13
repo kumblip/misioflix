@@ -720,7 +720,8 @@ public sealed partial class UnitedCatalogStore
         IReadOnlyDictionary<Guid,string> nativeFields,IReadOnlyDictionary<Guid,string> repeatedFields,global::MisioFlix.United.Development.NfoWatcherCoverage watchers,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.ResumeVisibilityEvidence> resumeVisibility,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.NativeResumeEvidence> repeatedResume,
-        IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.MalLinkObservation> repeatedMalLinks)
+        IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.MalLinkObservation> repeatedMalLinks,
+        IReadOnlyDictionary<Guid,string> coreFields)
     {
         await DiskGate.WaitAsync(cancel).ConfigureAwait(false);
         try
@@ -756,6 +757,7 @@ public sealed partial class UnitedCatalogStore
                     resumeVisibility[receipt.Scope.Profile]);
                 if(receipt.Revision!=profiles[receipt.Scope.Profile]||receipt.Journal.Shared!=expected)
                     throw new IOException("United private consumption receipt missing or superseded");
+                global::MisioFlix.United.Development.EngineStore.VerifySharedMetadataConsumption(db,tx,receipt,coreFields,cancel);
                 global::MisioFlix.United.Development.EngineStore.VerifyPreparationProjectionShape(db,tx,receipt,cancel);
             }
             cancel.ThrowIfCancellationRequested();

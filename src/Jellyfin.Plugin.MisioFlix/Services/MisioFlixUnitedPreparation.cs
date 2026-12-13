@@ -275,6 +275,9 @@ public sealed partial class MisioFlixCatalogService
                         return true;
                     }
                     var nativeFields=new Dictionary<Guid,string>();var repeatedFields=new Dictionary<Guid,string>();
+                    var coreFields=new Dictionary<Guid,string>();var repeatedCore=new Dictionary<Guid,string>();
+                    static string Core(BaseItem item,SharedFamilyNode node)=>SharedMetadataConsumption.Core(node.Kind.ToString(),item.Name,item.Overview,
+                        item.Genres,item.ProductionYear?.ToString(System.Globalization.CultureInfo.InvariantCulture));
                     // Selected shared fields from native objects. No user
                     // data, path or credentials are hashed or retained.
                     static string Metadata(BaseItem item)=>ProjectionRowCodec.Hash(JsonSerializer.Serialize(
@@ -282,15 +285,16 @@ public sealed partial class MisioFlixCatalogService
                             item.RunTimeTicks,item.IndexNumber,item.ParentIndexNumber,item.OriginalTitle}));
                     var inventory=ReadSharedFamilyInventory(server,cancel,(item,node)=>{
                         if(!Observe(item,node,candidates,true))missing++;
-                        nativeFields.Add(node.Id,Metadata(item));
+                        nativeFields.Add(node.Id,Metadata(item));coreFields.Add(node.Id,Core(item,node));
                     });
                     var repeated=ReadSharedFamilyInventory(server,cancel,(item,node)=>{
                         if(!Observe(item,node,repeatedCandidates,false))repeatedMissing++;
-                        repeatedFields.Add(node.Id,Metadata(item));
+                        repeatedFields.Add(node.Id,Metadata(item));repeatedCore.Add(node.Id,Core(item,node));
                     });
                     nativeMetadata=SharedNativeMetadataAudit.Compare(inventory,nativeFields,repeatedFields,cancel)
                         ??throw new IOException("United native common metadata changed or incomplete");
-                    if(inventory.Fingerprint!=repeated.Fingerprint||missing!=repeatedMissing||!candidates.SetEquals(repeatedCandidates)||
+                    if(SharedNativeMetadataAudit.Compare(inventory,coreFields,repeatedCore,cancel) is null||
+                       inventory.Fingerprint!=repeated.Fingerprint||missing!=repeatedMissing||!candidates.SetEquals(repeatedCandidates)||
                        nfos.Seal() is null||!current())throw new IOException("United shared family or NFO candidates changed");
                     var languageAfter=await ReadUnitedLanguageEvidenceAsync(languageSnapshot,cancel).ConfigureAwait(false);
                     if(languageAfter!=language||config!=UnitedCatalogConfigurationDigest())throw new IOException("United shared external source changed");
@@ -339,7 +343,7 @@ public sealed partial class MisioFlixCatalogService
                             ??throw new IOException("United final MAL link observation unavailable"));
                     }
                     if(!current())throw new IOException("United private source observation superseded");
-                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility,repeatedResume,repeatedMalLinks).ConfigureAwait(false);
+                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility,repeatedResume,repeatedMalLinks,coreFields).ConfigureAwait(false);
                     foreach(var receipt in staged.Receipts)
                         privateConsumption.Add(receipt.Consumption??throw new IOException("United private consumption receipt missing or superseded"));
                     sharedFamily=staged.Family;privateDependencies=staged.Private;sharedExternal=staged.External;
@@ -389,6 +393,13 @@ public sealed partial class MisioFlixCatalogService
                         profiles=nfoConsumption.Count,catalogRows=nfoConsumption.Sum(x=>x.CatalogRows),
                         cards=nfoConsumption.Sum(x=>x.Cards),missing=nfoConsumption.Sum(x=>x.Missing),present=nfoConsumption.Sum(x=>x.Present),
                         malAirCandidates=nfoConsumption.Sum(x=>x.MalAirCandidates),malAirEnriched=nfoConsumption.Sum(x=>x.MalAirEnriched)
+                    },
+                    sharedMetadataConsumption=sharedFamily is null?null:new
+                    {
+                        profiles=nativeConsumption.Count(x=>x.Shared is not null),
+                        nativeRecords=nativeConsumption.Sum(x=>(long)(x.Shared?.NativeRecords??0)),
+                        commonRows=nativeConsumption.Sum(x=>(long)(x.Shared?.CommonRows??0)),
+                        fields=new[]{"Name","Overview","Genres","ProductionYear"},rechecked=true
                     },
                     nativeProjection=sharedFamily is null?null:new
                     {

@@ -106,6 +106,26 @@ internal sealed partial class EngineStore
         return audit;
     }
 
+    // The global descriptive map comes from two independent unrestricted
+    // family observations. Match each profile's exact authorized DTO subset,
+    // never require that a restricted profile sees the whole server.
+    internal static void VerifySharedMetadataConsumption(SqliteConnection db,SqliteTransaction tx,
+        PreparationSourceReceipt receipt,IReadOnlyDictionary<Guid,string> core,CancellationToken cancel)
+    {
+        var proof=receipt.Projection?.Native.Shared??throw new InvalidDataException("United shared metadata consumption missing");
+        var authorized=new List<Guid>();var common=new Dictionary<Guid,string>();
+        using(var c=Command(db,tx,"SELECT p.item,s.json,json_extract(s.json,'$.nativeType') FROM profile_items p JOIN shared_items s ON s.server=p.server AND s.item=p.item AND s.content_hash=p.shared_hash WHERE p.server=$s AND p.profile=$p",Args(receipt.Scope)))
+        using(var r=c.ExecuteReader())while(r.Read())
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(common.Count>=receipt.Rows||!Guid.TryParseExact(r.GetString(0),"N",out var id)||id==Guid.Empty||
+               !common.TryAdd(id,ProjectionRowCodec.Hash(r.GetString(1))))
+                throw new InvalidDataException("United shared metadata projection identity differs");
+            if(!r.IsDBNull(2)&&r.GetString(2) is "Movie" or "Series" or "Season")authorized.Add(id);
+        }
+        SharedMetadataConsumption.Verify(receipt.Scope,proof,authorized,core,common);
+    }
+
     private const string SharedFamilyStageDdl="""
 CREATE TABLE IF NOT EXISTS united_preparation_family_state (
  server TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, journal_json TEXT NOT NULL,

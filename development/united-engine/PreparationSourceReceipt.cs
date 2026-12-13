@@ -221,6 +221,8 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
     {
         if(coverage.Native is not { } n||coverage.Language is not { } l||coverage.Nfo is not { } f)return false;
         return (coverage.ResumeOutput is not { } resume||ValidResumeOutput(resume,rows))&&
+            (n.Shared is not { } shared||shared.NativeRecords==n.NativeMedia&&shared.CommonRows==rows&&
+                ReceiptHash(shared.NativeFingerprint)&&ReceiptHash(shared.CommonFingerprint))&&
             n.Rows==rows&&n.NativeMedia>=0&&n.Folders>=0&&n.Collections>=0&&
             (long)n.NativeMedia+n.Folders+n.Collections==rows&&n.Cards>=0&&n.NativeCards>=0&&n.AnimeCards>=0&&
             (long)n.NativeCards+n.AnimeCards==n.Cards&&n.Cards<=3L*rows&&
@@ -242,6 +244,7 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         int rows=0,media=0,folders=0,collections=0,roots=0,nativeRoots=0,cards=0,animeCards=0,animeRows=0;
         int facts=0,local=0,watch=0,history=0,flags=0,plans=0;
         var resumeRoots=projection.ResumeOutput is null?null:new Dictionary<Guid,string>();
+        var commonHashes=projection.Native.Shared is null?null:new Dictionary<Guid,string>();
         using var c=Command(db,tx,"SELECT p.item,s.json,p.personal_json FROM profile_items p JOIN shared_items s ON s.server=p.server AND s.item=p.item AND s.content_hash=p.shared_hash WHERE p.server=$s AND p.profile=$p",Args(receipt.Scope));
         using var r=c.ExecuteReader();
         while(r.Read())
@@ -250,6 +253,7 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             using var common=JsonDocument.Parse(r.GetString(1));using var personal=JsonDocument.Parse(r.GetString(2));
             var a=common.RootElement;var b=personal.RootElement;
             if(++rows>receipt.Rows||CText(a,"id")!=r.GetString(0))throw new InvalidDataException("United preparation coverage mismatch");
+            if(commonHashes is not null)commonHashes.Add(Guid.Parse(r.GetString(0)),ProjectionRowCodec.Hash(r.GetString(1)));
             var native=CText(a,"nativeType");var type=CText(a,"type");
             bool isMedia=native is "Movie" or "Series" or "Season";
             bool isRoot=type is "Movie" or "Series";
@@ -281,6 +285,9 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             }
         }
         r.Close();
+        if(projection.Native.Shared is { } shared&&(commonHashes!.Count!=shared.CommonRows||
+           SharedMetadataConsumption.Fingerprint(receipt.Scope,"common",commonHashes)!=shared.CommonFingerprint))
+            throw new InvalidDataException("United stored common metadata differs from consumed projection");
         if(projection.ResumeOutput is not null||receipt.Consumption?.Viewing?.Pending is not null)
         {
             using var headerCommand=Command(db,tx,"SELECT header_json FROM profiles WHERE server=$s AND profile=$p",Args(receipt.Scope));
@@ -326,6 +333,8 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         int projections=receipts.Count(r=>r.Projection is not null);
         int privates=receipts.Count(r=>r.Consumption is {HistoryPreferences:not null,Collections:not null,Recommendations:not null,Viewing:not null});
         if(projections!=expected.Count)blockers.Add("projection-consumption");
+        if(receipts.Count(r=>r.Projection?.Native.Shared is not null)!=expected.Count)
+            blockers.Add("shared-metadata-consumption-coverage");
         if(receipts.Count(r=>r.Projection?.ResumeOutput is not null)!=expected.Count)
             blockers.Add("resume-header-consumption");
         if(receipts.Count(r=>r.Consumption?.ResumeHistory is not null)!=expected.Count)

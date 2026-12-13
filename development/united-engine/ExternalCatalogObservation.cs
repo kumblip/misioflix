@@ -345,7 +345,38 @@ internal static class NfoProjectionConsumption
 // Audit the actual serialized v1 projection against its authorized native
 // input DTO. This covers direct row/card fields, not the later history/MAL
 // facts, collection membership graph or global shared source completeness.
-internal sealed record NativeProjectionAudit(int Rows,int NativeMedia,int Folders,int Collections,int Cards,int NativeCards,int AnimeCards);
+// The per-profile proof connects the exact authorized DTO inputs to the
+// unrestricted family read, and separately binds every stored common row.
+// It is not proof of image bytes, native collection completeness or events.
+internal sealed record SharedMetadataConsumptionAudit(int NativeRecords,int CommonRows,string NativeFingerprint,string CommonFingerprint);
+internal static class SharedMetadataConsumption
+{
+    internal static string Core(string type,string? name,string? overview,IEnumerable<string>? genres,string? year)
+        =>ProjectionRowCodec.Hash(JsonSerializer.Serialize(new{version="mf-native-descriptive-v1",type,name=name??"",overview=overview??"",
+            genres=(genres??Array.Empty<string>()).Where(x=>!string.IsNullOrEmpty(x)).ToArray(),year=year??""}));
+    internal static string Fingerprint(Scope scope,string kind,IReadOnlyDictionary<Guid,string> rows)
+    {
+        if(scope.Server==Guid.Empty||scope.IsShared||rows.Count>FullProjectionCodec.MaxRows||
+           rows.Any(x=>x.Key==Guid.Empty||!SharedExternalInventory.Hash(x.Value)))
+            throw new InvalidDataException("United shared metadata consumption identity invalid");
+        return ProjectionRowCodec.Hash(JsonSerializer.Serialize(new{version="mf-shared-consumption-v1",server=scope.S,profile=scope.P,kind,
+            rows=rows.OrderBy(x=>x.Key)}));
+    }
+    internal static void Verify(Scope scope,SharedMetadataConsumptionAudit audit,IReadOnlyCollection<Guid> authorized,
+        IReadOnlyDictionary<Guid,string> global,IReadOnlyDictionary<Guid,string> common)
+    {
+        if(authorized.Count!=audit.NativeRecords||common.Count!=audit.CommonRows||authorized.Distinct().Count()!=authorized.Count||
+           authorized.Any(id=>!common.ContainsKey(id)||!global.ContainsKey(id)))
+            throw new InvalidDataException("United shared metadata coverage differs");
+        var selected=authorized.ToDictionary(id=>id,id=>global[id]);
+        if(Fingerprint(scope,"native",selected)!=audit.NativeFingerprint||
+           Fingerprint(scope,"common",common)!=audit.CommonFingerprint)
+            throw new InvalidDataException("United shared metadata content differs");
+    }
+}
+internal sealed record NativeProjectionAudit(int Rows,int NativeMedia,int Folders,int Collections,int Cards,int NativeCards,int AnimeCards,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    SharedMetadataConsumptionAudit? Shared=null);
 internal static class NativeProjectionConsumption
 {
     private static JsonElement Field(JsonElement obj,string key)
@@ -384,9 +415,10 @@ internal static class NativeProjectionConsumption
         return Boolean(Field(user,"Played"))==false||left.ValueKind==JsonValueKind.Number?"unwatched":"unknown";
     }
     internal static NativeProjectionAudit? Check(IReadOnlyCollection<JsonElement> rows,IReadOnlyDictionary<Guid,JsonElement> source,
-        CancellationToken cancel=default)
+        CancellationToken cancel=default,Scope? scope=null)
     {
         int media=0,folders=0,collections=0,cards=0,nativeCards=0,animeCards=0;var seen=new HashSet<Guid>();
+        var nativeFields=new Dictionary<Guid,string>();var commonFields=new Dictionary<Guid,string>();
         if(rows.Count>FullProjectionCodec.MaxRows||source.Count>FullProjectionCodec.MaxRows)return null;
         foreach(var row in rows)
         {
@@ -441,8 +473,17 @@ internal static class NativeProjectionConsumption
                 }
             }
             else if(row.TryGetProperty("card",out _)||row.TryGetProperty("cardVariants",out _))return null;
+            if(scope.HasValue)
+            {
+                if(raw is "Movie" or "Series" or "Season")
+                    nativeFields.Add(id,SharedMetadataConsumption.Core(raw,title,plot,genres,year));
+                commonFields.Add(id,ProjectionRowCodec.Hash(ProjectionRowCodec.SplitRow(row.GetRawText()).Technical));
+            }
         }
-        return new(rows.Count,media,folders,collections,cards,nativeCards,animeCards);
+        SharedMetadataConsumptionAudit? shared=scope is { } owner?new(nativeFields.Count,commonFields.Count,
+            SharedMetadataConsumption.Fingerprint(owner,"native",nativeFields),
+            SharedMetadataConsumption.Fingerprint(owner,"common",commonFields)):null;
+        return new(rows.Count,media,folders,collections,cards,nativeCards,animeCards,shared);
     }
 }
 

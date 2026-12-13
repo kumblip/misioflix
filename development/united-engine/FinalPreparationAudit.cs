@@ -236,6 +236,8 @@ internal sealed partial class EngineStore
                     return Refuse("invalid","publication-native-resume-recheck-coverage",fingerprint);
                 // The staging host separately rechecks the live account
                 // identity; this gate can independently reread SQLite.
+                if(receipt.Projection?.Native.Shared is null)
+                    return Refuse("invalid","publication-shared-metadata-consumption-coverage",fingerprint);
                 VerifyCurrentPrivateSources(db,tx,receipt,null,cancel);
                 VerifyPreparationProjectionShape(db,tx,receipt,cancel);
             }
@@ -279,7 +281,7 @@ internal sealed partial class EngineStore
             var durable=ReadMatchingPreparationReceipt(db,tx,receipt.Scope);
             if(receipt.Scope.Server!=scope.Server||receipt.Journal.Shared!=expected||receipt.Revision!=profiles[profile]||
                durable is null||receipt.Projection?.ResumeOutput is null||receipt.Consumption?.ResumeHistory is null||
-               receipt.Consumption.Viewing?.Pending?.Coverage is null||receipt.Consumption.ResumeVisibility is null||receipt.Consumption.NativeResume is null)
+               receipt.Consumption.Viewing?.Pending?.Coverage is null||receipt.Consumption.ResumeVisibility is null||receipt.Consumption.NativeResume is null||receipt.Projection.Native.Shared is null)
                 throw new InvalidDataException("United final preparation profile coverage incomplete");
             var hash=ReceiptDigest(JsonSerializer.Serialize(receipt));
             if(hash!=ReceiptDigest(JsonSerializer.Serialize(durable)))throw new InvalidDataException("United final preparation receipt differs");

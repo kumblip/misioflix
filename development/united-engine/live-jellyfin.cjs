@@ -522,6 +522,14 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.ok(folderAudit.checks>0&&folderAudit.negative>0,'Expected actual negative folder classifier observations');
  console.log('MF_LIVE_FOLDER_NFO '+JSON.stringify({...folderAudit,unattributed:externalMap.unattributedNfo}));
  const readiness=familyPrepared.checkpointReadiness,watches=readiness.nfoWatchers;
+ const sharedConsumption=readiness.sharedMetadataConsumption;
+ assert.equal(sharedConsumption.profiles,globalFamily.profiles);
+ assert.equal(sharedConsumption.nativeRecords,readiness.nativeProjection.nativeMedia);
+ assert.equal(sharedConsumption.commonRows,readiness.nativeProjection.rows);
+ assert.equal(sharedConsumption.rechecked,true);
+ assert.deepEqual(sharedConsumption.fields,['Name','Overview','Genres','ProductionYear']);
+ assert.ok(!readiness.blockers.includes('shared-metadata-consumption-coverage'));
+ console.log('MF_LIVE_SHARED_METADATA_CONSUMPTION '+JSON.stringify(sharedConsumption));
  assert.equal(readiness.authoritative,false);assert.equal(readiness.nfoContentRechecked,true);
  assert.equal(watches.registrationCurrent,true);assert.equal(watches.candidates,externalMap.nfoCandidates);
  assert.equal(watches.outside,0);assert.equal(watches.covered+watches.uncertainPaths,watches.candidates);

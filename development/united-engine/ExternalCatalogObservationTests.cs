@@ -131,6 +131,33 @@ internal static class ExternalCatalogObservationTests
             Check(NativeProjectionConsumption.Check([NativeRow()],new Dictionary<Guid,JsonElement>()) is null&&
                 NativeProjectionConsumption.Check([NativeRow(),NativeRow()],native) is null&&
                 NativeProjectionConsumption.Check([Edit("nativeType","Folder")],native) is null,"missing duplicate or reclassified native identity rejected");
+            var metadataScope=new Scope(Guid.NewGuid(),Guid.NewGuid());
+            var metadataProof=NativeProjectionConsumption.Check([NativeRow()],native,scope:metadataScope)!.Shared!;
+            var core=SharedMetadataConsumption.Core("Movie","Native","Description",["Drama"],"2024");
+            var common=ProjectionRowCodec.Hash(ProjectionRowCodec.SplitRow(NativeRow().GetRawText()).Technical);
+            var allNative=new Dictionary<Guid,string>{{id,core},{Guid.NewGuid(),core}};
+            var allCommon=new Dictionary<Guid,string>{{id,common}};
+            bool MetadataRefused(SharedMetadataConsumptionAudit proof,IReadOnlyCollection<Guid> authorized,
+                IReadOnlyDictionary<Guid,string> g,IReadOnlyDictionary<Guid,string> c,Scope? owner=null)
+            {
+                try{SharedMetadataConsumption.Verify(owner??metadataScope,proof,authorized,g,c);return false;}
+                catch(InvalidDataException){return true;}
+            }
+            Check(!MetadataRefused(metadataProof,[id],allNative,allCommon),"shared metadata matches authorized subset of global family");
+            Check(metadataProof is {NativeRecords:1,CommonRows:1},"shared metadata counts native and common rows separately");
+            foreach(var (label,changed) in new[]{
+                ("title",SharedMetadataConsumption.Core("Movie","Changed","Description",["Drama"],"2024")),
+                ("description",SharedMetadataConsumption.Core("Movie","Native","Changed",["Drama"],"2024")),
+                ("genres",SharedMetadataConsumption.Core("Movie","Native","Description",["Comedy"],"2024")),
+                ("year",SharedMetadataConsumption.Core("Movie","Native","Description",["Drama"],"2025"))})
+                Check(MetadataRefused(metadataProof,[id],new Dictionary<Guid,string>{{id,changed}},allCommon),"shared metadata rejects changed "+label);
+            Check(MetadataRefused(metadataProof,[id],allNative,new Dictionary<Guid,string>{{id,ProjectionRowCodec.Hash(ProjectionRowCodec.SplitRow(Edit("title","Changed").GetRawText()).Technical)}}),
+                "shared metadata rejects same-count stored common substitution");
+            Check(MetadataRefused(metadataProof,[],allNative,allCommon),"shared metadata rejects omitted authorized row");
+            Check(MetadataRefused(metadataProof,[id],new Dictionary<Guid,string>(),allCommon),"shared metadata rejects missing global source");
+            Check(MetadataRefused(metadataProof,[id],allNative,allCommon,new(metadataScope.Server,Guid.NewGuid())),"shared metadata rejects foreign profile");
+            Check(ProjectionRowCodec.Hash(ProjectionRowCodec.SplitRow(Edit("favorite",false).GetRawText()).Technical)==common,
+                "shared metadata digest excludes private favorite");
             var box=Guid.NewGuid();var outsideBox=Guid.NewGuid();var secondRoot=Guid.NewGuid();
             var graph=new CollectionProjectionInput(new Dictionary<Guid,(Guid Id,string Name)[]>
                 {{id,[(box,"Z collection"),(outsideBox,"A collection")]},{secondRoot,[(box,"Z collection")]}},

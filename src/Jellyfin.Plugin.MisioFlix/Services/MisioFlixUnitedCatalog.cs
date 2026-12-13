@@ -532,7 +532,7 @@ public sealed partial class MisioFlixCatalogService
                 return (true,nfo is null?null:new global::MisioFlix.United.Development.NfoProjectionFields(
                     nfo.OriginalTitle,nfo.DisplayTitle,nfo.Year,nfo.Plot,nfo.Kind,nfo.Genres.ToArray(),nfo.MalId,nfo.SeasonNumber,nfo.AirYear,nfo.AirSeason));
             },ct,capture.Archive(_malArchive,uid)?.PremiereDates)??throw new IOException("United projected NFO values differ from observed source");
-            input.NativeConsumption=global::MisioFlix.United.Development.NativeProjectionConsumption.Check(rows,capture.Native,ct)
+            input.NativeConsumption=global::MisioFlix.United.Development.NativeProjectionConsumption.Check(rows,capture.Native,ct,new(scope.Server,scope.Profile))
                 ??throw new IOException("United projected native values differ from observed source");
             foreach(var (id,local) in capture.LocalWatchInputs)
             {
