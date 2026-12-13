@@ -63,6 +63,7 @@ public sealed partial class MisioFlixCatalogService
 #if UNITED_ENGINE_DEVELOPMENT
         internal readonly Dictionary<Guid,global::MisioFlix.United.Development.RecommendationFrameSource> RecommendationInputs=new();
         internal readonly Dictionary<Guid,global::MisioFlix.United.Development.ViewingFactSource> ViewingFactInputs=new();
+        internal List<global::MisioFlix.United.Development.PendingCandidateInput>? PendingCandidates;
         internal readonly Dictionary<Guid,global::MisioFlix.United.Development.LocalWatchSource> LocalWatchInputs=new();
         internal global::MisioFlix.United.Development.ViewingMalArchiveInput? ObserveViewingArchive(MisioFlixMalArchiveService service,string uid)
         {
@@ -347,7 +348,8 @@ public sealed partial class MisioFlixCatalogService
         var factsResponse=JsonSerializer.SerializeToElement(await ReadCarouselFactsAsync(caller,ct,factsCatalog,capture,watchlist,historyRoots).ConfigureAwait(false));
         var facts=Get(factsResponse,"items").EnumerateArray().ToDictionary(x=>Text(Get(x,"id")),x=>x,StringComparer.Ordinal);
 #if UNITED_ENGINE_DEVELOPMENT
-        global::MisioFlix.United.Development.NativeResumeObservation? resumeObservation=input.NativeObservation is null?null:new(new(scope.Server,scope.Profile));
+        global::MisioFlix.United.Development.NativeResumeObservation? resumeObservation=input.NativeObservation is null?null:new(new(scope.Server,scope.Profile),
+            id=>_library.GetItemById(id) is MediaBrowser.Controller.Entities.TV.Episode ep?ep.SeriesId:null);
         var resume=resumeObservation is null
             ?input.Resume??await ReadResumeAsync(origin,auth,uid,ct).ConfigureAwait(false)
             :await ReadResumeAsync(origin,auth,uid,ct,observation:resumeObservation).ConfigureAwait(false);
@@ -381,6 +383,9 @@ public sealed partial class MisioFlixCatalogService
         if(input.NativeObservation is not null)observedCollectionCounts=new();
 #endif
         var badges=await ReadCollectionMembershipAsync(origin,auth,uid,roots.Select(x=>Guid.Parse(x.id)),ct,memberships,observedCollectionCounts).ConfigureAwait(false);
+#if UNITED_ENGINE_DEVELOPMENT
+        if(input.NativeObservation is not null)capture.PendingCandidates=new();
+#endif
         var pending=await ReadPendingMalAsync(caller,false,ct,capture).ConfigureAwait(false);
         var pendingRows=pending.items.Where(r=>source.ContainsKey(r.id.ToString("N"))&&source.ContainsKey(r.scopeId.ToString("N"))).ToArray();
         pending=pending with {items=pendingRows,count=pendingRows.Length};
@@ -584,7 +589,8 @@ public sealed partial class MisioFlixCatalogService
                         new(memberships,observedCollectionCounts??throw new IOException("United collection count observation missing")),
                         new(capture.RecommendationInputs,MisioFlixWatchHistoryService.ObserveStoredRecommendation),
                         new(capture.ViewingFactInputs,capture.LocalWatchInputs,capture.ObserveViewingArchive(_malArchive,uid),
-                            MisioFlixWatchHistoryService.ObserveStoredViewing)),
+                            MisioFlixWatchHistoryService.ObserveStoredViewing,
+                            new(capture.PendingCandidates??throw new IOException("United pending MAL candidates missing"),capture.PendingUnknowns))),
                     new(input.NativeConsumption??throw new IOException("United native consumption missing"),
                         input.LanguageConsumption??throw new IOException("United language consumption missing"),
                         input.NfoConsumption??throw new IOException("United NFO consumption missing"),

@@ -47,9 +47,14 @@ internal sealed record ViewingMalComparison(Guid Target,MalViewingProgress Remot
 internal sealed record LocalWatchSource(Guid Root,string Type,bool Anime,bool NativePlayed,SearchWatchInput? History,
     IReadOnlyList<ViewingMalMapping> Mappings,IReadOnlyList<ViewingMalComparison> Comparisons);
 internal sealed record ViewingProjectionInput(IReadOnlyDictionary<Guid,ViewingFactSource> Facts,IReadOnlyDictionary<Guid,LocalWatchSource> Local,
-    ViewingMalArchiveInput? Archive,Func<Guid,string,IReadOnlyCollection<ViewingScopeInput>,IReadOnlyDictionary<Guid,StoredViewingInput>> ReadStored);
+    ViewingMalArchiveInput? Archive,Func<Guid,string,IReadOnlyCollection<ViewingScopeInput>,IReadOnlyDictionary<Guid,StoredViewingInput>> ReadStored,PendingProjectionInput? Pending=null);
+internal sealed record PendingCandidateInput(Guid Id,Guid Root,string Type,string Title,int? MalId,bool Ambiguous);
+internal sealed record PendingProjectionInput(IReadOnlyCollection<PendingCandidateInput> Candidates,IReadOnlyDictionary<Guid,int> UnknownByRoot);
+internal sealed record PendingOutputAudit(int Candidates,int Items,int Unknown,bool Connected,string Fingerprint);
 internal sealed record ViewingProjectionAudit(int Rows,int WithViewingHistory,int WithSearchHistory,int MalMappings,int MalComparisons,
-    int UnknownComparisons,int UnprojectedMappings,int ResumeOverrides,bool HistoricalArchive);
+    int UnknownComparisons,int UnprojectedMappings,int ResumeOverrides,bool HistoricalArchive,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    PendingOutputAudit? Pending=null);
 
 // Capture the actual inputs to recommendation frames, not a copy of the
 // projected frame. Verify ordinary summaries against durable history.
@@ -134,7 +139,10 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             v.WithViewingHistory>=0&&v.WithViewingHistory<=v.Rows&&v.WithSearchHistory>=0&&v.WithSearchHistory<=v.Rows&&
             v.MalMappings>=0&&v.MalComparisons>=0&&v.MalComparisons<=v.MalMappings&&
             v.UnknownComparisons>=0&&v.UnknownComparisons<=v.MalComparisons&&v.UnprojectedMappings>=0&&v.UnprojectedMappings<=v.MalMappings&&
-            v.ResumeOverrides>=0&&v.ResumeOverrides<=v.Rows&&v.HistoricalArchive==r.Consumption.HistoricalMalUsed));
+            v.ResumeOverrides>=0&&v.ResumeOverrides<=v.Rows&&v.HistoricalArchive==r.Consumption.HistoricalMalUsed&&
+            (v.Pending is not { } pending||pending.Candidates>=0&&pending.Candidates<=v.Rows&&pending.Items>=0&&pending.Unknown>=0&&
+             (long)pending.Items+pending.Unknown<=pending.Candidates&&ReceiptHash(pending.Fingerprint)&&
+             (pending.Connected||pending.Candidates==0))));
 
     // Preparation-only proof of the exact ordered output consumed by the
     // catalogue header. The source observation and producer calculation are
@@ -253,13 +261,20 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             }
         }
         r.Close();
-        if(projection.ResumeOutput is { } resumeAudit)
+        if(projection.ResumeOutput is not null||receipt.Consumption?.Viewing?.Pending is not null)
         {
             using var headerCommand=Command(db,tx,"SELECT header_json FROM profiles WHERE server=$s AND profile=$p",Args(receipt.Scope));
             if(headerCommand.ExecuteScalar() is not string rawHeader)
                 throw new InvalidDataException("United projected resume differs from observed output");
             using var headerDocument=JsonDocument.Parse(rawHeader);
-            VerifyStoredResumeOutput(receipt.Scope,headerDocument.RootElement,resumeRoots!,resumeAudit,cancel);
+            if(projection.ResumeOutput is { } resumeAudit)
+                VerifyStoredResumeOutput(receipt.Scope,headerDocument.RootElement,resumeRoots!,resumeAudit,cancel);
+            if(receipt.Consumption?.Viewing?.Pending is { } pendingAudit)
+            {
+                var pending=CGet(headerDocument.RootElement,"pendingMal");
+                if(pending.ValueKind!=JsonValueKind.Object||ReceiptDigest(CanonicalFamilyRow(pending,PendingReportBytes))!=pendingAudit.Fingerprint)
+                    throw new InvalidDataException("United projected pending MAL differs from source");
+            }
         }
         var n=projection.Native;var l=projection.Language;var f=projection.Nfo;var p=receipt.Consumption;
         if(rows!=receipt.Rows||n.NativeMedia!=media||n.Folders!=folders||n.Collections!=collections||
@@ -293,6 +308,8 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         if(projections!=expected.Count)blockers.Add("projection-consumption");
         if(receipts.Count(r=>r.Projection?.ResumeOutput is not null)!=expected.Count)
             blockers.Add("resume-header-consumption");
+        if(receipts.Count(r=>r.Consumption?.Viewing?.Pending is not null)!=expected.Count)
+            blockers.Add("pending-mal-header-consumption");
         if(privates!=expected.Count)blockers.Add("private-consumption");
         if(watchers?.AllCovered!=true)blockers.Add("nfo-watcher-coverage");
         if(family is null||family.Profiles!=expected.Count||external is null||nativeMetadata is null||
@@ -617,6 +634,73 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             !(e.Season!=Guid.Empty&&e.Count==remote.Count+1&&e.Number>0&&remote.Episodes>=e.Number&&partial));
     }
 
+    // Recalculate the ordered pending report from the actual candidate
+    // traversal, durable history and verified archive, including unknowns.
+    // Candidate-set completeness / NFO identity still require separate proof.
+    internal static PendingOutputAudit VerifyPendingOutput(Scope scope,int linked,JsonElement header,
+        PendingProjectionInput pending,IReadOnlyDictionary<Guid,LocalWatchSource> authorized,
+        IReadOnlyDictionary<Guid,StoredViewingInput> durable,ViewingMalArchiveInput? archive,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(scope.IsShared||!HeaderScope(header,scope)||pending.Candidates.Count>FullProjectionCodec.MaxRows||
+           (linked<=0&&pending.Candidates.Count!=0))throw new InvalidDataException("United projected pending MAL differs from source");
+        var unknown=new Dictionary<Guid,int>();var seen=new HashSet<Guid>();
+        var output=new List<(string Title,Guid Id,object Row)>();
+        void Unknown(Guid root)=>unknown[root]=unknown.GetValueOrDefault(root)+1;
+        foreach(var c in pending.Candidates)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(!seen.Add(c.Id)||!authorized.TryGetValue(c.Id,out var identity)||identity.Root!=c.Root||
+               !identity.Anime||identity.Type!=c.Type||c.Type is not ("Movie" or "Season")||
+               !authorized.ContainsKey(c.Root)||c.Ambiguous&&(c.Type!="Season"||c.MalId is not >0)||
+               !identity.Mappings.Any(m=>m.Target==c.Id&&m.Type==c.Type&&m.MalId==c.MalId))
+                throw new InvalidDataException("United pending MAL candidate differs from source");
+            if(c.Type=="Season"&&(c.Ambiguous||c.MalId is not >0)){Unknown(c.Root);continue;}
+            if(c.MalId is not >0)continue;
+            var saved=durable.GetValueOrDefault(c.Id);var local=saved?.Viewing;
+            if(local is null||!local.Activity)continue;
+            MalViewingProgress? remote=null;
+            if(archive?.Account==linked)
+            {
+                if(archive.Progress.TryGetValue(c.MalId.Value,out var cached))remote=cached;
+                else if(archive.Complete)remote=new(0,null,false,"not_in_list");
+            }
+            if(remote is null){Unknown(c.Root);continue;}
+            var reasons=PendingReasons(local,remote,saved!.Entries);
+            if(reasons.Length==0)continue;
+            output.Add((c.Title,c.Id,new{id=c.Id,scopeId=c.Id,type=c.Type,title=c.Title,malId=c.MalId.Value,
+                local=new{state=local.State,count=local.Count,round=local.Round,watched=local.Watched,total=local.Total,localActivity=local.Activity,cycle=local.Cycle},
+                remote=new{count=remote.Count,episodes=remote.Episodes,rewatching=remote.Rewatching,status=remote.Status},reasons}));
+        }
+        var actual=CGet(header,"pendingMal");
+        var expected=JsonSerializer.SerializeToElement(new{items=output.OrderBy(x=>x.Title,StringComparer.CurrentCultureIgnoreCase).ThenBy(x=>x.Id).Select(x=>x.Row).ToArray(),
+            count=output.Count,unknown=unknown.Values.Sum(),connected=linked>0});
+        if(!JsonElement.DeepEquals(actual,expected)||unknown.Count!=pending.UnknownByRoot.Count||
+           unknown.Any(x=>pending.UnknownByRoot.GetValueOrDefault(x.Key)!=x.Value))
+            throw new InvalidDataException("United projected pending MAL differs from source");
+        return new(pending.Candidates.Count,output.Count,unknown.Values.Sum(),linked>0,ReceiptDigest(CanonicalFamilyRow(actual,PendingReportBytes)));
+    }
+    internal static string[] PendingReasons(ViewingSummaryInput local,MalViewingProgress remote,IEnumerable<ViewingEntryInput> entries)
+    {
+        if(!local.Activity)return [];
+        var reasons=new List<string>();
+        if(remote.Status=="not_in_list"&&(local.State!="unwatched"||local.Count>0))reasons.Add("Brak wpisu w MAL");
+        if(local.Count>remote.Count)reasons.Add(local.Count>1?"Ukończono ponowne oglądanie":"Ukończono oglądanie");
+        if(local.State=="watched"&&local.Count>=remote.Count&&remote.Status!="completed"&&!remote.Rewatching)reasons.Add("Status ukończenia");
+        if(local.State=="started"&&local.Count==0&&remote.Status=="plan_to_watch")reasons.Add("Rozpoczęto oglądanie");
+        var partial=remote.Rewatching||remote.Status is "watching" or "on_hold" or "dropped";
+        if(local.State!="unwatched"&&local.Count>=remote.Count)
+        {
+            if(remote.Episodes is int n&&(partial||local.Count==0||local.State=="watched")&&local.Watched>n)
+                reasons.Add("Rozbieżność liczby odcinków");
+            if(local.Count<=remote.Count&&!reasons.Contains("Rozbieżność liczby odcinków")&&
+               entries.Any(e=>e.State=="watched"&&e.Count>remote.Count&&
+                  !(e.Season!=Guid.Empty&&e.Count==remote.Count+1&&e.Number>0&&remote.Episodes>=e.Number&&partial)))
+                reasons.Add(local.Count>0?"Postęp ponownego oglądania":"Rozbieżność liczby odcinków");
+        }
+        return reasons.Distinct().ToArray();
+    }
+
     internal static ViewingProjectionAudit VerifyViewingConsumption(SqliteConnection db,SqliteTransaction tx,Scope scope,
         JsonElement header,IEnumerable<JsonElement> rows,ViewingProjectionInput input,int linked,CancellationToken cancel)
     {
@@ -764,7 +848,8 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         }
         if(!media.SetEquals(input.Facts.Keys)||!media.SetEquals(input.Local.Keys))
             throw new InvalidDataException("United projected viewing coverage differs from source");
-        return new(media.Count,withHistory,withSearch,mappings,comparisons,unknown,outside,overrides,linked==0&&input.Archive is not null);
+        var pending=input.Pending is null?null:VerifyPendingOutput(scope,linked,header,input.Pending,input.Local,durable,input.Archive,cancel);
+        return new(media.Count,withHistory,withSearch,mappings,comparisons,unknown,outside,overrides,linked==0&&input.Archive is not null,pending);
     }
 
     // Same transaction as StageUnsealedReadIndices. No state/cursor mutation,

@@ -2495,11 +2495,20 @@ public sealed partial class MisioFlixCatalogService
         }
         // A finale can credit skipped episodes locally. Native Jellyfin may still
         // advertise their old resume points. Keep unknown/new episodes eligible.
-        result.RemoveAll(x=>Guid.TryParse(x.id,out var id) && _library.GetItemById(id) is BaseItem media && _history.IsLocallyWatched(Guid.Parse(userId),media
-#if UNITED_ENGINE_DEVELOPMENT
-            ,requireComplete:observation is not null
+        #if UNITED_ENGINE_DEVELOPMENT
+        var watchedForReplay=observation is null?null:new Dictionary<Guid,bool>();
 #endif
-            ));
+        result.RemoveAll(x=>{
+            var watched=Guid.TryParse(x.id,out var id) && _library.GetItemById(id) is BaseItem media && _history.IsLocallyWatched(Guid.Parse(userId),media
+#if UNITED_ENGINE_DEVELOPMENT
+                ,requireComplete:observation is not null
+#endif
+                );
+#if UNITED_ENGINE_DEVELOPMENT
+            if(watchedForReplay is not null)watchedForReplay.Add(id,watched);
+#endif
+            return watched;
+        });
         // Apply after local round candidates have replaced native entries.
         // A local NextUp can supersede an obsolete native resume; filtering it
         // earlier would incorrectly resurrect the old position.
@@ -2560,8 +2569,13 @@ public sealed partial class MisioFlixCatalogService
         result = result.Where(x => includeRemoved || !removed.TryGetValue(NormalizedId(x.catalog_id), out var state)
             || (DateTimeOffset.TryParse(x.last_played, out var latest)
                 && latest.ToUniversalTime() > state.removedAtUtc)).ToList();
-        return new ResumeResponse(result.Where(x => !hiddenKeys.Contains(NormalizedId(x.catalog_id))).ToList(),
+        var response=new ResumeResponse(result.Where(x => !hiddenKeys.Contains(NormalizedId(x.catalog_id))).ToList(),
             result.Where(x => hiddenKeys.Contains(NormalizedId(x.catalog_id))).ToList());
+#if UNITED_ENGINE_DEVELOPMENT
+        if(observation is not null&&!observation.VerifyReplay(Guid.Parse(userId),watchedForReplay!,JsonSerializer.SerializeToElement(response),cancel))
+            throw new InvalidOperationException("United independent resume replay differs");
+#endif
+        return response;
     }
 
     public async Task HideResumeForAuthenticatedUserAsync(HttpRequest caller, Guid catalogId,

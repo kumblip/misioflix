@@ -111,10 +111,17 @@ public sealed partial class MisioFlixCatalogService
                 if(!allowed.TryGetValue(season.SeriesId,out var parentRow))continue;
                 title=Text(Get(parentRow,"Name"))+" — "+title;
                 if(!seasonsByRoot.TryGetValue(season.SeriesId,out var siblings))seasonsByRoot[season.SeriesId]=siblings=united is null?ViewingSeasons(uid,season.SeriesId):UnitedSeasons(united,uid,season.SeriesId).OfType<Season>().Where(x=>x.SeriesId==season.SeriesId).ToArray();
-                if(mid is >0 && siblings.Count(x=>ReadNfo(x.Path,"Season",true)?.MalId==mid)>1){Unknown(item);continue;}
+                var ambiguous=mid is >0 && siblings.Count(x=>ReadNfo(x.Path,"Season",true)?.MalId==mid)>1;
+#if UNITED_ENGINE_DEVELOPMENT
+                united?.PendingCandidates?.Add(new(id,season.SeriesId,type,title,mid,ambiguous));
+#endif
+                if(ambiguous){Unknown(item);continue;}
                 // Unknown season identity stays unknown; never direct the editor to the parent.
                 if(mid is not >0){Unknown(item);continue;}
             }
+#if UNITED_ENGINE_DEVELOPMENT
+            if(item is Movie)united?.PendingCandidates?.Add(new(id,id,type,title,mid,false));
+#endif
             if(mid is not >0)continue;
             var local=united is null?_history.ReadViewingHistory(user,item,false)?.summary:united.Summary(_history,user,item);
             if(local is null||!local.localActivity)continue;

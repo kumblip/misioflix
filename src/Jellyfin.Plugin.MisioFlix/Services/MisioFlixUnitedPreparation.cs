@@ -117,6 +117,9 @@ public sealed partial class MisioFlixCatalogService
             "United projected viewing coverage differs from source"=>"viewing-coverage",
             "United preparation coverage mismatch"=>"coverage-mismatch",
             "United projected resume differs from observed output"=>"resume-output-projection",
+            "United independent resume replay differs"=>"resume-replay",
+            "United projected pending MAL differs from source"=>"pending-mal-output",
+            "United pending MAL candidate differs from source"=>"pending-mal-candidate",
             "Missing United card"=>"missing-card",
             _=>null
         };
@@ -211,7 +214,7 @@ public sealed partial class MisioFlixCatalogService
                     if(profileNfoPaths.Count>SharedExternalInventory.Limit)throw new IOException("United NFO path budget exceeded");
                     externalSources.Add(new{profile,nfoCandidates=external.Nfo.Candidates,nfoPresent=external.Nfo.Present,languageRecords=external.Language.Count,languageFilePresent=external.Language.FilePresent});
                     nativeFamilies.Add(new{profile,episodes=family.Episodes,collectionRoots=family.CollectionRoots,collectionEdges=family.CollectionEdges});
-                    nativeResume.Add(new{profile,resumeRows=resume.ResumeRows,fallbackRows=resume.FallbackRows,nextUpRows=resume.NextUpRows,historyCandidates=resume.HistoryCandidates,historyAuthorized=resume.HistoryAuthorized,hiddenRoots=resume.HiddenRoots,removedRoots=resume.RemovedRoots});
+                    nativeResume.Add(new{profile,resumeRows=resume.ResumeRows,fallbackRows=resume.FallbackRows,nextUpRows=resume.NextUpRows,historyCandidates=resume.HistoryCandidates,historyAuthorized=resume.HistoryAuthorized,hiddenRoots=resume.HiddenRoots,removedRoots=resume.RemovedRoots,replayVerified=resume.ReplayVerified});
 #endif
                     sharedInput.Reuse=true;
                     // A change of linked account during preparation must not mark the new account ready.
@@ -402,6 +405,14 @@ public sealed partial class MisioFlixCatalogService
                         malMappings=privateConsumption.Sum(x=>x.Viewing?.MalMappings??0),malComparisons=privateConsumption.Sum(x=>x.Viewing?.MalComparisons??0),
                         unknownComparisons=privateConsumption.Sum(x=>x.Viewing?.UnknownComparisons??0),unprojectedMappings=privateConsumption.Sum(x=>x.Viewing?.UnprojectedMappings??0),
                         resumeOverrides=privateConsumption.Sum(x=>x.Viewing?.ResumeOverrides??0),historicalArchiveProfiles=privateConsumption.Count(x=>x.Viewing?.HistoricalArchive==true)
+                    },
+                    pendingMalOutput=sharedFamily is null?null:new
+                    {
+                        profiles=privateConsumption.Count(x=>x.Viewing?.Pending is not null),
+                        candidates=privateConsumption.Sum(x=>x.Viewing?.Pending?.Candidates??0),
+                        items=privateConsumption.Sum(x=>x.Viewing?.Pending?.Items??0),
+                        unknown=privateConsumption.Sum(x=>x.Viewing?.Pending?.Unknown??0),
+                        connectedProfiles=privateConsumption.Count(x=>x.Viewing?.Pending?.Connected==true)
                     },
                     resumeOutput=sharedFamily is null?null:new
                     {

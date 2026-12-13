@@ -58,11 +58,11 @@ internal sealed record ResumeVisibilityInput(IReadOnlyCollection<Guid> Hidden,IR
 }
 
 internal sealed record NativeResumeEvidence(Scope Scope,int ResumeRows,int FallbackRows,int NextUpRows,int HistoryCandidates,
-    int HistoryAuthorized,int HiddenRoots,int RemovedRoots,string Fingerprint);
+    int HistoryAuthorized,int HiddenRoots,int RemovedRoots,string Fingerprint,bool ReplayVerified=false);
 
 // Receipts of the actual consumed native pages and local visibility inputs.
 // No credential, raw media DTO, checkpoint, or authorization grant is retained.
-internal sealed class NativeResumeObservation(Scope scope)
+internal sealed class NativeResumeObservation(Scope scope,Func<Guid,Guid?>? resolveSeries=null)
 {
     private sealed class Traversal(int total)
     {
@@ -71,6 +71,58 @@ internal sealed class NativeResumeObservation(Scope scope)
         internal readonly List<string> Pages=new();
         internal int Offset;
         internal bool Ended;
+    }
+    // Only the administrative producer enables replay. Keep a bounded, typed
+    // request-local projection of the native fields, never raw DTOs or tokens.
+    private sealed record ReplayRow(string id,string catalog_id,double progress_percent,int? season,int? episode,
+        bool next_up,long position_ticks,string resume_type,string last_played);
+    private readonly List<ReplayRow> _replay=new();
+    private readonly HashSet<Guid> _replayRoots=new();
+    private ResumeVisibilityInput? _replayVisibility;
+    private bool _replayVerified;
+    private static double Numeric(JsonElement v)=>v.ValueKind==JsonValueKind.Number&&v.TryGetDouble(out var n)?n:0;
+    private static string TextValue(JsonElement v)=>v.ValueKind==JsonValueKind.String?v.GetString()??"":v.ValueKind==JsonValueKind.Number?v.ToString():"";
+    private static int? Positive(JsonElement v)=>v.ValueKind==JsonValueKind.Number&&v.TryGetInt32(out var n)&&n>0?n:null;
+    private ReplayRow? ReplayNative(JsonElement row,bool next)
+    {
+        var id=TextValue(Field(row,"Id"));var type=TextValue(Field(row,"Type"));
+        var root=type=="Movie"?id:TextValue(Field(row,"SeriesId"));
+        if(type=="Episode"&&!Guid.TryParse(root,out _))
+            root=resolveSeries!(Guid.Parse(id))?.ToString("N")??"";
+        if(!Guid.TryParse(root,out var parent)||parent==Guid.Empty)return null;
+        var data=Field(row,"UserData");
+        var position=Numeric(Field(data,"PlaybackPositionTicks"));var duration=Numeric(Field(row,"RunTimeTicks"));
+        var percent=Numeric(Field(data,"PlayedPercentage"));
+        if(percent<=0&&duration>0)percent=100.0*position/duration;
+        if(percent<=0&&position>0)percent=1;
+        if(!next&&(percent<=0||percent>=100))return null;
+        return new(id,root,Math.Round(Math.Clamp(percent,0,100),1),Positive(Field(row,"ParentIndexNumber")),
+            Positive(Field(row,"IndexNumber")),next,(long)position,type,TextValue(Field(data,"LastPlayedDate")));
+    }
+    private void AddReplay(ReplayRow? row)
+    {
+        if(row is not null&&_replayRoots.Add(Guid.Parse(row.catalog_id)))_replay.Add(row);
+    }
+    internal bool VerifyReplay(Guid profile,IReadOnlyDictionary<Guid,bool> locallyWatched,JsonElement output,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(resolveSeries is null||!Current(profile)||_replayVerified||_replayVisibility is null||
+           !_historySet||!_checkedHistory.SetEquals(_history.Keys)||!_fallbackRequired.HasValue||
+           _queries.Values.Any(q=>!q.Ended)||!_queries.ContainsKey(NativeResumeKind.NextUp)||
+           !locallyWatched.Keys.ToHashSet().SetEquals(_replay.Select(x=>Guid.Parse(x.id))))return Refuse();
+        var hidden=_replayVisibility.Hidden.ToHashSet();
+        var items=new List<ReplayRow>();var invisible=new List<ReplayRow>();
+        foreach(var row in _replay)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(locallyWatched[Guid.Parse(row.id)])continue;
+            var root=Guid.Parse(row.catalog_id);
+            if(_replayVisibility.Removed.TryGetValue(root,out var removed)&&
+                (!DateTimeOffset.TryParse(row.last_played,out var last)||last<=removed.RemovedAtUtc))continue;
+            (hidden.Contains(root)?invisible:items).Add(row);
+        }
+        if(!JsonElement.DeepEquals(output,JsonSerializer.SerializeToElement(new{items,hidden=invisible})))return Refuse();
+        _replayVerified=true;return true;
     }
     private readonly Dictionary<NativeResumeKind,Traversal> _queries=new();
     private readonly Dictionary<Guid,ResumeHistoryInput> _history=new();
@@ -115,6 +167,7 @@ internal sealed class NativeResumeObservation(Scope scope)
         {
             cancel.ThrowIfCancellationRequested();
             if(!ValidRow(row,kind==NativeResumeKind.NextUp,out var id)||!query.Seen.Add(id))return Refuse();
+            if(resolveSeries is not null)AddReplay(ReplayNative(row,kind==NativeResumeKind.NextUp));
         }
         query.Pages.Add(Digest(new{offset,count,items}));query.Offset+=length;
         if(length==0){query.Ended=true;query.Seen.Clear();}
@@ -124,6 +177,7 @@ internal sealed class NativeResumeObservation(Scope scope)
     {
         if(!Current(profile)||_fallbackRequired.HasValue||!_queries.TryGetValue(NativeResumeKind.Resume,out var query)||!query.Ended)
             return Refuse();
+        if(resolveSeries is not null&&required!=(_replay.Count==0))return Refuse();
         _fallbackRequired=required;return true;
     }
     internal bool SetHistory(Guid profile,IReadOnlyCollection<ResumeHistoryInput> candidates,CancellationToken cancel=default)
@@ -151,6 +205,16 @@ internal sealed class NativeResumeObservation(Scope scope)
         {
             cancel.ThrowIfCancellationRequested();
             if(!ValidRow(row,false,out var id)||!wanted.Contains(id)||!seen.Add(id))return Refuse();
+            if(resolveSeries is not null&&ReplayNative(row,true) is { } entry&&_history[id] is { } candidate&&Guid.Parse(entry.catalog_id)==candidate.Catalog)
+            {
+                var duration=Numeric(Field(row,"RunTimeTicks"));
+                var position=candidate.Position;
+                var replacement=entry with{position_ticks=position,next_up=position<=0,
+                    progress_percent=position>0?(duration>0?Math.Round(Math.Clamp(100*position/duration,0,99.9),1):1):0,
+                    last_played=candidate.LastPlayback.ToString("O",System.Globalization.CultureInfo.InvariantCulture)};
+                _replay.RemoveAll(x=>Guid.Parse(x.catalog_id)==candidate.Catalog);
+                _replayRoots.Remove(candidate.Catalog);AddReplay(replacement);
+            }
         }
         // Missing IDs are a positively counted, authorized absence, not a
         // synthetic native row for a deleted or inaccessible history item.
@@ -164,12 +228,14 @@ internal sealed class NativeResumeObservation(Scope scope)
            value.Hidden.Any(id=>id==Guid.Empty)||value.Hidden.Distinct().Count()!=value.Hidden.Count||
            value.Removed.Any(x=>x.Key==Guid.Empty||x.Value.ResumeId==Guid.Empty||x.Value.RemovedAtUtc==DateTimeOffset.MinValue))return Refuse();
         _hidden=value.Hidden.Count;_removed=value.Removed.Count;
+        if(resolveSeries is not null)_replayVisibility=new(value.Hidden.ToArray(),value.Removed.ToDictionary(x=>x.Key,x=>x.Value));
         _visibility=Digest(new{hidden=value.Hidden.Order(),removed=value.Removed.OrderBy(x=>x.Key)});
         return true;
     }
     internal NativeResumeEvidence? Seal()
     {
         if(!Current(scope.Profile)||!_fallbackRequired.HasValue||!_historySet||_visibility is null||
+           resolveSeries is not null&&!_replayVerified||
            !_queries.ContainsKey(NativeResumeKind.Resume)||!_queries.ContainsKey(NativeResumeKind.NextUp)||
            _queries.ContainsKey(NativeResumeKind.ResumableFallback)!=_fallbackRequired.Value||
            _queries.Values.Any(q=>!q.Ended)||!_checkedHistory.SetEquals(_history.Keys))return null;
@@ -178,6 +244,6 @@ internal sealed class NativeResumeObservation(Scope scope)
             _queries[NativeResumeKind.NextUp].Total,_history.Count,_authorized,_hidden,_removed,
             Digest(new{version="mf-native-resume-v1",server=scope.S,profile=scope.P,fallback=_fallbackRequired,
                 queries=_queries.OrderBy(x=>x.Key).Select(x=>new{kind=(int)x.Key,x.Value.Total,x.Value.Pages}),
-                history=_history.Values.OrderBy(x=>x.Item),historyPages=_historyPages,visibility=_visibility}));
+                history=_history.Values.OrderBy(x=>x.Item),historyPages=_historyPages,visibility=_visibility,replay=_replayVerified}),_replayVerified);
     }
 }
