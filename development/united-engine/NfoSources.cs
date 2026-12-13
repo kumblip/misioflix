@@ -1,21 +1,99 @@
+using Microsoft.Data.Sqlite;
+using System.Security.Cryptography;
+using System.Text.Json;
+
 namespace MisioFlix.United.Development;
 
 internal enum NfoDeliveryKind { Changed=1,Created=2,Deleted=3,Renamed=4,CoverageLost=5 }
+// StagedMatch is deliberately not authoritative, even if all keys match.
+internal enum NfoDeliveryClass { Unmapped=1,StagedMatch=2,Boundary=3,CoverageLost=4 }
+internal sealed record NfoDeliveryAudit(long Total,long Classified,long Legacy,long StagedMatches,long Unmapped,long Boundaries,long CoverageLost,string Fingerprint);
 
 internal sealed partial class EngineStore
 {
     // Bounded counters for actual callbacks. No raw paths or private data.
     // The counter and conservative server gap are one atomic transaction.
-    internal void RecordNfoDelivery(Guid server,NfoDeliveryKind kind)
+    internal void RecordNfoDelivery(Guid server,NfoDeliveryKind kind,string? key=null,string? oldKey=null,bool boundary=false)
     {
         var scope=new Scope(server,Guid.Empty);Validate(scope);
         if(!Enum.IsDefined(kind))throw new ArgumentException("Invalid NFO delivery kind");
         using var db=Open();using var tx=db.BeginTransaction(deferred:false);Ensure(db,tx,scope);
         Run(db,tx,"CREATE TABLE IF NOT EXISTS united_nfo_delivery(server TEXT NOT NULL,kind INTEGER NOT NULL,deliveries INTEGER NOT NULL CHECK(deliveries>0),PRIMARY KEY(server,kind)) WITHOUT ROWID");
+        Run(db,tx,"CREATE TABLE IF NOT EXISTS united_nfo_delivery_evidence(server TEXT NOT NULL,kind INTEGER NOT NULL,class INTEGER NOT NULL,deliveries INTEGER NOT NULL CHECK(deliveries>0),PRIMARY KEY(server,kind,class)) WITHOUT ROWID");
+        var classification=ClassifyNfoDelivery(db,tx,scope,kind,key,oldKey,boundary);
+        Run(db,tx,"INSERT INTO united_nfo_delivery_evidence(server,kind,class,deliveries) VALUES($s,$k,$c,1) ON CONFLICT(server,kind,class) DO UPDATE SET deliveries=deliveries+1",
+            ("$s",scope.S),("$k",(int)kind),("$c",(int)classification));
         Run(db,tx,EngineSql.ServerGap,("$s",scope.S),("$reason",(int)GapReason.Unknown));
         Run(db,tx,"INSERT INTO united_nfo_delivery(server,kind,deliveries) VALUES($s,$k,1) ON CONFLICT(server,kind) DO UPDATE SET deliveries=deliveries+1",
             ("$s",scope.S),("$k",(int)kind));
         tx.Commit();
+    }
+    private static bool NfoTableExists(SqliteConnection db,SqliteTransaction tx,string table)
+    {
+        using var c=Command(db,tx,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=$n",("$n",table));
+        return Convert.ToInt64(c.ExecuteScalar())==1;
+    }
+    private static bool NfoHash(string? value)=>value is {Length:64}&&value.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
+    private static NfoDeliveryClass ClassifyNfoDelivery(SqliteConnection db,SqliteTransaction tx,Scope scope,NfoDeliveryKind kind,
+        string? key,string? oldKey,bool boundary)
+    {
+        if(kind==NfoDeliveryKind.CoverageLost)return NfoDeliveryClass.CoverageLost;
+        if(boundary)return NfoDeliveryClass.Boundary;
+        if(!NfoHash(key)||kind==NfoDeliveryKind.Renamed&&!NfoHash(oldKey)||
+           !NfoTableExists(db,tx,"united_preparation_external_map"))return NfoDeliveryClass.Unmapped;
+        bool Matched(string hash)
+        {
+            // kind=1 is the staging NFO map; never consult it as an
+            // authoritative resolver. Empty/unknown roots are unresolved.
+            using var c=Command(db,tx,"SELECT root_id FROM united_preparation_external_map WHERE server=$s AND kind=1 AND source_key=$k LIMIT 4097",
+                ("$s",scope.S),("$k",hash));
+            using var r=c.ExecuteReader();int count=0;
+            while(r.Read())
+                if(++count>4096||!Guid.TryParseExact(r.GetString(0),"N",out var root)||root==Guid.Empty)return false;
+            return count>0;
+        }
+        return Matched(key!)&&(kind!=NfoDeliveryKind.Renamed||Matched(oldKey!))?NfoDeliveryClass.StagedMatch:NfoDeliveryClass.Unmapped;
+    }
+    // A fixed-size accounting snapshot. Legacy counters remain explicitly
+    // unclassified, not silently upgraded to verified event evidence.
+    internal static NfoDeliveryAudit ReadNfoDeliveryAudit(SqliteConnection db,SqliteTransaction tx,Scope scope)
+    {
+        Validate(scope);if(!scope.IsShared)throw new ArgumentException("NFO audit requires shared scope");
+        var totals=new long[5];var counts=new long[5,4];
+        if(NfoTableExists(db,tx,"united_nfo_delivery"))
+        {
+            using var c=Command(db,tx,"SELECT kind,deliveries FROM united_nfo_delivery WHERE server=$s",("$s",scope.S));
+            using var r=c.ExecuteReader();while(r.Read())
+            {
+                int k=r.GetInt32(0);long n=r.GetInt64(1);
+                if(k is <1 or >5||n<=0||totals[k-1]!=0)throw new InvalidDataException("Invalid NFO delivery accounting");
+                totals[k-1]=n;
+            }
+        }
+        if(NfoTableExists(db,tx,"united_nfo_delivery_evidence"))
+        {
+            using var c=Command(db,tx,"SELECT kind,class,deliveries FROM united_nfo_delivery_evidence WHERE server=$s",("$s",scope.S));
+            using var r=c.ExecuteReader();while(r.Read())
+            {
+                int k=r.GetInt32(0),j=r.GetInt32(1);long n=r.GetInt64(2);
+                if(k is <1 or >5||j is <1 or >4||n<=0||counts[k-1,j-1]!=0||
+                   (k==5)!=(j==4))throw new InvalidDataException("Invalid NFO delivery classification");
+                counts[k-1,j-1]=n;
+            }
+        }
+        var flat=new long[20];long total=0,classified=0;var byClass=new long[4];
+        checked
+        {
+            for(int k=0;k<5;k++)
+            {
+                total+=totals[k];long subtotal=0;
+                for(int j=0;j<4;j++){var n=counts[k,j];flat[k*4+j]=n;subtotal+=n;byClass[j]+=n;}
+                if(subtotal>totals[k])throw new InvalidDataException("NFO delivery classification exceeds total");
+                classified+=subtotal;
+            }
+        }
+        var fingerprint=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new{version="mf-nfo-delivery-v1",server=scope.S,totals,counts=flat}))).ToLowerInvariant();
+        return new(total,classified,total-classified,byClass[1],byClass[0],byClass[2],byClass[3],fingerprint);
     }
     internal long NfoDeliveryCount(Guid server,NfoDeliveryKind kind)
     {
@@ -56,9 +134,9 @@ internal sealed partial class EngineStore
 }
 internal sealed partial class EventIngress
 {
-    internal IngressResult ObserveNfoDelivery(NfoDeliveryKind kind)=>Run(()=>
+    internal IngressResult ObserveNfoDelivery(NfoDeliveryKind kind,string? key=null,string? oldKey=null,bool boundary=false)=>Run(()=>
     {
-        store.RecordNfoDelivery(server,kind);_gaps++;return IngressResult.Gap;
+        store.RecordNfoDelivery(server,kind,key,oldKey,boundary);_gaps++;return IngressResult.Gap;
     });
     internal IngressResult Nfo(IReadOnlyCollection<ItemAddress> addresses)=>Run(()=>
     {

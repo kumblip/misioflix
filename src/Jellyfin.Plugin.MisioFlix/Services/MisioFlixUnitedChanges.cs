@@ -281,7 +281,17 @@ public sealed class MisioFlixUnitedChanges : IHostedService
             WatcherChangeTypes.Renamed=>NfoDeliveryKind.Renamed,
             _=>NfoDeliveryKind.CoverageLost
         };
-        NfoDelivery(kind);
+        // Hash only actual NFO paths with the same canonicalization as the
+        // staging inventory. A crossing rename or unknown directory event
+        // remains a boundary; no raw path enters the journal.
+        string? Key(string path)
+        {
+            try{return NfoContentObservation.PathDigest(path);}
+            catch(Exception ex) when(ex is IOException or ArgumentException or NotSupportedException){return null;}
+        }
+        var key=Key(args.FullPath);
+        var oldKey=args is RenamedEventArgs rename?Key(rename.OldFullPath):null;
+        CurrentIngress?.ObserveNfoDelivery(kind,key,oldKey,key is null||kind==NfoDeliveryKind.Renamed&&oldKey is null);
 #endif
     }
     public MisioFlixUnitedChanges(ILibraryManager library,IUserDataManager data,IUserManager users,ICollectionManager collections,IApplicationPaths paths

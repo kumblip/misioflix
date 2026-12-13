@@ -14,7 +14,7 @@ internal sealed record FinalPreparationManifest(int Version,Guid Server,State Sh
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     string? StagedContentHash=null);
 internal sealed record FinalPreparationAudit(int Profiles,int FamilyNodes,int MetadataRecords,int ExternalEdges,int FolderChecks,
-    long PrivateEdges,int Blockers,string Fingerprint);
+    long PrivateEdges,int Blockers,string Fingerprint,NfoDeliveryAudit? NfoDelivery=null);
 internal sealed record CheckpointPublicationGate(string Status,bool ManifestCurrent,bool PublicationAllowed,int Profiles,string? Fingerprint,string[] Blockers);
 
 internal sealed partial class EngineStore
@@ -123,7 +123,10 @@ internal sealed partial class EngineStore
             if(bytes>512L*1024*1024)throw new InvalidDataException("United final content audit byte budget exceeded");
             hash.AppendData(data);
         }
-        Add("mf-final-preparation-content-v1");
+        Add("mf-final-preparation-content-v2");
+        // Bind the durable callback accounting, not an assertion that all
+        // filesystem changes generated callbacks.
+        Add(ReadNfoDeliveryAudit(db,tx,scope).Fingerprint);
         void ReadTable(string label,string sql,params (string,object)[] parameters)
         {
             Add(label);
@@ -304,6 +307,7 @@ internal sealed partial class EngineStore
         VerifyFinalRows(db,tx,"SELECT payload,payload_hash FROM united_preparation_final_audit WHERE server=$s",new[]{(payload,fingerprint)},
             r=>(r.GetString(0),r.GetString(1)),cancel,("$s",scope.S));
         if(!stillCurrent()||Read(db,tx,scope)!=expected)throw new InvalidDataException("United final preparation superseded");
-        return new(profiles.Count,family.Nodes.Length,metadata.Records,external.Edges.Length,external.Summary.FolderChecks,privateEdges,coverage.Blockers.Length,fingerprint);
+        return new(profiles.Count,family.Nodes.Length,metadata.Records,external.Edges.Length,external.Summary.FolderChecks,privateEdges,coverage.Blockers.Length,fingerprint,
+            ReadNfoDeliveryAudit(db,tx,scope));
     }
 }

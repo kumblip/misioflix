@@ -335,24 +335,25 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  console.log('MF_LIVE_JOURNAL_RESTART '+JSON.stringify({retainedNativeEvents:afterRestart.events.length,gap:true}));
  // Actual file notification from a configured isolated watcher root.
  const sharedProfile='0'.repeat(32);
- function nfoDelivery(kind){
+ function nfoDelivery(kind,classification=null){
   return Number(execFileSync('sudo',['python3','-c',[
    'import glob,sqlite3,sys',
    'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',
    'with sqlite3.connect("file:"+files[0]+"?mode=ro",uri=True) as db:',
    ' row=db.execute("SELECT deliveries FROM united_nfo_delivery WHERE server=? AND kind=?",(sys.argv[2],int(sys.argv[3]))).fetchone() if db.execute("SELECT count(*) FROM sqlite_master WHERE name=\'united_nfo_delivery\'").fetchone()[0] else None',
+   ' if sys.argv[4]: row=db.execute("SELECT deliveries FROM united_nfo_delivery_evidence WHERE server=? AND kind=? AND class=?",(sys.argv[2],int(sys.argv[3]),int(sys.argv[4]))).fetchone() if db.execute("SELECT count(*) FROM sqlite_master WHERE name=\\'united_nfo_delivery_evidence\\'").fetchone()[0] else None',
    ' print(row[0] if row else 0)'
-  ].join('\n'),process.env.MF_LIVE_WORK,server,String(kind)],{encoding:'utf8'}));
+  ].join('\n'),process.env.MF_LIVE_WORK,server,String(kind),classification===null?'':String(classification)],{encoding:'utf8'}));
  }
  const beforeNfo=ownedAudit(sharedProfile).state;
- const createdBefore=nfoDelivery(2);
+ const createdBefore=nfoDelivery(2),unmappedBefore=nfoDelivery(2,1);
  const nfoDir=path.join(process.env.MF_LIVE_WORK,'media','nfo-watch');
  const nfoPath=path.join(nfoDir,'coverage.nfo');
  require('node:fs').writeFileSync(nfoPath,'<movie><title>Coverage fixture</title></movie>');
- const nfoAfter=await wait('NFO durable shared gap',async()=>{const x=ownedAudit(sharedProfile).state;return x&&x[0]>beforeNfo[0]&&x[3]===1&&x[4]===4&&nfoDelivery(2)>createdBefore?x:null;},15000);
- const renamedBefore=nfoDelivery(4);
+ const nfoAfter=await wait('NFO durable shared gap',async()=>{const x=ownedAudit(sharedProfile).state;return x&&x[0]>beforeNfo[0]&&x[3]===1&&x[4]===4&&nfoDelivery(2)>createdBefore&&nfoDelivery(2,1)>unmappedBefore?x:null;},15000);
+ const renamedBefore=nfoDelivery(4),boundaryBefore=nfoDelivery(4,3);
  require('node:fs').renameSync(nfoPath,path.join(nfoDir,'coverage.txt'));
- await wait('NFO rename out of extension',async()=>{const x=ownedAudit(sharedProfile).state;return x&&x[0]>nfoAfter[0]&&x[3]===1&&nfoDelivery(4)>renamedBefore?x:null;},15000);
+ await wait('NFO rename out of extension',async()=>{const x=ownedAudit(sharedProfile).state;return x&&x[0]>nfoAfter[0]&&x[3]===1&&nfoDelivery(4)>renamedBefore&&nfoDelivery(4,3)>boundaryBefore?x:null;},15000);
  const beforeLang=ownedAudit(sharedProfile).state;
  await post('/MisioFlix/api/language-flags/refresh',undefined,admin.token);
  const afterLang=ownedAudit(sharedProfile).state;
@@ -691,6 +692,12 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.ok(!fs.existsSync(path.join(animeRoot,'MF NFO Absent','MF NFO Absent.nfo')));
  const animePrepared=(await prepareStable('strict NFO projection',true)).data;
  const nfoAudit=animePrepared.checkpointReadiness.nfoProjection;
+ const deliveryAudit=animePrepared.checkpointReadiness.nfoDelivery;
+ assert.equal(deliveryAudit.total,deliveryAudit.classified+deliveryAudit.legacy);
+ assert.equal(deliveryAudit.classified,deliveryAudit.stagedMatches+deliveryAudit.unmapped+deliveryAudit.boundaries+deliveryAudit.coverageLost);
+ assert.equal(deliveryAudit.authoritative,false);assert.equal(deliveryAudit.legacy,0);
+ assert.ok(deliveryAudit.unmapped>0&&deliveryAudit.boundaries>0);
+ console.log('MF_LIVE_NFO_DELIVERY_AUDIT '+JSON.stringify(deliveryAudit));
  assert.equal(nfoAudit.catalogRows,2);assert.equal(nfoAudit.cards,2);
  assert.equal(nfoAudit.present,2);assert.equal(nfoAudit.missing,2);
  assert.equal(nfoAudit.malAirCandidates,0);assert.equal(nfoAudit.malAirEnriched,0);
@@ -708,6 +715,15 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  const animeRestricted=(await sync(limited,server,null,{fresh:true,label:'anime-nfo-restricted'})).state;
  assert.ok(!rows(animeRestricted).some(r=>r.id===presentId||r.id===absentId),'restricted anime leaked');
  console.log('MF_LIVE_NFO_PROJECTION '+JSON.stringify({...nfoAudit,restricted:true,authoritative:false}));
+ // The already observed actual NFO path should be recognized by the
+ // staged map. A whitespace-only change preserves semantic fixture values.
+ const matchedBefore=nfoDelivery(1,2),matchedState=ownedAudit(sharedProfile).state;
+ fs.appendFileSync(path.join(animeRoot,'MF NFO Present','MF NFO Present.nfo'),'\n');
+ await wait('known NFO callback accounting',async()=>{
+   const state=ownedAudit(sharedProfile).state;
+   return state&&state[0]>matchedState[0]&&state[3]===1&&nfoDelivery(1,2)>matchedBefore;
+ },15000);
+ console.log('MF_LIVE_NFO_KNOWN_DELIVERY '+JSON.stringify({matched:true,sharedGap:true,authoritative:false}));
  // Real authenticated Jellyfin playback reporting, on a separate CI
  // session. Never insert a history row or manufacture a playback date.
  const playbackAuth=token=>auth(token).replace('DeviceId="mf-live-test"','DeviceId="mf-live-playback"');

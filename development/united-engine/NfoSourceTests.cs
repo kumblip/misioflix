@@ -65,6 +65,36 @@ internal static class NfoSourceTests
             "rename is separately retained");
         Check(store.NfoDeliveryCount(other.Server,NfoDeliveryKind.Created)==0&&store.GetState(other)==otherBefore,
             "delivery accounting isolated by server");
+        // Synthetic staging map, not a published dependency baseline.
+        var dbPath=Path.Combine(directory,"nfo-source.db");
+        using var db=new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={dbPath};Pooling=False");db.Open();
+        void Sql(string sql){using var c=db.CreateCommand();c.CommandText=sql;c.ExecuteNonQuery();}
+        var keyA=new string('a',64);var keyB=new string('b',64);var keyC=new string('c',64);
+        Sql("CREATE TABLE united_preparation_external_map(server TEXT,kind INTEGER,source_key TEXT,root_id TEXT);");
+        Sql($"INSERT INTO united_preparation_external_map VALUES('{a.S}',1,'{keyA}','{first:N}'),('{a.S}',1,'{keyB}','{second:N}'),('{a.S}',1,'{keyC}','{Guid.Empty:N}');");
+        NfoDeliveryAudit Audit(){using var tx=db.BeginTransaction(deferred:true);return EngineStore.ReadNfoDeliveryAudit(db,tx,a.Shared);}
+        var prior=Audit();
+        Check(prior is {Total:2,Classified:2,Legacy:0,Unmapped:2},"delivery classification covers earlier callbacks without keys");
+        Check(ingress.ObserveNfoDelivery(NfoDeliveryKind.Changed,keyA)==IngressResult.Gap&&Audit().StagedMatches==1,
+            "known staging key remains conservative gap");
+        Check(ingress.ObserveNfoDelivery(NfoDeliveryKind.Renamed,keyB,keyA)==IngressResult.Gap&&Audit().StagedMatches==2,
+            "rename matches both staged keys");
+        Check(ingress.ObserveNfoDelivery(NfoDeliveryKind.Renamed,keyB,new string('d',64))==IngressResult.Gap&&Audit().Unmapped==3,
+            "rename with missing old key remains unmapped");
+        Check(ingress.ObserveNfoDelivery(NfoDeliveryKind.Changed,keyC)==IngressResult.Gap&&Audit().Unmapped==4,
+            "empty family root never matches");
+        Check(ingress.ObserveNfoDelivery(NfoDeliveryKind.Renamed,keyA,boundary:true)==IngressResult.Gap&&Audit().Boundaries==1,
+            "extension or directory boundary retained");
+        Check(ingress.ObserveNfoDelivery(NfoDeliveryKind.CoverageLost)==IngressResult.Gap&&Audit().CoverageLost==1,
+            "watcher coverage loss retained separately");
+        var classified=Audit();
+        Check(classified.Total==classified.Classified&&classified.Legacy==0&&classified.Fingerprint!=prior.Fingerprint&&store.GetState(b).Gap,
+            "audit binds exact classified callbacks without granting authority");
+        Sql($"UPDATE united_nfo_delivery SET deliveries=deliveries+1 WHERE server='{a.S}' AND kind=1");
+        Check(Audit().Legacy==1,"legacy unclassified count remains explicit");
+        Sql($"UPDATE united_nfo_delivery_evidence SET deliveries=deliveries+100 WHERE server='{a.S}' AND kind=1");
+        bool corrupt=false;try{_=Audit();}catch(InvalidDataException){corrupt=true;}
+        Check(corrupt,"impossible delivery classification rejected");
         ingress.Stop();
         Check(ingress.ObserveNfoDelivery(NfoDeliveryKind.Deleted)==IngressResult.Offline&&store.NfoDeliveryCount(server,NfoDeliveryKind.Deleted)==0,
             "offline delivery cannot claim success");

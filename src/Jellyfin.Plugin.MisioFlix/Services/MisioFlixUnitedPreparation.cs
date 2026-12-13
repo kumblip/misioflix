@@ -525,6 +525,12 @@ public sealed partial class MisioFlixCatalogService
                         crossChecked=coverage.CrossChecked,blockers=coverage.Blockers
                     },
                     blockers=complete&&coverage is not null?coverage.Blockers:new[]{"preparation-incomplete","source-consumption-proof","shared-metadata-coverage","authoritative-publication-not-integrated"},
+                    nfoDelivery=!complete||finalAudit?.NfoDelivery is not { } delivery?null:new
+                    {
+                        total=delivery.Total,classified=delivery.Classified,legacy=delivery.Legacy,
+                        stagedMatches=delivery.StagedMatches,unmapped=delivery.Unmapped,boundaries=delivery.Boundaries,
+                        coverageLost=delivery.CoverageLost,fingerprint=delivery.Fingerprint,authoritative=false
+                    },
                     nfoWatchers=watcherCoverage is null?null:new
                     {
                         registrationCurrent=watcherCoverage.RegistrationCurrent,roots=watcherCoverage.Roots,
