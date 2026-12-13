@@ -848,8 +848,8 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         }
         if(!media.SetEquals(input.Facts.Keys)||!media.SetEquals(input.Local.Keys))
             throw new InvalidDataException("United projected viewing coverage differs from source");
-        var pending=input.Pending is null?null:VerifyPendingOutput(scope,linked,header,input.Pending,input.Local,durable,input.Archive,cancel);
-        return new(media.Count,withHistory,withSearch,mappings,comparisons,unknown,outside,overrides,linked==0&&input.Archive is not null,pending);
+        var pendingAudit=input.Pending is null?null:VerifyPendingOutput(scope,linked,header,input.Pending,input.Local,durable,input.Archive,cancel);
+        return new(media.Count,withHistory,withSearch,mappings,comparisons,unknown,outside,overrides,linked==0&&input.Archive is not null,pendingAudit);
     }
 
     // Same transaction as StageUnsealedReadIndices. No state/cursor mutation,
