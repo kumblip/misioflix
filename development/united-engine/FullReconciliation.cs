@@ -254,6 +254,23 @@ internal sealed partial class EngineStore
     // gap (ordinary incremental Capture intentionally refuses that case).
     internal const int FullServerProfileLimit=64;
     internal const long FullServerBytesLimit=2*FullProjectionCodec.MaxSnapshotBytes;
+    // The durable registry is a conservative lower bound on host coverage.
+    // Never silently omit a registered profile; stale/deleted registrations
+    // require explicit lifecycle reconciliation, not a partial server reset.
+    private static bool FullServerRegistryMatches(SqliteConnection db,SqliteTransaction tx,
+        Guid server,IEnumerable<Guid> profiles,CancellationToken cancel)
+    {
+        var expected=profiles.Select(p=>p.ToString("N")).ToHashSet(StringComparer.Ordinal);
+        using var c=Command(db,tx,"SELECT scope FROM united_engine_state WHERE server=$s AND scope<>$p",Args(new Scope(server,Guid.Empty)));
+        using var r=c.ExecuteReader();
+        while(r.Read())
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(!expected.Remove(r.GetString(0)))return false;
+        }
+        return expected.Count==0;
+    }
+
     internal FullServerBatch? CaptureFullServer(Guid server,IReadOnlyCollection<Guid> profiles,
         CancellationToken cancel=default)
     {
@@ -268,7 +285,7 @@ internal sealed partial class EngineStore
             using var c=Command(db,tx,"SELECT 1 FROM united_engine_state WHERE server=$s AND scope=$p",Args(scope));
             return c.ExecuteScalar() is not null;
         }
-        if(!Registered(sharedScope))return null;
+        if(!Registered(sharedScope)||!FullServerRegistryMatches(db,tx,server,profiles,cancel))return null;
         var shared=Read(db,tx,sharedScope);
         var batches=new List<Batch>();
         foreach(var profile in profiles.Order())
@@ -301,7 +318,9 @@ internal sealed partial class EngineStore
         if(inputs.Select(p=>p.Sources.Batch.Scope.Profile).Distinct().Count()!=inputs.Length||
            inputs.Any(p=>!ValidFullSources(p.Sources)||!captured.Profiles.Any(b=>ReferenceEquals(b,p.Sources.Batch))))
             return CommitResult.Ineligible;
-        bool Matches(SqliteConnection db,SqliteTransaction tx)=>SameBatch(db,tx,shared)&&captured.Profiles.All(b=>SameBatch(db,tx,b));
+        bool RegistryMatches(SqliteConnection db,SqliteTransaction tx)=>FullServerRegistryMatches(db,tx,shared.Scope.Server,
+            captured.Profiles.Select(b=>b.Scope.Profile),cancel);
+        bool Matches(SqliteConnection db,SqliteTransaction tx)=>RegistryMatches(db,tx)&&SameBatch(db,tx,shared)&&captured.Profiles.All(b=>SameBatch(db,tx,b));
         try
         {
             CheckFullObservation(stillCurrent,cancel);
@@ -346,6 +365,7 @@ internal sealed partial class EngineStore
                 // a later profile. Recheck ALL clocks before commit.
                 foreach(var (_,draft) in drafts)CheckFullClock(draft,clock,cancel,stillCurrent);
                 CheckFullObservation(stillCurrent,cancel);
+                if(!RegistryMatches(db,tx))return CommitResult.Superseded;
                 tx.Commit();return CommitResult.Committed;
             }
         }

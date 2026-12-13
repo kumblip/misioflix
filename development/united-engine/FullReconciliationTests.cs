@@ -155,6 +155,11 @@ internal static class FullReconciliationTests
             "server capture refuses duplicate or unknown profiles");
         Check(store.ReconcileFullServer(captured with {Profiles=[captured.Profiles[0]]},()=>now,()=>true)==CommitResult.Ineligible&&CheckpointCount()==0,
             "missing profile refuses entire server publication");
+        Check(store.CaptureFullServer(serverA.Server,[serverA.Profile]) is null,
+            "server capture refuses omitted registered profile");
+        var partialBatch=captured.Batch with {Profiles=[captured.Batch.Profiles[0]]};
+        Check(store.ReconcileFullServer(new FullServerObservation(partialBatch,captured.Shared,[captured.Profiles[0]]),()=>now,()=>true)==CommitResult.Superseded&&CheckpointCount()==0,
+            "writer refuses internally consistent but incomplete registry");
         var incomplete=captured.Profiles[1] with {Sources=captured.Profiles[1].Sources with {Complete=false}};
         Check(store.ReconcileFullServer(captured with {Profiles=[captured.Profiles[0],incomplete]},()=>now,()=>true)==CommitResult.Ineligible&&CheckpointCount()==0,
             "incomplete second profile refuses shared checkpoint");
@@ -193,6 +198,14 @@ internal static class FullReconciliationTests
             "shared and two private scopes publish twenty-seven checkpoints atomically");
         Check(store.ReconcileFullServer(captured,()=>now,()=>true)==CommitResult.Superseded&&CheckpointCount()==27,
             "consumed server batch cannot be replayed");
+        var beforeNewRegistration=CaptureServer();
+        var addedProfile=new Scope(serverA.Server,Guid.NewGuid());
+        store.Register(addedProfile);
+        Check(store.ReconcileFullServer(beforeNewRegistration,()=>now,()=>true)==CommitResult.Superseded&&CheckpointCount()==27&&
+            store.ReadProjectionSeal(serverA) is not null&&store.ReadProjectionSeal(serverB) is not null,
+            "new registration after capture refuses reset without replacing existing seals");
+        Check(store.CaptureFullServer(serverA.Server,[serverA.Profile,serverB.Profile,addedProfile.Profile])?.Profiles.Count==3,
+            "fresh capture includes newly registered profile");
         Console.WriteLine("All C# full reconciliation tests passed.");
     }
 }
