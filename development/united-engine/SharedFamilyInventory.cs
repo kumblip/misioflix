@@ -73,8 +73,10 @@ internal sealed partial class EngineStore
         cancel.ThrowIfCancellationRequested();
         var scope=family.Scope;
         var audit=SharedNativeMetadataAudit.Compare(family,first,second,cancel);
-        if(!scope.IsShared||expected.Prepared||!expected.Gap||audit is null||!stillCurrent()||Read(db,tx,scope)!=expected)
+        if(!scope.IsShared||expected.Prepared||!expected.Gap||audit is null)
             throw new InvalidDataException("United native metadata staging invalid");
+        if(!stillCurrent()||Read(db,tx,scope)!=expected)
+            throw new InvalidDataException("United native metadata staging superseded");
         using(var c=Command(db,tx,"SELECT fingerprint,journal_json FROM united_preparation_family_state WHERE server=$s",("$s",scope.S)))
         using(var r=c.ExecuteReader())
             if(!r.Read()||r.GetString(0)!=family.Fingerprint||r.GetString(1)!=JsonSerializer.Serialize(expected))
@@ -100,9 +102,10 @@ internal sealed partial class EngineStore
                 if(durable.Count>=family.Nodes.Length||!Guid.TryParseExact(r.GetString(0),"N",out var id)||!durable.TryAdd(id,r.GetString(1)))
                     throw new InvalidDataException("United native metadata durable identity differs");
             }
-        if(SharedNativeMetadataAudit.Compare(family,first,durable,cancel)!=audit||
-           !stillCurrent()||Read(db,tx,scope)!=expected)
+        if(SharedNativeMetadataAudit.Compare(family,first,durable,cancel)!=audit)
             throw new InvalidDataException("United native metadata durable evidence differs");
+        if(!stillCurrent()||Read(db,tx,scope)!=expected)
+            throw new InvalidDataException("United native metadata durable evidence superseded");
         return audit;
     }
 

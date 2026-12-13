@@ -261,7 +261,8 @@ internal sealed partial class EngineStore
     {
         cancel.ThrowIfCancellationRequested();
         var scope=family.Scope;
-        if(!stillCurrent()||!scope.IsShared||external.Scope!=scope||external.FamilyFingerprint!=family.Fingerprint||
+        if(!stillCurrent())throw new InvalidDataException("United final preparation superseded");
+        if(!scope.IsShared||external.Scope!=scope||external.FamilyFingerprint!=family.Fingerprint||
            profiles.Count is <1 or >4096||receipts.Count!=profiles.Count||dependencies.Count!=profiles.Count||
            !receipts.Select(r=>r.Scope.Profile).ToHashSet().SetEquals(profiles.Keys)||
            !dependencies.Select(d=>d.Profile).ToHashSet().SetEquals(profiles.Keys)||

@@ -164,7 +164,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
    const r=await post('/MisioFlix/api/catalog/united/prepare?refresh=false',undefined,admin.token);
    const v=r.data, w=v?.checkpointReadiness?.nfoWatchers;
    if(v?.complete&&(!requireWatchers||w?.allCovered===true))return r;
-   const sharedTransient=typeof v?.sharedFamilyError==='string'&&/:(shared-family-stale-receipt|shared-family-superseded|private-consumption-superseded|private-dependency-superseded|shared-external-superseded|shared-observation-unavailable|shared-observation-changed|shared-external-changed|nfo-recheck-changed|profile-set-changed)$/.test(v.sharedFamilyError);
+   const sharedTransient=typeof v?.sharedFamilyError==='string'&&/:(shared-family-stale-receipt|shared-family-superseded|private-consumption-superseded|private-dependency-superseded|shared-external-superseded|shared-observation-unavailable|shared-observation-changed|shared-external-changed|nfo-recheck-changed|profile-set-changed|native-resume-recheck-superseded|private-source-superseded|final-preparation-superseded|native-metadata-superseded)$/.test(v.sharedFamilyError);
    const profileErrors=(v?.results||[]).filter(x=>x.error).map(x=>x.error);
    const profileTransient=profileErrors.length>0&&profileErrors.every(x=>/:(private-generation|access-generation|source-generation|native-policy|external-observation-changed)$/.test(x));
    const coveragePending=v?.complete&&requireWatchers&&w?.allCovered!==true;
@@ -828,7 +828,22 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
    return r.data.TotalRecordCount;
  };
  await wait('real collection members',async()=>await nativeCollectionCount(admin)===2,30000);
- const collectionPrepared=(await prepareStable('collection graph',true)).data;
+ // Collection creation may expose server-internal folders outside the
+ // registered media roots. Keep strict watcher coverage for the preceding
+ // media/NFO scenarios. Here explicitly verify the fail-closed boundary,
+ // rather than adding arbitrary internal directories to the watcher set.
+ function assertCollectionWatcherBoundary(prepared){
+  const readiness=prepared.checkpointReadiness,w=readiness.nfoWatchers,g=readiness.publicationGate;
+  assert.ok(prepared.complete&&w&&g?.manifestCurrent);
+  assert.equal(w.covered+w.outside+w.uncertainPaths,w.candidates);
+  assert.equal(w.allCovered,w.registrationCurrent&&w.missingRoots===0&&w.failedRoots===0&&w.outside===0&&w.uncertainPaths===0&&w.covered===w.candidates);
+  assert.equal(readiness.blockers.includes('nfo-watcher-coverage'),!w.allCovered);
+  assert.equal(g.blockers.includes('nfo-watcher-coverage'),!w.allCovered);
+  assert.equal(g.publicationAllowed,false);assert.equal(readiness.authoritative,false);
+  console.log('MF_LIVE_COLLECTION_WATCHER_BOUNDARY '+JSON.stringify(w));
+ }
+ const collectionPrepared=(await prepareStable('collection graph')).data;
+ assertCollectionWatcherBoundary(collectionPrepared);
  const cp=collectionPrepared.checkpointReadiness.collectionProjection;
  assert.equal(cp.profiles,2);assert.ok(cp.collections>=1);assert.ok(cp.edges>=2);assert.ok(cp.countReads>=1);assert.ok(cp.badges>=2);
  assert.equal(cp.zeroCounts,0);assert.equal(collectionPrepared.checkpointReadiness.authoritative,false);
@@ -870,13 +885,15 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  // Exercise the real private visibility endpoints, not manufactured files.
  const resumeTarget=tvRoot.id,resumeItem=compact(episodes[1].Id);
  await post('/MisioFlix/api/resume/hide',{catalogId:resumeTarget},admin.token);
- const hiddenPrepared=(await prepareStable('hidden resume visibility',true)).data;
+ const hiddenPrepared=(await prepareStable('hidden resume visibility')).data;
+ assertCollectionWatcherBoundary(hiddenPrepared);
  assert.deepEqual(hiddenPrepared.checkpointReadiness.resumeVisibility,{profiles:2,hiddenRoots:1,removedRoots:0,rechecked:true});
  assert.equal(hiddenPrepared.nativeResume.find(x=>compact(x.profile)===admin.id).hiddenRoots,1);
  assert.equal(hiddenPrepared.nativeResume.find(x=>compact(x.profile)===limited.id).hiddenRoots,0);
  assert.ok(hiddenPrepared.checkpointReadiness.resumeOutput.hiddenRows>=1);
  await post('/MisioFlix/api/resume/remove',{catalogId:resumeTarget,resumeId:resumeItem},admin.token);
- const removedPrepared=(await prepareStable('removed resume visibility',true)).data;
+ const removedPrepared=(await prepareStable('removed resume visibility')).data;
+ assertCollectionWatcherBoundary(removedPrepared);
  assert.deepEqual(removedPrepared.checkpointReadiness.resumeVisibility,{profiles:2,hiddenRoots:0,removedRoots:1,rechecked:true});
  assert.equal(removedPrepared.nativeResume.find(x=>compact(x.profile)===admin.id).removedRoots,1);
  assert.equal(removedPrepared.nativeResume.find(x=>compact(x.profile)===limited.id).removedRoots,0);

@@ -769,7 +769,8 @@ public sealed partial class UnitedCatalogStore
             cancel.ThrowIfCancellationRequested();
             if(!stillCurrent())throw new IOException("United final preparation superseded");
             var publication=global::MisioFlix.United.Development.EngineStore.InspectCheckpointPublication(db,tx,inventory.Scope.Server,profiles.Keys.ToArray(),cancel);
-            if(!publication.ManifestCurrent||publication.PublicationAllowed||publication.Fingerprint!=audit.Fingerprint||!stillCurrent())
+            if(!stillCurrent())throw new IOException("United final preparation superseded");
+            if(!publication.ManifestCurrent||publication.PublicationAllowed||publication.Fingerprint!=audit.Fingerprint)
                 throw new IOException("United checkpoint publication gate inconsistent");
             tx.Commit();return (result,privateMaps,sharedExternal,receipts,coverage,audit,publication);
         }
