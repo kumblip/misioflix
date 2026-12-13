@@ -554,7 +554,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
    ' row=db.execute("SELECT payload,payload_hash FROM united_preparation_final_audit WHERE server=?",(sys.argv[2],)).fetchone()',
    ' assert row and hashlib.sha256(row[0].encode()).hexdigest()==row[1]',
    ' payload=json.loads(row[0])',
-   ' assert payload["Version"]==1 and not payload["Authoritative"]',
+   ' assert payload["Version"]==2 and not payload["Authoritative"] and len(payload["StagedContentHash"])==64',
    ' for p in payload["Profiles"]:',
    '  args=(sys.argv[2],p["Profile"].replace("-",""))',
    '  receipt=db.execute("SELECT revision,payload_hash FROM united_preparation_receipt WHERE server=? AND profile=?",args).fetchone()',
@@ -566,6 +566,10 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  ].join('\n'),process.env.MF_LIVE_WORK,server],{encoding:'utf8'}));
  assert.deepEqual(finalStored,{fingerprint:finalAudit.fingerprint,profiles:globalFamily.profiles,blockers:readiness.blockers});
  console.log('MF_LIVE_FINAL_PREPARATION '+JSON.stringify(finalAudit));
+ const publicationGate=readiness.publicationGate;
+ assert.deepEqual(publicationGate,{status:'blocked',manifestCurrent:true,publicationAllowed:false,profiles:globalFamily.profiles,
+     fingerprint:finalAudit.fingerprint,blockers:readiness.blockers});
+ console.log('MF_LIVE_PUBLICATION_GATE '+JSON.stringify(publicationGate));
  const coverageReceipts=JSON.parse(execFileSync('sudo',['python3','-c',[
    'import glob,json,sqlite3,sys',
    'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',

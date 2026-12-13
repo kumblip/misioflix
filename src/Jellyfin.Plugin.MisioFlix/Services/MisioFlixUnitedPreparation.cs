@@ -244,7 +244,7 @@ public sealed partial class MisioFlixCatalogService
             PrivateDependencyStageSummary[] privateDependencies=[];SharedExternalSummary? sharedExternal=null;
             NfoWatcherCoverage? watcherCoverage=null;
             SharedNativeMetadataAudit? nativeMetadata=null;
-            PreparationCoverageSummary? coverage=null;FinalPreparationAudit? finalAudit=null;
+            PreparationCoverageSummary? coverage=null;FinalPreparationAudit? finalAudit=null;CheckpointPublicationGate? publicationGate=null;
             if(complete)
             {
                 try
@@ -320,7 +320,7 @@ public sealed partial class MisioFlixCatalogService
                     languageConsumption=staged.Receipts.Select(r=>r.Projection!.Language).ToList();
                     nfoConsumption=staged.Receipts.Select(r=>r.Projection!.Nfo).ToList();
                     resumeOutputs=staged.Receipts.Select(r=>r.Projection!.ResumeOutput??throw new IOException("United projected resume differs from observed output")).ToList();
-                    coverage=staged.Coverage;finalAudit=staged.Audit;
+                    coverage=staged.Coverage;finalAudit=staged.Audit;publicationGate=staged.PublicationGate;
                 }
                 catch(Exception ex) when(ex is not OperationCanceledException){sharedFamilyError=PreparationFailure(ex);complete=false;}
             }
@@ -429,6 +429,12 @@ public sealed partial class MisioFlixCatalogService
                         profiles=resumeOutputs.Count,sourceRows=resumeOutputs.Sum(x=>x.SourceRows),
                         visibleRows=resumeOutputs.Sum(x=>x.VisibleRows),hiddenRows=resumeOutputs.Sum(x=>x.HiddenRows),
                         excludedRows=resumeOutputs.Sum(x=>x.ExcludedRows)
+                    },
+                    publicationGate=!complete||publicationGate is null?null:new
+                    {
+                        status=publicationGate.Status,manifestCurrent=publicationGate.ManifestCurrent,
+                        publicationAllowed=publicationGate.PublicationAllowed,profiles=publicationGate.Profiles,
+                        fingerprint=publicationGate.Fingerprint,blockers=publicationGate.Blockers
                     },
                     finalAudit=!complete||finalAudit is null?null:new
                     {

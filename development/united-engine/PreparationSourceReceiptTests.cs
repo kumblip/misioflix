@@ -96,6 +96,41 @@ internal static class PreparationSourceReceiptTests
         Check(Refused(()=>VerifyFinalMaps()),"final audit rejects profile set mismatch");
         Stage(inventory);
         VerifyFinalMaps();Check(true,"final audit accepts restored exact staging");
+        var registry=new[]{a.Profile,b.Profile};
+        Check(store.InspectCheckpointPublication(a.Server,registry) is {Status:"missing",PublicationAllowed:false,ManifestCurrent:false},
+            "publication gate refuses absent manifest");
+        var gateBlockers=EngineStore.UnprovenPublicationDomains.ToArray();
+        var gateCoverage=new PreparationCoverageSummary(2,2,2,2,0,22,true,gateBlockers);
+        var gateManifest=new FinalPreparationManifest(2,a.Server,first.Journal.Shared,
+            [new(a.Profile,rev,first.Journal.Private,hash,hash),new(b.Profile,rev,second.Journal.Private,hash,hash)],
+            inventory.Fingerprint,metadataStaged.Fingerprint,hash,3,0,0,0,new(true,0,0,0,0,0,0,0),gateCoverage,false,hash);
+        Check(EngineStore.ValidPublicationManifest(gateManifest,a.Server,registry),"publication gate validates bounded manifest shape");
+        Check(!EngineStore.ValidPublicationManifest(gateManifest with{Version=1},a.Server,registry),"publication gate rejects legacy unbound manifest");
+        Check(!EngineStore.ValidPublicationManifest(gateManifest with{Authoritative=true},a.Server,registry),"publication gate rejects self-declared authority");
+        Check(!EngineStore.ValidPublicationManifest(gateManifest with{Coverage=gateCoverage with{Blockers=[]}},a.Server,registry),
+            "publication gate refuses fabricated blocker clearance");
+        Check(!EngineStore.ValidPublicationManifest(gateManifest,a.Server,[a.Profile]),"publication gate refuses missing registry profile");
+        Check(!EngineStore.ValidPublicationManifest(gateManifest,a.Server,[a.Profile,a.Profile]),"publication gate refuses duplicate registry profile");
+        Check(!EngineStore.ValidPublicationManifest(gateManifest with{StagedContentHash=null},a.Server,registry),"publication gate refuses unbound map content");
+        Sql("CREATE TABLE united_preparation_final_audit(server TEXT PRIMARY KEY,payload TEXT NOT NULL,payload_hash TEXT NOT NULL) WITHOUT ROWID");
+        void StoreManifest(FinalPreparationManifest manifest,bool corrupt=false)
+        {
+            var raw=JsonSerializer.Serialize(manifest);var digest=Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(raw))).ToLowerInvariant();
+            using var db=Open();using var cmd=db.CreateCommand();
+            cmd.CommandText="INSERT OR REPLACE INTO united_preparation_final_audit VALUES($s,$p,$h)";
+            cmd.Parameters.AddWithValue("$s",a.S);cmd.Parameters.AddWithValue("$p",raw);cmd.Parameters.AddWithValue("$h",corrupt?hash:digest);
+            cmd.ExecuteNonQuery();
+        }
+        StoreManifest(gateManifest,true);
+        Check(store.InspectCheckpointPublication(a.Server,registry) is {Status:"invalid",ManifestCurrent:false,PublicationAllowed:false},
+            "publication gate rejects corrupted manifest hash");
+        StoreManifest(gateManifest with{Shared=gateManifest.Shared with{Serial=gateManifest.Shared.Serial+1}});
+        Check(store.InspectCheckpointPublication(a.Server,registry) is {Status:"superseded",ManifestCurrent:false,PublicationAllowed:false},
+            "publication gate rejects stale shared generation");
+        StoreManifest(gateManifest);
+        Check(store.InspectCheckpointPublication(a.Server,registry) is {Status:"superseded",ManifestCurrent:false,PublicationAllowed:false},
+            "publication gate rejects mismatched profile receipt hash");
+        Check(Scalar("SELECT count(*) FROM united_source_checkpoint")==0,"publication gate creates no authoritative checkpoint");
         var empty=SharedFamilyInventory.Create(a.Shared,0,[])!;
         int stageCalls=0;
         Check(Refused(()=>Stage(empty,()=>++stageCalls<3))&&Scalar("SELECT count(*) FROM united_preparation_family_map")==3,
