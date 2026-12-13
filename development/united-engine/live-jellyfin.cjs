@@ -341,7 +341,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
    'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',
    'with sqlite3.connect("file:"+files[0]+"?mode=ro",uri=True) as db:',
    ' row=db.execute("SELECT deliveries FROM united_nfo_delivery WHERE server=? AND kind=?",(sys.argv[2],int(sys.argv[3]))).fetchone() if db.execute("SELECT count(*) FROM sqlite_master WHERE name=\'united_nfo_delivery\'").fetchone()[0] else None',
-   ' if sys.argv[4]: row=db.execute("SELECT deliveries FROM united_nfo_delivery_evidence WHERE server=? AND kind=? AND class=?",(sys.argv[2],int(sys.argv[3]),int(sys.argv[4]))).fetchone() if db.execute("SELECT count(*) FROM sqlite_master WHERE name=\\'united_nfo_delivery_evidence\\'").fetchone()[0] else None',
+   ' if sys.argv[4]: row=db.execute("SELECT deliveries FROM united_nfo_delivery_evidence WHERE server=? AND kind=? AND class=?",(sys.argv[2],int(sys.argv[3]),int(sys.argv[4]))).fetchone() if db.execute("SELECT count(*) FROM sqlite_master WHERE name=?",("united_nfo_delivery_evidence",)).fetchone()[0] else None',
    ' print(row[0] if row else 0)'
   ].join('\n'),process.env.MF_LIVE_WORK,server,String(kind),classification===null?'':String(classification)],{encoding:'utf8'}));
  }
