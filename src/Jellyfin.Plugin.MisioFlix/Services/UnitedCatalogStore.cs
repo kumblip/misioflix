@@ -719,7 +719,8 @@ public sealed partial class UnitedCatalogStore
         IReadOnlyDictionary<Guid,string> profiles,Func<bool> stillCurrent,CancellationToken cancel,
         IReadOnlyDictionary<Guid,string> nativeFields,IReadOnlyDictionary<Guid,string> repeatedFields,global::MisioFlix.United.Development.NfoWatcherCoverage watchers,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.ResumeVisibilityEvidence> resumeVisibility,
-        IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.NativeResumeEvidence> repeatedResume)
+        IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.NativeResumeEvidence> repeatedResume,
+        IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.MalLinkObservation> repeatedMalLinks)
     {
         await DiskGate.WaitAsync(cancel).ConfigureAwait(false);
         try
@@ -743,8 +744,12 @@ public sealed partial class UnitedCatalogStore
                 throw new IOException("United resume visibility profile coverage differs");
             if(repeatedResume.Count!=profiles.Count||!repeatedResume.Keys.ToHashSet().SetEquals(profiles.Keys))
                 throw new IOException("United native resume recheck profile coverage differs");
+            if(repeatedMalLinks.Count!=profiles.Count||!repeatedMalLinks.Keys.ToHashSet().SetEquals(profiles.Keys))
+                throw new IOException("United final MAL link profile coverage differs");
             foreach(var receipt in receipts)
             {
+                global::MisioFlix.United.Development.EngineStore.VerifyCurrentPrivateSources(db,tx,receipt,
+                    repeatedMalLinks[receipt.Scope.Profile]??throw new IOException("United final MAL link missing"),cancel);
                 global::MisioFlix.United.Development.NativeResumeEvidence.VerifyRepeated(receipt.Scope,receipt.Consumption?.NativeResume,
                     repeatedResume[receipt.Scope.Profile]);
                 global::MisioFlix.United.Development.ResumeVisibilityEvidence.Verify(receipt.Scope,receipt.Consumption?.ResumeVisibility,

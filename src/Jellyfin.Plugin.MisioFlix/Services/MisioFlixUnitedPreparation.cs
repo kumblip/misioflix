@@ -331,8 +331,15 @@ public sealed partial class MisioFlixCatalogService
                         repeatedResume.Add(profile,evidence);
                     }
                     var resumeVisibility=await RecheckUnitedResumeVisibilityAsync(server,profiles,cancel).ConfigureAwait(false);
-                    if(!current())throw new IOException("United resume visibility observation superseded");
-                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility,repeatedResume).ConfigureAwait(false);
+                    var repeatedMalLinks=new Dictionary<Guid,MalLinkObservation>();
+                    foreach(var profile in profiles)
+                    {
+                        cancel.ThrowIfCancellationRequested();
+                        repeatedMalLinks.Add(profile,_mal.ReadUnitedMalLinkForObservation(profile.ToString("N"))
+                            ??throw new IOException("United final MAL link observation unavailable"));
+                    }
+                    if(!current())throw new IOException("United private source observation superseded");
+                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility,repeatedResume,repeatedMalLinks).ConfigureAwait(false);
                     foreach(var receipt in staged.Receipts)
                         privateConsumption.Add(receipt.Consumption??throw new IOException("United private consumption receipt missing or superseded"));
                     sharedFamily=staged.Family;privateDependencies=staged.Private;sharedExternal=staged.External;
@@ -437,6 +444,16 @@ public sealed partial class MisioFlixCatalogService
                         candidateCoverageProfiles=privateConsumption.Count(x=>x.Viewing?.Pending?.Coverage is not null),
                         historyCandidates=privateConsumption.Sum(x=>x.Viewing?.Pending?.Coverage?.HistoryCandidates??0),
                         excludedCandidates=privateConsumption.Sum(x=>x.Viewing?.Pending?.Coverage?.Excluded??0)
+                    },
+                    privateSourceRecheck=sharedFamily is null?null:new
+                    {
+                        profiles=privateConsumption.Count,
+                        domains=4*privateConsumption.Count,
+                        historyRecords=privateConsumption.Sum(x=>(long)(x.HistoryPreferences?.HistoryRecords??0)),
+                        preferenceRecords=privateConsumption.Sum(x=>(long)(x.HistoryPreferences?.PreferenceRecords??0)),
+                        linkedMalRecords=privateConsumption.Sum(x=>(long)x.LinkedMalRecords),
+                        connectedProfiles=privateConsumption.Count(x=>x.Viewing?.Pending?.Connected==true),
+                        rechecked=complete&&privateConsumption.Count==profiles.Length
                     },
                     nativeResumeRecheck=sharedFamily is null?null:new
                     {

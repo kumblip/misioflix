@@ -227,6 +227,56 @@ internal static class PreparationSourceReceiptTests
         Put(domain,"101",rawEntry.Replace("2020-04-01","2021-04-01"));
         Check(Refused(()=>Audit(Linked(),[Row(movie,date)],linkedInput,Observe())),
             "changed premiere date detected even with unchanged wire MAL entry");
+        // Direct SQL mutations deliberately bypass the journal in this fixture.
+        Put(domain,"101",rawEntry);
+        Sql("INSERT INTO source_migrations VALUES('watch-history'),('watchlist'),('home-preferences');");
+        void SetSourceHeader(JsonElement header)
+        {
+            using var db=Open();using var c=db.CreateCommand();
+            c.CommandText="UPDATE profiles SET header_json=$h WHERE server=$s AND profile=$p";
+            c.Parameters.AddWithValue("$h",header.GetRawText());c.Parameters.AddWithValue("$s",a.S);c.Parameters.AddWithValue("$p",a.P);c.ExecuteNonQuery();
+        }
+        PreparationSourceReceipt SourceReceipt(MalLinkObservation link)
+        {
+            using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+            var ds=EngineStore.ReadPrivateSourceDigests(db,tx,a,link,default);
+            return first with{Sources=[..ds,..first.Sources.Skip(4)]};
+        }
+        void VerifySource(PreparationSourceReceipt receipt,MalLinkObservation? link)
+        {
+            using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+            EngineStore.VerifyCurrentPrivateSources(db,tx,receipt,link,default);
+        }
+        var linkedIdentity=new MalLinkObservation(account,"fixture");
+        SetSourceHeader(Linked());var sourceReceipt=SourceReceipt(linkedIdentity);
+        VerifySource(sourceReceipt,linkedIdentity);VerifySource(sourceReceipt,null);
+        Check(true,"final private recheck accepts linked archive and all owned domains");
+        Check(Refused(()=>VerifySource(sourceReceipt,new(account+1,"fixture"))),"final private recheck rejects switched account");
+        Check(Refused(()=>VerifySource(sourceReceipt,new(account,"changed"))),"final private recheck rejects changed MAL username");
+        Put(domain,"101",rawEntry.Replace("2020-04-01","2021-04-01"));
+        Check(Refused(()=>VerifySource(sourceReceipt,linkedIdentity)),"final private recheck rejects same-count archive mutation");
+        Put(domain,"101",rawEntry);
+        Put("watchlist","state",JsonSerializer.Serialize(new{Entries=new Dictionary<Guid,DateTimeOffset>{{movie,date.AddDays(1)},{invisible,date}}}));
+        Check(Refused(()=>VerifySource(sourceReceipt,linkedIdentity)),"final private recheck rejects same-count watchlist mutation");
+        Put("watchlist","state",JsonSerializer.Serialize(new{Entries=plans}));
+        Put("watch-history",movie.ToString("N"),"{}");
+        Check(Refused(()=>VerifySource(sourceReceipt,linkedIdentity)),"final private recheck rejects newly inserted history");
+        Sql($"DELETE FROM source_records WHERE domain='watch-history' AND owner='{a.P}';");
+        Put("home-preferences","state","{}");
+        Check(Refused(()=>VerifySource(sourceReceipt,linkedIdentity)),"final private recheck rejects newly inserted preferences");
+        Sql($"DELETE FROM source_records WHERE domain='home-preferences' AND owner='{a.P}';");
+        Sql("DELETE FROM source_migrations WHERE domain='watch-history'");
+        Check(Refused(()=>VerifySource(sourceReceipt,linkedIdentity)),"final private recheck rejects absent migration marker");
+        Sql("INSERT INTO source_migrations VALUES('watch-history')");
+        SetSourceHeader(disconnected);
+        Check(Refused(()=>VerifySource(sourceReceipt,null)),"final private recheck rejects stale linked receipt after disconnect");
+        var disconnectedReceipt=SourceReceipt(new(0,null));
+        VerifySource(disconnectedReceipt,new(0,null));
+        Check(disconnectedReceipt.Sources[3].Records==0,"final private recheck isolates disconnected historical archive");
+        SetSourceHeader(JsonSerializer.SerializeToElement(new{}));
+        Check(Refused(()=>VerifySource(disconnectedReceipt,null)),"final private recheck rejects malformed prepared identity");
+        Put(domain,"101",rawEntry.Replace("2020-04-01","2021-04-01"));
+        Check(Scalar("SELECT count(*) FROM united_source_checkpoint")==0,"final private recheck grants no checkpoint authority");
         // Isolated fixture for the pure stored-data adapters. Production
         // uses the ordinary history summary / carousel normalization code.
         var playback=new PlaybackHistoryInput(date,"started",2,3,true,"on_hold");

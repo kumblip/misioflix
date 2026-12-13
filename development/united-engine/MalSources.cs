@@ -50,6 +50,19 @@ internal sealed record MalLinkObservation(int Account,string? Username)
         }
         catch(JsonException){return null;}
     }
+    // Header identity is not a read of the live OAuth account file.
+    internal static MalLinkObservation? FromHeader(JsonElement header)
+    {
+        if(header.ValueKind!=JsonValueKind.Object||
+           !header.TryGetProperty("malAccount",out var account)||account.ValueKind!=JsonValueKind.Number||
+           !account.TryGetInt32(out var id)||id<0||
+           !header.TryGetProperty("malConnection",out var connection)||connection.ValueKind!=JsonValueKind.Object||
+           !connection.TryGetProperty("username",out var name)||name.ValueKind is not (JsonValueKind.Null or JsonValueKind.String))
+            return null;
+        var link=new MalLinkObservation(id,name.ValueKind==JsonValueKind.Null?null:name.GetString());
+        if(id==0&&link.Username is not null)return null;
+        return link.MatchesHeader(header)?link:null;
+    }
     internal bool MatchesHeader(JsonElement header)
     {
         if(header.ValueKind!=JsonValueKind.Object||!header.TryGetProperty("malAccount",out var account)||

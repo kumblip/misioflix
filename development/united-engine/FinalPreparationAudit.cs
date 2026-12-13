@@ -234,6 +234,9 @@ internal sealed partial class EngineStore
                     return Refuse("invalid","publication-resume-visibility-coverage",fingerprint);
                 if(receipt.Consumption.NativeResume is null||!receipt.Consumption.NativeResume.CompleteForRecheck(owner))
                     return Refuse("invalid","publication-native-resume-recheck-coverage",fingerprint);
+                // The staging host separately rechecks the live account
+                // identity; this gate can independently reread SQLite.
+                VerifyCurrentPrivateSources(db,tx,receipt,null,cancel);
                 VerifyPreparationProjectionShape(db,tx,receipt,cancel);
             }
             if(PreparationContentHash(db,tx,scope,profiles,cancel)!=manifest.StagedContentHash)

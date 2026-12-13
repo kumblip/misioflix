@@ -535,6 +535,13 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.ok(!readiness.blockers.includes('resume-history-coverage'));
  assert.deepEqual(readiness.resumeVisibility,{profiles:2,hiddenRoots:0,removedRoots:0,rechecked:true});
  assert.ok(!readiness.blockers.includes('resume-visibility-coverage'));
+ const privateRecheck=readiness.privateSourceRecheck;
+ assert.equal(privateRecheck.profiles,globalFamily.profiles);assert.equal(privateRecheck.domains,4*globalFamily.profiles);
+ assert.equal(privateRecheck.historyRecords,readiness.historyPreferencesProjection.historyRecords);
+ assert.equal(privateRecheck.preferenceRecords,readiness.historyPreferencesProjection.preferenceRecords);
+ assert.equal(privateRecheck.linkedMalRecords,0);assert.equal(privateRecheck.connectedProfiles,0);
+ assert.equal(privateRecheck.rechecked,true);
+ console.log('MF_LIVE_PRIVATE_SOURCE_RECHECK '+JSON.stringify(privateRecheck));
  const nativeRecheck=readiness.nativeResumeRecheck;
  assert.equal(nativeRecheck.profiles,globalFamily.profiles);assert.equal(nativeRecheck.rechecked,true);
  for(const key of ['resumeRows','fallbackRows','nextUpRows','historyCandidates','historyAuthorized'])
@@ -722,6 +729,10 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  const hp=playbackPrepared.checkpointReadiness.historyPreferencesProjection;
  assert.ok(hp.historyRecords>=2);
  assert.equal(hp.playbackRoots,1);assert.equal(hp.projectedHistory,1);
+ const playbackPrivateRecheck=playbackPrepared.checkpointReadiness.privateSourceRecheck;
+ assert.equal(playbackPrivateRecheck.rechecked,true);assert.equal(playbackPrivateRecheck.historyRecords,hp.historyRecords);
+ assert.equal(playbackPrivateRecheck.preferenceRecords,hp.preferenceRecords);
+ console.log('MF_LIVE_PRIVATE_SOURCE_RECHECK_PLAYBACK '+JSON.stringify(playbackPrivateRecheck));
  const playbackResumeRecheck=playbackPrepared.checkpointReadiness.nativeResumeRecheck;
  assert.equal(playbackResumeRecheck.rechecked,true);
  assert.ok(playbackResumeRecheck.historyCandidates>=1&&playbackResumeRecheck.historyAuthorized>=1);

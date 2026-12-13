@@ -362,6 +362,56 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             !blockers.Contains("cross-profile-projection-coverage")&&!blockers.Contains("shared-source-coverage")&&!blockers.Contains("private-dependency-coverage"),blockers.ToArray());
     }
 
+    private static PreparationSourceDigest[] PrivateSourceDigests(Scope scope,OwnedSourceObservation owned,MalLinkObservation link,MalArchiveObservation mal)
+    {
+        if(scope.IsShared||owned.Scope!=scope||mal.Scope!=scope||link.Account!=mal.Account||
+           owned.Domains.Count!=3||!owned.Domains.Select(d=>d.Domain).ToHashSet().SetEquals([Domain.History,Domain.Watchlist,Domain.Preferences])||
+           !ReceiptHash(mal.Fingerprint)||link.Account<0||mal.Records<0||link.Account==0&&mal.Records!=0)
+            throw new InvalidDataException("United private source coverage differs");
+        PreparationSourceDigest Owned(Domain domain,PreparationSourceKind kind)
+        {
+            var d=owned.Domains.Single(x=>x.Domain==domain);return new(kind,d.Records,d.Fingerprint);
+        }
+        return [
+            Owned(Domain.History,PreparationSourceKind.History),
+            Owned(Domain.Watchlist,PreparationSourceKind.Watchlist),
+            Owned(Domain.Preferences,PreparationSourceKind.Preferences),
+            new(PreparationSourceKind.MalArchive,mal.Records,
+                ReceiptDigest(JsonSerializer.Serialize(new{link.Account,link.Username,mal.Fingerprint})))
+        ];
+    }
+
+    // Recompute actual source rows in the FINAL staging snapshot, not merely
+    // journal counters or the earlier source receipt. Same-count direct
+    // source mutations are rejected even if no ingress event was delivered.
+    internal static PreparationSourceDigest[] ReadPrivateSourceDigests(SqliteConnection db,SqliteTransaction tx,
+        Scope scope,MalLinkObservation link,CancellationToken cancel)
+    {
+        var owned=ObserveOwnedSources(db,tx,scope,cancel)
+            ??throw new InvalidDataException("United final owned source observation incomplete");
+        var mal=ObserveMalArchive(db,tx,scope,link.Account,cancel)
+            ??throw new InvalidDataException("United final MAL archive observation incomplete");
+        return PrivateSourceDigests(scope,owned,link,mal);
+    }
+
+    internal static void VerifyCurrentPrivateSources(SqliteConnection db,SqliteTransaction tx,
+        PreparationSourceReceipt receipt,MalLinkObservation? repeatedLink,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(!ValidReceipt(receipt))throw new InvalidDataException("United final private source receipt invalid");
+        string header;
+        using(var c=Command(db,tx,"SELECT header_json FROM profiles WHERE server=$s AND profile=$p AND revision=$r",
+            Args(receipt.Scope,("$r",receipt.Revision))))
+            header=c.ExecuteScalar() as string??throw new InvalidDataException("United final private source header missing");
+        using var doc=JsonDocument.Parse(header);
+        var link=MalLinkObservation.FromHeader(doc.RootElement);
+        if(link is null||!HeaderScope(doc.RootElement,receipt.Scope)||repeatedLink is not null&&repeatedLink!=link)
+            throw new InvalidDataException("United final MAL link differs from prepared profile");
+        var actual=ReadPrivateSourceDigests(db,tx,receipt.Scope,link,cancel);
+        if(!receipt.Sources.Take(actual.Length).SequenceEqual(actual))
+            throw new InvalidDataException("United final private source content differs from receipt");
+    }
+
     internal static PreparationSourceReceipt ComposePreparationReceipt(PreparationJournalState journal,string revision,int rows,
         OwnedSourceObservation owned,MalLinkObservation link,MalArchiveObservation mal,ProducerSourceObservation producer,
         PrivateConsumptionAudit? consumption=null)
@@ -371,19 +421,10 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
            producer.Family.Scope!=scope||producer.Resume.Scope!=scope||producer.External.Scope!=scope||link.Account!=mal.Account||
            owned.Domains.Count!=3||!owned.Domains.Select(d=>d.Domain).ToHashSet().SetEquals([Domain.History,Domain.Watchlist,Domain.Preferences]))
             throw new InvalidDataException("Preparation source scope or coverage mismatch");
-        PreparationSourceDigest Owned(Domain domain,PreparationSourceKind kind)
-        {
-            var d=owned.Domains.Single(x=>x.Domain==domain);return new(kind,d.Records,d.Fingerprint);
-        }
+
         var e=producer.External;
-        // Hash normalized link identity with archive evidence, no username or
-        // credentials enter the durable receipt.
-        var digests=new[]{
-            Owned(Domain.History,PreparationSourceKind.History),
-            Owned(Domain.Watchlist,PreparationSourceKind.Watchlist),
-            Owned(Domain.Preferences,PreparationSourceKind.Preferences),
-            new PreparationSourceDigest(PreparationSourceKind.MalArchive,mal.Records,
-                ReceiptDigest(JsonSerializer.Serialize(new{link.Account,link.Username,mal.Fingerprint}))),
+        PreparationSourceDigest[] digests=[
+            ..PrivateSourceDigests(scope,owned,link,mal),
             new(PreparationSourceKind.NativeListing,producer.Listing.Records,producer.Listing.Fingerprint),
             new(PreparationSourceKind.NativeFamily,producer.Family.Episodes,producer.Family.Fingerprint),
             new(PreparationSourceKind.NativeResume,checked(producer.Resume.ResumeRows+producer.Resume.FallbackRows+producer.Resume.NextUpRows+producer.Resume.HistoryCandidates),producer.Resume.Fingerprint),
@@ -391,7 +432,7 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             new(PreparationSourceKind.Language,e.Language.Count,e.Language.Fingerprint),
             new(PreparationSourceKind.Configuration,1,e.Configuration.ToLowerInvariant()),
             new(PreparationSourceKind.AccessPolicy,1,producer.Policy.ToLowerInvariant())
-        };
+        ];
         if(!ReceiptHash(mal.Fingerprint)||link.Account<0||mal.Records<0||link.Account==0&&mal.Records!=0)
             throw new InvalidDataException("Invalid MAL preparation evidence");
         if(producer.Resume.Visibility is { } visibility)
