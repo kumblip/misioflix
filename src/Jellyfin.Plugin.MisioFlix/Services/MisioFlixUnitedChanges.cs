@@ -104,6 +104,7 @@ public sealed class MisioFlixUnitedChanges : IHostedService
     internal static void MalAccountChanged(Guid profile)=>CurrentIngress?.MalAccountChanged(profile);
     internal static void LanguageChanged()=>CurrentIngress?.LanguageIndexChanged();
     private static void ExternalSharedChanged()=>CurrentIngress?.Uncertain();
+    private static void NfoDelivery(NfoDeliveryKind kind)=>CurrentIngress?.ObserveNfoDelivery(kind);
     private static ItemAddress EngineAddress(BaseItem? item)=>item switch
     {
         Movie m=>new(ItemAddressKind.Movie,m.Id,Guid.Empty),
@@ -244,7 +245,7 @@ public sealed class MisioFlixUnitedChanges : IHostedService
                     Interlocked.Exchange(ref _rebuildNfoWatchers,1);UnitedSourceClock.TouchShared("nfo-watcher-error");
 #if UNITED_ENGINE_DEVELOPMENT
                     Volatile.Write(ref _watchRegistration,null);
-                    ExternalSharedChanged();
+                    NfoDelivery(NfoDeliveryKind.CoverageLost);
 #endif
                 };
                 _nfoWatchers.Add(watcher);watcher.EnableRaisingEvents=true;
@@ -271,7 +272,16 @@ public sealed class MisioFlixUnitedChanges : IHostedService
     {
         UnitedSourceClock.TouchShared("nfo-file");
 #if UNITED_ENGINE_DEVELOPMENT
-        ExternalSharedChanged();
+        // Staging is not an authoritative dependency baseline.
+        var kind=args.ChangeType switch
+        {
+            WatcherChangeTypes.Changed=>NfoDeliveryKind.Changed,
+            WatcherChangeTypes.Created=>NfoDeliveryKind.Created,
+            WatcherChangeTypes.Deleted=>NfoDeliveryKind.Deleted,
+            WatcherChangeTypes.Renamed=>NfoDeliveryKind.Renamed,
+            _=>NfoDeliveryKind.CoverageLost
+        };
+        NfoDelivery(kind);
 #endif
     }
     public MisioFlixUnitedChanges(ILibraryManager library,IUserDataManager data,IUserManager users,ICollectionManager collections,IApplicationPaths paths

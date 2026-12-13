@@ -65,6 +65,47 @@ internal sealed partial class EngineStore
     // Staging is intentionally distinct from united_dependency and
     // united_source_checkpoint. Identity coverage alone cannot attest
     // shared metadata contents, collection edges or arbitrary legacy folders.
+    // Diagnostic evidence only. No raw fields, private data or paths.
+    internal static SharedNativeMetadataAudit StageNativeMetadata(SqliteConnection db,SqliteTransaction tx,
+        SharedFamilyInventory family,State expected,IReadOnlyDictionary<Guid,string> first,
+        IReadOnlyDictionary<Guid,string> second,CancellationToken cancel,Func<bool> stillCurrent)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var scope=family.Scope;
+        var audit=SharedNativeMetadataAudit.Compare(family,first,second,cancel);
+        if(!scope.IsShared||expected.Prepared||!expected.Gap||audit is null||!stillCurrent()||Read(db,tx,scope)!=expected)
+            throw new InvalidDataException("United native metadata staging invalid");
+        using(var c=Command(db,tx,"SELECT fingerprint,journal_json FROM united_preparation_family_state WHERE server=$s",("$s",scope.S)))
+        using(var r=c.ExecuteReader())
+            if(!r.Read()||r.GetString(0)!=family.Fingerprint||r.GetString(1)!=JsonSerializer.Serialize(expected))
+                throw new InvalidDataException("United native metadata family differs");
+        Run(db,tx,"CREATE TABLE IF NOT EXISTS united_preparation_native_metadata_state(server TEXT PRIMARY KEY,family_hash TEXT NOT NULL,journal_json TEXT NOT NULL,fingerprint TEXT NOT NULL,record_count INTEGER NOT NULL,FOREIGN KEY(server) REFERENCES united_preparation_family_state(server) ON DELETE CASCADE) WITHOUT ROWID");
+        Run(db,tx,"CREATE TABLE IF NOT EXISTS united_preparation_native_metadata_map(server TEXT NOT NULL,source_id TEXT NOT NULL,content_hash TEXT NOT NULL,PRIMARY KEY(server,source_id),FOREIGN KEY(server) REFERENCES united_preparation_native_metadata_state(server) ON DELETE CASCADE) WITHOUT ROWID");
+        Run(db,tx,"DELETE FROM united_preparation_native_metadata_map WHERE server=$s",("$s",scope.S));
+        Run(db,tx,"INSERT INTO united_preparation_native_metadata_state(server,family_hash,journal_json,fingerprint,record_count) VALUES($s,$f,$j,$h,$n) ON CONFLICT(server) DO UPDATE SET family_hash=excluded.family_hash,journal_json=excluded.journal_json,fingerprint=excluded.fingerprint,record_count=excluded.record_count",
+            ("$s",scope.S),("$f",family.Fingerprint),("$j",JsonSerializer.Serialize(expected)),("$h",audit.Fingerprint),("$n",audit.Records));
+        using(var insert=Command(db,tx,"INSERT INTO united_preparation_native_metadata_map(server,source_id,content_hash) VALUES($s,$id,$h)",
+            ("$s",scope.S),("$id",""),("$h","")))
+            foreach(var (id,hash) in first)
+            {
+                cancel.ThrowIfCancellationRequested();
+                insert.Parameters["$id"].Value=id.ToString("N");insert.Parameters["$h"].Value=hash;insert.ExecuteNonQuery();
+            }
+        var durable=new Dictionary<Guid,string>();
+        using(var c=Command(db,tx,"SELECT m.source_id,m.content_hash FROM united_preparation_native_metadata_map m JOIN united_preparation_family_map f ON f.server=m.server AND f.source_id=m.source_id WHERE m.server=$s",("$s",scope.S)))
+        using(var r=c.ExecuteReader())
+            while(r.Read())
+            {
+                cancel.ThrowIfCancellationRequested();
+                if(durable.Count>=family.Nodes.Length||!Guid.TryParseExact(r.GetString(0),"N",out var id)||!durable.TryAdd(id,r.GetString(1)))
+                    throw new InvalidDataException("United native metadata durable identity differs");
+            }
+        if(SharedNativeMetadataAudit.Compare(family,first,durable,cancel)!=audit||
+           !stillCurrent()||Read(db,tx,scope)!=expected)
+            throw new InvalidDataException("United native metadata durable evidence differs");
+        return audit;
+    }
+
     private const string SharedFamilyStageDdl="""
 CREATE TABLE IF NOT EXISTS united_preparation_family_state (
  server TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, journal_json TEXT NOT NULL,

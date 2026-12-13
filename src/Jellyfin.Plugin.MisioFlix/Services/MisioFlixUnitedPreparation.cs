@@ -310,7 +310,7 @@ public sealed partial class MisioFlixCatalogService
                         throw new IOException("United NFO watcher coverage count differs");
                     await VerifyUnitedAdministratorAsync(origin,auth,administrator,cancel).ConfigureAwait(false);
                     if(!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id)))throw new IOException("United profiles changed");
-                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel).ConfigureAwait(false);
+                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields).ConfigureAwait(false);
                     foreach(var receipt in staged.Receipts)
                         privateConsumption.Add(receipt.Consumption??throw new IOException("United private consumption receipt missing or superseded"));
                     sharedFamily=staged.Family;privateDependencies=staged.Private;sharedExternal=staged.External;
@@ -349,7 +349,7 @@ public sealed partial class MisioFlixCatalogService
                     nfoContentRechecked=sharedExternal is not null,
                     nativeCommonMetadata=sharedFamily is null||nativeMetadata is null?null:new
                     {
-                        records=nativeMetadata.Records,fields=new[]{"Name","Overview","Genres","DateCreated","ProductionYear","CommunityRating","RunTimeTicks","IndexNumber","ParentIndexNumber","OriginalTitle"},fingerprint=nativeMetadata.Fingerprint
+                        records=nativeMetadata.Records,durable=true,fields=new[]{"Name","Overview","Genres","DateCreated","ProductionYear","CommunityRating","RunTimeTicks","IndexNumber","ParentIndexNumber","OriginalTitle"},fingerprint=nativeMetadata.Fingerprint
                     },
                     languageProjection=sharedFamily is null?null:new
                     {

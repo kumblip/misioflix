@@ -55,7 +55,19 @@ internal static class NfoSourceTests
             Check(failed&&store.GetState(a).Gap,"missing configured root not silently ignored");
         }
         Check(store.GetState(other)==otherBefore,"all gaps isolate server");
+        All();
+        var deliveryBefore=store.GetState(a);
+        Check(ingress.ObserveNfoDelivery(NfoDeliveryKind.Created)==IngressResult.Gap&&
+            store.NfoDeliveryCount(server,NfoDeliveryKind.Created)==1&&store.GetState(a).Serial>deliveryBefore.Serial&&store.GetState(b).Gap,
+            "actual delivery counter and all-scope gap committed together");
+        Check(ingress.ObserveNfoDelivery(NfoDeliveryKind.Renamed)==IngressResult.Gap&&
+            store.NfoDeliveryCount(server,NfoDeliveryKind.Renamed)==1&&store.NfoDeliveryCount(server,NfoDeliveryKind.Created)==1,
+            "rename is separately retained");
+        Check(store.NfoDeliveryCount(other.Server,NfoDeliveryKind.Created)==0&&store.GetState(other)==otherBefore,
+            "delivery accounting isolated by server");
         ingress.Stop();
+        Check(ingress.ObserveNfoDelivery(NfoDeliveryKind.Deleted)==IngressResult.Offline&&store.NfoDeliveryCount(server,NfoDeliveryKind.Deleted)==0,
+            "offline delivery cannot claim success");
         Console.WriteLine("All C# NFO source tests passed.");
     }
 }

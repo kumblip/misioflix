@@ -55,6 +55,26 @@ internal static class PreparationSourceReceiptTests
             Scalar("SELECT count(*) FROM united_preparation_family_map")==3,"global inventory retains roots absent from every profile");
         Check(Scalar("SELECT count(*) FROM united_dependency")==0&&Scalar("SELECT count(*) FROM united_source_checkpoint")==0,
             "family staging is not authoritative dependency publication");
+        var nativeFields=inventory.Nodes.ToDictionary(x=>x.Id,x=>hash);
+        var nativeRepeated=new Dictionary<Guid,string>(nativeFields);
+        SharedNativeMetadataAudit StageMetadata(Func<bool>? guard=null,bool commit=true)
+        {
+            using var db=Open();using var tx=db.BeginTransaction(deferred:false);
+            var result=EngineStore.StageNativeMetadata(db,tx,inventory,first.Journal.Shared,nativeFields,nativeRepeated,
+                CancellationToken.None,guard??(()=>true));
+            if(commit)tx.Commit();return result;
+        }
+        var metadataStaged=StageMetadata();
+        Check(metadataStaged.Records==3&&Scalar("SELECT count(*) FROM united_preparation_native_metadata_map")==3,
+            "all shared metadata hashes durably staged");
+        nativeRepeated[episode]=rev;
+        Check(Refused(()=>StageMetadata()),"changed native metadata rejected");
+        nativeRepeated[episode]=hash;
+        int metaCalls=0;
+        Check(Refused(()=>StageMetadata(()=>++metaCalls==1))&&Scalar("SELECT count(*) FROM united_preparation_native_metadata_map")==3,
+            "late native metadata guard loss rolls back");
+        StageMetadata(commit:false);
+        Check(Scalar("SELECT count(*) FROM united_source_checkpoint")==0,"native metadata staging grants no authority");
         var empty=SharedFamilyInventory.Create(a.Shared,0,[])!;
         int stageCalls=0;
         Check(Refused(()=>Stage(empty,()=>++stageCalls<3))&&Scalar("SELECT count(*) FROM united_preparation_family_map")==3,

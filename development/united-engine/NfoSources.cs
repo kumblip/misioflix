@@ -1,7 +1,32 @@
 namespace MisioFlix.United.Development;
 
+internal enum NfoDeliveryKind { Changed=1,Created=2,Deleted=3,Renamed=4,CoverageLost=5 }
+
 internal sealed partial class EngineStore
 {
+    // Bounded counters for actual callbacks. No raw paths or private data.
+    // The counter and conservative server gap are one atomic transaction.
+    internal void RecordNfoDelivery(Guid server,NfoDeliveryKind kind)
+    {
+        var scope=new Scope(server,Guid.Empty);Validate(scope);
+        if(!Enum.IsDefined(kind))throw new ArgumentException("Invalid NFO delivery kind");
+        using var db=Open();using var tx=db.BeginTransaction(deferred:false);Ensure(db,tx,scope);
+        Run(db,tx,"CREATE TABLE IF NOT EXISTS united_nfo_delivery(server TEXT NOT NULL,kind INTEGER NOT NULL,deliveries INTEGER NOT NULL CHECK(deliveries>0),PRIMARY KEY(server,kind)) WITHOUT ROWID");
+        Run(db,tx,EngineSql.ServerGap,("$s",scope.S),("$reason",(int)GapReason.Unknown));
+        Run(db,tx,"INSERT INTO united_nfo_delivery(server,kind,deliveries) VALUES($s,$k,1) ON CONFLICT(server,kind) DO UPDATE SET deliveries=deliveries+1",
+            ("$s",scope.S),("$k",(int)kind));
+        tx.Commit();
+    }
+    internal long NfoDeliveryCount(Guid server,NfoDeliveryKind kind)
+    {
+        var scope=new Scope(server,Guid.Empty);Validate(scope);
+        using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+        using(var exists=Command(db,tx,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='united_nfo_delivery'"))
+            if(Convert.ToInt64(exists.ExecuteScalar())==0)return 0;
+        using var c=Command(db,tx,"SELECT deliveries FROM united_nfo_delivery WHERE server=$s AND kind=$k",("$s",scope.S),("$k",(int)kind));
+        return Convert.ToInt64(c.ExecuteScalar()??0L);
+    }
+
     // One notification can affect several families, especially a rename.
     // Append all, or durably invalidate all scopes on this server. Never acknowledge
     // a prefix of an ambiguous or oversized shared notification.
@@ -31,6 +56,10 @@ internal sealed partial class EngineStore
 }
 internal sealed partial class EventIngress
 {
+    internal IngressResult ObserveNfoDelivery(NfoDeliveryKind kind)=>Run(()=>
+    {
+        store.RecordNfoDelivery(server,kind);_gaps++;return IngressResult.Gap;
+    });
     internal IngressResult Nfo(IReadOnlyCollection<ItemAddress> addresses)=>Run(()=>
     {
         var result=store.AppendNfo(server,addresses);

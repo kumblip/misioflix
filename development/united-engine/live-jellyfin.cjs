@@ -335,18 +335,29 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  console.log('MF_LIVE_JOURNAL_RESTART '+JSON.stringify({retainedNativeEvents:afterRestart.events.length,gap:true}));
  // Actual file notification from a configured isolated watcher root.
  const sharedProfile='0'.repeat(32);
+ function nfoDelivery(kind){
+  return Number(execFileSync('sudo',['python3','-c',[
+   'import glob,sqlite3,sys',
+   'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',
+   'with sqlite3.connect("file:"+files[0]+"?mode=ro",uri=True) as db:',
+   ' row=db.execute("SELECT deliveries FROM united_nfo_delivery WHERE server=? AND kind=?",(sys.argv[2],int(sys.argv[3]))).fetchone() if db.execute("SELECT count(*) FROM sqlite_master WHERE name=\'united_nfo_delivery\'").fetchone()[0] else None',
+   ' print(row[0] if row else 0)'
+  ].join('\n'),process.env.MF_LIVE_WORK,server,String(kind)],{encoding:'utf8'}));
+ }
  const beforeNfo=ownedAudit(sharedProfile).state;
+ const createdBefore=nfoDelivery(2);
  const nfoDir=path.join(process.env.MF_LIVE_WORK,'media','nfo-watch');
  const nfoPath=path.join(nfoDir,'coverage.nfo');
  require('node:fs').writeFileSync(nfoPath,'<movie><title>Coverage fixture</title></movie>');
- const nfoAfter=await wait('NFO durable shared gap',async()=>{const x=ownedAudit(sharedProfile).state;return x&&x[0]>beforeNfo[0]&&x[3]===1&&x[4]===4?x:null;},15000);
+ const nfoAfter=await wait('NFO durable shared gap',async()=>{const x=ownedAudit(sharedProfile).state;return x&&x[0]>beforeNfo[0]&&x[3]===1&&x[4]===4&&nfoDelivery(2)>createdBefore?x:null;},15000);
+ const renamedBefore=nfoDelivery(4);
  require('node:fs').renameSync(nfoPath,path.join(nfoDir,'coverage.txt'));
- await wait('NFO rename out of extension',async()=>{const x=ownedAudit(sharedProfile).state;return x&&x[0]>nfoAfter[0]&&x[3]===1?x:null;},15000);
+ await wait('NFO rename out of extension',async()=>{const x=ownedAudit(sharedProfile).state;return x&&x[0]>nfoAfter[0]&&x[3]===1&&nfoDelivery(4)>renamedBefore?x:null;},15000);
  const beforeLang=ownedAudit(sharedProfile).state;
  await post('/MisioFlix/api/language-flags/refresh',undefined,admin.token);
  const afterLang=ownedAudit(sharedProfile).state;
  assert.ok(afterLang[0]>beforeLang[0]&&afterLang[3]===1,'language index must invalidate shared scope');
- console.log('MF_LIVE_EXTERNAL '+JSON.stringify({nfo:true,rename:true,language:true,sharedGap:true}));
+ console.log('MF_LIVE_EXTERNAL '+JSON.stringify({nfo:true,rename:true,durableDelivery:true,language:true,sharedGap:true}));
  const browser=await chromium.launch({headless:true});
  const context=await browser.newContext({viewport:{width:800,height:900},locale:'pl-PL'});
  try{
@@ -546,6 +557,16 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(readiness.nativeCommonMetadata.records,globalFamily.movies+globalFamily.series+globalFamily.seasons+globalFamily.episodes);
  assert.deepEqual(readiness.nativeCommonMetadata.fields,['Name','Overview','Genres','DateCreated','ProductionYear','CommunityRating','RunTimeTicks','IndexNumber','ParentIndexNumber','OriginalTitle']);
  assert.match(readiness.nativeCommonMetadata.fingerprint,/^[0-9a-f]{64}$/);
+ assert.equal(readiness.nativeCommonMetadata.durable,true);
+ const metadataStored=JSON.parse(execFileSync('sudo',['python3','-c',[
+   'import glob,json,sqlite3,sys',
+   'files=glob.glob(sys.argv[1]+"/config/**/united-database-v1/misioflix-united.db",recursive=True)',
+   'with sqlite3.connect("file:"+files[0]+"?mode=ro",uri=True) as db:',
+   ' state=db.execute("SELECT fingerprint,record_count FROM united_preparation_native_metadata_state WHERE server=?",(sys.argv[2],)).fetchone()',
+   ' rows=db.execute("SELECT count(*) FROM united_preparation_native_metadata_map m JOIN united_preparation_family_map f ON f.server=m.server AND f.source_id=m.source_id WHERE m.server=? AND length(m.content_hash)=64",(sys.argv[2],)).fetchone()[0]',
+   ' print(json.dumps({"fingerprint":state[0],"records":state[1],"rows":rows}))'
+ ].join('\n'),process.env.MF_LIVE_WORK,server],{encoding:'utf8'}));
+ assert.deepEqual(metadataStored,{fingerprint:readiness.nativeCommonMetadata.fingerprint,records:readiness.nativeCommonMetadata.records,rows:readiness.nativeCommonMetadata.records});
  assert.equal(readiness.languageProjection.profiles,globalFamily.profiles);
  assert.equal(readiness.languageProjection.rows,globalFamily.projectedNativeRows);
  assert.equal(readiness.languageProjection.rows,readiness.languageProjection.indexed+readiness.languageProjection.unknown);
