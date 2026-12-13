@@ -58,6 +58,42 @@ internal static class NativeResumeObservationTests
         }
         Check(Page(many,resume,size,size,Empty())&&many.RequireFallback(scope.Profile,false)&&Page(many,next,0,0,Empty())&&
             many.SetHistory(scope.Profile,[])&&many.Visibility(scope.Profile,emptyVisibility)&&many.Seal() is {ResumeRows:3201},"more than 3000 resume rows supported");
+        // Actual native positions, precedence, visibility and history replacement
+        // are independently replayed from the observed pages.
+        NativeResumeObservation Replay(bool removed=false,bool watched=false,bool history=false)
+        {
+            var o=new NativeResumeObservation(scope,_=>root);
+            var rows=JsonSerializer.SerializeToElement(new[]{new{Id=id.ToString("N"),Type="Movie",RunTimeTicks=1000L,
+                UserData=new{PlaybackPositionTicks=250L,LastPlayedDate="2026-01-02T00:00:00Z"}}});
+            var episodes=JsonSerializer.SerializeToElement(new[]{new{Id=episode.ToString("N"),Type="Episode",SeriesId=root.ToString("N"),
+                RunTimeTicks=1000L,ParentIndexNumber=1,IndexNumber=2,UserData=new{PlaybackPositionTicks=0L}}});
+            if(!Page(o,resume,0,1,rows)||!Page(o,resume,1,1,Empty())||!o.RequireFallback(scope.Profile,false)||
+               !Page(o,next,0,1,episodes)||!Page(o,next,1,1,Empty())||
+               !o.SetHistory(scope.Profile,history?[new(root,episode,500,DateTimeOffset.UnixEpoch)]:[]))
+                throw new Exception("replay fixture");
+            if(history&&!o.HistoryBatch(scope.Profile,[episode],episodes,Total(1)))throw new Exception("history replay fixture");
+            if(!o.Visibility(scope.Profile,new([root],removed?new Dictionary<Guid,RemovedResumeInput>{{id,new(id,DateTimeOffset.Parse("2026-01-03T00:00:00Z"))}}:new Dictionary<Guid,RemovedResumeInput>())))
+                throw new Exception("visibility replay fixture");
+            return o;
+        }
+        object Entry(Guid item,Guid catalog,double progress,bool nextUp,long ticks,string type,string last,int? season=null,int? episodeNumber=null)
+            =>new{id=item.ToString("N"),catalog_id=catalog.ToString("N"),progress_percent=progress,season,episode=episodeNumber,
+                next_up=nextUp,position_ticks=ticks,resume_type=type,last_played=last};
+        var movieEntry=Entry(id,id,25,false,250,"Movie","2026-01-02T00:00:00Z");
+        var nextEntry=Entry(episode,root,0,true,0,"Episode","",1,2);
+        JsonElement Output(object[] items,object[] hidden)=>JsonSerializer.SerializeToElement(new{items,hidden});
+        var decisions=new Dictionary<Guid,bool>{{id,false},{episode,false}};
+        var replay=Replay();
+        Check(replay.VerifyReplay(scope.Profile,decisions,Output([movieEntry],[nextEntry]),default)&&replay.Seal()?.ReplayVerified==true,
+            "independent replay preserves real position and hidden NextUp");
+        Check(!Replay().VerifyReplay(scope.Profile,decisions,Output([movieEntry,nextEntry],[]),default),"independent replay rejects visibility mismatch");
+        Check(!Replay().VerifyReplay(scope.Profile,decisions,Output([Entry(id,id,30,false,300,"Movie","2026-01-02T00:00:00Z")],[nextEntry]),default),
+            "independent replay rejects incorrect position");
+        Check(Replay(removed:true).VerifyReplay(scope.Profile,decisions,Output([],[nextEntry]),default),"independent replay applies removal cutoff");
+        Check(Replay().VerifyReplay(scope.Profile,new Dictionary<Guid,bool>{{id,true},{episode,false}},Output([],[nextEntry]),default),"independent replay applies local watched filter");
+        Check(Replay(history:true).VerifyReplay(scope.Profile,decisions,Output([movieEntry],[Entry(episode,root,50,false,500,"Episode",DateTimeOffset.UnixEpoch.ToString("O"),1,2)]),default),
+            "independent replay replaces NextUp with local playback");
+        Check(Replay().Seal() is null,"enabled replay cannot seal without verification");
         using var stop=new CancellationTokenSource();stop.Cancel();bool cancelled=false;
         try{New().Page(scope.Profile,resume,0,Empty(),Total(0),stop.Token);}catch(OperationCanceledException){cancelled=true;}
         Check(cancelled,"cancellation respected");

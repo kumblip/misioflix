@@ -418,6 +418,32 @@ internal static class PreparationSourceReceiptTests
         Check(unresolved.Blockers.Contains("unsupported-carousel-definitions")&&unresolved.Blockers.Contains("unresolved-private-dependencies"),
             "unresolved inputs explicitly preserved as blockers");
         Check(Scalar("SELECT count(*) FROM united_source_checkpoint")==0,"coverage does not create authoritative checkpoints");
+        // Pending output is independently recalculated; an absent remote entry
+        // in a complete archive is distinct from an unavailable comparison.
+        var pendingMid=12345;
+        var pendingLocal=new ViewingSummaryInput("watched",1,1,1,1,true,1);
+        var pendingStored=new Dictionary<Guid,StoredViewingInput>{{movie,new(pendingLocal,null,[new(Guid.Empty,1,1,"watched")])}};
+        var pendingAuthorized=new Dictionary<Guid,LocalWatchSource>{{movie,new(movie,"Movie",true,false,null,[new(movie,"Movie",pendingMid)],[])}};
+        var pendingCandidate=new PendingCandidateInput(movie,movie,"Movie","Test",pendingMid,false);
+        var pendingArchive=new ViewingMalArchiveInput(42,true,new Dictionary<int,int>(),new Dictionary<int,MalViewingProgress>());
+        JsonElement PendingHeader(object[] items,int unknown,bool connected=true)=>JsonSerializer.SerializeToElement(new{server=a.S,profile=a.P,pendingMal=new{items,count=items.Length,unknown,connected}});
+        object PendingRow(string[] reasons)=>new{id=movie,scopeId=movie,type="Movie",title="Test",malId=pendingMid,
+            local=new{state="watched",count=1,round=1,watched=1,total=1,localActivity=true,cycle=1},
+            remote=new{count=0,episodes=(int?)null,rewatching=false,status="not_in_list"},reasons};
+        var pendingInput=new PendingProjectionInput([pendingCandidate],new Dictionary<Guid,int>());
+        var expectedReasons=new[]{"Brak wpisu w MAL","Ukończono oglądanie","Status ukończenia"};
+        PendingOutputAudit PendingAudit(JsonElement header,PendingProjectionInput input,ViewingMalArchiveInput? remote= null,int linked=42)
+            =>EngineStore.VerifyPendingOutput(a,linked,header,input,pendingAuthorized,pendingStored,remote,CancellationToken.None);
+        Check(PendingAudit(PendingHeader([PendingRow(expectedReasons)],0),pendingInput,pendingArchive) is {Items:1,Unknown:0,Connected:true},
+            "pending MAL independently verifies positive report and reasons");
+        Check(Refused(()=>PendingAudit(PendingHeader([PendingRow(["Status ukończenia"])],0),pendingInput,pendingArchive)),
+            "pending MAL rejects altered reason list");
+        Check(Refused(()=>PendingAudit(PendingHeader([],0),pendingInput,pendingArchive)),"pending MAL rejects missing discrepancy");
+        var unknownInput=pendingInput with{UnknownByRoot=new Dictionary<Guid,int>{{movie,1}}};
+        Check(PendingAudit(PendingHeader([],1),unknownInput) is {Items:0,Unknown:1},"unavailable archive remains unknown");
+        Check(Refused(()=>PendingAudit(PendingHeader([],0),pendingInput)),"pending MAL rejects unknown converted to zero");
+        Check(PendingAudit(PendingHeader([],0,false),new([],new Dictionary<Guid,int>()),linked:0) is {Connected:false,Items:0,Unknown:0},"disconnected profile has positively empty pending report");
+        Check(Refused(()=>PendingAudit(PendingHeader([],0,false),pendingInput,linked:0)),"disconnected profile cannot carry foreign candidates");
         Console.WriteLine("All C# preparation source receipt tests passed.");
     }
 }
