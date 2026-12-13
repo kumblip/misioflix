@@ -529,7 +529,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.ok(readiness.blockers.includes('source-consumption-proof')&&readiness.blockers.includes('shared-metadata-coverage'));
  assert.ok(readiness.blockers.includes('resume-output-consumption')&&readiness.blockers.includes('pending-mal-output-consumption')&&readiness.blockers.includes('nfo-event-delivery'));
   assert.ok(!readiness.blockers.includes('resume-header-consumption')&&!readiness.blockers.includes('pending-mal-header-consumption'));
-  assert.equal(readiness.pendingMalOutput.profiles,globalFamily.profiles);assert.equal(readiness.pendingMalOutput.connectedProfiles,0);
+  assert.equal(readiness.pendingMalOutput.profiles,globalFamily.profiles);assert.equal(readiness.pendingMalOutput.connectedProfiles,0);assert.equal(readiness.pendingMalOutput.candidateCoverageProfiles,globalFamily.profiles);
   assert.ok(familyPrepared.nativeResume.every(x=>x.replayVerified===true));
  const coverage=readiness.coverage;
  assert.ok(coverage);

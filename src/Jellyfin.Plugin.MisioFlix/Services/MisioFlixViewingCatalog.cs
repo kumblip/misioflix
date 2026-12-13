@@ -91,6 +91,9 @@ public sealed partial class MisioFlixCatalogService
         var user=Guid.Parse(uid);var linked=_mal.LinkedMalAccountId(uid);
         if(linked<=0)return new(Array.Empty<PendingMalRow>(),0,0,false);
         var ids=familyRoots is null?_history.ReadViewingCandidates(user):_history.ReadViewingCandidates(user,familyRoots);
+#if UNITED_ENGINE_DEVELOPMENT
+        if(united?.PendingCandidates is not null)united.PendingHistoryCandidates=ids.ToArray();
+#endif
         if(ids.Length==0)return new(Array.Empty<PendingMalRow>(),0,0,true);
         if(united is not null && united.Profile!=user)throw new UnauthorizedAccessException("United pending MAL profile changed");
         var allowed=united is null?await AuthorizedViewingRows(origin,auth,uid,ids,cancel).ConfigureAwait(false):ids.Distinct().Where(united.Native.ContainsKey).ToDictionary(id=>id,id=>united.Native[id]);

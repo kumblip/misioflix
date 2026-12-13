@@ -49,8 +49,12 @@ internal sealed record LocalWatchSource(Guid Root,string Type,bool Anime,bool Na
 internal sealed record ViewingProjectionInput(IReadOnlyDictionary<Guid,ViewingFactSource> Facts,IReadOnlyDictionary<Guid,LocalWatchSource> Local,
     ViewingMalArchiveInput? Archive,Func<Guid,string,IReadOnlyCollection<ViewingScopeInput>,IReadOnlyDictionary<Guid,StoredViewingInput>> ReadStored,PendingProjectionInput? Pending=null);
 internal sealed record PendingCandidateInput(Guid Id,Guid Root,string Type,string Title,int? MalId,bool Ambiguous);
-internal sealed record PendingProjectionInput(IReadOnlyCollection<PendingCandidateInput> Candidates,IReadOnlyDictionary<Guid,int> UnknownByRoot);
-internal sealed record PendingOutputAudit(int Candidates,int Items,int Unknown,bool Connected,string Fingerprint);
+internal sealed record PendingProjectionInput(IReadOnlyCollection<PendingCandidateInput> Candidates,IReadOnlyDictionary<Guid,int> UnknownByRoot,
+    IReadOnlyCollection<Guid>? HistoryCandidates=null,Func<Guid,string,IReadOnlyCollection<Guid>>? ReadStoredCandidates=null);
+internal sealed record PendingCandidateAudit(int HistoryCandidates,int Eligible,int Excluded,string Fingerprint);
+internal sealed record PendingOutputAudit(int Candidates,int Items,int Unknown,bool Connected,string Fingerprint,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    PendingCandidateAudit? Coverage=null);
 internal sealed record ViewingProjectionAudit(int Rows,int WithViewingHistory,int WithSearchHistory,int MalMappings,int MalComparisons,
     int UnknownComparisons,int UnprojectedMappings,int ResumeOverrides,bool HistoricalArchive,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -142,7 +146,9 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             v.ResumeOverrides>=0&&v.ResumeOverrides<=v.Rows&&v.HistoricalArchive==r.Consumption.HistoricalMalUsed&&
             (v.Pending is not { } pending||pending.Candidates>=0&&pending.Candidates<=v.Rows&&pending.Items>=0&&pending.Unknown>=0&&
              (long)pending.Items+pending.Unknown<=pending.Candidates&&ReceiptHash(pending.Fingerprint)&&
-             (pending.Connected||pending.Candidates==0))));
+             (pending.Connected||pending.Candidates==0)&&
+             (pending.Coverage is not { } pc||pc.HistoryCandidates>=0&&pc.Eligible==pending.Candidates&&pc.Excluded>=0&&
+              (long)pc.Eligible+pc.Excluded==pc.HistoryCandidates&&ReceiptHash(pc.Fingerprint)))));
 
     // Preparation-only proof of the exact ordered output consumed by the
     // catalogue header. The source observation and producer calculation are
@@ -310,6 +316,8 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             blockers.Add("resume-header-consumption");
         if(receipts.Count(r=>r.Consumption?.Viewing?.Pending is not null)!=expected.Count)
             blockers.Add("pending-mal-header-consumption");
+        if(receipts.Count(r=>r.Consumption?.Viewing?.Pending?.Coverage is not null)!=expected.Count)
+            blockers.Add("pending-mal-candidate-coverage");
         if(privates!=expected.Count)blockers.Add("private-consumption");
         if(watchers?.AllCovered!=true)blockers.Add("nfo-watcher-coverage");
         if(family is null||family.Profiles!=expected.Count||external is null||nativeMetadata is null||
@@ -634,6 +642,54 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             !(e.Season!=Guid.Empty&&e.Count==remote.Count+1&&e.Number>0&&remote.Episodes>=e.Number&&partial));
     }
 
+    // The full set is derived from every durable history title, including
+    // titles absent from this profile's current authorized media projection.
+    // The producer cannot hide a discrepancy by dropping a candidate.
+    internal static PendingCandidateAudit VerifyPendingCandidateCoverage(int linked,PendingProjectionInput pending,
+        IReadOnlyCollection<Guid> stored,IReadOnlyDictionary<Guid,LocalWatchSource> authorized,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var actual=pending.HistoryCandidates;
+        if(actual is null||actual.Count>PrivateDependencyInventory.Limit||stored.Count>PrivateDependencyInventory.Limit||
+           actual.Any(x=>x==Guid.Empty)||stored.Any(x=>x==Guid.Empty)||
+           actual.Count!=actual.Distinct().Count()||
+           (linked>0?!actual.ToHashSet().SetEquals(stored):actual.Count!=0))
+            throw new InvalidDataException("United pending MAL history candidate coverage differs");
+        var eligible=new HashSet<Guid>();
+        var candidates=actual.ToHashSet();
+        foreach(var id in candidates)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(!authorized.TryGetValue(id,out var local)||!local.Anime||local.Type is not ("Movie" or "Season"))continue;
+            if(local.Type=="Season"&&(!candidates.Contains(local.Root)||!authorized.ContainsKey(local.Root)))continue;
+            eligible.Add(id);
+        }
+        if(pending.Candidates.Count!=eligible.Count||!eligible.SetEquals(pending.Candidates.Select(c=>c.Id)))
+            throw new InvalidDataException("United pending MAL eligible candidate coverage differs");
+        foreach(var candidate in pending.Candidates)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var local=authorized[candidate.Id];
+            if(candidate.Root!=local.Root||candidate.Type!=local.Type)
+                throw new InvalidDataException("United pending MAL candidate identity differs");
+            var mappings=local.Mappings.Where(m=>m.Target==candidate.Id&&m.Type==candidate.Type).ToArray();
+            if(mappings.Length!=1||mappings[0].MalId!=candidate.MalId)
+                throw new InvalidDataException("United pending MAL candidate mapping differs");
+            if(candidate.Type=="Season")
+            {
+                var parent=authorized[candidate.Root];
+                var siblings=parent.Mappings.Where(m=>m.Type=="Season").ToArray();
+                if(!siblings.Any(m=>m.Target==candidate.Id&&m.MalId==candidate.MalId)||
+                   candidate.Ambiguous!=(candidate.MalId is >0&&siblings.Count(m=>m.MalId==candidate.MalId)>1))
+                    throw new InvalidDataException("United pending MAL sibling mapping differs");
+            }
+            else if(candidate.Ambiguous)throw new InvalidDataException("United pending MAL movie mapping differs");
+        }
+        return new(candidates.Count,eligible.Count,candidates.Count-eligible.Count,
+            ReceiptDigest(JsonSerializer.Serialize(new{version="mf-pending-candidates-v1",linked=linked>0,
+                history=candidates.Order(),eligible=eligible.Order(),mappings=pending.Candidates.OrderBy(c=>c.Id)})));
+    }
+
     // Recalculate the ordered pending report from the actual candidate
     // traversal, durable history and verified archive, including unknowns.
     // Candidate-set completeness / NFO identity still require separate proof.
@@ -723,6 +779,7 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             foreach(var m in local.Mappings)AddScope(m.Type=="Season"?local.Root:m.Target,m.Target,m.Type);
         }
         var durable=new Dictionary<Guid,StoredViewingInput>();
+        var storedCandidates=new HashSet<Guid>();
         using(var c=Command(db,tx,"SELECT record_key,json FROM source_records WHERE domain='watch-history' AND owner=$p ORDER BY record_key",("$p",scope.P)))
         using(var r=c.ExecuteReader())
         {
@@ -732,6 +789,13 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
                 cancel.ThrowIfCancellationRequested();
                 if(++records>PrivateDependencyInventory.Limit||!Guid.TryParseExact(r.GetString(0),"N",out var root)||root==Guid.Empty)
                     throw new InvalidDataException("Invalid stored viewing identity");
+                if(linked>0&&input.Pending?.ReadStoredCandidates is { } readCandidates)
+                    foreach(var id in readCandidates(root,r.GetString(1)))
+                    {
+                        cancel.ThrowIfCancellationRequested();
+                        if(id==Guid.Empty||!storedCandidates.Add(id)||storedCandidates.Count>PrivateDependencyInventory.Limit)
+                            throw new InvalidDataException("United pending MAL durable candidate identity differs");
+                    }
                 if(!rootScopes.TryGetValue(root,out var scopes))continue;
                 foreach(var (id,value) in input.ReadStored(root,r.GetString(1),scopes.Values))
                     if(!scopes.ContainsKey(id)||!durable.TryAdd(id,value))throw new InvalidDataException("United stored viewing scope invalid");
@@ -849,6 +913,8 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         if(!media.SetEquals(input.Facts.Keys)||!media.SetEquals(input.Local.Keys))
             throw new InvalidDataException("United projected viewing coverage differs from source");
         var pendingAudit=input.Pending is null?null:VerifyPendingOutput(scope,linked,header,input.Pending,input.Local,durable,input.Archive,cancel);
+        if(pendingAudit is not null&&input.Pending?.ReadStoredCandidates is not null)
+            pendingAudit=pendingAudit with{Coverage=VerifyPendingCandidateCoverage(linked,input.Pending,storedCandidates,input.Local,cancel)};
         return new(media.Count,withHistory,withSearch,mappings,comparisons,unknown,outside,overrides,linked==0&&input.Archive is not null,pendingAudit);
     }
 

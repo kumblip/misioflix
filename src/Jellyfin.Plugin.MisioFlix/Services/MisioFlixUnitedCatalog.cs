@@ -64,6 +64,7 @@ public sealed partial class MisioFlixCatalogService
         internal readonly Dictionary<Guid,global::MisioFlix.United.Development.RecommendationFrameSource> RecommendationInputs=new();
         internal readonly Dictionary<Guid,global::MisioFlix.United.Development.ViewingFactSource> ViewingFactInputs=new();
         internal List<global::MisioFlix.United.Development.PendingCandidateInput>? PendingCandidates;
+        internal Guid[]? PendingHistoryCandidates;
         internal readonly Dictionary<Guid,global::MisioFlix.United.Development.LocalWatchSource> LocalWatchInputs=new();
         internal global::MisioFlix.United.Development.ViewingMalArchiveInput? ObserveViewingArchive(MisioFlixMalArchiveService service,string uid)
         {
@@ -384,7 +385,7 @@ public sealed partial class MisioFlixCatalogService
 #endif
         var badges=await ReadCollectionMembershipAsync(origin,auth,uid,roots.Select(x=>Guid.Parse(x.id)),ct,memberships,observedCollectionCounts).ConfigureAwait(false);
 #if UNITED_ENGINE_DEVELOPMENT
-        if(input.NativeObservation is not null)capture.PendingCandidates=new();
+        if(input.NativeObservation is not null){capture.PendingCandidates=new();capture.PendingHistoryCandidates=Array.Empty<Guid>();}
 #endif
         var pending=await ReadPendingMalAsync(caller,false,ct,capture).ConfigureAwait(false);
         var pendingRows=pending.items.Where(r=>source.ContainsKey(r.id.ToString("N"))&&source.ContainsKey(r.scopeId.ToString("N"))).ToArray();
@@ -590,7 +591,9 @@ public sealed partial class MisioFlixCatalogService
                         new(capture.RecommendationInputs,MisioFlixWatchHistoryService.ObserveStoredRecommendation),
                         new(capture.ViewingFactInputs,capture.LocalWatchInputs,capture.ObserveViewingArchive(_malArchive,uid),
                             MisioFlixWatchHistoryService.ObserveStoredViewing,
-                            new(capture.PendingCandidates??throw new IOException("United pending MAL candidates missing"),capture.PendingUnknowns))),
+                            new(capture.PendingCandidates??throw new IOException("United pending MAL candidates missing"),capture.PendingUnknowns,
+                                capture.PendingHistoryCandidates??throw new IOException("United pending MAL history candidates missing"),
+                                MisioFlixWatchHistoryService.ObserveStoredPendingCandidates))),
                     new(input.NativeConsumption??throw new IOException("United native consumption missing"),
                         input.LanguageConsumption??throw new IOException("United language consumption missing"),
                         input.NfoConsumption??throw new IOException("United NFO consumption missing"),

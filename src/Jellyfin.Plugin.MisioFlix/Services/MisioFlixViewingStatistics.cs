@@ -86,6 +86,18 @@ public sealed partial class MisioFlixWatchHistoryService
         =>value is null?null:new(value.State,value.Count,value.Round,value.HasLocalActivity,value.MalPending,value.MalStatus);
     // Read one durable title per root under the preparation transaction. No
     // live cache locks, native queries, history repair or remote calls.
+    // Pure durable-source traversal: no cache, library query or history repair.
+    internal static IReadOnlyCollection<Guid> ObserveStoredPendingCandidates(Guid root,string json)
+    {
+        var title=JsonSerializer.Deserialize<Title>(json)??throw new IOException("Invalid stored pending MAL history");
+        if(root==Guid.Empty)throw new IOException("Invalid stored pending MAL root");
+        var latest=title.Rounds.LastOrDefault();
+        if(latest is null||(!title.Changes.Any(c=>c.Action!="mal-import")&&!title.Rounds.Any(r=>r.LastPlayback.HasValue)))return Array.Empty<Guid>();
+        var candidates=new HashSet<Guid>{root};
+        foreach(var e in latest.Items.Values)
+            if(e.Season!=Guid.Empty)candidates.Add(e.Season);
+        return candidates.ToArray();
+    }
     internal static IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.StoredViewingInput> ObserveStoredViewing(
         Guid root,string json,IReadOnlyCollection<global::MisioFlix.United.Development.ViewingScopeInput> scopes)
     {

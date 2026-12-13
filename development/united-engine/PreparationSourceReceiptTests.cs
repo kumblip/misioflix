@@ -464,6 +464,28 @@ internal static class PreparationSourceReceiptTests
         Check(Refused(()=>PendingAudit(PendingHeader([],0),pendingInput)),"pending MAL rejects unknown converted to zero");
         Check(PendingAudit(PendingHeader([],0,false),new([],new Dictionary<Guid,int>()),linked:0) is {Connected:false,Items:0,Unknown:0},"disconnected profile has positively empty pending report");
         Check(Refused(()=>PendingAudit(PendingHeader([],0,false),pendingInput,linked:0)),"disconnected profile cannot carry foreign candidates");
+        var coverageInput=pendingInput with{HistoryCandidates=[movie]};
+        PendingCandidateAudit CandidateAudit(PendingProjectionInput input,IReadOnlyCollection<Guid> stored,int linked=42,
+            IReadOnlyDictionary<Guid,LocalWatchSource>? authorized=null)
+            =>EngineStore.VerifyPendingCandidateCoverage(linked,input,stored,authorized??pendingAuthorized,CancellationToken.None);
+        Check(CandidateAudit(coverageInput,[movie]) is {HistoryCandidates:1,Eligible:1,Excluded:0},"complete pending candidate coverage");
+        Check(Refused(()=>CandidateAudit(coverageInput with{HistoryCandidates=[]},[movie])),"omitted durable history candidate refused");
+        Check(Refused(()=>CandidateAudit(coverageInput with{Candidates=[]},[movie])),"omitted eligible MAL candidate refused");
+        Check(Refused(()=>CandidateAudit(coverageInput with{HistoryCandidates=[movie,movie]},[movie])),"duplicate raw history candidate refused");
+        Check(Refused(()=>CandidateAudit(coverageInput with{Candidates=[pendingCandidate with{MalId=999}]},[movie])),"changed MAL mapping refused");
+        var inaccessible=Guid.NewGuid();
+        Check(CandidateAudit(coverageInput with{HistoryCandidates=[movie,inaccessible]},[movie,inaccessible]) is {HistoryCandidates:2,Eligible:1,Excluded:1},"inaccessible history positively excluded");
+        Check(CandidateAudit(new([],new Dictionary<Guid,int>(),[]),[],linked:0) is {Eligible:0,HistoryCandidates:0},"disconnected profile has complete empty candidate traversal");
+        Check(Refused(()=>CandidateAudit(coverageInput,[movie],linked:0)),"disconnected profile cannot claim raw candidates");
+        var seasonCandidate=new PendingCandidateInput(seasonId,series,"Season","Season",pendingMid,true);
+        var parentMappings=new[]{new ViewingMalMapping(seasonId,"Season",pendingMid),new ViewingMalMapping(Guid.NewGuid(),"Season",pendingMid)};
+        var seasonAuthorized=new Dictionary<Guid,LocalWatchSource>{
+            {series,new(series,"Series",true,false,null,parentMappings,[])},
+            {seasonId,new(series,"Season",true,false,null,[new(seasonId,"Season",pendingMid)],[])}};
+        var seasonPending=new PendingProjectionInput([seasonCandidate],new Dictionary<Guid,int>{{series,1}},[series,seasonId]);
+        Check(CandidateAudit(seasonPending,[series,seasonId],authorized:seasonAuthorized) is {Eligible:1,Excluded:1},"ambiguous season verified against sibling mappings");
+        Check(Refused(()=>CandidateAudit(seasonPending with{Candidates=[seasonCandidate with{Ambiguous=false}]},[series,seasonId],authorized:seasonAuthorized)),
+            "false unique season mapping rejected");
         Console.WriteLine("All C# preparation source receipt tests passed.");
     }
 }
