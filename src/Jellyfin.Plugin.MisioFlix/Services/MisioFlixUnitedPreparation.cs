@@ -400,7 +400,12 @@ public sealed partial class MisioFlixCatalogService
                         unknownComparisons=privateConsumption.Sum(x=>x.Viewing?.UnknownComparisons??0),unprojectedMappings=privateConsumption.Sum(x=>x.Viewing?.UnprojectedMappings??0),
                         resumeOverrides=privateConsumption.Sum(x=>x.Viewing?.ResumeOverrides??0),historicalArchiveProfiles=privateConsumption.Count(x=>x.Viewing?.HistoricalArchive==true)
                     },
-                    coverage=complete?coverage:null,
+                    coverage=!complete||coverage is null?null:new
+                    {
+                        profiles=coverage.Profiles,receiptProfiles=coverage.ReceiptProfiles,projectionProfiles=coverage.ProjectionProfiles,
+                        privateProfiles=coverage.PrivateProfiles,rows=coverage.Rows,sourceDigests=coverage.SourceDigests,
+                        crossChecked=coverage.CrossChecked,blockers=coverage.Blockers
+                    },
                     blockers=complete&&coverage is not null?coverage.Blockers:new[]{"preparation-incomplete","source-consumption-proof","shared-metadata-coverage","authoritative-publication-not-integrated"},
                     nfoWatchers=watcherCoverage is null?null:new
                     {
