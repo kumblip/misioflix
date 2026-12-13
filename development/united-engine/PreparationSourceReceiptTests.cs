@@ -35,6 +35,22 @@ internal static class PreparationSourceReceiptTests
         }
         bool Refused(Action action){try{action();return false;}catch(InvalidDataException){return true;}}
         var first=Compose(a);var second=Compose(b);
+        var policies=new Dictionary<Guid,PreparationAccessObservation>{{a.Profile,new(a,hash)},{b.Profile,new(b,hash)}};
+        EngineStore.VerifyRepeatedAccessPolicies(a.Server,[first,second],policies,default);
+        Check(true,"final native policy recheck accepts exact profile-bound digests");
+        Check(Refused(()=>EngineStore.VerifyRepeatedAccessPolicies(a.Server,[first,second],
+            new Dictionary<Guid,PreparationAccessObservation>{{a.Profile,new(a,hash)}},default)),
+            "final native policy recheck rejects missing profile");
+        policies[b.Profile]=new(a,hash);
+        Check(Refused(()=>EngineStore.VerifyRepeatedAccessPolicies(a.Server,[first,second],policies,default)),
+            "final native policy recheck rejects cross-profile substitution");
+        policies[b.Profile]=new(b,rev);
+        Check(Refused(()=>EngineStore.VerifyRepeatedAccessPolicies(a.Server,[first,second],policies,default)),
+            "final native policy recheck rejects changed same-count policy");
+        policies[b.Profile]=new(b,hash);
+        Check(Refused(()=>EngineStore.VerifyRepeatedAccessPolicies(Guid.NewGuid(),[first,second],policies,default))&&
+            Refused(()=>EngineStore.VerifyRepeatedAccessPolicies(a.Server,[first,first],policies,default)),
+            "final native policy recheck rejects cross-server and duplicate receipt identities");
         Check(first.Sources.Length==11&&Refused(()=>Compose(a,sourceScope:b)),"eleven distinct inputs bound to correct scope");
         Check(store.ReadMatchingPreparationReceipt(a) is null,"no receipt before explicit preparation");
         Write(first);Write(second);

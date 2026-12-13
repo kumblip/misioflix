@@ -89,6 +89,9 @@ internal sealed record HistoryPreferencesAudit(int HistoryRecords,int PlaybackRo
 internal sealed record PreparationJournalState(Scope Scope,State Private,State Shared);
 internal enum PreparationSourceKind { History=1,Watchlist=2,Preferences=3,MalArchive=4,NativeListing=5,NativeFamily=6,NativeResume=7,Nfo=8,Language=9,Configuration=10,AccessPolicy=11 }
 internal sealed record PreparationSourceDigest(PreparationSourceKind Kind,int Records,string Fingerprint);
+// Captured by the trusted host via a fresh native user-policy read.
+// No raw policy, credential, or user token is stored.
+internal sealed record PreparationAccessObservation(Scope Scope,string Fingerprint);
 internal sealed record PreparationSourceReceipt(int Version,Scope Scope,string Revision,int Rows,PreparationJournalState Journal,
     PreparationSourceDigest[] Sources,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -401,6 +404,26 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         var mal=ObserveMalArchive(db,tx,scope,link.Account,cancel)
             ??throw new InvalidDataException("United final MAL archive observation incomplete");
         return PrivateSourceDigests(scope,owned,link,mal);
+    }
+
+    internal static void VerifyRepeatedAccessPolicies(Guid server,IReadOnlyCollection<PreparationSourceReceipt> receipts,
+        IReadOnlyDictionary<Guid,PreparationAccessObservation> repeated,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(server==Guid.Empty||receipts.Count==0||receipts.Count!=repeated.Count||
+           receipts.Select(r=>r.Scope.Profile).Distinct().Count()!=receipts.Count)
+            throw new InvalidDataException("United final access policy coverage differs");
+        foreach(var receipt in receipts)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(!ValidReceipt(receipt)||receipt.Scope.Server!=server||
+               !repeated.TryGetValue(receipt.Scope.Profile,out var policy)||policy is null||policy.Scope!=receipt.Scope||
+               !ReceiptHash(policy.Fingerprint))
+                throw new InvalidDataException("United final access policy coverage differs");
+            var consumed=receipt.Sources.Single(x=>x.Kind==PreparationSourceKind.AccessPolicy);
+            if(consumed.Records!=1||consumed.Fingerprint!=policy.Fingerprint)
+                throw new InvalidDataException("United final access policy changed");
+        }
     }
 
     internal static void VerifyCurrentPrivateSources(SqliteConnection db,SqliteTransaction tx,

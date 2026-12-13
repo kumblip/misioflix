@@ -91,6 +91,9 @@ public sealed partial class MisioFlixCatalogService
             "United private source observation superseded"=>"private-source-superseded",
             "United final preparation superseded"=>"final-preparation-superseded",
             "United final preparation profile registry changed"=>"profile-set-changed",
+            "United final access policy changed"=>"final-access-policy-changed",
+            "United final access policy coverage differs"=>"final-access-policy-coverage",
+            "United final access policy unavailable"=>"final-access-policy-changed",
             "United native metadata staging superseded"=>"native-metadata-superseded",
             "United native metadata durable evidence superseded"=>"native-metadata-superseded",
             "United checkpoint publication gate inconsistent"=>"publication-gate-inconsistent",
@@ -255,6 +258,7 @@ public sealed partial class MisioFlixCatalogService
             NfoWatcherCoverage? watcherCoverage=null;
             SharedNativeMetadataAudit? nativeMetadata=null;
             PreparationCoverageSummary? coverage=null;FinalPreparationAudit? finalAudit=null;CheckpointPublicationGate? publicationGate=null;
+            int recheckedPolicies=0;
             if(complete)
             {
                 try
@@ -356,14 +360,23 @@ public sealed partial class MisioFlixCatalogService
                     }
                     var resumeVisibility=await RecheckUnitedResumeVisibilityAsync(server,profiles,cancel).ConfigureAwait(false);
                     var repeatedMalLinks=new Dictionary<Guid,MalLinkObservation>();
+                    var repeatedPolicies=new Dictionary<Guid,PreparationAccessObservation>();
                     foreach(var profile in profiles)
                     {
                         cancel.ThrowIfCancellationRequested();
+                        if(!current())throw new IOException("United private source observation superseded");
+                        var policy=await UnitedColdPolicyAsync(origin,auth,profile,cancel).ConfigureAwait(false)
+                            ??throw new IOException("United final access policy unavailable");
+                        repeatedPolicies.Add(profile,new(new(server,profile),policy.ToLowerInvariant()));
                         repeatedMalLinks.Add(profile,_mal.ReadUnitedMalLinkForObservation(profile.ToString("N"))
                             ??throw new IOException("United final MAL link observation unavailable"));
                     }
                     if(!current())throw new IOException("United private source observation superseded");
-                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility,repeatedResume,repeatedMalLinks,coreFields).ConfigureAwait(false);
+                    await VerifyUnitedAdministratorAsync(origin,auth,administrator,cancel).ConfigureAwait(false);
+                    if(!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id)))throw new IOException("United profiles changed");
+                    if(!current())throw new IOException("United private source observation superseded");
+                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility,repeatedResume,repeatedMalLinks,repeatedPolicies,coreFields).ConfigureAwait(false);
+                    recheckedPolicies=repeatedPolicies.Count;
                     foreach(var receipt in staged.Receipts)
                         privateConsumption.Add(receipt.Consumption??throw new IOException("United private consumption receipt missing or superseded"));
                     sharedFamily=staged.Family;privateDependencies=staged.Private;sharedExternal=staged.External;
@@ -475,6 +488,11 @@ public sealed partial class MisioFlixCatalogService
                         candidateCoverageProfiles=privateConsumption.Count(x=>x.Viewing?.Pending?.Coverage is not null),
                         historyCandidates=privateConsumption.Sum(x=>x.Viewing?.Pending?.Coverage?.HistoryCandidates??0),
                         excludedCandidates=privateConsumption.Sum(x=>x.Viewing?.Pending?.Coverage?.Excluded??0)
+                    },
+                    accessPolicyRecheck=sharedFamily is null?null:new
+                    {
+                        profiles=recheckedPolicies,
+                        rechecked=complete&&recheckedPolicies==profiles.Length
                     },
                     privateSourceRecheck=sharedFamily is null?null:new
                     {
