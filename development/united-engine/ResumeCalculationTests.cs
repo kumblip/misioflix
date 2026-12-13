@@ -32,6 +32,22 @@ internal static class ResumeCalculationTests
         }
         var plan=Plan();var one=Entry(first);var two=Entry(second);var ep=Entry(series,10,ep:episode);
         var old=Resume([one,two,ep],[]);
+        var authorized=new Dictionary<Guid,string>{{first,"Movie"},{series,"Series"}};
+        var expectedOutput=Resume([one],[ep]);
+        ResumeOutputAudit Audit(JsonElement raw,JsonElement output,Scope? scope=null)=>
+            EngineStore.VerifyResumeOutput(a,raw,Header(output,scope),authorized,CancellationToken.None);
+        bool AuditRefused(Action run){try{run();return false;}catch(InvalidDataException){return true;}}
+        var fullOutput=Resume([one,two],[ep]);
+        Check(Audit(fullOutput,expectedOutput) is {SourceRows:3,VisibleRows:1,HiddenRows:1,ExcludedRows:1},
+            "preparation verifies exact header output and authorized filtering");
+        Check(AuditRefused(()=>Audit(fullOutput,Resume([one,two],[ep]))),"preparation rejects unauthorized root");
+        Check(AuditRefused(()=>Audit(fullOutput,Resume([Entry(first,50)],[ep]))),"preparation rejects changed playback position");
+        Check(AuditRefused(()=>Audit(fullOutput,Resume([one,ep],[]))),"preparation rejects changed visibility");
+        Check(AuditRefused(()=>Audit(Resume([one,ep],[]),Resume([ep,one],[]))),"preparation rejects changed order");
+        Check(AuditRefused(()=>Audit(Resume([one],[one]),Resume([one],[]))),"preparation rejects duplicate roots");
+        Check(AuditRefused(()=>Audit(fullOutput,expectedOutput,b)),"preparation rejects foreign scope");
+        Check(Audit(Resume([],[]),Resume([],[])) is {SourceRows:0,VisibleRows:0,HiddenRows:0,ExcludedRows:0},
+            "preparation accepts positively empty output");
         ResumeCalculation Calc(JsonElement value,bool complete=true,Scope? scope=null)=>store.CalculateResume(plan,Header(old),new(scope??a,complete,value),Kind);
         var result=Calc(Resume([Entry(first,50),two,ep],[]));
         Check(result.Status==ResumeStatus.Ready&&result.Patch!.Changed&&result.Patch.ChangedRoots.SequenceEqual([first]),"single playback update");

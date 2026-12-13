@@ -517,6 +517,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.ok(watches.roots>=4,'native A/B/C libraries plus configured watcher root');
  assert.ok(readiness.blockers.includes('source-consumption-proof')&&readiness.blockers.includes('shared-metadata-coverage'));
  assert.ok(readiness.blockers.includes('resume-output-consumption')&&readiness.blockers.includes('pending-mal-output-consumption')&&readiness.blockers.includes('nfo-event-delivery'));
+  assert.ok(!readiness.blockers.includes('resume-header-consumption'));
  const coverage=readiness.coverage;
  assert.ok(coverage);
  assert.deepEqual({profiles:coverage.profiles,receiptProfiles:coverage.receiptProfiles,projectionProfiles:coverage.projectionProfiles,privateProfiles:coverage.privateProfiles,rows:coverage.rows,sourceDigests:coverage.sourceDigests,crossChecked:coverage.crossChecked},

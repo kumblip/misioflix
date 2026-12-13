@@ -14,7 +14,10 @@ internal sealed record ProducerSourceObservation(Scope Scope,NativeListingEviden
 
 // These checks are tied to the exact durable revision, alongside the owned
 // source audits. They are evidence of tested fields, NOT a domain checkpoint.
-internal sealed record ProjectionConsumptionCoverage(NativeProjectionAudit Native,LanguageProjectionAudit Language,NfoProjectionAudit Nfo);
+internal sealed record ResumeOutputAudit(int SourceRows,int VisibleRows,int HiddenRows,int ExcludedRows,string Fingerprint);
+internal sealed record ProjectionConsumptionCoverage(NativeProjectionAudit Native,LanguageProjectionAudit Language,NfoProjectionAudit Nfo,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    ResumeOutputAudit? ResumeOutput=null);
 internal sealed record PreparationCoverageSummary(int Profiles,int ReceiptProfiles,int ProjectionProfiles,int PrivateProfiles,long Rows,
     long SourceDigests,bool CrossChecked,string[] Blockers);
 internal sealed record PrivateProjectionInput(IReadOnlyDictionary<Guid,DateTimeOffset> Watchlist,MalArchiveConsumed? Archive,
@@ -136,7 +139,8 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
     private static bool ValidProjectionCoverage(ProjectionConsumptionCoverage coverage,int rows)
     {
         if(coverage.Native is not { } n||coverage.Language is not { } l||coverage.Nfo is not { } f)return false;
-        return n.Rows==rows&&n.NativeMedia>=0&&n.Folders>=0&&n.Collections>=0&&
+        return (coverage.ResumeOutput is not { } resume||ValidResumeOutput(resume,rows))&&
+            n.Rows==rows&&n.NativeMedia>=0&&n.Folders>=0&&n.Collections>=0&&
             (long)n.NativeMedia+n.Folders+n.Collections==rows&&n.Cards>=0&&n.NativeCards>=0&&n.AnimeCards>=0&&
             (long)n.NativeCards+n.AnimeCards==n.Cards&&n.Cards<=3L*rows&&
             l.Rows==n.NativeMedia&&l.Indexed>=0&&l.Unknown>=0&&(long)l.Indexed+l.Unknown==l.Rows&&
@@ -156,6 +160,7 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         if(!ValidProjectionCoverage(projection,receipt.Rows))throw new InvalidDataException("United preparation coverage mismatch");
         int rows=0,media=0,folders=0,collections=0,roots=0,nativeRoots=0,cards=0,animeCards=0,animeRows=0;
         int facts=0,local=0,watch=0,history=0,flags=0,plans=0;
+        var resumeRoots=projection.ResumeOutput is null?null:new Dictionary<Guid,string>();
         using var c=Command(db,tx,"SELECT p.item,s.json,p.personal_json FROM profile_items p JOIN shared_items s ON s.server=p.server AND s.item=p.item AND s.content_hash=p.shared_hash WHERE p.server=$s AND p.profile=$p",Args(receipt.Scope));
         using var r=c.ExecuteReader();
         while(r.Read())
@@ -168,7 +173,12 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             bool isMedia=native is "Movie" or "Series" or "Season";
             bool isRoot=type is "Movie" or "Series";
             if(isMedia)media++;else if(native=="Folder")folders++;else if(native=="BoxSet")collections++;else throw new InvalidDataException("United preparation coverage mismatch");
-            if(isRoot)roots++;if(native is "Movie" or "Series")nativeRoots++;
+            if(isRoot)
+            {
+                roots++;
+                if(resumeRoots is not null)resumeRoots.Add(Guid.Parse(r.GetString(0)),type!);
+            }
+            if(native is "Movie" or "Series")nativeRoots++;
             if(CTrue(b,"anime"))animeRows++;
             if(CGet(a,"flags").ValueKind==JsonValueKind.Object)flags++;
             if(CGet(a,"facts").ValueKind==JsonValueKind.Object&&CGet(b,"facts").ValueKind==JsonValueKind.Object)facts++;
@@ -188,6 +198,15 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
                 if(variants.ValueKind!=JsonValueKind.Object)throw new InvalidDataException("United preparation coverage mismatch");
                 foreach(var variant in variants.EnumerateObject())Card(variant.Value);
             }
+        }
+        r.Close();
+        if(projection.ResumeOutput is { } resumeAudit)
+        {
+            using var headerCommand=Command(db,tx,"SELECT header_json FROM profiles WHERE server=$s AND profile=$p",Args(receipt.Scope));
+            if(headerCommand.ExecuteScalar() is not string rawHeader)
+                throw new InvalidDataException("United projected resume differs from observed output");
+            using var headerDocument=JsonDocument.Parse(rawHeader);
+            VerifyStoredResumeOutput(receipt.Scope,headerDocument.RootElement,resumeRoots!,resumeAudit,cancel);
         }
         var n=projection.Native;var l=projection.Language;var f=projection.Nfo;var p=receipt.Consumption;
         if(rows!=receipt.Rows||n.NativeMedia!=media||n.Folders!=folders||n.Collections!=collections||
@@ -219,6 +238,8 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         int projections=receipts.Count(r=>r.Projection is not null);
         int privates=receipts.Count(r=>r.Consumption is {HistoryPreferences:not null,Collections:not null,Recommendations:not null,Viewing:not null});
         if(projections!=expected.Count)blockers.Add("projection-consumption");
+        if(receipts.Count(r=>r.Projection?.ResumeOutput is not null)!=expected.Count)
+            blockers.Add("resume-header-consumption");
         if(privates!=expected.Count)blockers.Add("private-consumption");
         if(watchers?.AllCovered!=true)blockers.Add("nfo-watcher-coverage");
         if(family is null||family.Profiles!=expected.Count||external is null||nativeMetadata is null||

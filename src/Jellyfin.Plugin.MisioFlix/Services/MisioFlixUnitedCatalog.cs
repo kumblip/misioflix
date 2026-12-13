@@ -587,7 +587,9 @@ public sealed partial class MisioFlixCatalogService
                             MisioFlixWatchHistoryService.ObserveStoredViewing)),
                     new(input.NativeConsumption??throw new IOException("United native consumption missing"),
                         input.LanguageConsumption??throw new IOException("United language consumption missing"),
-                        input.NfoConsumption??throw new IOException("United NFO consumption missing"))):null
+                        input.NfoConsumption??throw new IOException("United NFO consumption missing"),
+                        EngineStore.VerifyResumeOutput(new(scope.Server,scope.Profile),JsonSerializer.SerializeToElement(resume),header,
+                            source.Values.Where(x=>x.type is "Movie" or "Series").ToDictionary(x=>Guid.Parse(x.id),x=>x.type),ct))):null
 #endif
         };
     }

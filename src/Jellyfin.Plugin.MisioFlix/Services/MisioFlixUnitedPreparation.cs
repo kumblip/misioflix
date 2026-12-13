@@ -116,6 +116,7 @@ public sealed partial class MisioFlixCatalogService
             "United projected local watch differs from source"=>"local-watch",
             "United projected viewing coverage differs from source"=>"viewing-coverage",
             "United preparation coverage mismatch"=>"coverage-mismatch",
+            "United projected resume differs from observed output"=>"resume-output-projection",
             "Missing United card"=>"missing-card",
             _=>null
         };
@@ -172,6 +173,7 @@ public sealed partial class MisioFlixCatalogService
             var languageConsumption=new List<LanguageProjectionAudit>();
             var nfoConsumption=new List<NfoProjectionAudit>();
             var nativeConsumption=new List<NativeProjectionAudit>();
+            var resumeOutputs=new List<ResumeOutputAudit>();
             var privateConsumption=new List<PrivateConsumptionAudit>();
             var profileNfoPaths=new HashSet<string>(NfoWatcherCoverageCheck.PathComparer);
 #endif
@@ -314,6 +316,7 @@ public sealed partial class MisioFlixCatalogService
                     nativeConsumption=staged.Receipts.Select(r=>r.Projection?.Native??throw new IOException("United native consumption missing")).ToList();
                     languageConsumption=staged.Receipts.Select(r=>r.Projection!.Language).ToList();
                     nfoConsumption=staged.Receipts.Select(r=>r.Projection!.Nfo).ToList();
+                    resumeOutputs=staged.Receipts.Select(r=>r.Projection!.ResumeOutput??throw new IOException("United projected resume differs from observed output")).ToList();
                     coverage=EngineStore.SummarizePreparationCoverage(server,results.ToDictionary(x=>x.Profile,x=>x.Revision!),
                         staged.Receipts,sharedFamily,sharedExternal,nativeMetadata,watcherCoverage,privateDependencies);
                 }
@@ -399,6 +402,12 @@ public sealed partial class MisioFlixCatalogService
                         malMappings=privateConsumption.Sum(x=>x.Viewing?.MalMappings??0),malComparisons=privateConsumption.Sum(x=>x.Viewing?.MalComparisons??0),
                         unknownComparisons=privateConsumption.Sum(x=>x.Viewing?.UnknownComparisons??0),unprojectedMappings=privateConsumption.Sum(x=>x.Viewing?.UnprojectedMappings??0),
                         resumeOverrides=privateConsumption.Sum(x=>x.Viewing?.ResumeOverrides??0),historicalArchiveProfiles=privateConsumption.Count(x=>x.Viewing?.HistoricalArchive==true)
+                    },
+                    resumeOutput=sharedFamily is null?null:new
+                    {
+                        profiles=resumeOutputs.Count,sourceRows=resumeOutputs.Sum(x=>x.SourceRows),
+                        visibleRows=resumeOutputs.Sum(x=>x.VisibleRows),hiddenRows=resumeOutputs.Sum(x=>x.HiddenRows),
+                        excludedRows=resumeOutputs.Sum(x=>x.ExcludedRows)
                     },
                     coverage=!complete||coverage is null?null:new
                     {

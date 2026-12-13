@@ -78,6 +78,59 @@ internal sealed partial class EngineStore
         return new(Encoding.UTF8.GetString(buffer.ToArray()),result);
     }
 
+    // Preparation-only proof of the exact ordered output consumed by the
+    // catalogue header. The source observation and producer calculation are
+    // separate: this audit deliberately does not claim independent replay of
+    // raw native/history/visibility inputs.
+    private static bool ValidResumeOutput(ResumeOutputAudit audit,int rows)
+        =>audit.SourceRows is >=0 and <=ResumeCountLimit&&audit.VisibleRows>=0&&audit.HiddenRows>=0&&
+          audit.ExcludedRows>=0&&(long)audit.VisibleRows+audit.HiddenRows+audit.ExcludedRows==audit.SourceRows&&
+          (long)audit.VisibleRows+audit.HiddenRows<=rows&&ReceiptHash(audit.Fingerprint);
+
+    internal static ResumeOutputAudit VerifyResumeOutput(Scope scope,JsonElement consumed,JsonElement header,
+        IReadOnlyDictionary<Guid,string> authorizedRoots,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        try
+        {
+            if(scope.IsShared||!HeaderScope(header,scope)||consumed.ValueKind!=JsonValueKind.Object||
+               Encoding.UTF8.GetByteCount(consumed.GetRawText())>ResumeBytesLimit||
+               consumed.EnumerateObject().Count()!=2||
+               !consumed.EnumerateObject().Select(x=>x.Name).ToHashSet(StringComparer.Ordinal).SetEquals(["items","hidden"]))
+                throw new PlanCoverageException();
+            var roots=new HashSet<Guid>();var visible=new List<JsonElement>();var hidden=new List<JsonElement>();
+            foreach(var name in new[]{"items","hidden"})
+            {
+                var entries=CGet(consumed,name);
+                if(entries.ValueKind!=JsonValueKind.Array||entries.GetArrayLength()>ResumeCountLimit-roots.Count)
+                    throw new PlanCoverageException();
+                foreach(var entry in entries.EnumerateArray())
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    var root=ResumeId(entry,"catalog_id");
+                    if(!roots.Add(root))throw new PlanCoverageException();
+                    if(authorizedRoots.ContainsKey(root))(name=="items"?visible:hidden).Add(entry);
+                }
+            }
+            var expected=JsonSerializer.SerializeToElement(new{items=visible,hidden});
+            string? Kind(Scope s,Guid id,bool current)=>s==scope?authorizedRoots.GetValueOrDefault(id):null;
+            var checkedExpected=CheckResume(expected,scope,true,Kind,cancel);
+            var actual=CheckResume(CGet(header,"resume"),scope,true,Kind,cancel);
+            if(checkedExpected.Json!=actual.Json)throw new PlanCoverageException();
+            return new(roots.Count,visible.Count,hidden.Count,roots.Count-visible.Count-hidden.Count,ReceiptDigest(actual.Json));
+        }
+        catch(PlanCoverageException){throw new InvalidDataException("United projected resume differs from observed output");}
+    }
+
+    private static void VerifyStoredResumeOutput(Scope scope,JsonElement header,IReadOnlyDictionary<Guid,string> authorizedRoots,
+        ResumeOutputAudit audit,CancellationToken cancel)
+    {
+        var actual=VerifyResumeOutput(scope,CGet(header,"resume"),header,authorizedRoots,cancel);
+        if(actual.ExcludedRows!=0||actual.VisibleRows!=audit.VisibleRows||actual.HiddenRows!=audit.HiddenRows||
+           actual.Fingerprint!=audit.Fingerprint)
+            throw new InvalidDataException("United projected resume differs from observed output");
+    }
+
     // Compare the complete existing ordered ResumeResponse, after the existing
     // producer has applied native Resume/NextUp, local rounds, hidden/removed
     // rules and profile filtering. This module never invents or sorts entries.

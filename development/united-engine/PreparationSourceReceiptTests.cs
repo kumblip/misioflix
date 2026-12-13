@@ -381,6 +381,18 @@ internal static class PreparationSourceReceiptTests
             EngineStore.VerifyPreparationProjectionShape(db,tx,r,CancellationToken.None);
         }
         Shape(completeA);
+        var emptyResume=JsonSerializer.SerializeToElement(new{items=Array.Empty<object>(),hidden=Array.Empty<object>()});
+        var resumeHeader=JsonSerializer.SerializeToElement(new{server=a.S,profile=a.P,resume=emptyResume});
+        var resumeAudit=EngineStore.VerifyResumeOutput(a,emptyResume,resumeHeader,new Dictionary<Guid,string>(),CancellationToken.None);
+        Sql($"UPDATE profiles SET header_json='{resumeHeader.GetRawText()}' WHERE profile='{a.P}';");
+        var resumeReceipt=completeA with{Projection=cov with{ResumeOutput=resumeAudit}};
+        Write(resumeReceipt);Shape(resumeReceipt);
+        Check(store.ReadMatchingPreparationReceipt(a)?.Projection?.ResumeOutput==resumeAudit,"resume output audit bound to durable receipt");
+        Check(Refused(()=>Shape(resumeReceipt with{Projection=cov with{ResumeOutput=resumeAudit with{Fingerprint=hash}}})),
+            "stored resume header must match durable fingerprint");
+        Sql($"UPDATE profiles SET header_json='{{}}' WHERE profile='{a.P}';");
+        Check(Refused(()=>Shape(resumeReceipt)),"missing stored resume output rejected");
+        Write(completeA);
         Check(Refused(()=>Shape(completeA with{Rows=1,Projection=new(new(1,1,0,0,1,1,0),new(1,0,1),new(0,0,0,0))})),
             "producer counters cannot fabricate stored projection rows");
         var expected=new Dictionary<Guid,string>{{a.Profile,rev},{b.Profile,rev}};
