@@ -97,6 +97,24 @@ internal static class NativeResumeObservationTests
         using var stop=new CancellationTokenSource();stop.Cancel();bool cancelled=false;
         try{New().Page(scope.Profile,resume,0,Empty(),Total(0),stop.Token);}catch(OperationCanceledException){cancelled=true;}
         Check(cancelled,"cancellation respected");
+        var emptyProof=ResumeVisibilityEvidence.Capture(scope,emptyVisibility);
+        var visibleProof=ResumeVisibilityEvidence.Capture(scope,visibility!);
+        bool VisibilityRefused(ResumeVisibilityEvidence? a,ResumeVisibilityEvidence? b)
+        {
+            try{ResumeVisibilityEvidence.Verify(scope,a,b);return false;}
+            catch(InvalidDataException){return true;}
+        }
+        ResumeVisibilityEvidence.Verify(scope,visibleProof,ResumeVisibilityEvidence.Capture(scope,visibility!));
+        Check(visibleProof.HiddenRoots==1&&visibleProof.RemovedRoots==1&&visibleProof!=emptyProof,"visibility proof binds consumed hidden and removed roots");
+        Check(VisibilityRefused(visibleProof,emptyProof),"visibility recheck rejects removed entries");
+        Check(VisibilityRefused(null,emptyProof),"visibility recheck rejects missing initial evidence");
+        Check(VisibilityRefused(visibleProof,null),"visibility recheck rejects missing repeat evidence");
+        Check(VisibilityRefused(visibleProof,ResumeVisibilityEvidence.Capture(scope,new([id],visibility!.Removed))),"visibility recheck rejects same count hidden substitution");
+        Check(VisibilityRefused(visibleProof,ResumeVisibilityEvidence.Capture(scope,new(visibility!.Hidden,new Dictionary<Guid,RemovedResumeInput>{{root,new(id,visibility.Removed[root].RemovedAtUtc)}}))),"visibility recheck rejects replaced removed resume id");
+        Check(VisibilityRefused(visibleProof,ResumeVisibilityEvidence.Capture(scope,new(visibility!.Hidden,new Dictionary<Guid,RemovedResumeInput>{{root,visibility.Removed[root] with{RemovedAtUtc=visibility.Removed[root].RemovedAtUtc.AddSeconds(1)}}}))),"visibility recheck rejects changed removal cutoff");
+        Check(VisibilityRefused(visibleProof,ResumeVisibilityEvidence.Capture(new(scope.Server,Guid.NewGuid()),visibility!)),"visibility recheck refuses foreign profile");
+        Check(ResumeVisibilityEvidence.Capture(scope,new(visibility!.Hidden,new Dictionary<Guid,RemovedResumeInput>{{root,visibility.Removed[root] with{RemovedAtUtc=visibility.Removed[root].RemovedAtUtc.ToOffset(TimeSpan.FromHours(2))}}}))==visibleProof,"visibility fingerprint normalizes equivalent timestamps");
+        Check(first!.Visibility==emptyProof,"native traversal seals the exact consumed visibility evidence");
         Console.WriteLine("All C# native resume observation tests passed.");
     }
 }

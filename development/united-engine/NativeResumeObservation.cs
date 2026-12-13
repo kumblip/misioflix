@@ -14,6 +14,30 @@ internal sealed record ResumeHistoryProof(ResumeHistoryInput[] Candidates,Resume
     Func<Guid,string,StoredResumeTitle> ReadStored);
 internal sealed record ResumeHistoryAudit(int HistoryRecords,int Candidates,int Lookups,int WatchedDecisions,string Fingerprint);
 internal sealed record RemovedResumeInput(Guid ResumeId,DateTimeOffset RemovedAtUtc);
+internal sealed record ResumeVisibilityEvidence(Scope Scope,int HiddenRoots,int RemovedRoots,string Fingerprint)
+{
+    internal static ResumeVisibilityEvidence Capture(Scope scope,ResumeVisibilityInput input)
+    {
+        if(scope.Server==Guid.Empty||scope.IsShared||input.Hidden.Count>100000||input.Removed.Count>100000||
+           input.Hidden.Any(x=>x==Guid.Empty)||input.Hidden.Distinct().Count()!=input.Hidden.Count||
+           input.Removed.Any(x=>x.Key==Guid.Empty||x.Value.ResumeId==Guid.Empty||x.Value.RemovedAtUtc==DateTimeOffset.MinValue))
+            throw new InvalidDataException("Invalid United resume visibility evidence");
+        // DateTimeOffset equality compares instants. Normalize offsets to UTC
+        // before hashing so equivalent document formats are not a change.
+        var hash=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new{
+            version="mf-resume-visibility-v1",server=scope.S,profile=scope.P,hidden=input.Hidden.Order(),
+            removed=input.Removed.OrderBy(x=>x.Key).Select(x=>new{root=x.Key,resume=x.Value.ResumeId,at=x.Value.RemovedAtUtc.ToUniversalTime()})
+        }))).ToLowerInvariant();
+        return new(scope,input.Hidden.Count,input.Removed.Count,hash);
+    }
+    internal static void Verify(Scope scope,ResumeVisibilityEvidence? consumed,ResumeVisibilityEvidence? repeated)
+    {
+        if(consumed is null||repeated is null||consumed.Scope!=scope||scope.IsShared||consumed!=repeated||
+           consumed.HiddenRoots is <0 or >100000||consumed.RemovedRoots is <0 or >100000||
+           !SharedExternalInventory.Hash(consumed.Fingerprint))
+            throw new InvalidDataException("United resume visibility source differs or incomplete");
+    }
+}
 internal sealed record ResumeVisibilityInput(IReadOnlyCollection<Guid> Hidden,IReadOnlyDictionary<Guid,RemovedResumeInput> Removed)
 {
     // Null means the file was positively observed absent, not a read error.
@@ -66,7 +90,8 @@ internal sealed record ResumeVisibilityInput(IReadOnlyCollection<Guid> Hidden,IR
 }
 
 internal sealed record NativeResumeEvidence(Scope Scope,int ResumeRows,int FallbackRows,int NextUpRows,int HistoryCandidates,
-    int HistoryAuthorized,int HiddenRoots,int RemovedRoots,string Fingerprint,bool ReplayVerified=false);
+    int HistoryAuthorized,int HiddenRoots,int RemovedRoots,string Fingerprint,bool ReplayVerified=false,
+    ResumeVisibilityEvidence? Visibility=null);
 
 // Receipts of the actual consumed native pages and local visibility inputs.
 // No credential, raw media DTO, checkpoint, or authorization grant is retained.
@@ -168,6 +193,7 @@ internal sealed class NativeResumeObservation(Scope scope,Func<Guid,Guid?>? reso
     private bool _historySet,_failed,_sealed;
     private int _pages,_authorized;
     private string? _visibility;
+    private ResumeVisibilityEvidence? _visibilityEvidence;
     private int _hidden,_removed;
     private static string Digest<T>(T value)=>Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value))).ToLowerInvariant();
     private bool Refuse(){_failed=true;return false;}
@@ -265,7 +291,8 @@ internal sealed class NativeResumeObservation(Scope scope,Func<Guid,Guid?>? reso
            value.Removed.Any(x=>x.Key==Guid.Empty||x.Value.ResumeId==Guid.Empty||x.Value.RemovedAtUtc==DateTimeOffset.MinValue))return Refuse();
         _hidden=value.Hidden.Count;_removed=value.Removed.Count;
         if(resolveSeries is not null)_replayVisibility=new(value.Hidden.ToArray(),value.Removed.ToDictionary(x=>x.Key,x=>x.Value));
-        _visibility=Digest(new{hidden=value.Hidden.Order(),removed=value.Removed.OrderBy(x=>x.Key)});
+        _visibilityEvidence=ResumeVisibilityEvidence.Capture(scope,value);
+        _visibility=_visibilityEvidence.Fingerprint;
         return true;
     }
     internal NativeResumeEvidence? Seal()
@@ -280,6 +307,6 @@ internal sealed class NativeResumeObservation(Scope scope,Func<Guid,Guid?>? reso
             _queries[NativeResumeKind.NextUp].Total,_history.Count,_authorized,_hidden,_removed,
             Digest(new{version="mf-native-resume-v1",server=scope.S,profile=scope.P,fallback=_fallbackRequired,
                 queries=_queries.OrderBy(x=>x.Key).Select(x=>new{kind=(int)x.Key,x.Value.Total,x.Value.Pages}),
-                history=_history.Values.OrderBy(x=>x.Item),historyPages=_historyPages,visibility=_visibility,replay=_replayVerified}),_replayVerified);
+                history=_history.Values.OrderBy(x=>x.Item),historyPages=_historyPages,visibility=_visibility,replay=_replayVerified}),_replayVerified,_visibilityEvidence);
     }
 }

@@ -310,7 +310,9 @@ public sealed partial class MisioFlixCatalogService
                         throw new IOException("United NFO watcher coverage count differs");
                     await VerifyUnitedAdministratorAsync(origin,auth,administrator,cancel).ConfigureAwait(false);
                     if(!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id)))throw new IOException("United profiles changed");
-                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage).ConfigureAwait(false);
+                    var resumeVisibility=await RecheckUnitedResumeVisibilityAsync(server,profiles,cancel).ConfigureAwait(false);
+                    if(!current())throw new IOException("United resume visibility observation superseded");
+                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility).ConfigureAwait(false);
                     foreach(var receipt in staged.Receipts)
                         privateConsumption.Add(receipt.Consumption??throw new IOException("United private consumption receipt missing or superseded"));
                     sharedFamily=staged.Family;privateDependencies=staged.Private;sharedExternal=staged.External;
@@ -415,6 +417,13 @@ public sealed partial class MisioFlixCatalogService
                         candidateCoverageProfiles=privateConsumption.Count(x=>x.Viewing?.Pending?.Coverage is not null),
                         historyCandidates=privateConsumption.Sum(x=>x.Viewing?.Pending?.Coverage?.HistoryCandidates??0),
                         excludedCandidates=privateConsumption.Sum(x=>x.Viewing?.Pending?.Coverage?.Excluded??0)
+                    },
+                    resumeVisibility=sharedFamily is null?null:new
+                    {
+                        profiles=privateConsumption.Count(x=>x.ResumeVisibility is not null),
+                        hiddenRoots=privateConsumption.Sum(x=>x.ResumeVisibility?.HiddenRoots??0),
+                        removedRoots=privateConsumption.Sum(x=>x.ResumeVisibility?.RemovedRoots??0),
+                        rechecked=complete&&privateConsumption.Count(x=>x.ResumeVisibility is not null)==profiles.Length
                     },
                     resumeHistory=sharedFamily is null?null:new
                     {

@@ -2537,20 +2537,9 @@ public sealed partial class MisioFlixCatalogService
             {
                 // Missing is distinguished from inaccessible or malformed.
                 // Both files are read under the same owner gate used by writes.
-                async Task<string?> ReadDocument(string path)
-                {
-                    try
-                    {
-                        using var stream=File.OpenRead(path);
-                        if(stream.Length>128L*1024*1024)throw new IOException("United resume visibility budget exceeded");
-                        using var reader=new StreamReader(stream);
-                        return await reader.ReadToEndAsync(cancel).ConfigureAwait(false);
-                    }
-                    catch(FileNotFoundException){return null;}
-                    catch(DirectoryNotFoundException){return null;}
-                }
-                var hiddenRaw=await ReadDocument(_hiddenResumePath).ConfigureAwait(false);
-                var removedRaw=await ReadDocument(_removedResumePath).ConfigureAwait(false);
+
+                var hiddenRaw=await ReadStrictResumeVisibilityDocumentAsync(_hiddenResumePath,cancel).ConfigureAwait(false);
+                var removedRaw=await ReadStrictResumeVisibilityDocumentAsync(_removedResumePath,cancel).ConfigureAwait(false);
                 var snapshot=global::MisioFlix.United.Development.ResumeVisibilityInput.Parse(Guid.Parse(userId),hiddenRaw,removedRaw)
                     ??throw new IOException("Invalid United resume visibility source");
                 if(!observation.Visibility(Guid.Parse(userId),snapshot))throw new IOException("Incomplete United resume visibility observation");
@@ -2584,6 +2573,43 @@ public sealed partial class MisioFlixCatalogService
 #endif
         return response;
     }
+
+#if UNITED_ENGINE_DEVELOPMENT
+    private static async Task<string?> ReadStrictResumeVisibilityDocumentAsync(string path,CancellationToken cancel)
+    {
+        try
+        {
+            using var stream=File.OpenRead(path);
+            if(stream.Length>128L*1024*1024)throw new IOException("United resume visibility budget exceeded");
+            using var reader=new StreamReader(stream);
+            return await reader.ReadToEndAsync(cancel).ConfigureAwait(false);
+        }
+        catch(FileNotFoundException){return null;}
+        catch(DirectoryNotFoundException){return null;}
+    }
+    // Read the two owner documents once more after all profile builds.
+    // No source lock or filesystem I/O inside the SQLite staging writer.
+    private async Task<Dictionary<Guid,global::MisioFlix.United.Development.ResumeVisibilityEvidence>> RecheckUnitedResumeVisibilityAsync(
+        Guid server,IReadOnlyCollection<Guid> profiles,CancellationToken cancel)
+    {
+        await HiddenGate.WaitAsync(cancel).ConfigureAwait(false);
+        try
+        {
+            var hidden=await ReadStrictResumeVisibilityDocumentAsync(_hiddenResumePath,cancel).ConfigureAwait(false);
+            var removed=await ReadStrictResumeVisibilityDocumentAsync(_removedResumePath,cancel).ConfigureAwait(false);
+            var result=new Dictionary<Guid,global::MisioFlix.United.Development.ResumeVisibilityEvidence>();
+            foreach(var profile in profiles)
+            {
+                cancel.ThrowIfCancellationRequested();
+                var input=global::MisioFlix.United.Development.ResumeVisibilityInput.Parse(profile,hidden,removed)
+                    ??throw new IOException("Invalid United resume visibility source during final recheck");
+                result.Add(profile,global::MisioFlix.United.Development.ResumeVisibilityEvidence.Capture(new(server,profile),input));
+            }
+            return result;
+        }
+        finally{HiddenGate.Release();}
+    }
+#endif
 
     public async Task HideResumeForAuthenticatedUserAsync(HttpRequest caller, Guid catalogId,
         bool hide, CancellationToken cancel)

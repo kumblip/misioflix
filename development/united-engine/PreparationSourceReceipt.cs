@@ -34,7 +34,9 @@ internal sealed record PrivateConsumptionAudit(int WatchlistEntries,int Projecte
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     ViewingProjectionAudit? Viewing=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    ResumeHistoryAudit? ResumeHistory=null);
+    ResumeHistoryAudit? ResumeHistory=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    ResumeVisibilityEvidence? ResumeVisibility=null);
 
 internal sealed record ViewingSummaryInput(string State,int Count,int Round,int Watched,int Total,bool Activity,int Cycle);
 internal sealed record SearchWatchInput(string State,int Count,int Round,bool Activity,bool Pending,string? Paused);
@@ -137,6 +139,8 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             h.PlaybackRoots>=0&&h.PlaybackRoots<=h.HistoryRecords&&h.ProjectedHistory>=0&&h.ProjectedHistory<=h.PlaybackRoots&&h.ProjectedHistory<=r.Rows&&
             h.PreferenceRecords==r.Sources.Single(s=>s.Kind==PreparationSourceKind.Preferences).Records&&h.PreferenceRecords is >=0 and <=1&&
             h.SupportedCarousels>=0&&h.UnsupportedCarousels>=0)&&
+           (r.Consumption.ResumeVisibility is not { } rv||rv.Scope==r.Scope&&rv.HiddenRoots is >=0 and <=100000&&
+            rv.RemovedRoots is >=0 and <=100000&&ReceiptHash(rv.Fingerprint))&&
            (r.Consumption.ResumeHistory is not { } rh||rh.HistoryRecords==r.Sources.Single(s=>s.Kind==PreparationSourceKind.History).Records&&
             rh.Candidates>=0&&rh.Candidates<=rh.HistoryRecords&&rh.Lookups>=rh.Candidates&&rh.WatchedDecisions>=0&&ReceiptHash(rh.Fingerprint))&&
            (r.Consumption.Collections is not { } c||c.Roots>=0&&c.Collections>=0&&c.Roots+c.Collections<=r.Rows&&
@@ -320,6 +324,8 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             blockers.Add("resume-header-consumption");
         if(receipts.Count(r=>r.Consumption?.ResumeHistory is not null)!=expected.Count)
             blockers.Add("resume-history-coverage");
+        if(receipts.Count(r=>r.Consumption?.ResumeVisibility is not null)!=expected.Count)
+            blockers.Add("resume-visibility-coverage");
         if(receipts.Count(r=>r.Consumption?.Viewing?.Pending is not null)!=expected.Count)
             blockers.Add("pending-mal-header-consumption");
         if(receipts.Count(r=>r.Consumption?.Viewing?.Pending?.Coverage is not null)!=expected.Count)
@@ -380,6 +386,13 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         };
         if(!ReceiptHash(mal.Fingerprint)||link.Account<0||mal.Records<0||link.Account==0&&mal.Records!=0)
             throw new InvalidDataException("Invalid MAL preparation evidence");
+        if(producer.Resume.Visibility is { } visibility)
+        {
+            ResumeVisibilityEvidence.Verify(scope,visibility,visibility);
+            if(visibility.HiddenRoots!=producer.Resume.HiddenRoots||visibility.RemovedRoots!=producer.Resume.RemovedRoots)
+                throw new InvalidDataException("United resume visibility counts differ from producer");
+            if(consumption is not null)consumption=consumption with{ResumeVisibility=visibility};
+        }
         var receipt=new PreparationSourceReceipt(1,scope,revision,rows,journal,digests,consumption,producer.Projection);
         if(!ValidReceipt(receipt))throw new InvalidDataException("Invalid preparation receipt");
         return receipt;

@@ -230,6 +230,8 @@ internal sealed partial class EngineStore
                 if(receipt is null||receipt.Journal.Private!=p.Journal||receipt.Journal.Shared!=manifest.Shared||
                    receipt.Revision!=p.Revision||ReceiptDigest(JsonSerializer.Serialize(receipt))!=p.ReceiptHash)
                     return Refuse("superseded","publication-profile-generation",fingerprint);
+                if(receipt.Consumption?.ResumeVisibility is null)
+                    return Refuse("invalid","publication-resume-visibility-coverage",fingerprint);
                 VerifyPreparationProjectionShape(db,tx,receipt,cancel);
             }
             if(PreparationContentHash(db,tx,scope,profiles,cancel)!=manifest.StagedContentHash)
@@ -272,7 +274,7 @@ internal sealed partial class EngineStore
             var durable=ReadMatchingPreparationReceipt(db,tx,receipt.Scope);
             if(receipt.Scope.Server!=scope.Server||receipt.Journal.Shared!=expected||receipt.Revision!=profiles[profile]||
                durable is null||receipt.Projection?.ResumeOutput is null||receipt.Consumption?.ResumeHistory is null||
-               receipt.Consumption.Viewing?.Pending?.Coverage is null)
+               receipt.Consumption.Viewing?.Pending?.Coverage is null||receipt.Consumption.ResumeVisibility is null)
                 throw new InvalidDataException("United final preparation profile coverage incomplete");
             var hash=ReceiptDigest(JsonSerializer.Serialize(receipt));
             if(hash!=ReceiptDigest(JsonSerializer.Serialize(durable)))throw new InvalidDataException("United final preparation receipt differs");

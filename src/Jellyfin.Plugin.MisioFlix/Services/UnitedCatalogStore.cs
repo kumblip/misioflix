@@ -717,7 +717,8 @@ public sealed partial class UnitedCatalogStore
     internal async Task<(global::MisioFlix.United.Development.SharedFamilyStageSummary Family,global::MisioFlix.United.Development.PrivateDependencyStageSummary[] Private,global::MisioFlix.United.Development.SharedExternalSummary External,global::MisioFlix.United.Development.PreparationSourceReceipt[] Receipts,global::MisioFlix.United.Development.PreparationCoverageSummary Coverage,global::MisioFlix.United.Development.FinalPreparationAudit Audit,global::MisioFlix.United.Development.CheckpointPublicationGate PublicationGate)> StageSharedFamilyAsync(
         global::MisioFlix.United.Development.SharedFamilyInventory inventory,global::MisioFlix.United.Development.SharedExternalInventory external,global::MisioFlix.United.Development.State expected,
         IReadOnlyDictionary<Guid,string> profiles,Func<bool> stillCurrent,CancellationToken cancel,
-        IReadOnlyDictionary<Guid,string> nativeFields,IReadOnlyDictionary<Guid,string> repeatedFields,global::MisioFlix.United.Development.NfoWatcherCoverage watchers)
+        IReadOnlyDictionary<Guid,string> nativeFields,IReadOnlyDictionary<Guid,string> repeatedFields,global::MisioFlix.United.Development.NfoWatcherCoverage watchers,
+        IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.ResumeVisibilityEvidence> resumeVisibility)
     {
         await DiskGate.WaitAsync(cancel).ConfigureAwait(false);
         try
@@ -737,8 +738,12 @@ public sealed partial class UnitedCatalogStore
             var receipts=profiles.OrderBy(x=>x.Key).Select(x=>
                 global::MisioFlix.United.Development.EngineStore.ReadMatchingPreparationReceipt(db,tx,new(inventory.Scope.Server,x.Key))
                 ??throw new IOException("United private consumption receipt missing or superseded")).ToArray();
+            if(resumeVisibility.Count!=profiles.Count||!resumeVisibility.Keys.ToHashSet().SetEquals(profiles.Keys))
+                throw new IOException("United resume visibility profile coverage differs");
             foreach(var receipt in receipts)
             {
+                global::MisioFlix.United.Development.ResumeVisibilityEvidence.Verify(receipt.Scope,receipt.Consumption?.ResumeVisibility,
+                    resumeVisibility[receipt.Scope.Profile]);
                 if(receipt.Revision!=profiles[receipt.Scope.Profile]||receipt.Journal.Shared!=expected)
                     throw new IOException("United private consumption receipt missing or superseded");
                 global::MisioFlix.United.Development.EngineStore.VerifyPreparationProjectionShape(db,tx,receipt,cancel);

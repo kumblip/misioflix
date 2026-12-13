@@ -533,6 +533,8 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(readiness.resumeHistory.profiles,globalFamily.profiles);
  assert.equal(readiness.resumeHistory.historyRecords,readiness.historyPreferencesProjection.historyRecords);
  assert.ok(!readiness.blockers.includes('resume-history-coverage'));
+ assert.deepEqual(readiness.resumeVisibility,{profiles:2,hiddenRoots:0,removedRoots:0,rechecked:true});
+ assert.ok(!readiness.blockers.includes('resume-visibility-coverage'));
   assert.ok(familyPrepared.nativeResume.every(x=>x.replayVerified===true));
  const coverage=readiness.coverage;
  assert.ok(coverage);
@@ -836,6 +838,23 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.ok(!limitedCollection.visible.includes(playbackId)&&!limitedCollection.members.includes(playbackId));
  assert.equal(adminCollection.receipt.Edges,2);assert.equal(adminCollection.receipt.CountReads,1);
  console.log('MF_LIVE_COLLECTION_PROJECTION '+JSON.stringify({...cp,adminMembers:adminCollection.members.length,limitedMembers:limitedCollection.members.length,restricted:true,authoritative:false}));
+ // Exercise the real private visibility endpoints, not manufactured files.
+ const resumeTarget=tvRoot.id,resumeItem=compact(episodes[1].Id);
+ await post('/MisioFlix/api/resume/hide',{catalogId:resumeTarget},admin.token);
+ const hiddenPrepared=(await prepareStable('hidden resume visibility',true)).data;
+ assert.deepEqual(hiddenPrepared.checkpointReadiness.resumeVisibility,{profiles:2,hiddenRoots:1,removedRoots:0,rechecked:true});
+ assert.equal(hiddenPrepared.nativeResume.find(x=>compact(x.profile)===admin.id).hiddenRoots,1);
+ assert.equal(hiddenPrepared.nativeResume.find(x=>compact(x.profile)===limited.id).hiddenRoots,0);
+ assert.ok(hiddenPrepared.checkpointReadiness.resumeOutput.hiddenRows>=1);
+ await post('/MisioFlix/api/resume/remove',{catalogId:resumeTarget,resumeId:resumeItem},admin.token);
+ const removedPrepared=(await prepareStable('removed resume visibility',true)).data;
+ assert.deepEqual(removedPrepared.checkpointReadiness.resumeVisibility,{profiles:2,hiddenRoots:0,removedRoots:1,rechecked:true});
+ assert.equal(removedPrepared.nativeResume.find(x=>compact(x.profile)===admin.id).removedRoots,1);
+ assert.equal(removedPrepared.nativeResume.find(x=>compact(x.profile)===limited.id).removedRoots,0);
+ assert.equal(removedPrepared.checkpointReadiness.resumeOutput.hiddenRows,0);
+ assert.equal(removedPrepared.checkpointReadiness.publicationGate.publicationAllowed,false);
+ console.log('MF_LIVE_RESUME_VISIBILITY_POSITIVE '+JSON.stringify({hidden:hiddenPrepared.checkpointReadiness.resumeVisibility,
+     removed:removedPrepared.checkpointReadiness.resumeVisibility,hiddenOutput:hiddenPrepared.checkpointReadiness.resumeOutput.hiddenRows,restricted:true,authoritative:false}));
  console.log('MF_LIVE_COMPLETE '+JSON.stringify({partialReady,strictPartial:process.env.MF_REQUIRE_LIVE_PARTIAL==='1'}));
  if(!partialReady&&process.env.MF_REQUIRE_LIVE_PARTIAL==='1')throw Error('F.4c release gate: live bounded partial producer not integrated');
 })().then(()=>{scenarioComplete=true;},error=>{console.error(error.stack||error.message);process.exitCode=1;}).finally(()=>clearTimeout(scenarioDeadline));
