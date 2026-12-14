@@ -211,6 +211,19 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         catch(PlanCoverageException){throw new InvalidDataException("United projected resume differs from observed output");}
     }
 
+    // The final independently replayed rows must produce the exact same
+    // authorized header and audit, including rows excluded by catalog ACL.
+    // A matching count or a self-comparison of stored JSON is insufficient.
+    internal static void VerifyRepeatedResumeProjection(Scope scope,NativeResumeEvidence? consumed,
+        ResumeOutputAudit? audit,NativeResumeReplayOutput repeated,JsonElement header,
+        IReadOnlyDictionary<Guid,string> authorizedRoots,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        repeated.VerifyAgainst(scope,consumed,cancel);
+        if(audit is null||VerifyResumeOutput(scope,repeated.Output,header,authorizedRoots,cancel)!=audit)
+            throw new InvalidDataException("United final resume replay output differs");
+    }
+
     private static void VerifyStoredResumeOutput(Scope scope,JsonElement header,IReadOnlyDictionary<Guid,string> authorizedRoots,
         ResumeOutputAudit audit,CancellationToken cancel)
     {
@@ -239,9 +252,12 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
     // producer counters. Common and personal portions are not interchangeable.
     // Called with matching receipts in the same writer transaction as the
     // family/dependency/external maps; no new authority or state advancement.
-    internal static void VerifyPreparationProjectionShape(SqliteConnection db,SqliteTransaction tx,PreparationSourceReceipt receipt,CancellationToken cancel)
+    internal static void VerifyPreparationProjectionShape(SqliteConnection db,SqliteTransaction tx,PreparationSourceReceipt receipt,CancellationToken cancel,
+        NativeResumeReplayOutput? repeatedResume=null)
     {
         cancel.ThrowIfCancellationRequested();
+        if(repeatedResume is not null&&receipt.Projection?.ResumeOutput is null)
+            throw new InvalidDataException("United final resume replay output differs");
         if(receipt.Projection is not { } projection)return; // old receipts stay diagnostic-only
         if(!ValidProjectionCoverage(projection,receipt.Rows))throw new InvalidDataException("United preparation coverage mismatch");
         int rows=0,media=0,folders=0,collections=0,roots=0,nativeRoots=0,cards=0,animeCards=0,animeRows=0;
@@ -298,7 +314,11 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
                 throw new InvalidDataException("United projected resume differs from observed output");
             using var headerDocument=JsonDocument.Parse(rawHeader);
             if(projection.ResumeOutput is { } resumeAudit)
-                VerifyStoredResumeOutput(receipt.Scope,headerDocument.RootElement,resumeRoots!,resumeAudit,cancel);
+            {
+                if(repeatedResume is null)VerifyStoredResumeOutput(receipt.Scope,headerDocument.RootElement,resumeRoots!,resumeAudit,cancel);
+                else VerifyRepeatedResumeProjection(receipt.Scope,receipt.Consumption?.NativeResume,resumeAudit,
+                    repeatedResume,headerDocument.RootElement,resumeRoots!,cancel);
+            }
             if(receipt.Consumption?.Viewing?.Pending is { } pendingAudit)
             {
                 var pending=CGet(headerDocument.RootElement,"pendingMal");

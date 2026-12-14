@@ -560,6 +560,9 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  for(const key of ['resumeRows','fallbackRows','nextUpRows','historyCandidates','historyAuthorized'])
     assert.equal(nativeRecheck[key],familyPrepared.nativeResume.reduce((n,x)=>n+x[key],0));
  assert.ok(!readiness.blockers.includes('native-resume-recheck-coverage'));
+ assert.equal(readiness.resumeOutput.rechecked,true);
+ assert.equal(readiness.resumeOutput.profiles,globalFamily.profiles);
+ console.log('MF_LIVE_RESUME_OUTPUT_REPLAY '+JSON.stringify(readiness.resumeOutput));
  console.log('MF_LIVE_NATIVE_RESUME_RECHECK '+JSON.stringify(nativeRecheck));
   assert.ok(familyPrepared.nativeResume.every(x=>x.replayVerified===true));
  const coverage=readiness.coverage;
@@ -982,6 +985,10 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(removedPrepared.checkpointReadiness.publicationGate.publicationAllowed,false);
  assert.equal(hiddenPrepared.checkpointReadiness.nativeResumeRecheck.rechecked,true);
  assert.equal(removedPrepared.checkpointReadiness.nativeResumeRecheck.rechecked,true);
+ assert.equal(hiddenPrepared.checkpointReadiness.resumeOutput.rechecked,true);
+ assert.equal(removedPrepared.checkpointReadiness.resumeOutput.rechecked,true);
+ console.log('MF_LIVE_RESUME_OUTPUT_REPLAY_VISIBILITY '+JSON.stringify({
+     hidden:hiddenPrepared.checkpointReadiness.resumeOutput,removed:removedPrepared.checkpointReadiness.resumeOutput}));
  console.log('MF_LIVE_RESUME_VISIBILITY_POSITIVE '+JSON.stringify({hidden:hiddenPrepared.checkpointReadiness.resumeVisibility,
      removed:removedPrepared.checkpointReadiness.resumeVisibility,hiddenOutput:hiddenPrepared.checkpointReadiness.resumeOutput.hiddenRows,restricted:true,authoritative:false}));
  // Last scenario: delete only the disposable limited Jellyfin user.

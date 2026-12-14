@@ -86,6 +86,37 @@ internal static class NativeResumeObservationTests
         var replay=Replay();
         Check(replay.VerifyReplay(scope.Profile,decisions,Output([movieEntry],[nextEntry]),default)&&replay.Seal()?.ReplayVerified==true,
             "independent replay preserves real position and hidden NextUp");
+        bool OutputRefused(Action action)
+        {try{action();return false;}catch(InvalidDataException){return true;}}
+        var sealedOutput=replay.CaptureVerifiedOutput(default);
+        var allowed=new Dictionary<Guid,string>{{id,"Movie"},{root,"Series"}};
+        JsonElement Header(JsonElement value)=>JsonSerializer.SerializeToElement(new{server=scope.S,profile=scope.P,resume=value});
+        var header=Header(Output([movieEntry],[nextEntry]));
+        var audit=EngineStore.VerifyResumeOutput(scope,sealedOutput.Output,header,allowed,default);
+        EngineStore.VerifyRepeatedResumeProjection(scope,sealedOutput.Evidence,audit,sealedOutput,header,allowed,default);
+        Check(audit is {SourceRows:2,VisibleRows:1,HiddenRows:1,ExcludedRows:0},"final replay binds actual ordered header");
+        var restricted=new Dictionary<Guid,string>{{id,"Movie"}};
+        var restrictedHeader=Header(Output([movieEntry],[]));
+        var restrictedAudit=EngineStore.VerifyResumeOutput(scope,sealedOutput.Output,restrictedHeader,restricted,default);
+        EngineStore.VerifyRepeatedResumeProjection(scope,sealedOutput.Evidence,restrictedAudit,sealedOutput,restrictedHeader,restricted,default);
+        Check(restrictedAudit.ExcludedRows==1&&restrictedAudit.HiddenRows==0,"final replay preserves authorized exclusion evidence");
+        Check(OutputRefused(()=>EngineStore.VerifyRepeatedResumeProjection(scope,sealedOutput.Evidence,
+            restrictedAudit with{ExcludedRows=0,SourceRows=1},sealedOutput,restrictedHeader,restricted,default)),
+            "final replay rejects fabricated exclusion counters");
+        Check(OutputRefused(()=>EngineStore.VerifyRepeatedResumeProjection(scope,sealedOutput.Evidence,audit,
+            sealedOutput with{Output=Output([Entry(id,id,30,false,300,"Movie","2026-01-02T00:00:00Z")],[nextEntry])},header,allowed,default)),
+            "final replay rejects same-count output substitution");
+        Check(OutputRefused(()=>EngineStore.VerifyRepeatedResumeProjection(scope,sealedOutput.Evidence,audit,sealedOutput,
+            Header(Output([movieEntry,nextEntry],[])),allowed,default)),"final replay rejects stored hidden-to-visible mutation");
+        Check(OutputRefused(()=>EngineStore.VerifyRepeatedResumeProjection(scope,sealedOutput.Evidence,audit,sealedOutput,
+            Header(Output([Entry(id,id,30,false,300,"Movie","2026-01-02T00:00:00Z")],[nextEntry])),allowed,default)),
+            "final replay rejects changed durable position");
+        Check(OutputRefused(()=>EngineStore.VerifyRepeatedResumeProjection(scope,sealedOutput.Evidence,audit,
+            sealedOutput with{Evidence=sealedOutput.Evidence with{Scope=new(scope.Server,Guid.NewGuid())}},header,allowed,default)),
+            "final replay rejects foreign profile");
+        Check(OutputRefused(()=>EngineStore.VerifyRepeatedResumeProjection(scope,sealedOutput.Evidence,null,sealedOutput,header,allowed,default)),
+            "final replay rejects missing output receipt");
+        Check(OutputRefused(()=>Replay().CaptureVerifiedOutput(default)),"unsealed replay cannot yield output material");
         Check(!Replay().VerifyReplay(scope.Profile,decisions,Output([movieEntry,nextEntry],[]),default),"independent replay rejects visibility mismatch");
         Check(!Replay().VerifyReplay(scope.Profile,decisions,Output([Entry(id,id,30,false,300,"Movie","2026-01-02T00:00:00Z")],[nextEntry]),default),
             "independent replay rejects incorrect position");

@@ -149,6 +149,8 @@ public sealed partial class MisioFlixCatalogService
             "United projected viewing coverage differs from source"=>"viewing-coverage",
             "United preparation coverage mismatch"=>"coverage-mismatch",
             "United projected resume differs from observed output"=>"resume-output-projection",
+            "United final resume replay output differs"=>"final-resume-output",
+            "United final resume replay budget exceeded"=>"final-resume-output-budget",
             "United independent resume replay differs"=>"resume-replay",
             "United projected pending MAL differs from source"=>"pending-mal-output",
             "United pending MAL candidate differs from source"=>"pending-mal-candidate",
@@ -375,7 +377,7 @@ public sealed partial class MisioFlixCatalogService
                     // every terminal page, authorized history lookup and output
                     // replay. Run outside the SQLite writer, under the same
                     // administrator authorization and observation guard.
-                    var repeatedResume=new Dictionary<Guid,NativeResumeEvidence>();
+                    var repeatedResume=new Dictionary<Guid,NativeResumeReplayOutput>();long replayOutputBytes=0;
                     var repeatedFamilies=new Dictionary<Guid,NativeFamilyEvidence>();
                     var repeatedListings=new Dictionary<Guid,NativeListingEvidence>();
                     var replayShared=new UnitedSharedInput();
@@ -387,12 +389,15 @@ public sealed partial class MisioFlixCatalogService
                         var observation=new NativeResumeObservation(new(server,profile),
                             id=>_library.GetItemById(id) is MediaBrowser.Controller.Entities.TV.Episode ep?ep.SeriesId:null);
                         await ReadResumeAsync(origin,auth,profile.ToString("N"),cancel,observation:observation).ConfigureAwait(false);
-                        var evidence=observation.Seal()??throw new IOException("United repeated native resume incomplete");
+                        _=observation.Seal()??throw new IOException("United repeated native resume incomplete");
                         // The first pass proves local selection against SQLite.
                         // Repeated native identities and watched decisions must
                         // be complete and match that pass's bound digest.
                         _=observation.HistoryProof(MisioFlixWatchHistoryService.ObserveStoredResumeHistory);
-                        repeatedResume.Add(profile,evidence);
+                        var replayOutput=observation.CaptureVerifiedOutput(cancel);
+                        replayOutputBytes+=System.Text.Encoding.UTF8.GetByteCount(replayOutput.Output.GetRawText());
+                        if(replayOutputBytes>64L*1024*1024)throw new IOException("United final resume replay budget exceeded");
+                        repeatedResume.Add(profile,replayOutput);
                         if(!current())throw new IOException("United private source observation superseded");
                         repeatedFamilies.Add(profile,await ReadUnitedNativeFamilyAsync(origin,auth,new(server,profile),
                             familyShapes[profile],cancel).ConfigureAwait(false));
@@ -607,7 +612,8 @@ public sealed partial class MisioFlixCatalogService
                     {
                         profiles=resumeOutputs.Count,sourceRows=resumeOutputs.Sum(x=>x.SourceRows),
                         visibleRows=resumeOutputs.Sum(x=>x.VisibleRows),hiddenRows=resumeOutputs.Sum(x=>x.HiddenRows),
-                        excludedRows=resumeOutputs.Sum(x=>x.ExcludedRows)
+                        excludedRows=resumeOutputs.Sum(x=>x.ExcludedRows),
+                        rechecked=complete&&resumeOutputs.Count==profiles.Length
                     },
                     externalPublication=!complete||externalPublication is null?null:new
                     {

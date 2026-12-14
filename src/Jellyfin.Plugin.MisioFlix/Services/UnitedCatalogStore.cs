@@ -727,7 +727,7 @@ public sealed partial class UnitedCatalogStore
         IReadOnlyDictionary<Guid,string> profiles,Func<bool> stillCurrent,CancellationToken cancel,
         IReadOnlyDictionary<Guid,string> nativeFields,IReadOnlyDictionary<Guid,string> repeatedFields,global::MisioFlix.United.Development.NfoWatcherCoverage watchers,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.ResumeVisibilityEvidence> resumeVisibility,
-        IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.NativeResumeEvidence> repeatedResume,
+        IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.NativeResumeReplayOutput> repeatedResume,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.MalLinkObservation> repeatedMalLinks,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.PreparationAccessObservation> repeatedPolicies,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.NativeFamilyEvidence> repeatedFamilies,
@@ -766,14 +766,14 @@ public sealed partial class UnitedCatalogStore
             {
                 global::MisioFlix.United.Development.EngineStore.VerifyCurrentPrivateSources(db,tx,receipt,
                     repeatedMalLinks[receipt.Scope.Profile]??throw new IOException("United final MAL link missing"),cancel);
-                global::MisioFlix.United.Development.NativeResumeEvidence.VerifyRepeated(receipt.Scope,receipt.Consumption?.NativeResume,
-                    repeatedResume[receipt.Scope.Profile]);
+                // The exact independently replayed output is verified below
+                // against the stored header and the authorized normalized rows.
                 global::MisioFlix.United.Development.ResumeVisibilityEvidence.Verify(receipt.Scope,receipt.Consumption?.ResumeVisibility,
                     resumeVisibility[receipt.Scope.Profile]);
                 if(receipt.Revision!=profiles[receipt.Scope.Profile]||receipt.Journal.Shared!=expected)
                     throw new IOException("United private consumption receipt missing or superseded");
                 global::MisioFlix.United.Development.EngineStore.VerifySharedMetadataConsumption(db,tx,receipt,coreFields,cancel);
-                global::MisioFlix.United.Development.EngineStore.VerifyPreparationProjectionShape(db,tx,receipt,cancel);
+                global::MisioFlix.United.Development.EngineStore.VerifyPreparationProjectionShape(db,tx,receipt,cancel,repeatedResume[receipt.Scope.Profile]);
             }
             cancel.ThrowIfCancellationRequested();
             if(!stillCurrent())throw new IOException("United shared external preparation superseded");

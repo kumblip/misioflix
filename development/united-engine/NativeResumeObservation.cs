@@ -109,6 +109,24 @@ internal sealed record NativeResumeEvidence(Scope Scope,int ResumeRows,int Fallb
     }
 }
 
+// Request-local, sealed replay output. Keep the actual ordered rows, not
+// just their digest, until the durable header has been independently checked.
+internal sealed record NativeResumeReplayOutput(NativeResumeEvidence Evidence,JsonElement Output)
+{
+    internal const int MaxBytes=4*1024*1024;
+    internal void VerifyAgainst(Scope scope,NativeResumeEvidence? consumed,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        NativeResumeEvidence.VerifyRepeated(scope,consumed,Evidence);
+        if(Output.ValueKind!=JsonValueKind.Object||
+           System.Text.Encoding.UTF8.GetByteCount(Output.GetRawText())>MaxBytes||
+           Fingerprint(Output)!=Evidence.OutputFingerprint)
+            throw new InvalidDataException("United final resume replay output differs");
+    }
+    internal static string Fingerprint(JsonElement value)
+        =>Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value))).ToLowerInvariant();
+}
+
 // Receipts of the actual consumed native pages and local visibility inputs.
 // No credential, raw media DTO, checkpoint, or authorization grant is retained.
 internal sealed class NativeResumeObservation(Scope scope,Func<Guid,Guid?>? resolveSeries=null)
@@ -130,6 +148,8 @@ internal sealed class NativeResumeObservation(Scope scope,Func<Guid,Guid?>? reso
     private ResumeVisibilityInput? _replayVisibility;
     private bool _replayVerified;
     private string? _outputFingerprint,_decisionFingerprint;
+    private JsonElement _verifiedOutput;
+    private NativeResumeEvidence? _sealedEvidence;
     private readonly Dictionary<(Guid Catalog,Guid Item),ResumeHistoryLookup> _historyLookups=new();
     private readonly Dictionary<Guid,ResumeWatchedDecision> _watchedDecisions=new();
     internal void RecordHistoryLookup(Guid catalog,Guid item,ResumeNativeIdentity? native)
@@ -202,7 +222,8 @@ internal sealed class NativeResumeObservation(Scope scope,Func<Guid,Guid?>? reso
             _watchedDecisions.Any(x=>!locallyWatched.TryGetValue(x.Key,out var value)||value!=x.Value.Watched)))return Refuse();
         // Bind the actual ordered output, plus every lookup and local
         // watched decision (including rows which the output excluded).
-        _outputFingerprint=Digest(new{items,hidden=invisible});
+        _verifiedOutput=JsonSerializer.SerializeToElement(new{items,hidden=invisible});
+        _outputFingerprint=NativeResumeReplayOutput.Fingerprint(_verifiedOutput);
         _decisionFingerprint=Digest(new{
             replay=_replay,locallyWatched=locallyWatched.OrderBy(x=>x.Key),
             lookups=_historyLookups.Values.OrderBy(x=>x.Catalog).ThenBy(x=>x.Item),
@@ -328,11 +349,20 @@ internal sealed class NativeResumeObservation(Scope scope,Func<Guid,Guid?>? reso
            _queries.ContainsKey(NativeResumeKind.ResumableFallback)!=_fallbackRequired.Value||
            _queries.Values.Any(q=>!q.Ended)||!_checkedHistory.SetEquals(_history.Keys))return null;
         _sealed=true;
-        return new(scope,_queries[NativeResumeKind.Resume].Total,_queries.GetValueOrDefault(NativeResumeKind.ResumableFallback)?.Total??0,
+        return _sealedEvidence=new(scope,_queries[NativeResumeKind.Resume].Total,_queries.GetValueOrDefault(NativeResumeKind.ResumableFallback)?.Total??0,
             _queries[NativeResumeKind.NextUp].Total,_history.Count,_authorized,_hidden,_removed,
             Digest(new{version="mf-native-resume-v2",server=scope.S,profile=scope.P,fallback=_fallbackRequired,
                 queries=_queries.OrderBy(x=>x.Key).Select(x=>new{kind=(int)x.Key,x.Value.Total,x.Value.Pages}),
                 history=_history.Values.OrderBy(x=>x.Item),historyPages=_historyPages,visibility=_visibility,replay=_replayVerified,
                 output=_outputFingerprint,decisions=_decisionFingerprint}),_replayVerified,_visibilityEvidence,_outputFingerprint,_decisionFingerprint);
+    }
+    internal NativeResumeReplayOutput CaptureVerifiedOutput(CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(!_sealed||_failed||!_replayVerified||_sealedEvidence is null)
+            throw new InvalidDataException("United final resume replay output differs");
+        var result=new NativeResumeReplayOutput(_sealedEvidence,_verifiedOutput);
+        result.VerifyAgainst(scope,_sealedEvidence,cancel);
+        return result;
     }
 }
