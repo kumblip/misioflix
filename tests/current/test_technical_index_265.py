@@ -28,8 +28,10 @@ class Technical265(unittest.TestCase):
   self.assertIn('wanted.Contains(row.Id) && AddMapped(row)',b);self.assertIn('!accepted.Contains(parent)',b)
   self.assertIn('watchlistRelevantRoots: _history.WatchlistReconciliationRoots(uid, account)',C)
  def test_unchanged_response_requires_complete_verified_rows(self):
-  b=A.split("public IActionResult OwnCatalogSync",1)[1].split("[HttpGet(",1)[0]
-  self.assertIn("StatusCode(410",b);self.assertNotIn("TryVerifyKnown",b)
+  self.assertNotIn("public IActionResult OwnCatalogSync",A)
+  self.assertNotIn("TryVerifyKnown",A)
+  route=A.split('[HttpPost("api/catalog/united/sync")]',1)[1].split('public sealed record CachedShelfAccessRequest',1)[0]
+  self.assertIn('[Authorize]',route);self.assertIn('ReadUnitedCatalogAsync',route)
   self.assertFalse((R/"Services/OwnCatalogFingerprintCache.cs").exists())
  def test_ready_probe_never_imports_or_uses_another_profile(self):
   b=C.split('public async Task<object> ReadReadyWatchlistAsync',1)[1].split('public async Task<Dictionary<Guid,DateTimeOffset>>',1)[0]

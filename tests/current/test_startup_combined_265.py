@@ -8,7 +8,8 @@ class StartupCombined265(unittest.TestCase):
   self.assertLess(b.index('"Users/Me"'),b.index('includeWatchlist && light && !libraryId.HasValue && !carouselFacts && !watchlistMapping'))
   self.assertLess(b.index('start = checked(start + received)'),b.index('ImportMalWatchlistAsync(caller, userId, uid, cancel, response)'))
   self.assertIn('var uid = Guid.Parse(userId)',b);self.assertIn('_history.ReadWatchlist(uid)',b)
-  self.assertIn('private, no-store',A.split('[HttpGet("api/catalog")]',1)[1].split('[HttpPost',1)[0])
+  route=A.split('[HttpPost("api/catalog/united/sync")]',1)[1].split('public sealed record CachedShelfAccessRequest',1)[0]
+  for term in ('[Authorize]','private, no-store','ReadUnitedCatalogAsync'):self.assertIn(term,route)
  def test_standalone_import_and_fresh_scope_preserved(self):
   b=C.split('private async Task ImportMalWatchlistAsync',1)[1].split('public async Task<(bool planned',1)[0]
   self.assertIn('if (!await gate.WaitAsync(0, cancel)',b);self.assertIn('else await gate.WaitAsync(cancel)',b)

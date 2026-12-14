@@ -20,7 +20,7 @@ class DeviceShared271(unittest.TestCase):
   for retired in ('OwnCatalogFingerprintCache.cs','StartupCatalogStore.cs'):
    self.assertFalse((R/'Services'/retired).exists());self.assertNotIn(retired,project)
   for route in ['api/catalog','api/catalog/sync','api/catalog/startup','api/catalog/startup/validate','api/catalog/startup/refresh','api/home/startup-mal/refresh']:
-   part=api.split('("'+route+'")]',1)[1].split('\n    }',1)[0];self.assertIn('StatusCode(410',part);self.assertNotIn('ReadForAuthenticatedUserAsync',part)
+   self.assertNotIn('("'+route+'")]',api)
  def test_shared_fields_whitelisted_and_scope_rechecked(self):
   pool=(R/'Services/MisioFlixUnitedSharedInput.cs').read_text();prep=(R/'Services/MisioFlixUnitedPreparation.cs').read_text()
   self.assertIn('SharedFields=["Genres","Overview","DateCreated"]',pool)
