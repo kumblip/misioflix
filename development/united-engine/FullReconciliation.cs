@@ -23,6 +23,10 @@ internal sealed partial class EngineStore
 {
     private static bool ValidFullSources(FullSourceObservation source)
         =>source.Complete&&source.Batch.Reconcile&&ValidCheckpointSet(source.Checkpoints)&&
+            // Refuse oversized full inputs before drafting projections or
+            // taking a writer transaction. The writer still checks its own
+            // frozen arrays, so this is not a replacement for validation.
+            source.Fingerprints.Count<=PublicationIndexLimit&&source.Dependencies.Count<=PublicationIndexLimit&&
             source.Fingerprints.All(f=>f.Fingerprint is not null)&&source.Dependencies.All(d=>!d.Remove);
 
     private static void ClearFullIndices(SqliteConnection db,SqliteTransaction tx,Scope scope)

@@ -149,6 +149,23 @@ internal static class FullReconciliationTests
         }
         long CheckpointCount()=>long.Parse(Scalar("SELECT count(*) FROM united_source_checkpoint WHERE server='"+serverA.S+"'"));
         var captured=CaptureServer();var cBefore=store.GetState(serverA);var dBefore=store.GetState(serverB);var globalBefore=store.GetState(serverA.Shared);
+        var indexLimit=EngineStore.PublicationIndexLimit;
+        var tooManyFingerprints=Enumerable.Range(1,indexLimit+1)
+            .Select(i=>new FingerprintEdit(Domain.Metadata,new Guid(i,0,0,new byte[8]),root,new string('a',64))).ToArray();
+        var tooManyDependencies=tooManyFingerprints.Select(f=>new DependencyEdit(DependencyKind.Family,f.Source,root,false)).ToArray();
+        int oversizedClockCalls=0,oversizedGuardCalls=0;
+        DateTimeOffset OversizedClock(){oversizedClockCalls++;return now;}
+        bool OversizedGuard(){oversizedGuardCalls++;return true;}
+        Check(store.ReconcileFullServer(captured with{Shared=captured.Shared with{Fingerprints=tooManyFingerprints}},
+            OversizedClock,OversizedGuard)==CommitResult.Ineligible&&oversizedClockCalls==0&&oversizedGuardCalls==0&&CheckpointCount()==0,
+            "oversized shared fingerprints refused before observation guard, clock or materialization");
+        var tooLargeProfile=captured.Profiles[1] with{Sources=captured.Profiles[1].Sources with{Dependencies=tooManyDependencies}};
+        Check(store.ReconcileFullServer(captured with{Profiles=[captured.Profiles[0],tooLargeProfile]},
+            OversizedClock,OversizedGuard)==CommitResult.Ineligible&&oversizedClockCalls==0&&oversizedGuardCalls==0&&CheckpointCount()==0,
+            "oversized private dependencies refuse entire server before drafting");
+        Check(store.ReconcileShared(captured.Shared with{Dependencies=tooManyDependencies},stillCurrent:OversizedGuard)==CommitResult.Ineligible&&oversizedGuardCalls==0&&
+            store.ReconcileProfile(tooLargeProfile,OversizedClock,stillCurrent:OversizedGuard).Status==CommitResult.Ineligible&&
+            oversizedClockCalls==0&&oversizedGuardCalls==0,"single-scope full reconciliation also refuses oversized inputs early");
         var baseline=new PreparedPublicationBaseline(new string('a',64),captured.Batch);
         var deniedGate=new CheckpointPublicationGate("blocked",true,false,2,baseline.ManifestFingerprint,EngineStore.UnprovenPublicationDomains.ToArray());
         Check(EngineStore.CheckPreparedPublicationGate(baseline,deniedGate)==CommitResult.Ineligible&&
@@ -245,6 +262,9 @@ internal static class FullReconciliationTests
             CheckpointCount()==27&&previousCheckpoints==IndexSnapshot("united_source_checkpoint","scope||':'||domain||':'||fingerprint")&&
             previousFingerprints==IndexSnapshot("united_source_fingerprint","scope||':'||domain||':'||fingerprint")&&
             previousDeps==IndexSnapshot("united_dependency","scope||':'||kind||':'||source_id||':'||dependent_id");
+        Check(store.ReconcileFullServer(replacing with{Shared=replacing.Shared with{Dependencies=tooManyDependencies}},
+            OversizedClock,OversizedGuard)==CommitResult.Ineligible&&oversizedClockCalls==0&&oversizedGuardCalls==0&&PreviousGenerationIntact(),
+            "oversized replacement preserves previous complete generation and indices");
         phaseClockReads=0;
         Check(store.ReconcileFullServer(replacing,()=>{phaseClockReads++;return now;},()=>phaseClockReads<9)==CommitResult.Superseded&&
             phaseClockReads==9&&PreviousGenerationIntact(),"late observation loss preserves previously published server generation");
