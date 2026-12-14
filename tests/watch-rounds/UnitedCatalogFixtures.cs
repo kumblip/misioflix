@@ -189,6 +189,7 @@ internal static class UnitedCatalogFixtures
         await VerifyFamilyRecovery(directory);
         await VerifyMalMetadata(directory);
         await VerifyCarousels(directory);
+        await VerifyPrivateCarouselReuse(directory);
         await VerifyBackgroundPublication(directory);
         await VerifyColdStart(directory);
     }
@@ -498,6 +499,43 @@ internal static class UnitedCatalogFixtures
         if(next.Revision==original.Revision||next.Count!=1||next.IncompatibleLibraries!=0||!store.IsDurable(scope,next.Revision))throw new Exception("Background retry did not publish");
     }
 
+    private static async Task VerifyPrivateCarouselReuse(string directory)
+    {
+        const int n=2400;
+        var server=Guid.NewGuid();var library=Guid.NewGuid().ToString("N");var key="custom:"+Guid.NewGuid().ToString("N");var item=new Guid(1,0,0,new byte[8]);
+        var at=DateTimeOffset.Parse("2026-12-09T01:00:00+00:00",System.Globalization.CultureInfo.InvariantCulture);
+        var results=new List<object>();
+        foreach(var condition in new[]{"none","planned","rating","unrated"})
+        {
+            var scope=new UnitedCatalogScope(server,Guid.NewGuid());
+            var store=new UnitedCatalogStore(Path.Combine(directory,"private-carousel-"+condition));
+            var definition=new Dictionary<string,object>{{"key",key},{"name","Own"},{"sort","latest"}};
+            if(condition=="planned")definition["planned"]="yes";
+            if(condition=="rating")definition["ranges"]=new{rating=new[]{8,10}};
+            if(condition=="unrated")definition["unrated"]=true;
+            var header=JsonSerializer.SerializeToElement(new{schemaVersion=1,server=server.ToString("N"),profile=scope.Profile.ToString("N"),malAccount=0,languageRevision="1",coverage=new[]{"media"},legacyLibraries=Array.Empty<string>(),libraries=new[]{new{id=library,name="Film",category="movies"}},carouselRules=new{genres=new[]{"Drama"},customCarousels=new[]{definition}}});
+            UnitedCatalogProjection Project(bool edited)=>new(scope,header,Enumerable.Range(1,n).Select(i=>{
+                var id=new Guid(i,0,0,new byte[8]).ToString("N");double? rating=condition=="unrated"?null:5;
+                if(edited&&i==1)rating=8;
+                var row=new Dictionary<string,object?>{{"id",id},{"type","Movie"},{"nativeType","Movie"},{"title","Film "+i},{"anime",false},{"library_ids",new[]{library}},{"shelf_ids",new[]{library}},{"genres",new[]{"Drama"}},{"rating",rating},{"rating_known",true},{"card",new{id,type="Movie",anime=false,userRating=rating}},{"facts",new{rating,rating_known=true}}};
+                if(edited&&i==1)row["plannedAt"]=at;
+                return JsonSerializer.SerializeToElement(row);
+            }).ToArray(),new Probe());
+            var first=await store.ExchangeAsync(scope,1,null,_=>Task.FromResult(Project(false)),default);
+            var started=System.Diagnostics.Stopwatch.StartNew();
+            var patched=await store.ExchangeAsync(scope,1,first.Revision,_=>throw new Exception("Unexpected full projection in private carousel test"),default,
+                verifyUnchanged:(_,_)=>Task.FromResult(false),compactHeader:true,
+                patchWatchlist:(_,_)=>Task.FromResult<UnitedWatchlistPatch?>(new(scope,new Dictionary<Guid,DateTimeOffset?>{{item,at}},new Probe(),new Dictionary<Guid,double?>{{item,8}})));
+            started.Stop();var patchSeconds=started.Elapsed.TotalSeconds;
+            // Independent full reference: no previously materialized view.
+            var reference=new UnitedCatalogStore(Path.Combine(directory,"private-reference-"+condition));
+            started.Restart();var full=await reference.ExchangeAsync(scope,1,null,_=>Task.FromResult(Project(true)),default);started.Stop();
+            if(patched.Mode!="delta"||patched.Changed.Length!=1||patched.Revision!=full.Revision)throw new Exception("Private index reuse changed canonical result: "+condition);
+            if((condition=="none"&&patched.CarouselViews?.Length!=0)||(condition!="none"&&patched.CarouselViews?.Length!=1))throw new Exception("Private membership dependency was not respected: "+condition);
+            results.Add(new{condition,rows=n,changed=patched.Changed.Length,views=patched.CarouselViews?.Length,patchSeconds,referenceSeconds=started.Elapsed.TotalSeconds});
+        }
+        Console.WriteLine("MF_CLEAN_PRIVATE_INDEX "+JsonSerializer.Serialize(results));
+    }
     private static async Task VerifyCarousels(string directory)
     {
         if(UnitedCarouselText.Normalize("  ŻÓŁĆ ΟΣ  ")!="zołc ος"||UnitedCarouselText.SingleGenreKey("żółć")!="genre:[[\"żółć\"],false,true,[],[]]")throw new Exception("Genre normalization mismatch");

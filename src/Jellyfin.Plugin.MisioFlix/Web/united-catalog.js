@@ -536,11 +536,18 @@
       const state=requireActive();need(typeof key==='string'&&key.length<=2048,'Invalid view key');need(typeof filter==='function','Invalid view predicate');
       const rev=state.revision+':'+localRevision;const old=views.get(key);if(!shuffle&&old?.revision===rev&&old.version===version)return old.ids;
       let matches;
-      if(Array.isArray(candidateIds)&&!overlays.size&&!headerOverlay)matches=candidateIds.map(id=>state.entries.get(id)?.row).filter(row=>row&&filter(row));
-      else if(rowLocal&&!shuffle&&old?.version===version&&old.pendingTo===state.revision&&old.pendingIds&&!overlays.size&&!headerOverlay){
-        const ids=new Set(old.ids);for(const id of old.pendingIds){ids.delete(id);const row=state.entries.get(id)?.row;if(row&&filter(row))ids.add(id);}
+      // Row-local callers (library shelves) explicitly guarantee that
+      // eligibility is a function of the individual record and unchanged
+      // header. A materialized candidate list must not disable that fast path.
+      // Intersect with the current supplied list as well; do not retain IDs
+      // outside a narrower candidate scope.
+      if(rowLocal&&!shuffle&&old?.version===version&&old.pendingTo===state.revision&&old.pendingIds&&!overlays.size&&!headerOverlay){
+        const candidates=Array.isArray(candidateIds)?new Set(candidateIds):null;
+        const ids=new Set(old.ids.filter(id=>!candidates||candidates.has(id)));
+        for(const id of old.pendingIds){ids.delete(id);const row=state.entries.get(id)?.row;if(row&&(!candidates||candidates.has(id))&&filter(row))ids.add(id);}
         matches=[...ids].map(id=>state.entries.get(id)?.row).filter(Boolean);
-      }else matches=[...state.entries.values()].map(e=>overlays.get(e.id)||e.row).filter(filter);
+      }else if(Array.isArray(candidateIds)&&!overlays.size&&!headerOverlay)matches=candidateIds.map(id=>state.entries.get(id)?.row).filter(row=>row&&filter(row));
+      else matches=[...state.entries.values()].map(e=>overlays.get(e.id)||e.row).filter(filter);
       if(compare)matches.sort((a,b)=>compare(a,b)||(a.id<b.id?-1:a.id>b.id?1:0));
       let ids=matches.map(r=>r.id);
       if(random){const pool=new Set(ids);const retained=!shuffle&&old?.version===version?old.ids.filter(id=>pool.delete(id)):[];const rest=[...pool];for(let i=rest.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[rest[i],rest[j]]=[rest[j],rest[i]];}ids=retained.concat(rest);}

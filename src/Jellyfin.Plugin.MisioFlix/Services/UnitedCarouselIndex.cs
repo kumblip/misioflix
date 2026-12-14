@@ -154,6 +154,33 @@ public sealed partial class UnitedCatalogStore
         }
         return true;
     }
+    // A verified plan/rating-only patch cannot alter library or genre
+    // membership. Reuse the already validated index only when no configured
+    // custom predicate consumes those fields and no time boundary is due.
+    // Unknown domains, arbitrary replacement rows and header edits always
+    // go through the ordinary materializer.
+    private static bool CanRetainPrivateCarouselViews(Snapshot previous,UnitedWatchlistPatch patch,string headerJson,JsonElement header,DateTimeOffset now)
+    {
+        if(previous.CarouselViews is null||headerJson!=previous.HeaderJson||
+            patch.PersonalRows is {Count:>0}||patch.LanguageRows is {Count:>0}||patch.RefreshMetadata||
+            CarouselDue(headerJson,now))return false;
+        var rules=CGet(header,"carouselRules");if(rules.ValueKind!=JsonValueKind.Object)return false;
+        var definitions=CGet(rules,"customCarousels");
+        if(definitions.ValueKind==JsonValueKind.Undefined)return true;
+        if(definitions.ValueKind!=JsonValueKind.Array)return false;
+        foreach(var def in definitions.EnumerateArray())
+        {
+            if(def.ValueKind!=JsonValueKind.Object)return false;
+            if(patch.Changes.Count>0&&CText(def,"planned") is "yes" or "no")return false;
+            if(patch.NativeRatings is {Count:>0})
+            {
+                if(CTrue(def,"unrated"))return false;
+                var ranges=CGet(def,"ranges");
+                if(ranges.ValueKind==JsonValueKind.Object&&(ranges.TryGetProperty("rating",out _)||ranges.TryGetProperty("rating_known",out _)))return false;
+            }
+        }
+        return true;
+    }
     // Rules are in the same profile header as the rows. The caller has already
     // verified access. No external/client-supplied membership IDs are accepted.
     private static (string Header,IReadOnlyDictionary<string,string>? Views) MaterializeCarouselHeader(string raw,IReadOnlyDictionary<string,JsonElement> rows,IReadOnlyDictionary<string,UnitedCatalogEntry> entries,CancellationToken cancel,Snapshot? previous=null,DateTimeOffset? at=null)
@@ -212,11 +239,19 @@ public sealed partial class UnitedCatalogStore
             }
             else ids=rows.Values.Where(matches).Select(r=>CText(r,"id"));
             var members=ids.Distinct(StringComparer.Ordinal).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
-            JsonNode? representation=JsonSerializer.SerializeToNode(members);
-            var bits=new byte[(orderedIds.Length+7)/8];foreach(var id in members){var i=positions[id];bits[i/8]|=(byte)(1<<(i%8));}
-            var packed=JsonValue.Create("b1:"+Base64Url(bits));
-            if(CanonicalNode(packed).Length<CanonicalNode(representation).Length)representation=packed;
-            var value=CanonicalNode(representation);var cost=128L+Encoding.UTF8.GetByteCount(key)+Encoding.UTF8.GetByteCount(value);
+            // IDs are canonical 32-character lowercase hex, so their JSON
+            // array length is exact without serializing an unused alternative.
+            var arrayLength=members.Length==0?2L:35L*members.Length+1;
+            var bitLength=(orderedIds.Length+7)/8;
+            var packedLength=5L+(bitLength*4L+2)/3; // quotes + b1: + base64url without padding
+            string value;
+            if(packedLength<arrayLength)
+            {
+                var bits=new byte[bitLength];foreach(var id in members){var i=positions[id];bits[i/8]|=(byte)(1<<(i%8));}
+                value=CanonicalNode(JsonValue.Create("b1:"+Base64Url(bits)));
+            }
+            else value=CanonicalNode(JsonSerializer.SerializeToNode(members));
+            var cost=128L+Encoding.UTF8.GetByteCount(key)+Encoding.UTF8.GetByteCount(value);
             if(index.TryGetValue(key,out var priorValue))budget-=128L+Encoding.UTF8.GetByteCount(key)+Encoding.UTF8.GetByteCount(priorValue);
             Require(budget+cost<=MaxCarouselBytes&&(index.ContainsKey(key)||index.Count<MaxCarouselViews),"United carousel index capacity exceeded");
             index[key]=value;budget+=cost;return true;

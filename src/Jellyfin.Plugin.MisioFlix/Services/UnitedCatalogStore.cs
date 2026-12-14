@@ -316,7 +316,8 @@ public sealed partial class UnitedCatalogStore
         }
         IReadOnlyDictionary<string,string>? carouselViews=previous.CarouselViews;
         using(var currentHeader=JsonDocument.Parse(headerJson))
-        if(currentHeader.RootElement.TryGetProperty("carouselRules",out _))
+        if(currentHeader.RootElement.TryGetProperty("carouselRules",out _)&&
+            !CanRetainPrivateCarouselViews(previous,patch,headerJson,currentHeader.RootElement,DateTimeOffset.UtcNow))
         {
             var indexed=MaterializeCarouselHeader(headerJson,entries.ToDictionary(x=>x.Key,x=>JsonSerializer.Deserialize<JsonElement>(x.Value.Json),StringComparer.Ordinal),entries,cancel,previous);
             bytes+=Encoding.UTF8.GetByteCount(indexed.Header)-Encoding.UTF8.GetByteCount(headerJson)+CarouselBytes(indexed.Views)-CarouselBytes(previous.CarouselViews);

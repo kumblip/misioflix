@@ -163,3 +163,17 @@ test('Parallel restore cannot publish after switching profile',async()=>{
  while(!releaseReply||!releaseDisk)await new Promise(r=>setImmediate(r));
  session=null;assert.equal(u.ready(),false);releaseReply(packet(s,s));releaseDisk(packet(s));await rejection;assert.equal(u.ready(),false);
 });
+
+test('Row-local materialized shelves re-evaluate only changed IDs and keep exact membership and ordering',async()=>{
+ const f=fixture(2400),u=f.create();await u.open();
+ let checks=0;const options=()=>({filter:r=>{checks++;return r.library_ids.includes(L)&&r.rating>=5;},compare:(a,b)=>a.title.localeCompare(b.title),version:'L',rowLocal:true,candidateIds:f.data.filter(r=>r.library_ids.includes(L)).map(r=>r.id)});
+ const first=u.view('bounded-shelf',options());assert.equal(checks,1200);assert.equal(first.length,1200);
+ const changedId=id(1001),addedId=id(1000),removedId=id(1003);
+ f.change(f.data.filter(r=>r.id!==removedId).map(r=>r.id===changedId?{...r,rating:2}:r.id===addedId?{...r,library_ids:[L]}:r));
+ await u.sync();checks=0;const next=u.view('bounded-shelf',options());
+ const expected=f.data.filter(r=>r.library_ids.includes(L)&&r.rating>=5).sort((a,b)=>a.title.localeCompare(b.title)).map(r=>r.id);
+ assert.deepEqual(next,expected);assert.equal(checks,2);
+ // Header changes and shuffle still use the ordinary recomputation path.
+ checks=0;u.view('bounded-shelf',{...options(),shuffle:true});assert.equal(checks,1200);
+ console.log('MF_CLEAN_ROW_LOCAL '+JSON.stringify({rows:2400,previousChecks:1200,changedChecks:2}));
+});
