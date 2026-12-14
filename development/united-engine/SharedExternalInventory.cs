@@ -11,6 +11,16 @@ internal sealed record ProfileNfoObservation(Scope Scope,NfoContentEvidence Evid
 // not an authoritative checkpoint or a proof of future event delivery.
 internal sealed record FinalExternalObservation(Scope Scope,string InventoryFingerprint,string Configuration,
     LanguageContentEvidence Language,IReadOnlyCollection<NfoObservedFile> Files);
+// Final source material, not checkpoint authority. NFO uses the full
+// path digest until the ingress/reader agree on an address contract.
+internal sealed record ExternalNfoPublicationKey(string Source,string? Content,IReadOnlyList<Guid> Roots,bool Unresolved);
+internal sealed record ExternalLanguagePublicationKey(Guid Source,Guid Root,string? Content);
+internal sealed record ExternalPublicationMaterial(Scope Scope,string Configuration,LanguageContentEvidence Language,
+    IReadOnlyList<ExternalNfoPublicationKey> Nfo,IReadOnlyList<ExternalLanguagePublicationKey> LanguageKeys,
+    IReadOnlyList<FingerprintEdit> Fingerprints,IReadOnlyList<DependencyEdit> Dependencies);
+internal sealed record ExternalPublicationSummary(int NfoKeys,int NfoPresent,int NfoUnresolved,int NfoDependencies,
+    int LanguageKeys,int LanguagePresent,int LanguageMissing,int LanguageUnresolved,int LanguageFingerprints,int LanguageDependencies);
+
 internal enum SharedExternalKind { Nfo=1,Language=2 }
 internal sealed record SharedExternalEdge(SharedExternalKind Kind,string Source,Guid Root,string? Content);
 internal sealed record SharedExternalSummary(int NfoCandidates,int NfoPresent,int NfoEdges,int UnmappedNfo,int LanguageRecords,int LanguageEdges,int UnmappedLanguage,int NativeWithoutPath,int FolderChecks=0,int FolderSources=0,int UnattributedNfo=0);
@@ -23,6 +33,72 @@ internal sealed record SharedExternalInventory(Scope Scope,string FamilyFingerpr
     int NativeWithoutPath,string Fingerprint,SharedExternalSummary Summary)
 {
     internal const int Limit=1000000;
+
+    // Bind actual final language rows to the same native family and graph.
+    // Missing index rows are explicit unknown/absent candidates, not an
+    // authoritative negative scan. Only mapped PRESENT rows enter the
+    // writer-shaped index; the rest remain in the candidate material.
+    internal ExternalPublicationMaterial BuildPublicationMaterial(SharedFamilyInventory family,
+        FinalExternalObservation final,IReadOnlyCollection<LanguageSourceRow> finalRows,CancellationToken cancel)
+    {
+        VerifyFinalObservation(final,cancel);
+        if(family.Scope!=Scope||family.Fingerprint!=FamilyFingerprint||finalRows.Count!=Language.Count||
+           finalRows.Count>Limit||Edges.Length>Limit)
+            throw new InvalidDataException("United final external publication coverage differs");
+        var nodes=family.Nodes.ToDictionary(n=>n.Id,n=>n.Root);
+        var actual=new Dictionary<Guid,string>();
+        foreach(var row in finalRows)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(row.Id==Guid.Empty||!actual.TryAdd(row.Id,ProjectionRowCodec.Hash(JsonSerializer.Serialize(row))))
+                throw new InvalidDataException("United final language publication identity differs");
+        }
+        var expected=new Dictionary<Guid,(Guid Root,string? Content)>();
+        foreach(var id in nodes.Keys.Concat(actual.Keys).Distinct())
+        {
+            cancel.ThrowIfCancellationRequested();
+            expected.Add(id,(nodes.GetValueOrDefault(id),actual.GetValueOrDefault(id)));
+        }
+        var lang=new List<ExternalLanguagePublicationKey>();
+        var nf=new Dictionary<string,(string? Content,HashSet<Guid> Roots,bool Unresolved)>(StringComparer.Ordinal);
+        foreach(var edge in Edges)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(edge.Kind==SharedExternalKind.Language)
+            {
+                if(!Guid.TryParseExact(edge.Source,"N",out var id)||edge.Source!=id.ToString("N")||
+                   !expected.Remove(id,out var wanted)||wanted.Root!=edge.Root||wanted.Content!=edge.Content)
+                    throw new InvalidDataException("United final language publication coverage differs");
+                lang.Add(new(id,edge.Root,edge.Content));
+            }
+            else if(edge.Kind==SharedExternalKind.Nfo)
+            {
+                if(edge.Root!=Guid.Empty&&(!nodes.TryGetValue(edge.Root,out var root)||root!=edge.Root))
+                    throw new InvalidDataException("United final NFO publication root differs");
+                if(!nf.TryGetValue(edge.Source,out var group))group=(edge.Content,new(),false);
+                if(group.Content!=edge.Content||!group.Roots.Add(edge.Root))
+                    throw new InvalidDataException("United final NFO publication coverage differs");
+                nf[edge.Source]=(group.Content,group.Roots,group.Unresolved||edge.Root==Guid.Empty);
+            }
+            else throw new InvalidDataException("United final external publication kind differs");
+        }
+        if(expected.Count!=0||lang.Count!=Summary.LanguageEdges||nf.Count!=Summary.NfoCandidates||
+           nf.Values.Sum(x=>x.Roots.Count)!=Summary.NfoEdges)
+            throw new InvalidDataException("United final external publication coverage differs");
+        var keys=nf.OrderBy(x=>x.Key,StringComparer.Ordinal).Select(x=>new ExternalNfoPublicationKey(x.Key,x.Value.Content,
+            Array.AsReadOnly(x.Value.Roots.Where(r=>r!=Guid.Empty).Order().ToArray()),x.Value.Unresolved)).ToArray();
+        var ordered=lang.OrderBy(x=>x.Source).ToArray();
+        var mapped=ordered.Where(x=>x.Root!=Guid.Empty&&x.Content is not null).ToArray();
+        var fingerprints=mapped.Select(x=>new FingerprintEdit(Domain.Language,x.Source,x.Root,
+            ProjectionRowCodec.Hash(JsonSerializer.Serialize(new{version="mf-language-publication-v1",server=Scope.S,x.Source,x.Root,x.Content})))).ToArray();
+        // Family addressing is shared with native metadata. The combined
+        // writer deduplicates these identical edges. Language ingress still
+        // requires a full safe invalidation; no incremental claim here.
+        var deps=mapped.Select(x=>new DependencyEdit(DependencyKind.Family,x.Source,x.Root,false)).ToArray();
+        cancel.ThrowIfCancellationRequested();
+        return new(Scope,Configuration,final.Language,Array.AsReadOnly(keys),Array.AsReadOnly(ordered),
+            Array.AsReadOnly(fingerprints),Array.AsReadOnly(deps));
+    }
     internal void VerifyFinalObservation(FinalExternalObservation observation,CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();

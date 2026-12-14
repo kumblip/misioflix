@@ -22,6 +22,28 @@ internal static class SharedExternalInventoryTests
         NfoObservedFile[] finalFiles=[files[0],files[1],observed[1]];
         var final=new FinalExternalObservation(scope,first.Fingerprint,H('f'),language,finalFiles);
         first.VerifyFinalObservation(final,default);
+        var material=first.BuildPublicationMaterial(family,final,rows,default);
+        Check(material.Nfo.Count==3&&material.Nfo.Single(k=>k.Source==H('a')).Roots.Count==2&&
+            material.Nfo.Single(k=>k.Source==H('d')).Unresolved&&material.Nfo.Single(k=>k.Source==H('c')).Content is null,
+            "external producer retains complete NFO identity, fanout and absence");
+        Check(material.LanguageKeys.Count==5&&material.Fingerprints.Count==1&&material.Dependencies.Count==1&&
+            material.Fingerprints[0].Domain==Domain.Language&&material.Fingerprints[0].Source==episode&&material.Fingerprints[0].Root==series&&
+            material.LanguageKeys.Single(k=>k.Source==stale).Root==Guid.Empty&&material.LanguageKeys.Single(k=>k.Source==season).Content is null,
+            "external producer maps present language rows and retains missing and orphan keys");
+        Check(Refused(()=>first.BuildPublicationMaterial(family,final,[rows[0] with{Pl="both"},rows[1]],default)),
+            "same-count final language field change refused");
+        Check(Refused(()=>first.BuildPublicationMaterial(family,final,[rows[0],rows[0]],default)),
+            "duplicate final language row refused");
+        Check(Refused(()=>(first with{Edges=first.Edges.Where(e=>e.Kind!=SharedExternalKind.Language||e.Source!=season.ToString("N")).ToArray()})
+            .BuildPublicationMaterial(family,final,rows,default)),"missing language absence edge refused");
+        Check(Refused(()=>first.BuildPublicationMaterial(family with{Fingerprint=H('a')},final,rows,default)),
+            "foreign family digest refused");
+        var native=EngineStore.BuildNativePublicationMaterial(family,
+            family.Nodes.ToDictionary(n=>n.Id,_=>H('a')),family.Nodes.ToDictionary(n=>n.Id,_=>H('a')),default)!;
+        var merged=EngineStore.MergePublicationIndices(native.Fingerprints.Concat(material.Fingerprints),
+            native.Dependencies.Concat(material.Dependencies),default);
+        Check(merged.Fingerprints.Count==5&&merged.Dependencies.Count==4,
+            "language adds distinct fingerprint without duplicating family edge");
         first.VerifyFinalObservation(final with{Files=finalFiles.Reverse().ToArray()},default);
         first.VerifyFinalObservation(final with{Configuration=H('F')},default);
         Check(Refused(()=>first.VerifyFinalObservation(final with{Configuration=H('G')},default)),

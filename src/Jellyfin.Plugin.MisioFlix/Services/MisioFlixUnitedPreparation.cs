@@ -291,6 +291,7 @@ public sealed partial class MisioFlixCatalogService
             OwnedPublicationSummary? ownedPublication=null;
             NativeMalPublicationSummary? nativeMalPublication=null;
             CombinedPublicationSummary? combinedPublication=null;
+            ExternalPublicationSummary? externalPublication=null;
             int recheckedPolicies=0,recheckedFamilies=0,recheckedListings=0;
             int finalExternalFiles=0,finalLanguageRecords=0;bool finalExternalChecked=false;
             int replayFullPages=0,replayLightPages=0,replayTargetedPages=0;
@@ -418,8 +419,10 @@ public sealed partial class MisioFlixCatalogService
                     if(!current())throw new IOException("United private source observation superseded");
                     var finalFiles=new NfoContentObservation(cancel).ReadFilesForRecheck(expectedFiles,profileNfoPaths)
                         ??throw new IOException("United NFO source changed after profile preparation");
-                    var finalLanguage=await ReadUnitedLanguageEvidenceAsync(_languageIndex,cancel).ConfigureAwait(false)
+                    var finalLanguageSnapshot=_languageIndex;
+                    var finalLanguage=await ReadUnitedLanguageEvidenceAsync(finalLanguageSnapshot,cancel).ConfigureAwait(false)
                         ??throw new IOException("United final external source changed");
+                    var finalLanguageRows=finalLanguageSnapshot.Items.Select(x=>new LanguageSourceRow(Guid.Parse(x.Key),x.Value.pl,x.Value.en,x.Value.partial,x.Value.other_audio,x.Value.other_subtitles)).ToArray();
                     var finalConfiguration=UnitedCatalogConfigurationDigest()
                         ??throw new IOException("United final external source changed");
                     var finalExternal=new FinalExternalObservation(new(server,Guid.Empty),externalInventory.Fingerprint,finalConfiguration,finalLanguage,finalFiles);
@@ -428,7 +431,7 @@ public sealed partial class MisioFlixCatalogService
                     if(watcherCoverage.Candidates!=externalInventory.Summary.NfoCandidates)
                         throw new IOException("United NFO watcher coverage count differs");
                     if(!current())throw new IOException("United final preparation superseded");
-                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,finalExternal,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility,repeatedResume,repeatedMalLinks,repeatedPolicies,repeatedFamilies,repeatedListings,coreFields).ConfigureAwait(false);
+                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,finalExternal,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility,repeatedResume,repeatedMalLinks,repeatedPolicies,repeatedFamilies,repeatedListings,coreFields,finalLanguageRows).ConfigureAwait(false);
                     finalExternalChecked=true;finalExternalFiles=finalFiles.Length;finalLanguageRecords=finalLanguage.Count;
                     recheckedPolicies=repeatedPolicies.Count;recheckedFamilies=repeatedFamilies.Count;recheckedListings=repeatedListings.Count;
                     replayFullPages=replayShared.FullPages;replayLightPages=replayShared.LightPages;replayTargetedPages=replayShared.TargetedPages;
@@ -442,7 +445,7 @@ public sealed partial class MisioFlixCatalogService
                     nfoConsumption=staged.Receipts.Select(r=>r.Projection!.Nfo).ToList();
                     resumeOutputs=staged.Receipts.Select(r=>r.Projection!.ResumeOutput??throw new IOException("United projected resume differs from observed output")).ToList();
                     coverage=staged.Coverage;finalAudit=staged.Audit;publicationGate=staged.PublicationGate;
-                    publicationBaselineCaptured=staged.PublicationBaselineCaptured;ownedPublication=staged.OwnedPublication;nativeMalPublication=staged.NativeMalPublication;combinedPublication=staged.CombinedPublication;
+                    publicationBaselineCaptured=staged.PublicationBaselineCaptured;ownedPublication=staged.OwnedPublication;nativeMalPublication=staged.NativeMalPublication;combinedPublication=staged.CombinedPublication;externalPublication=staged.ExternalPublication;
                 }
                 catch(Exception ex) when(ex is not OperationCanceledException){sharedFamilyError=PreparationFailure(ex);complete=false;}
             }
@@ -605,6 +608,15 @@ public sealed partial class MisioFlixCatalogService
                         profiles=resumeOutputs.Count,sourceRows=resumeOutputs.Sum(x=>x.SourceRows),
                         visibleRows=resumeOutputs.Sum(x=>x.VisibleRows),hiddenRows=resumeOutputs.Sum(x=>x.HiddenRows),
                         excludedRows=resumeOutputs.Sum(x=>x.ExcludedRows)
+                    },
+                    externalPublication=!complete||externalPublication is null?null:new
+                    {
+                        nfoKeys=externalPublication.NfoKeys,nfoPresent=externalPublication.NfoPresent,
+                        nfoUnresolved=externalPublication.NfoUnresolved,nfoDependencies=externalPublication.NfoDependencies,
+                        languageKeys=externalPublication.LanguageKeys,languagePresent=externalPublication.LanguagePresent,
+                        languageMissing=externalPublication.LanguageMissing,languageUnresolved=externalPublication.LanguageUnresolved,
+                        languageFingerprints=externalPublication.LanguageFingerprints,languageDependencies=externalPublication.LanguageDependencies,
+                        authoritative=false
                     },
                     combinedPublication=!complete||combinedPublication is null?null:new
                     {

@@ -625,7 +625,15 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(combinedProducer.profiles,2);
  assert.equal(combinedProducer.writerIndexLimit,100000);
  assert.equal(combinedProducer.sharedWriterIndexLimit,250000);
- assert.equal(combinedProducer.sharedFingerprints,nativeMalProducer.nativeFingerprints);
+ const externalProducer=readiness.externalPublication;
+ assert.equal(externalProducer.nfoKeys,readiness.finalExternalRecheck.nfoCandidates);
+ assert.equal(externalProducer.languagePresent,readiness.finalExternalRecheck.languageRecords);
+ assert.equal(externalProducer.languageKeys,externalProducer.languagePresent+externalProducer.languageMissing);
+ assert.ok(externalProducer.languageFingerprints>0);
+ assert.equal(externalProducer.languageDependencies,externalProducer.languageFingerprints);
+ assert.equal(externalProducer.authoritative,false);
+ console.log('MF_LIVE_EXTERNAL_PUBLICATION_INPUT '+JSON.stringify(externalProducer));
+ assert.equal(combinedProducer.sharedFingerprints,nativeMalProducer.nativeFingerprints+externalProducer.languageFingerprints);
  assert.equal(combinedProducer.sharedDependencies,nativeMalProducer.nativeDependencies);
  assert.equal(combinedProducer.privateFingerprints,ownedProducer.fingerprints+nativeMalProducer.malFingerprints);
  assert.equal(combinedProducer.privateDependencies,ownedProducer.dependencies+nativeMalProducer.malDependencies);

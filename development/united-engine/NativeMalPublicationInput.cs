@@ -32,7 +32,7 @@ internal sealed record PublicationIndexCandidate(IReadOnlyList<FingerprintEdit> 
 internal sealed record CombinedPublicationSummary(int Profiles,int WriterIndexLimit,int SharedWriterIndexLimit,int SharedFingerprints,int SharedDependencies,
     long PrivateFingerprints,long PrivateDependencies,int MaxPrivateFingerprints,int MaxPrivateDependencies,
     int OverBudgetScopes,bool WithinWriterBudget);
-internal sealed record PublicationMaterialAudit(OwnedPublicationSummary Owned,NativeMalPublicationSummary NativeMal,CombinedPublicationSummary Combined);
+internal sealed record PublicationMaterialAudit(OwnedPublicationSummary Owned,NativeMalPublicationSummary NativeMal,CombinedPublicationSummary Combined,ExternalPublicationSummary External);
 
 internal sealed partial class EngineStore
 {
@@ -190,18 +190,20 @@ internal sealed partial class EngineStore
 
     internal static PublicationMaterialAudit ObservePublicationMaterials(SqliteConnection db,SqliteTransaction tx,
         SharedFamilyInventory family,IReadOnlyDictionary<Guid,string> first,IReadOnlyDictionary<Guid,string> repeated,
-        IReadOnlyCollection<PreparationSourceReceipt> receipts,IReadOnlyDictionary<Guid,MalLinkObservation> links,CancellationToken cancel)
+        IReadOnlyCollection<PreparationSourceReceipt> receipts,IReadOnlyDictionary<Guid,MalLinkObservation> links,
+        ExternalPublicationMaterial external,CancellationToken cancel)
     {
+        if(external.Scope!=family.Scope)throw new InvalidDataException("United external publication scope differs");
         var native=BuildNativePublicationMaterial(family,first,repeated,cancel)
             ??throw new InvalidDataException("Native publication input incomplete");
         if(receipts.Count==0||receipts.Count!=links.Count||receipts.Select(r=>r.Scope.Profile).Distinct().Count()!=receipts.Count)
             throw new InvalidDataException("MAL publication input coverage differs");
         var roots=new OwnedPublicationRoots(family,cancel);
-        var shared=MergePublicationIndices(native.Fingerprints,native.Dependencies,cancel);
+        var shared=MergePublicationIndices(native.Fingerprints.Concat(external.Fingerprints),native.Dependencies.Concat(external.Dependencies),cancel);
         int connected=0;long records=0,keys=0,missing=0,unmapped=0,fingerprints=0,deps=0;
         long history=0,watchlist=0,prefs=0,ownedFingerprints=0,ownedDeps=0,unresolved=0;
         long privateFingerprints=0,privateDeps=0;
-        int maxFingerprints=0,maxDeps=0,overBudget=native.WithinWriterBudget?0:1;
+        int maxFingerprints=0,maxDeps=0,overBudget=shared.Fingerprints.Count<=SharedFullPublicationIndexLimit&&shared.Dependencies.Count<=SharedFullPublicationIndexLimit?0:1;
         bool withinBudget=native.WithinWriterBudget;
         foreach(var receipt in receipts)
         {
@@ -236,6 +238,9 @@ internal sealed partial class EngineStore
             new(native.Observed.Records,native.Fingerprints.Count,native.Dependencies.Count,receipts.Count,
                 connected,records,keys,missing,unmapped,fingerprints,deps,withinBudget),
             new(receipts.Count,PublicationIndexLimit,SharedFullPublicationIndexLimit,shared.Fingerprints.Count,shared.Dependencies.Count,
-                privateFingerprints,privateDeps,maxFingerprints,maxDeps,overBudget,overBudget==0));
+                privateFingerprints,privateDeps,maxFingerprints,maxDeps,overBudget,overBudget==0),
+            new(external.Nfo.Count,external.Nfo.Count(x=>x.Content is not null),external.Nfo.Count(x=>x.Unresolved),external.Nfo.Sum(x=>x.Roots.Count),
+                external.LanguageKeys.Count,external.LanguageKeys.Count(x=>x.Content is not null),external.LanguageKeys.Count(x=>x.Content is null),
+                external.LanguageKeys.Count(x=>x.Root==Guid.Empty),external.Fingerprints.Count,external.Dependencies.Count));
     }
 }
