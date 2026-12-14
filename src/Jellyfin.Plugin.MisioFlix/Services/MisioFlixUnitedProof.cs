@@ -18,6 +18,7 @@ public sealed partial class MisioFlixCatalogService
 #if UNITED_ENGINE_DEVELOPMENT
         internal global::MisioFlix.United.Development.NativeListingObservation? NativeObservation;
         internal global::MisioFlix.United.Development.NativeListingEvidence? NativeEvidence;
+        internal UnitedNativeListingShape? NativeListingShape;
         internal global::MisioFlix.United.Development.NativeFamilyEvidence? NativeFamilyEvidence;
         internal UnitedNativeFamilyShape? NativeFamilyShape;
         internal global::MisioFlix.United.Development.NativeResumeEvidence? NativeResumeEvidence;

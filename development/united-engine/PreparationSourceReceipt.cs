@@ -406,6 +406,26 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         return PrivateSourceDigests(scope,owned,link,mal);
     }
 
+    internal static void VerifyRepeatedNativeListings(Guid server,IReadOnlyCollection<PreparationSourceReceipt> receipts,
+        IReadOnlyDictionary<Guid,NativeListingEvidence> repeated,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(server==Guid.Empty||receipts.Count==0||receipts.Count!=repeated.Count||
+           receipts.Select(r=>r.Scope.Profile).Distinct().Count()!=receipts.Count)
+            throw new InvalidDataException("United final native listing coverage differs");
+        foreach(var receipt in receipts)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(!ValidReceipt(receipt)||receipt.Scope.Server!=server||
+               !repeated.TryGetValue(receipt.Scope.Profile,out var listing)||listing is null||listing.Scope!=receipt.Scope||
+               !ReceiptHash(listing.Fingerprint)||listing.Queries is <1 or >8192||listing.Records is <0 or >2000000)
+                throw new InvalidDataException("United final native listing coverage differs");
+            var consumed=receipt.Sources.Single(x=>x.Kind==PreparationSourceKind.NativeListing);
+            if(consumed.Records!=listing.Records||consumed.Fingerprint!=listing.Fingerprint)
+                throw new InvalidDataException("United final native listing changed");
+        }
+    }
+
     internal static void VerifyRepeatedNativeFamilies(Guid server,IReadOnlyCollection<PreparationSourceReceipt> receipts,
         IReadOnlyDictionary<Guid,NativeFamilyEvidence> repeated,CancellationToken cancel)
     {

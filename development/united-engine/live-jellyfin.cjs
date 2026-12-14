@@ -164,7 +164,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
    const r=await post('/MisioFlix/api/catalog/united/prepare?refresh=false',undefined,admin.token);
    const v=r.data, w=v?.checkpointReadiness?.nfoWatchers;
    if(v?.complete&&(!requireWatchers||w?.allCovered===true))return r;
-   const sharedTransient=typeof v?.sharedFamilyError==='string'&&/:(shared-family-stale-receipt|shared-family-superseded|private-consumption-superseded|private-dependency-superseded|shared-external-superseded|shared-observation-unavailable|shared-observation-changed|shared-external-changed|nfo-recheck-changed|profile-set-changed|native-resume-recheck-superseded|private-source-superseded|final-native-family-changed|final-access-policy-changed|final-preparation-superseded|native-metadata-superseded)$/.test(v.sharedFamilyError);
+   const sharedTransient=typeof v?.sharedFamilyError==='string'&&/:(shared-family-stale-receipt|shared-family-superseded|private-consumption-superseded|private-dependency-superseded|shared-external-superseded|shared-observation-unavailable|shared-observation-changed|shared-external-changed|nfo-recheck-changed|profile-set-changed|native-resume-recheck-superseded|private-source-superseded|final-native-family-changed|final-native-listing-changed|final-access-policy-changed|final-preparation-superseded|native-metadata-superseded)$/.test(v.sharedFamilyError);
    const profileErrors=(v?.results||[]).filter(x=>x.error).map(x=>x.error);
    const profileTransient=profileErrors.length>0&&profileErrors.every(x=>/:(private-generation|access-generation|source-generation|native-policy|external-observation-changed)$/.test(x));
    const coveragePending=v?.complete&&requireWatchers&&w?.allCovered!==true;
@@ -590,6 +590,8 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  ].join('\n'),process.env.MF_LIVE_WORK,server],{encoding:'utf8'}));
  assert.deepEqual(finalStored,{fingerprint:finalAudit.fingerprint,profiles:globalFamily.profiles,blockers:readiness.blockers});
  console.log('MF_LIVE_FINAL_PREPARATION '+JSON.stringify(finalAudit));
+ assert.deepEqual(readiness.nativeListingRecheck,{profiles:2,rechecked:true});
+ console.log('MF_LIVE_NATIVE_LISTING_RECHECK '+JSON.stringify(readiness.nativeListingRecheck));
  assert.deepEqual(readiness.nativeFamilyRecheck,{profiles:2,rechecked:true});
  console.log('MF_LIVE_NATIVE_FAMILY_RECHECK '+JSON.stringify(readiness.nativeFamilyRecheck));
  assert.deepEqual(readiness.accessPolicyRecheck,{profiles:2,rechecked:true});
@@ -933,6 +935,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  const retiredPrepared=(await prepareStable('retired native profile')).data;
  assert.equal(retiredPrepared.profiles,1);
  assert.equal(retiredPrepared.checkpointReadiness.publicationGate.profiles,1);
+ assert.deepEqual(retiredPrepared.checkpointReadiness.nativeListingRecheck,{profiles:1,rechecked:true});
  assert.deepEqual(retiredPrepared.checkpointReadiness.nativeFamilyRecheck,{profiles:1,rechecked:true});
  assert.deepEqual(retiredPrepared.checkpointReadiness.accessPolicyRecheck,{profiles:1,rechecked:true});
  assert.equal(retiredPrepared.checkpointReadiness.publicationGate.publicationAllowed,false);

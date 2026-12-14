@@ -91,6 +91,8 @@ public sealed partial class MisioFlixCatalogService
             "United private source observation superseded"=>"private-source-superseded",
             "United final preparation superseded"=>"final-preparation-superseded",
             "United final preparation profile registry changed"=>"profile-set-changed",
+            "United final native listing changed"=>"final-native-listing-changed",
+            "United final native listing coverage differs"=>"final-native-listing-coverage",
             "United final native family changed"=>"final-native-family-changed",
             "United final native family coverage differs"=>"final-native-family-coverage",
             "United final access policy changed"=>"final-access-policy-changed",
@@ -188,6 +190,7 @@ public sealed partial class MisioFlixCatalogService
 #if UNITED_ENGINE_DEVELOPMENT
             var nativeFamilies=new List<object>();var nativeResume=new List<object>();var externalSources=new List<object>();
             var familyShapes=new Dictionary<Guid,UnitedNativeFamilyShape>();long familyShapeRows=0;
+            var listingShapes=new Dictionary<Guid,UnitedNativeListingShape>();long listingQueries=0;
             var profileNfos=new List<ProfileNfoObservation>();
             var languageConsumption=new List<LanguageProjectionAudit>();
             var nfoConsumption=new List<NfoProjectionAudit>();
@@ -222,6 +225,10 @@ public sealed partial class MisioFlixCatalogService
 #if UNITED_ENGINE_DEVELOPMENT
                     if(input.NativeEvidence is null||input.NativeFamilyEvidence is not { } family||input.NativeResumeEvidence is not { } resume||input.ExternalEvidence is not { } external)
                         throw new IOException("United native or external source evidence missing");
+                    var listingShape=input.NativeListingShape??throw new IOException("United native listing shape missing");
+                    listingQueries+=listingShape.Queries.Length;
+                    if(listingQueries>131072)throw new IOException("United native listing query budget exceeded");
+                    listingShapes.Add(profile,listingShape);
                     var familyShape=input.NativeFamilyShape??throw new IOException("United native family shape missing");
                     familyShapeRows+=(long)familyShape.Roots.Count+familyShape.Seasons.Count;
                     if(familyShapeRows>2000000)throw new IOException("United native family shape budget exceeded");
@@ -265,7 +272,7 @@ public sealed partial class MisioFlixCatalogService
             NfoWatcherCoverage? watcherCoverage=null;
             SharedNativeMetadataAudit? nativeMetadata=null;
             PreparationCoverageSummary? coverage=null;FinalPreparationAudit? finalAudit=null;CheckpointPublicationGate? publicationGate=null;
-            int recheckedPolicies=0,recheckedFamilies=0;
+            int recheckedPolicies=0,recheckedFamilies=0,recheckedListings=0;
             if(complete)
             {
                 try
@@ -351,6 +358,7 @@ public sealed partial class MisioFlixCatalogService
                     // administrator authorization and observation guard.
                     var repeatedResume=new Dictionary<Guid,NativeResumeEvidence>();
                     var repeatedFamilies=new Dictionary<Guid,NativeFamilyEvidence>();
+                    var repeatedListings=new Dictionary<Guid,NativeListingEvidence>();
                     foreach(var profile in profiles)
                     {
                         cancel.ThrowIfCancellationRequested();
@@ -368,6 +376,8 @@ public sealed partial class MisioFlixCatalogService
                         if(!current())throw new IOException("United private source observation superseded");
                         repeatedFamilies.Add(profile,await ReadUnitedNativeFamilyAsync(origin,auth,new(server,profile),
                             familyShapes[profile],cancel).ConfigureAwait(false));
+                        if(!current())throw new IOException("United private source observation superseded");
+                        repeatedListings.Add(profile,await ReadUnitedNativeListingAsync(origin,auth,new(server,profile),listingShapes[profile],cancel).ConfigureAwait(false));
                     }
                     var resumeVisibility=await RecheckUnitedResumeVisibilityAsync(server,profiles,cancel).ConfigureAwait(false);
                     var repeatedMalLinks=new Dictionary<Guid,MalLinkObservation>();
@@ -386,8 +396,8 @@ public sealed partial class MisioFlixCatalogService
                     await VerifyUnitedAdministratorAsync(origin,auth,administrator,cancel).ConfigureAwait(false);
                     if(!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id)))throw new IOException("United profiles changed");
                     if(!current())throw new IOException("United private source observation superseded");
-                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility,repeatedResume,repeatedMalLinks,repeatedPolicies,repeatedFamilies,coreFields).ConfigureAwait(false);
-                    recheckedPolicies=repeatedPolicies.Count;recheckedFamilies=repeatedFamilies.Count;
+                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility,repeatedResume,repeatedMalLinks,repeatedPolicies,repeatedFamilies,repeatedListings,coreFields).ConfigureAwait(false);
+                    recheckedPolicies=repeatedPolicies.Count;recheckedFamilies=repeatedFamilies.Count;recheckedListings=repeatedListings.Count;
                     foreach(var receipt in staged.Receipts)
                         privateConsumption.Add(receipt.Consumption??throw new IOException("United private consumption receipt missing or superseded"));
                     sharedFamily=staged.Family;privateDependencies=staged.Private;sharedExternal=staged.External;
@@ -499,6 +509,11 @@ public sealed partial class MisioFlixCatalogService
                         candidateCoverageProfiles=privateConsumption.Count(x=>x.Viewing?.Pending?.Coverage is not null),
                         historyCandidates=privateConsumption.Sum(x=>x.Viewing?.Pending?.Coverage?.HistoryCandidates??0),
                         excludedCandidates=privateConsumption.Sum(x=>x.Viewing?.Pending?.Coverage?.Excluded??0)
+                    },
+                    nativeListingRecheck=sharedFamily is null?null:new
+                    {
+                        profiles=recheckedListings,
+                        rechecked=complete&&recheckedListings==profiles.Length
                     },
                     nativeFamilyRecheck=sharedFamily is null?null:new
                     {

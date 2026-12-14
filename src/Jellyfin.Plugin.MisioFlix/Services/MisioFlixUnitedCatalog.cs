@@ -227,6 +227,36 @@ public sealed partial class MisioFlixCatalogService
     }
 
 #if UNITED_ENGINE_DEVELOPMENT
+    internal sealed record UnitedNativeListingShape(HomeLibrary[] Views,global::MisioFlix.United.Development.NativeListingKey[] Queries);
+    private async Task<global::MisioFlix.United.Development.NativeListingEvidence> ReadUnitedNativeListingAsync(
+        Uri origin,string auth,global::MisioFlix.United.Development.Scope scope,UnitedNativeListingShape shape,CancellationToken ct)
+    {
+        var views=await GetHomeLibrariesAsync(origin,auth,scope.Profile.ToString("N"),ct).ConfigureAwait(false);
+        if(!views.OrderBy(v=>v.id,StringComparer.Ordinal).SequenceEqual(shape.Views.OrderBy(v=>v.id,StringComparer.Ordinal)))
+            throw new IOException("United final native listing changed");
+        var observation=new global::MisioFlix.United.Development.NativeListingObservation(scope);
+        foreach(var key in shape.Queries)
+        {
+            int offset=0;
+            while(true)
+            {
+                ct.ThrowIfCancellationRequested();
+                var path=global::MisioFlix.United.Development.NativeListingObservation.QueryPath(scope.Profile,key,offset);
+                // No shared metadata pool or cached pages on the final pass.
+                using var page=await GetJsonAsync(origin,path,auth,ct).ConfigureAwait(false);
+                var items=Get(page.RootElement,"Items");
+                if(!observation.Page(scope.Profile,key,offset,items,Get(page.RootElement,"TotalRecordCount"),ct))
+                    throw new IOException("United final native listing changed");
+                int count=items.GetArrayLength();if(count==0)break;
+                offset=checked(offset+count);
+            }
+        }
+        var finalViews=await GetHomeLibrariesAsync(origin,auth,scope.Profile.ToString("N"),ct).ConfigureAwait(false);
+        if(!views.OrderBy(v=>v.id,StringComparer.Ordinal).SequenceEqual(finalViews.OrderBy(v=>v.id,StringComparer.Ordinal)))
+            throw new IOException("United final native listing changed");
+        return observation.Seal(views.Select(v=>Guid.Parse(v.id)).ToArray())
+            ??throw new IOException("United final native listing changed");
+    }
     internal sealed record UnitedNativeFamilyShape(IReadOnlyDictionary<Guid,bool> Roots,IReadOnlyDictionary<Guid,Guid> Seasons);
     private async Task<global::MisioFlix.United.Development.NativeFamilyEvidence> ReadUnitedNativeFamilyAsync(
         Uri origin,string auth,global::MisioFlix.United.Development.Scope scope,UnitedNativeFamilyShape shape,
@@ -323,7 +353,8 @@ public sealed partial class MisioFlixCatalogService
             {
                 var path=$"Items?UserId={Uri.EscapeDataString(uid)}&ParentId={view.id}&Recursive=false&CollapseBoxSetItems=false&EnableImages=false&EnableUserData=false&EnableTotalRecordCount=false&SortBy=SortName&SortOrder=Ascending&StartIndex={offset}&Limit=400";
 #if UNITED_ENGINE_DEVELOPMENT
-                if(input.NativeObservation is not null)path=path.Replace("&EnableTotalRecordCount=false","&EnableTotalRecordCount=true",StringComparison.Ordinal);
+                if(input.NativeObservation is not null)path=global::MisioFlix.United.Development.NativeListingObservation.QueryPath(scope.Profile,
+                    new(global::MisioFlix.United.Development.NativeListingKind.Direct,Guid.Parse(view.id)),offset);
 #endif
                 using var page=await ReadUnitedPageAsync(origin,path,auth,ct,input).ConfigureAwait(false);
                 var items=Get(page.RootElement,"Items");if(items.ValueKind!=JsonValueKind.Array)throw new HttpRequestException("Invalid United view membership");
@@ -587,6 +618,7 @@ public sealed partial class MisioFlixCatalogService
                 throw new InvalidOperationException("United native observation policy changed or unavailable");
             input.NativeEvidence=nativeObservation.Seal(views.Select(v=>Guid.Parse(v.id)).ToArray())
                 ??throw new InvalidOperationException("Incomplete United native listing traversal");
+            input.NativeListingShape=new(views.ToArray(),nativeObservation.ReplayKeys());
         }
 #endif
         // An administrator's preparation must NEVER become an authorization proof for the target user's token.

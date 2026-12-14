@@ -19,6 +19,16 @@ internal static class NativeListingObservationTests
         }
         var first=Complete();Check(first is {Queries:2,Records:3}&&first.Fingerprint.Length==64&&first==Complete(),"complete listing evidence deterministic");
         Check(first!=Complete(1),"personal data changes fingerprint at equal count");
+        var ordered=new NativeListingObservation(scope);var reordered=new NativeListingObservation(scope);
+        var original=JsonSerializer.SerializeToElement(new[]{new{Id=item.ToString("N"),Type="Movie",UserData=new{PlayCount=1,Played=true}}});
+        var differentOrder=JsonSerializer.SerializeToElement(new[]{new{UserData=new{Played=true,PlayCount=1},Type="Movie",Id=item.ToString("N")}});
+        Check(ordered.Page(scope.Profile,main,0,original,JsonSerializer.SerializeToElement(1))&&Page(ordered,main,1,1)&&
+              reordered.Page(scope.Profile,main,0,differentOrder,JsonSerializer.SerializeToElement(1))&&Page(reordered,main,1,1)&&
+              ordered.Seal([])==reordered.Seal([]),"JSON object property order does not change content evidence");
+        Check(ordered.ReplayKeys().SequenceEqual(new[]{main})&&
+            NativeListingObservation.QueryPath(scope.Profile,direct,400).Contains($"ParentId={view:N}&Recursive=false")&&
+            NativeListingObservation.QueryPath(scope.Profile,new(NativeListingKind.Target,view,item),1).EndsWith("StartIndex=1&Limit=1"),
+            "replay keys and query shape are explicit and bounded");
         var missing=new NativeListingObservation(scope);Page(missing,main,0,0);
         Check(missing.Seal([view]) is null,"missing direct view cannot seal");
         var shortPage=new NativeListingObservation(scope);

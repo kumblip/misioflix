@@ -35,6 +35,21 @@ internal static class PreparationSourceReceiptTests
         }
         bool Refused(Action action){try{action();return false;}catch(InvalidDataException){return true;}}
         var first=Compose(a);var second=Compose(b);
+        var listings=new Dictionary<Guid,NativeListingEvidence>{{a.Profile,new(a,1,0,hash)},{b.Profile,new(b,1,0,hash)}};
+        EngineStore.VerifyRepeatedNativeListings(a.Server,[first,second],listings,default);
+        Check(true,"final native listing recheck accepts exact profile-bound digests");
+        listings[b.Profile]=new(b,1,0,rev);
+        Check(Refused(()=>EngineStore.VerifyRepeatedNativeListings(a.Server,[first,second],listings,default)),
+            "final native listing recheck rejects same-count changed content");
+        listings[b.Profile]=new(b,1,1,hash);
+        Check(Refused(()=>EngineStore.VerifyRepeatedNativeListings(a.Server,[first,second],listings,default)),
+            "final native listing recheck rejects changed row count");
+        listings[b.Profile]=new(a,1,0,hash);
+        Check(Refused(()=>EngineStore.VerifyRepeatedNativeListings(a.Server,[first,second],listings,default)),
+            "final native listing recheck rejects substituted scope");
+        listings.Remove(b.Profile);
+        Check(Refused(()=>EngineStore.VerifyRepeatedNativeListings(a.Server,[first,second],listings,default)),
+            "final native listing recheck rejects omitted profile");
         var families=new Dictionary<Guid,NativeFamilyEvidence>{{a.Profile,new(a,0,0,0,hash)},{b.Profile,new(b,0,0,0,hash)}};
         EngineStore.VerifyRepeatedNativeFamilies(a.Server,[first,second],families,default);
         Check(true,"final native family recheck accepts exact profile-bound digests");

@@ -307,7 +307,10 @@ public sealed partial class MisioFlixCatalogService
                        $"&StartIndex={start}&Limit={(targetItem.HasValue ? 1 : pageSize)}";
 #if UNITED_ENGINE_DEVELOPMENT
             var nativeObservation=!light&&!watchlistMapping?united?.Input?.NativeObservation:null;
-            if(nativeObservation is not null)path=path.Replace("&EnableTotalRecordCount=false","&EnableTotalRecordCount=true",StringComparison.Ordinal);
+            var nativeKey=targetItem.HasValue
+                ?new global::MisioFlix.United.Development.NativeListingKey(global::MisioFlix.United.Development.NativeListingKind.Target,libraryId??Guid.Empty,targetItem.Value)
+                :new global::MisioFlix.United.Development.NativeListingKey(global::MisioFlix.United.Development.NativeListingKind.Main,libraryId??Guid.Empty);
+            if(nativeObservation is not null)path=global::MisioFlix.United.Development.NativeListingObservation.QueryPath(Guid.Parse(userId),nativeKey,start);
 #endif
             var queryStarted = (mappingDiagnostic.HasValue || catalogDiagnostic.HasValue) ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             using var doc = united is null ? await GetJsonAsync(origin, path, auth, cancel).ConfigureAwait(false) : await ReadUnitedPageAsync(origin,path,auth,cancel,united.Input!).ConfigureAwait(false);
@@ -321,10 +324,7 @@ public sealed partial class MisioFlixCatalogService
 #if UNITED_ENGINE_DEVELOPMENT
             if(nativeObservation is not null)
             {
-                var key=targetItem.HasValue
-                    ?new global::MisioFlix.United.Development.NativeListingKey(global::MisioFlix.United.Development.NativeListingKind.Target,libraryId??Guid.Empty,targetItem.Value)
-                    :new global::MisioFlix.United.Development.NativeListingKey(global::MisioFlix.United.Development.NativeListingKind.Main,libraryId??Guid.Empty);
-                if(!nativeObservation.Page(Guid.Parse(userId),key,start,items,Get(doc.RootElement,"TotalRecordCount"),cancel))
+                if(!nativeObservation.Page(Guid.Parse(userId),nativeKey,start,items,Get(doc.RootElement,"TotalRecordCount"),cancel))
                     throw new HttpRequestException("Incomplete United native listing observation");
             }
 #endif
