@@ -727,36 +727,6 @@ public sealed class MisioFlixController : ControllerBase
         catch (InvalidOperationException) { return StatusCode(503); }
     }
 
-    public sealed record CachedCatalogAccessRequest(string? LibraryId, string[]? Ids, Dictionary<string,string>? Types, Dictionary<string,string>? Parents);
-    [HttpPost("api/catalog/access")]
-    [Authorize]
-    [RequestSizeLimit(2_000_000)]
-    public async Task<IActionResult> CachedCatalogAccess([FromBody] CachedCatalogAccessRequest input, CancellationToken cancel)
-    {
-        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
-        Response.Headers.CacheControl = "private, no-store";
-        if (input.Ids is null || input.Ids.Length is < 1 or > 30000 || input.Types is null || input.Types.Count != input.Ids.Length || (input.Parents?.Count ?? 0) > input.Ids.Length) return BadRequest();
-        Guid? libraryId = null;
-        if (input.LibraryId is not null)
-        {
-            if (!Guid.TryParse(input.LibraryId, out var lib) || lib == Guid.Empty) return BadRequest();
-            libraryId = lib;
-        }
-        var ids = new HashSet<Guid>();
-        var types = new Dictionary<Guid,string>();
-        var parents = new Dictionary<Guid,Guid>();
-        foreach (var id in input.Ids)
-            if (!Guid.TryParse(id, out var parsed) || parsed == Guid.Empty || !ids.Add(parsed)) return BadRequest();
-        foreach (var (id,type) in input.Types)
-            if (!Guid.TryParse(id,out var parsed) || !ids.Contains(parsed) || type is not ("Movie" or "Series" or "Season") || !types.TryAdd(parsed,type)) return BadRequest();
-        foreach (var (id,parent) in input.Parents ?? new Dictionary<string,string>())
-            if (!Guid.TryParse(id,out var parsed) || !ids.Contains(parsed) || !Guid.TryParse(parent,out var root) || !ids.Contains(root) || !parents.TryAdd(parsed,root)) return BadRequest();
-        try { return Ok(await _catalog.ReadCachedCatalogAccessAsync(Request, libraryId, ids.ToArray(), types, parents, cancel).ConfigureAwait(false)); }
-        catch (UnauthorizedAccessException) { return Forbid(); }
-        catch (HttpRequestException) { return StatusCode(502); }
-        catch (InvalidOperationException) { return StatusCode(503); }
-    }
-
     [HttpGet("api/home/startup-mal")]
     [Authorize]
     public async Task<IActionResult> StartupMal(CancellationToken cancel)

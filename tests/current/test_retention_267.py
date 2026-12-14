@@ -31,7 +31,7 @@ class Retention267(unittest.TestCase):
   self.assertIn('LegacyPlanDates=legacyPlanDates.OrderBy',block[1])
   self.assertIn('_mal.LinkedMalAccountId(userId)!=linked',block[0])
  def test_mal_only_refresh_does_not_require_catalog_projection(self):
-  block=START.split("public async Task<object> ReadStartupMalAsync(",1)[1].split("// A view-bound",1)[0]
+  block=START.split("public async Task<object> ReadStartupMalAsync(",1)[1].split("// Independently verify",1)[0]
   self.assertIn("AuthenticatedUserAsync",block);self.assertIn("return StartupMal(userId)",block)
   self.assertNotIn("ReadForAuthenticatedUserAsync",block)
   self.assertNotIn("RefreshStartupCatalogAsync",START)

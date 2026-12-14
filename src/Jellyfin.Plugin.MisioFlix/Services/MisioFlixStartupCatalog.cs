@@ -41,51 +41,6 @@ public sealed partial class MisioFlixCatalogService
         return StartupMal(userId);
     }
 
-    // A view-bound, fresh access check without NFO, history, fingerprints,
-    // MAL HTTP or UserData aggregation. The caller cannot supply a grant.
-    // A missing requested ID fails closed; the ordinary sync is the fallback.
-    public async Task<object> ReadCachedCatalogAccessAsync(HttpRequest caller, Guid? libraryId, Guid[] ids, Dictionary<Guid,string>? types, Dictionary<Guid,Guid>? parents, CancellationToken cancel)
-    {
-        var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
-        var libraries = await GetHomeLibrariesAsync(origin, auth, userId, cancel).ConfigureAwait(false);
-        if (libraryId.HasValue && !libraries.Any(x => Guid.TryParse(x.id, out var view) && view == libraryId.Value && (x.category is "anime" or "movies" or "series" or "mixed")))
-            throw new UnauthorizedAccessException("Requested library is not accessible");
-        var known = ids.ToHashSet(); var remaining = ids.ToHashSet(); var seen = new HashSet<Guid>(); var roots = new HashSet<Guid>(); var seasons = new Dictionary<Guid,Guid>();
-        var revision = _languageIndex.Revision;
-        var start = 0; var newRoots = false;
-        while (true)
-        {
-            cancel.ThrowIfCancellationRequested();
-            var path = $"Items?UserId={Uri.EscapeDataString(userId)}" +
-                (libraryId.HasValue ? $"&ParentId={libraryId.Value:N}&Recursive=true&IncludeItemTypes=Movie,Series" : "&Recursive=true&IncludeItemTypes=Movie,Series,Season") +
-                "&CollapseBoxSetItems=false&Fields=ParentId&EnableUserData=false&EnableImages=false&EnableTotalRecordCount=false&SortBy=SortName&SortOrder=Ascending" +
-                $"&StartIndex={start}&Limit=400";
-            using var doc = await GetJsonAsync(origin, path, auth, cancel).ConfigureAwait(false);
-            var items = Get(doc.RootElement, "Items");
-            if (items.ValueKind != JsonValueKind.Array) throw new HttpRequestException("Invalid authorized access page");
-            var count = items.GetArrayLength(); if (count == 0) break;
-            var before = seen.Count;
-            foreach (var item in items.EnumerateArray())
-            {
-                if (!Guid.TryParse(Text(Get(item,"Id")),out var id) || !seen.Add(id)) continue;
-                var type = Text(Get(item,"Type"));
-                if (type is not ("Movie" or "Series" or "Season")) continue;
-                if (type is "Movie" or "Series") roots.Add(id);
-                if ((type is "Movie" or "Series") && !known.Contains(id)) newRoots = true;
-                if (types is null || !types.TryGetValue(id,out var expected) || expected != type) continue;
-                if (type != "Season") remaining.Remove(id);
-                else if (!libraryId.HasValue && parents is not null && parents.TryGetValue(id,out var expectedParent) &&
-                    Guid.TryParse(NormalizeCatalogGuid(Get(item,"SeriesId"),Get(item,"ParentId")),out var actualParent) && actualParent == expectedParent)
-                    seasons[id] = actualParent;
-            }
-            if (seen.Count == before) throw new HttpRequestException("Authorized access pagination did not advance");
-            start = checked(start + count);
-        }
-        foreach (var season in seasons) if (roots.Contains(season.Value) && known.Contains(season.Value)) remaining.Remove(season.Key);
-        return new { profile = Guid.Parse(userId).ToString("N"), allowed = remaining.Count == 0 && revision == _languageIndex.Revision,
-            libraries, languageRevision = revision, malAccount = _mal.LinkedMalAccountId(userId), newRoots };
-    }
-
     // Independently verify the exact retained shelf IDs. Unlike the proposal
     // catalog, shelves may contain BoxSets or NFO-backed mixed folders.
     // The global collections shelf has no invented parent GUID. A failed

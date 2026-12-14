@@ -6,7 +6,7 @@
   const guid=x=>/^[a-f0-9]{32}$/.test(x||''),id=x=>String(x||'').replace(/-/g,'').toLowerCase();
   const root=r=>r.type==='Movie'||r.type==='Series',native=r=>r.nativeType===r.type;
   const paths=new Set(['/home/libraries','/home/recommendation-cards','/home/library-cards','/home/shelf','/home/shelves','/home/collections','/home/recommendation-watch-status','/home/history-index','/home/carousel-facts','/home/finish-facts','/home/watchlist','/home/watchlist/ready','/home/resume','/home/startup-mal','/mal/connection/local','/home/pending-mal','/resume/active','/language-flags/revision','/language-flags']);
-  function supports(path,method){const key=path.split('?')[0];return method==='GET'&&(paths.has(key)||key==='/local-watch'&&new URLSearchParams(path.split('?')[1]||'').get('summaryOnly')==='true')||method==='POST'&&['/catalog/shelf-access','/catalog/access'].includes(key);}
+  function supports(path,method){const key=path.split('?')[0];return method==='GET'&&(paths.has(key)||key==='/local-watch'&&new URLSearchParams(path.split('?')[1]||'').get('summaryOnly')==='true')||method==='POST'&&key==='/catalog/shelf-access';}
   function create(store){
     let memoRevision='',memo=new Map();
     function once(key,make){const rev=store.viewRevision?.()||store.revision();if(rev!==memoRevision){memoRevision=rev;memo=new Map();}if(!memo.has(key)){memo.set(key,make());if(memo.size>64)memo.delete(memo.keys().next().value);}return memo.get(key);}
@@ -14,7 +14,7 @@
     const legacy=key=>!!lib(key)&&(header().legacyLibraries||[]).includes(key);
     const compatible=key=>key==='collections'||!!lib(key)&&!legacy(key);
     function legacyRead(path,method,payload){const key=path.split('?')[0],q=new URLSearchParams(path.split('?')[1]||'');
-      return method==='GET'&&['/home/library-cards','/home/shelf'].includes(key)&&legacy(id(q.get('libraryId')))||method==='POST'&&key==='/catalog/access'&&legacy(id(payload?.libraryId));
+      return method==='GET'&&['/home/library-cards','/home/shelf'].includes(key)&&legacy(id(q.get('libraryId')));
     }
     const inScope=(r,key)=>r.library_ids.includes(key);
     function rows(key,filter,compare=null,random=false){const ids=store.view(key,{filter,compare,random});return ids.map(x=>store.get(x));}
@@ -126,7 +126,6 @@
         case '/language-flags/revision':return {revision:header().languageRevision};
         case '/resume/active':return {items:(header().resume?.items||[]).filter(r=>!r.next_up&&r.position_ticks>0),hidden:(header().resume?.hidden||[]).filter(r=>!r.next_up&&r.position_ticks>0)};
         case '/home/pending-mal':{const report=header().pendingMal;if(!report)return undefined;return q.get('countOnly')==='true'?{...report,items:[]}:report;}
-        case '/catalog/access':{const scope=id(payload?.libraryId),items=payload?.ids;if(!Array.isArray(items)||!items.length||scope&&lib(scope)&&!compatible(scope))return undefined;return {profile:header().profile,libraries:header().libraries,languageRevision:header().languageRevision,malAccount:header().malAccount,newRoots:false,allowed:items.every(key=>{const r=store.get(id(key));return r&&(!scope||inScope(r,scope))&&r.type===payload.types?.[key]&&(r.type!=='Season'||r.parent_series_id===id(payload.parents?.[key]));})};}
         case '/catalog/shelf-access':return access(payload);
       }
     }

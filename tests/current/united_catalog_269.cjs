@@ -36,7 +36,7 @@ test('Removed library is an empty/denied United scope, not a legacy catalog requ
  const V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js'),f=fixture(4),u=f.create();await u.open();const v=V.create(u);
  assert.deepEqual(v.catalog('own',C).items,[]);assert.deepEqual(v.catalog('search','invalid').items,[]);
  assert.deepEqual(v.read('/home/library-cards?libraryId='+C+'&ids='+id(1000)),[]);assert.deepEqual(v.read('/home/shelf?libraryId='+C).items,[]);
- assert.equal(v.read('/catalog/access','POST',{libraryId:C,ids:[id(1000)],types:{[id(1000)]:'Movie'}}).allowed,false);assert.equal(f.calls,1);
+ assert.equal(v.supports('/catalog/access','POST'),false);assert.equal(f.calls,1);
 });
 test('Ordinary sync and foreground revalidation can use server proof, explicit refresh forces full verification, mutation permits a selective proof',async()=>{
  const s=snapshot(header(),rows(2)),requests=[];
@@ -82,7 +82,7 @@ test('Repeated identical confirmed patch does not cancel a useful refresh',async
 });
 test('Only an explicitly declared legacy scope permits legacy data reads',async()=>{
  const V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js');const h={...header(),legacyLibraries:[L,id(999)]};const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),transport:async()=>packet(snapshot(h,rows(2)))});await u.open();const v=V.create(u);
- assert.equal(v.legacy(L),true);assert.equal(v.legacy(id(999)),false);assert.equal(v.legacyRead('/home/shelf?libraryId='+L,'GET'),true);assert.equal(v.legacyRead('/home/shelf?libraryId='+M,'GET'),false);assert.equal(v.legacyRead('/home/pending-mal','GET'),false);assert.equal(v.legacyRead('/catalog/access','POST',{libraryId:L}),true);
+ assert.equal(v.legacy(L),true);assert.equal(v.legacy(id(999)),false);assert.equal(v.legacyRead('/home/shelf?libraryId='+L,'GET'),true);assert.equal(v.legacyRead('/home/shelf?libraryId='+M,'GET'),false);assert.equal(v.legacyRead('/home/pending-mal','GET'),false);assert.equal(v.legacyRead('/catalog/access','POST',{libraryId:L}),false);
 });
 test('Playback delta changes only the affected series and season; unrelated cards keep their identity',async()=>{
  const r=rows(4),series=r[1],season={...series,id:id(800),type:'Season',parent_series_id:series.id,title:'Sezon'};
