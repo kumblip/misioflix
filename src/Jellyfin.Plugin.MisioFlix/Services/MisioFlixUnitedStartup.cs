@@ -79,6 +79,49 @@ public sealed partial class MisioFlixCatalogService
         }
         return allowed;
     }
+    // The existing shelf API can opt into a small saved page. No full
+    // catalogue, source projection or additional persistent cache is built.
+    // Native Jellyfin authorizes the selected IDs and their direct library.
+    public async Task<HomeShelfResponse?> ReadUnitedLatestShelfAsync(HttpRequest caller,Guid library,int limit,CancellationToken cancel)
+    {
+        JsonElement? authenticated=null;
+        var (origin,auth,uid)=await AuthenticatedUserAsync(caller,cancel,me=>authenticated=me.Clone()).ConfigureAwait(false);
+        var profile=Guid.Parse(uid);var policy=authenticated is { } me?UnitedStartupPolicy(me,profile):null;
+        if(policy is null||!policy.Value.Unrestricted)return null;
+        var clock=UnitedSourceClock.Current(profile);var ticket=UnitedSourceClock.Ticket(profile);
+        if(!clock.Active||Plugin.Instance?.Configuration.Enabled!=true)return null;
+        using var info=await GetJsonAsync(origin,"System/Info/Public",auth,cancel).ConfigureAwait(false);
+        if(!Guid.TryParse(Text(Get(info.RootElement,"Id")),out var server)||server==Guid.Empty)return null;
+        var scope=new UnitedCatalogScope(server,profile);var store=UnitedStore();
+        var page=store.ReadLatestLibraryPage(scope,library,limit,cancel);if(page is null)return null;
+        var views=await GetHomeLibrariesAsync(origin,auth,uid,cancel).ConfigureAwait(false);
+        var view=views.SingleOrDefault(v=>v.id==library.ToString("N"));
+        if(view is null)throw new UnauthorizedAccessException("Library is not accessible to this user");
+        if(page.Library.Deserialize<HomeLibrary>()!=view||page.LanguageRevision!=_languageIndex.Revision||page.MalAccount!=_mal.LinkedMalAccountId(uid))return null;
+        var expected=new Dictionary<Guid,string>();var cards=new List<HomeTile>();
+        var category=view.category=="anime"?"anime":"movies";
+        foreach(var entry in page.Rows)
+        {
+            using var json=JsonDocument.Parse(entry.Json);var row=json.RootElement;
+            var type=Text(Get(row,"type"));var native=Text(Get(row,"nativeType"));
+            // Folder surrogates and collection badges need the normal full
+            // relation handling. Do not silently drop them or approximate.
+            if(native!=type||type is not ("Movie" or "Series")||Strings(Get(row,"collection_ids")).Count!=0)return null;
+            var card=Get(Get(row,"cardVariants"),category);if(card.ValueKind!=JsonValueKind.Object)card=Get(row,"card");
+            var tile=card.ValueKind==JsonValueKind.Object?card.Deserialize<HomeTile>():null;
+            if(tile is null||tile.id!=entry.Id||tile.type!=type||tile.anime!=(category=="anime")||
+                tile.memberCollectionCount.HasValue||!string.IsNullOrEmpty(tile.memberCollectionName))return null;
+            expected.Add(Guid.Parse(entry.Id),type);cards.Add(tile);
+        }
+        var allowed=await ReadUnitedStartupIdsAsync(origin,auth,uid,expected.Keys,cancel,parent:library).ConfigureAwait(false);
+        if(allowed is null||expected.Any(x=>!allowed.TryGetValue(x.Key,out var row)||row.Type!=x.Value||row.Root!=x.Key))return null;
+        var finalPolicy=await UnitedStartupPolicyAsync(origin,auth,profile,cancel).ConfigureAwait(false);
+        if(finalPolicy!=policy||UnitedSourceClock.Current(profile)!=clock||UnitedSourceClock.Ticket(profile)!=ticket||
+            caller.Headers.Authorization.ToString()!=auth||page.MalAccount!=_mal.LinkedMalAccountId(uid)||
+            page.LanguageRevision!=_languageIndex.Revision||Plugin.Instance?.Configuration.Enabled!=true||!store.IsDurable(scope,page.Revision))return null;
+        return new(view.id,view.name,"latest",0,page.HasMore,cards.Take(limit).ToList(),Math.Min(cards.Count,limit));
+    }
+
     private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null,long? diagnostic=null)
     {
         var phase="unitedStartupPolicy";var phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();

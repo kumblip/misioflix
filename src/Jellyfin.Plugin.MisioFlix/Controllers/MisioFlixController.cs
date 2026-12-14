@@ -404,7 +404,7 @@ public sealed class MisioFlixController : ControllerBase
     public async Task<IActionResult> HomeShelf([FromQuery] Guid libraryId,
         [FromQuery] string? mode, [FromQuery] int startIndex=0,
         [FromQuery] int limit=12, CancellationToken cancel=default,
-        [FromQuery] bool cardSync = false, [FromQuery] string? known = null)
+        [FromQuery] bool cardSync = false, [FromQuery] string? known = null, [FromQuery] bool unitedPage = false)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
         if (libraryId == Guid.Empty || startIndex < 0 || startIndex > 40000 || limit < 1 || limit > 25)
@@ -412,6 +412,14 @@ public sealed class MisioFlixController : ControllerBase
         Response.Headers.CacheControl = "private, no-store";
         if (cardSync && known?.Length > 2600) return BadRequest();
         try {
+            if(unitedPage)
+            {
+                if(cardSync||startIndex!=0||mode!="latest")return BadRequest();
+                var page=await _catalog.ReadUnitedLatestShelfAsync(Request,libraryId,limit,cancel).ConfigureAwait(false);
+                // A missing/incompatible page is not permission to rebuild
+                // another catalogue or return an unverified subset.
+                return page is null?Conflict():Ok(page);
+            }
             var shelf = await _catalog.ReadHomeShelfAsync(Request, libraryId, mode, startIndex, limit, cancel).ConfigureAwait(false);
             return Ok(cardSync ? ShelfCardSyncResponse(shelf, known, cancel) : shelf);
         }

@@ -28,10 +28,12 @@ public sealed partial class UnitedCatalogStore
         }
         return row;
     }
-    private static Dictionary<string,List<DatabaseRelation>> ReadRelations(SqliteConnection db,SqliteTransaction tx,string server,string profile,CancellationToken cancel)
+    private static Dictionary<string,List<DatabaseRelation>> ReadRelations(SqliteConnection db,SqliteTransaction tx,string server,string profile,CancellationToken cancel,string[]? selected=null)
     {
         var result=new Dictionary<string,List<DatabaseRelation>>(StringComparer.Ordinal);long count=0;
-        using var cmd=Command(db,tx,"SELECT p.item,p.kind,p.ordinal,p.target FROM profile_relations p JOIN shared_relations s ON s.server=p.server AND s.item=p.item AND s.kind=p.kind AND s.target=p.target WHERE p.server=$p0 AND p.profile=$p1 ORDER BY p.item,p.kind,p.ordinal",server,profile);
+        const string query="SELECT p.item,p.kind,p.ordinal,p.target FROM profile_relations p JOIN shared_relations s ON s.server=p.server AND s.item=p.item AND s.kind=p.kind AND s.target=p.target WHERE p.server=$p0 AND p.profile=$p1";
+        using var cmd=selected is null?Command(db,tx,query+" ORDER BY p.item,p.kind,p.ordinal",server,profile):
+            Command(db,tx,query+" AND p.item IN (SELECT value FROM json_each($p2)) ORDER BY p.item,p.kind,p.ordinal",server,profile,JsonSerializer.Serialize(selected));
         using var reader=cmd.ExecuteReader();while(reader.Read())
         {
             cancel.ThrowIfCancellationRequested();Require(++count<=MaxSnapshotBytes/64,"Too many United relations");var id=reader.GetString(0);Require(GuidN(id),"Invalid United relation item");
@@ -93,9 +95,8 @@ public sealed partial class UnitedCatalogStore
         }
         return new(CanonicalNode(header),libraries,mal,carousels);
     }
-    private static string ReadDatabaseHeader(SqliteConnection db,SqliteTransaction tx,string server,string profile,string core,CancellationToken cancel,out IReadOnlyDictionary<string,string>? externalViews)
+    private static void ReadDatabaseLibraries(SqliteConnection db,SqliteTransaction tx,string server,string profile,JsonArray libraries,CancellationToken cancel)
     {
-        var header=JsonNode.Parse(core)!.AsObject();var libraries=header["libraries"]!.AsArray();Require(libraries.Count==0,"Invalid United library header");
         using(var cmd=Command(db,tx,"SELECT p.library,p.ordinal,p.shared_hash,s.json,p.personal_json FROM profile_libraries p JOIN shared_libraries s ON s.server=p.server AND s.library=p.library AND s.content_hash=p.shared_hash WHERE p.server=$p0 AND p.profile=$p1 ORDER BY p.ordinal",server,profile))
         using(var reader=cmd.ExecuteReader())while(reader.Read())
         {
@@ -104,6 +105,11 @@ public sealed partial class UnitedCatalogStore
             {Require(LibraryFields.Contains(key)&&!row.ContainsKey(key),"Invalid shared library field");row[key]=value?.DeepClone();}
             Require(row["id"]?.GetValue<string>()==id,"Invalid United library identity");libraries.Add(row);
         }
+    }
+    private static string ReadDatabaseHeader(SqliteConnection db,SqliteTransaction tx,string server,string profile,string core,CancellationToken cancel,out IReadOnlyDictionary<string,string>? externalViews)
+    {
+        var header=JsonNode.Parse(core)!.AsObject();var libraries=header["libraries"]!.AsArray();Require(libraries.Count==0,"Invalid United library header");
+        ReadDatabaseLibraries(db,tx,server,profile,libraries,cancel);
         using(var cmd=Command(db,tx,"SELECT mal_id,entry_json,version_json FROM profile_mal_entries WHERE server=$p0 AND profile=$p1 ORDER BY mal_id",server,profile))
         using(var reader=cmd.ExecuteReader())while(reader.Read())
         {
