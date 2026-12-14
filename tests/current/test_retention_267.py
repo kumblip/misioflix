@@ -8,9 +8,9 @@ class Retention267(unittest.TestCase):
   retained=H.split('function trimRetainedHome(',1)[1].split('function restoreProposalPages(',1)[0]
   self.assertIn('entry.identity!==identity||entry.scope!==scope',retained);self.assertNotIn('Date.now()',retained)
   self.assertNotIn('HOME_RETAIN_MS',H)
-  trim=H.split('function trimSharedCards()',1)[1].split('function saveSharedCard(',1)[0]
-  self.assertNotIn('Date.now()',trim)
-  self.assertIn('SHARED_CARD_BYTES',trim)
+  self.assertNotIn('function trimSharedCards()',H)
+  self.assertNotIn('SHARED_CARD_BYTES',H)
+  self.assertNotIn('sharedCardPayloads',H)
  def test_authorized_shelf_batch_and_collection(self):
   batch=C.split('public async Task<IActionResult> HomeShelvesSync(',1)[1].split('private static readonly JsonSerializerOptions CardSyncJson',1)[0]
   self.assertLess(batch.index('ReadHomeShelvesAsync(Request'),batch.index('ShelfCardSyncPacket('))
