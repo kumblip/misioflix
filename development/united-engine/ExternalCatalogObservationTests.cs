@@ -164,8 +164,8 @@ internal static class ExternalCatalogObservationTests
             foreach(var (field,value) in new (string,object)[]{("ImageTags",new{Primary=""}),("ServerId","other"),
                 ("ChildCount",9),("RecursiveItemCount",10),("RunTimeTicks",91*TimeSpan.TicksPerMinute)})
             {
-                var changed=System.Text.Json.Nodes.JsonNode.Parse(dto.GetRawText())!.AsObject();changed[field]=JsonSerializer.SerializeToNode(value);
-                var other=NativeProjectionConsumption.ListingFingerprint(JsonSerializer.SerializeToElement(changed));
+                var changedDto=System.Text.Json.Nodes.JsonNode.Parse(dto.GetRawText())!.AsObject();changedDto[field]=JsonSerializer.SerializeToNode(value);
+                var other=NativeProjectionConsumption.ListingFingerprint(JsonSerializer.SerializeToElement(changedDto));
                 Check(ListingRefused(replay with{Rows=new Dictionary<Guid,string>{{id,other}}}),"shared listing rejects changed "+field);
             }
             var invalidFact=System.Text.Json.Nodes.JsonNode.Parse(NativeRow().GetRawText())!.AsObject();
