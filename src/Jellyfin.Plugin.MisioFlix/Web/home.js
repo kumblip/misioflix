@@ -88,23 +88,8 @@
   let recommendationCandidates = [];
   let recommendationSeasonGenres = new Map();
   let recommendationObserver = null;
-  // v0.4.140: bounded per-Home cache. Never share tiles across user sessions,
-  // and revalidate with the authenticated Jellyfin endpoint after the TTL.
-  // This bounded cache is for individually hydrated cards, not the United catalogue.
-  // Its byte estimate is not a total browser JS heap limit.
-  const recommendationCardCache = new Map();
-  const RECOMMENDATION_CARD_BYTES=24*1024*1024;
-  const recommendationCardInFlight = new Map();
-  const RECOMMENDATION_CARD_TTL_MS = 45_000;
-  const RECOMMENDATION_CARD_CACHE_LIMIT = 4096;
-  let recommendationCardGeneration = 0;
   let recommendationGenresById = new Map();
   let recommendationAnimeIds = new Set();
-  function clearRecommendationCardCache(){
-    recommendationCardGeneration++;
-    recommendationCardCache.clear();recommendationCardInFlight.clear();
-    for(const job of recommendationCardQueue.splice(0))job.resolve();
-  }
   let processedGenreLink = '';
   const catalogSchemaVersion = 'v14-atomic-language-revision'; // Bust stale classifications and audio flags.
   let libraryPathsRevision = ''; // Reported by the authenticated server on /home/libraries.
@@ -342,7 +327,7 @@
       // and the old view adapters; a real user action reopens it with auth.
       state.expired=true;stopUnitedStream(state);clearTimeout(state.timer);clearTimeout(state.mutationTimer);
       if(activeSearch)closeSearch();closeOwnLibraryPage();unmountHome();clearRetainedHome();
-      clearSharedMetadata();clearSharedPosters();clearRecommendationCardCache();invalidateWatchIndex(true);
+      clearSharedMetadata();clearSharedPosters();invalidateWatchIndex(true);
       historyIndexCache=null;carouselFactsCache=null;clearFinishFacts();
       resumeData={items:[],hidden:[]};librariesCache=[];
       state.store.invalidateAccess();state.views=window.MisioFlixUnitedViews.create(state.store);
@@ -758,7 +743,7 @@
     const run=()=>{
       if(!isCurrent(serial)||identity!==registryIdentity()||document.hidden||navigator.connection?.saveData||!homeRoot?.isConnected||watchIndexFresh()||watchIndexPending)return;
       const hold=adaptiveDelay();if(hold>0){adaptiveMetrics.warmupDeferred++;if(++attempts<10)setTimeout(run,Math.max(500,hold+20));return;}
-      if(Date.now()<catalogInteractionUntil||Date.now()<nativePlayUntil||recommendationCardInFlight.size||[...rows.values(),...recommendationRows.values()].some(row=>row.busy)){
+      if(Date.now()<catalogInteractionUntil||Date.now()<nativePlayUntil||[...rows.values(),...recommendationRows.values()].some(row=>row.busy)){
         if(++attempts<10)setTimeout(run,500);return;
       }
       watchIndexMetrics.warmed++;if(typeof refreshRecommendationWatchStatuses==='function')void refreshRecommendationWatchStatuses(true);else void readWatchIndex('/home/recommendation-watch-status').catch(()=>{});
@@ -791,7 +776,7 @@
       headerEnd?.();
       if(!sameRequestSession())throw Error('Zmieniono sesję Jellyfin');
       if (!result.ok) {
-        if([401,403].includes(result.status)&&diagOwner===owner&&diagOwner===currentToken()){if(typeof invalidateUnitedAccess==='function')invalidateUnitedAccess(true);invalidateWatchIndex();clearSharedPosters();clearSharedMetadata();if(typeof clearRetainedHome==='function'){clearRetainedHome();clearRecommendationCardCache();}}
+        if([401,403].includes(result.status)&&diagOwner===owner&&diagOwner===currentToken()){if(typeof invalidateUnitedAccess==='function')invalidateUnitedAccess(true);invalidateWatchIndex();clearSharedPosters();clearSharedMetadata();if(typeof clearRetainedHome==='function'){clearRetainedHome();}}
         throw new Error(`HTTP ${result.status}`);
       }
       const jsonEnd=path==='/catalog/united/sync'?globalThis.window?.MisioFlixDiagnosticSession?.start('united.responseJson'):null;
@@ -1985,7 +1970,7 @@
       if(homePreferencesBusy||refresh.disabled)return;
       if(panel.mfHasDraft()&&!window.confirm('Odświeżenie katalogu odrzuci niezapisane zmiany. Kontynuować?'))return;const serial=epoch;
       for(const b of panel.querySelectorAll('button,input,select'))b.disabled=true;refresh.textContent='Odświeżanie…';
-      try{await getCatalogForSearch('proposals',true);if(!isCurrent(serial)||genrePicker!==panel)return;carouselFactsCache=null;clearFinishFacts();closeGenrePicker();recommendationObserver?.disconnect();recommendationObserver=null;for(const row of recommendationRows.values()){row.generation++;row.hasMore=false;row.rail?.clear();row.section.remove();}recommendationRows.clear();clearRecommendationCardCache();recommendationInitialized=false;recommendationCatalogReady=false;syncPinButtons();await initializeRecommendations(serial);if(isCurrent(serial)&&recommendationCatalogReady&&!genrePicker&&!homeRoot?.querySelector('#mf-home-recommendations')?.hidden)openGenrePicker();}
+      try{await getCatalogForSearch('proposals',true);if(!isCurrent(serial)||genrePicker!==panel)return;carouselFactsCache=null;clearFinishFacts();closeGenrePicker();recommendationObserver?.disconnect();recommendationObserver=null;for(const row of recommendationRows.values()){row.generation++;row.hasMore=false;row.rail?.clear();row.section.remove();}recommendationRows.clear();recommendationInitialized=false;recommendationCatalogReady=false;syncPinButtons();await initializeRecommendations(serial);if(isCurrent(serial)&&recommendationCatalogReady&&!genrePicker&&!homeRoot?.querySelector('#mf-home-recommendations')?.hidden)openGenrePicker();}
       catch{if(isCurrent(serial)&&genrePicker===panel){refresh.textContent='Odśwież katalog';for(const b of panel.querySelectorAll('button,input,select'))b.disabled=false;updateStatus();window.alert('Nie udało się odświeżyć katalogu. Spróbuj ponownie.');}}
     });
     const content=own('div','mf-home-genre-manager-content'),left=own('div','mf-home-genre-picker-available'),right=own('div','mf-home-genre-picker-selected'),genreActions=own('div','mf-home-actions');
@@ -4603,98 +4588,16 @@
     }
     return result;
   }
-  // All tiles are authorized by /home/recommendation-cards BEFORE entering
-  // this in-memory cache. Missing/forbidden IDs are never cached, and this
-  // cache is cleared on Home teardown, user change and browser return.
-  // Coalesce requests from concurrently visible rails by individual ID, not by
-  // the exact comma-separated list. Keep at most two batches on the wire.
-  let recommendationCardQueue = [];
-  let recommendationCardActive = 0;
-  let recommendationCardFlushScheduled = false;
-  function scheduleRecommendationCardFlush(){
-    if(recommendationCardFlushScheduled)return;
-    recommendationCardFlushScheduled=true;
-    Promise.resolve().then(()=>{
-      recommendationCardFlushScheduled=false;
-      while(recommendationCardActive<2&&recommendationCardQueue.length){
-        const batch=recommendationCardQueue.splice(0,25);
-        const generation=recommendationCardGeneration;
-        const jobs=batch.filter(job=>job.generation===generation&&(!job.consumers||job.consumers.some(alive=>!alive||alive())));
-        for(const job of batch)if(!jobs.includes(job)){if(recommendationCardInFlight.get(job.id)===job.promise)recommendationCardInFlight.delete(job.id);job.resolve();}
-        if(!jobs.length)continue;
-        recommendationCardActive++;
-        void fetchRecommendationCardBatch(jobs,generation);
-      }
-    });
-  }
-  async function fetchRecommendationCardBatch(jobs,generation){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.fetchRecommendationCardBatch');try{
-    const missing=jobs.map(job=>job.id);
-    try{
-      const list=await request('/home/recommendation-cards?ids='+encodeURIComponent(missing.join(',')));
-      if(generation===recommendationCardGeneration){
-        const allowed=new Set(missing);
-        for(const job of jobs)if(recommendationCardInFlight.get(job.id)!==job.promise)allowed.delete(job.id);
-        for(const item of (Array.isArray(list)?list:[])){
-          const id=compactId(item?.id);
-          if(!allowed.has(id))continue;
-          recommendationCardCache.delete(id);
-          recommendationCardCache.set(id,{at:Date.now(),item,bytes:2*JSON.stringify(item).length+192});
-        }
-        let bytes=[...recommendationCardCache.values()].reduce((n,x)=>n+(x.bytes||0),0);
-        while(recommendationCardCache.size>RECOMMENDATION_CARD_CACHE_LIMIT||bytes>(typeof RECOMMENDATION_CARD_BYTES==='number'?RECOMMENDATION_CARD_BYTES:24*1024*1024)){const id=recommendationCardCache.keys().next().value;bytes-=recommendationCardCache.get(id).bytes||0;recommendationCardCache.delete(id);}
-      }
-      for(const job of jobs)job.resolve();
-    }catch(error){
-      for(const job of jobs)job.reject(error);
-    }finally{
-      for(const job of jobs)if(recommendationCardInFlight.get(job.id)===job.promise)
-        recommendationCardInFlight.delete(job.id);
-      recommendationCardActive--;
-      scheduleRecommendationCardFlush();
-    }
-  }finally{mfPerfEnd243?.();}}
-  function queueRecommendationCard(id,generation,alive=null){
-    const existing=recommendationCardInFlight.get(id);
-    if(existing){existing.mfConsumers?.push(alive);return existing;}
-    let resolve,reject;
-    const promise=new Promise((ok,fail)=>{resolve=ok;reject=fail;});
-    recommendationCardInFlight.set(id,promise);
-    const consumers=[alive];promise.mfConsumers=consumers;
-    recommendationCardQueue.push({id,generation,promise,resolve,reject,consumers});
-    scheduleRecommendationCardFlush();
-    return promise;
-  }
-  function recommendationCardUsable(id,entry,now=Date.now()){
-    return !!entry&&now-entry.at<RECOMMENDATION_CARD_TTL_MS;
-  }
+  // Cards are the canonical objects of the current authorized generation.
+  // Never create a second proposal cache or a queue of native card reads.
   async function recommendationCards(ids,alive=null){
     const requested=[...new Set(ids.filter(validId).map(compactId))].slice(0,25);
     if(!requested.length)return [];
-    if(typeof unitedRead==='function'){
-      const result=await unitedRead('/home/recommendation-cards?ids='+encodeURIComponent(requested.join(',')),'GET');
-      if(result!==undefined){if(alive&&!alive())throw Error('Zmieniono widok');return result;}
-    }
-    const now=Date.now();
-    const missing=requested.filter(id=>{
-      const saved=recommendationCardCache.get(id);
-      return !(typeof recommendationCardUsable==='function'?recommendationCardUsable(id,saved,now):saved&&now-saved.at<RECOMMENDATION_CARD_TTL_MS);
-    });
-    const diag=globalThis.window?.MisioFlixDiagnosticSession;
-    const diagGeneration=recommendationCardGeneration;
-    const diagCache=!missing.length?'warm':missing.length===requested.length&&!missing.some(id=>recommendationCardInFlight.has(id))?'cold':'unknown';
-    const diagEnd=diag?.start('recommendationCards',diagCache);
-    if(diag?.isEnabled()){
-      for(let i=0;i<requested.length-missing.length;i++)diag.cacheResult(true);
-      for(let i=0;i<missing.length;i++)diag.cacheResult(false);
-    }
-    try{
-      await Promise.all(missing.map(id=>queueRecommendationCard(id,diagGeneration,alive)));
-      if(diagGeneration!==recommendationCardGeneration)throw new Error('Dane propozycji zostały odświeżone');
-      const current=Date.now();
-      return requested.filter(id=>typeof recommendationCardUsable==='function'?recommendationCardUsable(id,recommendationCardCache.get(id),current):recommendationCardCache.has(id)&&current-recommendationCardCache.get(id).at<RECOMMENDATION_CARD_TTL_MS).map(id=>recommendationCardCache.get(id).item);
-    }finally{
-      if(diagGeneration===recommendationCardGeneration)diagEnd?.();
-    }
+    if(alive&&!alive())throw Error('Zmieniono widok');
+    const result=await unitedRead('/home/recommendation-cards?ids='+encodeURIComponent(requested.join(',')),'GET');
+    if(alive&&!alive())throw Error('Zmieniono widok');
+    if(!Array.isArray(result))throw Error('Niekompletne karty United');
+    return result;
   }
   // v0.4.110: Clicking a genre rail opens its entire authorized catalog as
   // a paginated modal (all matched titles, same current random/latest order).
@@ -5119,15 +5022,9 @@
     }else for(const row of recommendationRows.values())if(row.needsLoad&&!row.busy)void loadRecommendationPage(row,true);
   }finally{mfPerfEnd243?.();}}
   function updateRecommendationRow(row,matching){
-    // An unchanged candidate set needs no re-render unless its authorization
-    // cache has expired or been explicitly invalidated (e.g. MAL update).
-    const now=Date.now();
-    const fresh=(id,entry)=>{
-      const unified=typeof unitedRuntime==='function'?unitedRuntime():null;
-      if(unified?.store.ready()&&!unified.dirty)return unified.views.card(id)===entry.item;
-      const cached=recommendationCardCache.get(id);
-      return cached?.item===entry.item&&(typeof recommendationCardUsable==='function'?recommendationCardUsable(id,cached,now):cached&&now-cached.at<RECOMMENDATION_CARD_TTL_MS);
-    };
+    // Only the active authorized generation can validate a retained node.
+    const unified=typeof unitedRuntime==='function'?unitedRuntime():null;
+    const fresh=(id,entry)=>unified?.store.ready()&&!unified.dirty&&unified.views.card(id)===entry.item;
     if(row.matching.length===matching.length&&row.matching.every((item,i)=>item===matching[i])&&
       !row.section.hidden&&Array.from(row.renderedCards).every(([id,entry])=>fresh(id,entry)))return;
     if(typeof startupSyncApplying!=='undefined'&&startupSyncApplying)row.syncScroll=row.scroll.scrollLeft;
@@ -5245,9 +5142,8 @@
   }
   function invalidateHomeCards(ids=null){
     sharedCardGeneration++;
-    if(!ids){clearSharedCards();clearRecommendationCardCache();retainedShelves.clear();retainedShelfBytes=0;return;}
-    for(const id of ids){recommendationCardCache.delete(id);dropSharedCard(id);recommendationCardInFlight.delete(id);}
-    for(let i=recommendationCardQueue.length-1;i>=0;i--)if(ids.has(recommendationCardQueue[i].id)){const [task]=recommendationCardQueue.splice(i,1);task.resolve();}
+    if(!ids){clearSharedCards();retainedShelves.clear();retainedShelfBytes=0;return;}
+    for(const id of ids)dropSharedCard(id);
     for(const [lib,entry] of retainedShelves)if(entry.data.items.some(item=>ids.has(compactId(item.id))))dropRetainedShelf(lib);
   }
   function shelfRetentionKey(row,mode=row.mode){return row.lib.id+'|'+mode+'|'+JSON.stringify(row.filtered||null);}
@@ -5397,7 +5293,7 @@
   function retainUnitedHomeOrder(preserve=false){
     const unified=typeof unitedRuntime==='function'?unitedRuntime():null;
     if(preserve&&unified?.store.ready())rememberHomeOrder({identity:registryIdentity(),scope:catalogFullKey('proposals')});
-    else if(!preserve){clearRetainedHome();clearRecommendationCardCache();}
+    else if(!preserve){clearRetainedHome();}
   }
   async function prepareRecommendations(serial){
     if(homePreferencesPromise)await homePreferencesPromise;
@@ -5585,7 +5481,7 @@
         if(recommendationInitialized){
           closeGenrePicker();recommendationObserver?.disconnect();recommendationObserver=null;
           for(const row of recommendationRows.values()){row.generation++;row.hasMore=false;row.rail?.clear();row.section.remove();}
-          recommendationRows.clear();clearRecommendationCardCache();recommendationInitialized=false;recommendationCatalogReady=false;syncPinButtons();
+          recommendationRows.clear();recommendationInitialized=false;recommendationCatalogReady=false;syncPinButtons();
           await initializeRecommendations(serial);
         }
       }catch{/* Keep the last complete generation; never rescan streams from a toggle. */}
@@ -5728,7 +5624,7 @@
       const revision=/:audio:(\d+)$/.exec(String(list[0]?.catalogRevision||''))?.[1];
       if(revision!==undefined&&typeof setLanguageIndexRevision==='function')setLanguageIndexRevision(revision);
       if(old?.signature!==signature){
-        if(old){const united=typeof unitedRuntime==='function'?unitedRuntime():null;if(united?.store.ready()&&!accessMatchesRegistry({libraries:united.store.header().libraries},list))invalidateUnitedAccess(true);clearRetainedHome();clearWatchForChange();clearSharedMetadata();clearSharedPosters();libraryFilterIndex=null;clearRecommendationCardCache();clearFinishFacts();}
+        if(old){const united=typeof unitedRuntime==='function'?unitedRuntime():null;if(united?.store.ready()&&!accessMatchesRegistry({libraries:united.store.header().libraries},list))invalidateUnitedAccess(true);clearRetainedHome();clearWatchForChange();clearSharedMetadata();clearSharedPosters();libraryFilterIndex=null;clearFinishFacts();}
         if(ownPage?.identity===identity){
           const lib=byId.get(ownPage.spec.id);
           if(!lib||!ownLibraryKinds.has(lib.category))ownPage.deny('Biblioteka została usunięta lub nie jest już dostępna.');
@@ -6444,7 +6340,7 @@
       genreArea.id='mf-home-recommendations';genreArea.hidden=false; // Default green proposals mode.
       homeRoot.appendChild(genreArea);
       recommendationInitialized=false;for(const r of recommendationRows.values())r.rail?.clear();recommendationRows.clear();
-      clearRecommendationCardCache();recommendationGenresById.clear();
+      recommendationGenresById.clear();
       host.prepend(homeRoot);
       observeCollectionsFeed();
       document.documentElement.classList.add('mf-home-custom-active');
@@ -6475,7 +6371,7 @@
       libraryObserver?.disconnect();libraryObserver=null;libraryChoices=[];libraryChoicesReady=false;libraryFilterIndex=null;
       recommendationInitialized=false;for(const r of recommendationRows.values())r.rail?.clear();recommendationRows.clear();
       recommendationCandidates=[];indexedCandidatePool=null;indexedCandidateMap=null;recommendationPresets=[];recommendationSeasonGenres.clear();resetRecommendationWatchStatuses();
-      recommendationGenresById.clear();recommendationAnimeIds.clear();clearRecommendationCardCache();
+      recommendationGenresById.clear();recommendationAnimeIds.clear();
       homeRoot.remove();shareDiscardedPosters(homeRoot);homeRoot=null;homeHost=null;
       librariesReadyPromise=null;homePreferencesPromise=null;homePreferencesReady=false;homePreferencesBusy=false;
       homePreferences={pins:[],genres:[],libraries:null,genreOrder:[]};defaultRecommendationPresets=[];recommendationCatalogReady=false;recommendationGenreOptions.clear();
@@ -6486,7 +6382,7 @@
   function reconcile(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.reconcile');try{
     const token=currentToken();
     const identityNow=registryIdentity(),identityChanged=homeCacheIdentity!==identityNow;
-    if(identityChanged){if(typeof invalidateUnitedAccess==='function')invalidateUnitedAccess();homeCacheIdentity=identityNow;clearRetainedHome();clearSharedMetadata();clearSharedPosters();clearRecommendationCardCache();invalidateWatchIndex(true);}
+    if(identityChanged){if(typeof invalidateUnitedAccess==='function')invalidateUnitedAccess();homeCacheIdentity=identityNow;clearRetainedHome();clearSharedMetadata();clearSharedPosters();invalidateWatchIndex(true);}
     if(globalThis.window?.MisioFlixPlayerActive?.()||unitedState?.identity===identityNow&&unitedState.expired)return;
     const visible=homeRoute() && Boolean(token);
     const host=visible ? (document.querySelector('#indexPage') || document.querySelector('.homePage') || document.querySelector('main')) : null;
@@ -6495,7 +6391,7 @@
       const identity=registryIdentity();
       if(!identity){closeOwnLibraryPage();return;}
       if(homeRoot)unmountHome();
-      if(owner!==token||identityChanged){clearRecommendationCardCache();owner=token;}
+      if(owner!==token||identityChanged){owner=token;}
       if(ownPage?.identity===identity&&ownPage.host===host&&ownPage.root.isConnected&&ownPage.spec.id===ownSpec.id&&ownPage.spec.server===ownSpec.server&&!ownSpec.invalid&&!ownPage.spec.invalid){
         if(ownPage.hash!==window.location.hash)ownPage.updateSpec(ownSpec);
       }else if(!ownPage||ownPage.hash!==window.location.hash||ownPage.identity!==identity||ownPage.host!==host||!ownPage.root.isConnected)mountOwnLibraryPage(host,ownSpec);
@@ -6517,7 +6413,7 @@
       owner=token;epoch++;historyIndexCache=null;carouselFactsCache=null;clearFinishFacts();watchlistShelf=null;
       closeSearch();recommendationObserver?.disconnect();recommendationObserver=null;for(const r of recommendationRows.values())r.rail?.clear();recommendationRows.clear();recommendationInitialized=false;
       recommendationCandidates=[];indexedCandidatePool=null;indexedCandidateMap=null;recommendationPresets=[];recommendationSeasonGenres.clear();resetRecommendationWatchStatuses();
-      recommendationGenresById.clear();recommendationAnimeIds.clear();clearRecommendationCardCache();
+      recommendationGenresById.clear();recommendationAnimeIds.clear();
       homeRoot?.remove();homeRoot=null;homeHost=null;discoveryRefs=null;collectionsPage=null;collectionsLoad.requestId++;for(const r of rows.values())r.rail?.clear();rows.clear();resumeData={items:[],hidden:[]};librariesCache=[];
     }
     if(homeRoot && homeRoot.isConnected && homeHost===host){syncCollectionsPage();maybeOpenLinkedGenre();return;}
@@ -6598,7 +6494,7 @@
       clearWatchForChange();
       void checkHomeLanguageRevision(true);
       schedulePendingMalCount();
-      clearRecommendationCardCache();
+
 
       if(homeRoot?.isConnected&&isCurrent(epoch))void paintWatchlistShelf(true);
       if(activeSearch?.kind==='watchlist')activeSearch.reload?.(true);
@@ -6611,7 +6507,7 @@
   window.addEventListener('misioflix-mal-cache-changed',()=>{
     // A local MAL display/cache notification is not a source mutation.
     if(unitedApplying||unitedRuntime()?.store.ready())return;
-    clearRecommendationCardCache();
+
     retainedShelves.clear();retainedShelfBytes=0;
     startupSyncMutation++;
     clearWatchForChange();

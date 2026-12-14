@@ -27,16 +27,16 @@ function harness(withObserver=false){
     recommendationPresets:[preset('A'),preset('B')],recommendationCandidates:items,
     recommendationAnimeIds:new Set(),recommendationGenresById:new Map(items.map(i=>[i.id,new Set(i.genres)])),
     recommendationRows:new Map(),recommendationObserver:null,
-    recommendationCardCache:cache,recommendationCardInFlight:new Map(),recommendationCardGeneration:0,
-    RECOMMENDATION_CARD_TTL_MS:45000,RECOMMENDATION_CARD_CACHE_LIMIT:500,SHELF_LIMIT:10,SHELF_MORE_LIMIT:25,
+    SHELF_LIMIT:10,SHELF_MORE_LIMIT:25,
+    window:{MisioFlixUnited:{sha256:s=>s}},unitedRuntime:()=>({dirty:false,store:{ready:()=>true,header:()=>({}),view:(key,{filter})=>items.filter(filter).map(x=>x.id)},views:{card:id=>cache.get(id)}}),
     recommendationHasRequestedAudio:i=>['all','default'].includes(ctx.recommendationAudioMode)||i.pl_audio===(ctx.recommendationAudioMode==='pl'),recommendationHasRequestedSubtitles:()=>true,
     nativeItemsContainer:cls=>new El('div',cls),own:(...x)=>new El(...x),append:(p,...nodes)=>nodes.forEach(n=>p.appendChild(n)),
     enableShelfDrag:()=>{},compactId:x=>x,validId:x=>typeof x==='string'&&x.length===32,
     Date:{now:()=>now},Math:{floor:Math.floor,random:()=>random},IntersectionObserver:withObserver?Observer:undefined,
     makeCard:i=>{created++;const n=new El('article','mf-home-card');n.item=i;return n;},
-    request:async url=>{
+    unitedRead:async url=>{
       const ids=decodeURIComponent(url.split('ids=')[1]).split(',');calls.push(ids);
-      const data=()=>ids.map(x=>({id:x,title:'tile '+x}));
+      const data=()=>ids.map(x=>{if(!cache.has(x))cache.set(x,{id:x,title:'tile '+x});return cache.get(x);});
       if(!hold)return data();
       return new Promise((resolve,reject)=>pending.push({ids,resolve:()=>resolve(data()),reject}));
     }
@@ -52,7 +52,7 @@ const ids=r=>Array.from(r.scroll.children).filter(n=>n.item).map(n=>n.item.id);
 (async()=>{
   const h=harness();h.mode('all');await tick();
   const a=h.row(),b=h.row(2),first=a.scroll.children.slice(),other=b.scroll.children.slice();
-  assert.equal(a.offset,10);assert.equal(a.ordered.length,40);assert.equal(h.calls.length,1);
+  assert.equal(a.offset,10);assert.equal(a.ordered.length,40);assert.equal(h.calls.length,2);
   assert.equal(h.created(),13);
   h.mode('pl'); // synchronous removal of any ineligible tiles BEFORE the request resolves
   assert.equal(h.row(),a);assert.equal(h.row(2),b);assert.deepEqual(ids(a),[1,3,5,7,9].map(id));
@@ -60,9 +60,9 @@ const ids=r=>Array.from(r.scroll.children).filter(n=>n.item).map(n=>n.item.id);
   assert.deepEqual(ids(a),[1,3,5,7,9,11,13,15,17,19].map(id));
   for(let i=0;i<5;i++)assert.equal(a.scroll.children[i],first[i*2],'same cached card node reused');
   assert.deepEqual(b.scroll.children,other,'unchanged shelf has no DOM changes');
-  assert.deepEqual(h.calls[1],[11,13,15,17,19].map(id),'only missing tiles are fetched');
-  assert.equal(h.calls.length,2);assert.equal(h.created(),18);
-  h.mode('pl');await tick();assert.equal(h.calls.length,2);assert.equal(h.created(),18);
+  assert.deepEqual(h.calls[2],[1,3,5,7,9,11,13,15,17,19].map(id),'only current page is read from the canonical store');
+  assert.equal(h.calls.length,3);assert.equal(h.created(),18);
+  h.mode('pl');await tick();assert.equal(h.calls.length,3);assert.equal(h.created(),18);
   await h.ctx.loadRecommendationPage(a,false);assert.equal(a.offset,20);assert.equal(ids(a).length,20);assert.equal(a.hasMore,false);
   // A stale response must not append old cards, overwrite offsets or release a newer request.
   h.cache.clear();h.setHold(true);h.mode('original');await tick();
@@ -74,9 +74,9 @@ const ids=r=>Array.from(r.scroll.children).filter(n=>n.item).map(n=>n.item.id);
   assert.equal(a.busy,true,'old finally must not release newer request');assert.equal(ids(a).length,0);
   fresh.resolve();for(const p of h.pending)if(p!==old&&p!==fresh)p.resolve();await tick();
   assert.equal(a.busy,false);assert.equal(a.offset,10);assert(ids(a).every(x=>Number.parseInt(x,16)%2===1));
-  // Cache expiry must replace stale objects even if the eligible IDs did not change.
-  const stale=a.scroll.children[0];h.setHold(false);h.setNow(45002);h.mode('pl');await tick();
-  assert.notEqual(a.scroll.children[0],stale,'expired authorization is revalidated and card rebuilt');
+  // A new authorized canonical object replaces the old node, without a TTL cache.
+  const stale=a.scroll.children[0];h.setHold(false);h.cache.set(stale.item.id,{...stale.item,title:'Updated'});h.mode('pl');await tick();
+  assert.notEqual(a.scroll.children[0],stale,'changed canonical card is rebuilt');
   assert.equal(ids(a).length,10);
   // Explicit sorting and shuffle still work on the full eligible pool.
   a.reset.listeners.click();await tick();assert.equal(a.mode,'latest');assert.equal(a.ordered[0].id,id(39));

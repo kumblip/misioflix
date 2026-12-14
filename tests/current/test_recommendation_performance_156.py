@@ -19,7 +19,8 @@ class RecommendationPerformance156(unittest.TestCase):
      block=H.split("window.addEventListener('misioflix-mal-cache-changed',()=>{",1)[1].split('});',1)[0]
      self.assertIn('unitedApplying',block)
      self.assertNotIn('markUnitedDirty()',block)
-     self.assertIn('RECOMMENDATION_CARD_TTL_MS = 45_000',H)
+     self.assertNotIn('RECOMMENDATION_CARD_TTL_MS',H)
+     self.assertIn('unified.views.card(id)===entry.item',H)
  def test_count_still_fresh_and_user_scoped(self):
   self.assertIn('GetCollectionsContainingItem(user, itemId)',S)
   self.assertIn('EnableTotalRecordCount=true&EnableUserData=false&EnableImages=false&Limit=1',S)

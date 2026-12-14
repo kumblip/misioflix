@@ -57,7 +57,7 @@ class LibraryRoles(unittest.TestCase):
         self.assertNotIn('function openCatalogDatabase(',HOME)
         self.assertIn('getCatalogForSearch(lib.id,force)',HOME)
         self.assertNotIn('scheduleCatalogWarmup(serial)',HOME)
-        self.assertIn("await getCatalogForSearch('proposals')",HOME)
+        self.assertIn("return getCatalogForSearch('proposals')",HOME)
         self.assertNotIn('SEARCH_CATALOG_FRESH_MS',HOME)
 
     def test_jellyfin_paths_not_modified(self):

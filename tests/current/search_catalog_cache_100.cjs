@@ -5,9 +5,9 @@ function fn(name){const start=source.search(new RegExp('^  (?:async )?function '
 test('search, proposals and manual refresh share United adapter; no old network or disk fallback',async()=>{
  const calls=[],data={items:[{id:'a'.repeat(32)}]};let available=true;
  const ctx={unitedCatalog:async(...a)=>{calls.push(a);return available?data:undefined;},request(){assert.fail('legacy network');},readCatalogSnapshot(){assert.fail('legacy disk');}};
- vm.createContext(ctx);vm.runInContext(fn('getCatalogForSearch')+'\n'+fn('fetchCurrentCatalog'),ctx);
+ vm.createContext(ctx);vm.runInContext(fn('getCatalogForSearch'),ctx);
  assert.equal(await ctx.getCatalogForSearch('proposals'),data);assert.deepEqual(calls[0],['proposals','',false]);
  assert.equal(await ctx.getCatalogForSearch('abc'),data);assert.deepEqual(calls[1],['search','abc',false]);
- assert.equal(await ctx.fetchCurrentCatalog('abc'),data);assert.deepEqual(calls[2],['search','abc',true]);
+ assert.equal(await ctx.getCatalogForSearch('abc',true),data);assert.deepEqual(calls[2],['search','abc',true]);
  available=false;await assert.rejects(ctx.getCatalogForSearch('abc'),/United/);
 });

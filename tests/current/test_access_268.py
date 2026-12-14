@@ -14,7 +14,7 @@ class Access268(unittest.TestCase):
    self.assertIn(term,endpoint)
  def test_warm_access_separated(self):
   b=HOME.split("async function getRecommendationCatalog()",1)[1].split("let catalogInteractionUntil",1)[0]
-  self.assertIn("await getCatalogForSearch('proposals')",b)
+  self.assertIn("return getCatalogForSearch('proposals')",b)
   self.assertNotIn("/catalog/startup/validate",b)
   self.assertIn("Promise.allSettled([librariesReadyPromise,proposalsReady])",HOME)
   self.assertIn("if(signal?.aborted||state.identity!==registryIdentity())",HOME)

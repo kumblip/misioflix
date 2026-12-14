@@ -37,5 +37,5 @@ class Technical265(unittest.TestCase):
   self.assertNotIn('ImportMalWatchlistAsync',b);self.assertNotIn('ReadForAuthenticatedUserAsync',b)
   route=A.split('[HttpGet("api/home/watchlist/ready")]',1)[1].split('public sealed record WatchlistEdit',1)[0]
   self.assertIn('[Authorize]',route);self.assertIn('private, no-store',route)
-  self.assertIn("unitedState.views.watchlist()",H);self.assertIn('cache!==watchlistCache||job.token!==currentToken()',H)
+  self.assertIn("await unitedRead('/home/watchlist','GET')",H);self.assertIn('scope!==watchlistScope()',H);self.assertNotIn('let watchlistCache',H)
 if __name__=='__main__':unittest.main()
