@@ -18,6 +18,10 @@ const server=http.createServer((req,res)=>{res.setHeader('content-type','text/ht
   await page.goto('http://mf-clean.test:'+server.address().port);
   await page.addScriptTag({content:old+'\nwindow.BeforeUnited=window.MisioFlixUnited;'});
   await page.addScriptTag({content:current});
+  const viewsPath='src/Jellyfin.Plugin.MisioFlix/Web/united-views.js';
+  const beforeViews=execFileSync('git',['show',baseline+':'+viewsPath],{encoding:'utf8'});
+  await page.addScriptTag({content:beforeViews+'\nwindow.BeforeUnitedViews=window.MisioFlixUnitedViews;'});
+  await page.addScriptTag({content:fs.readFileSync(viewsPath,'utf8')});
   const result=await page.evaluate(async()=>{
    const U=window.MisioFlixUnited,B=window.BeforeUnited;
    const check=(v,m)=>{if(!v)throw Error(m)};
@@ -28,7 +32,7 @@ const server=http.createServer((req,res)=>{res.setHeader('content-type','text/ht
    function packet(s,privateValue,offset=0,count=n){
     const headerJson=JSON.stringify({schemaVersion:1,server:s.server,profile:s.profile,libraries:[{id:lib,name:'Filmy',category:'movies'}],coverage:['media'],malAccount:0,languageRevision:'r'});
     const changed=Array.from({length:count},(_,i)=>{
-     const k=id(i+100+offset),row={id:k,type:'Movie',nativeType:'Movie',title:'Tytuł Żółć '+(i+offset),year:2025,library_ids:[lib],shelf_ids:[lib],genres:['Drama','Akcja'],date_added:'2025-01-01',rating:privateValue,card:{id:k,type:'Movie',title:'Film '+(i+offset),anime:false},plot:'Opis '+('x'.repeat(220))};
+     const k=id(i+100+offset),row={id:k,type:'Movie',nativeType:'Movie',title:'Tytuł Żółć '+(i+offset),year:2025,library_ids:[lib],shelf_ids:[lib],genres:['Drama','Akcja'],date_added:'2025-01-01',rating:privateValue,card:{id:k,type:'Movie',title:'Film '+(i+offset),anime:false},plot:'Opis '+('x'.repeat(220)),facts:{id:k,type:'Movie',rating:privateValue},watch:{status:i%2?'started':'unwatched'},history:{id:k,type:'Movie',name:'Film '+i,lastPlayed:new Date(1760000000000-i*60000).toISOString()}};
      const json=JSON.stringify(row);return {id:k,json,hash:B.sha256(json)};
     });
     const revision=B.sha256(B.manifest(B.sha256(headerJson),new Map(changed.map(r=>[r.id,r]))));
@@ -65,6 +69,23 @@ const server=http.createServer((req,res)=>{res.setHeader('content-type','text/ht
    }
    const serialStorage={...next};delete serialStorage.readRevision;
    const sequential=await reopen(U,serialStorage),parallel=await reopen(U,next);
+   // Compare on one genuinely authorized 12k-record in-memory store.
+   const local=U.create({getSession:()=>({...scope,session:'scoped-fixture'}),transport:async()=>a});
+   await local.open();
+   const oldViews=window.BeforeUnitedViews.create(local),newViews=window.MisioFlixUnitedViews.create(local);
+   const ids=a.changed.slice(0,80).map(r=>r.id),requested=new Set(ids);
+   let t=performance.now();
+   const fullFacts=oldViews.read('/home/carousel-facts'),oldMap=new Map(fullFacts.items.map(x=>[x.id,x]));
+   const oldFacts=ids.map(k=>oldMap.get(k)),factsBefore=(performance.now()-t)/1000;
+   t=performance.now();const lazy=newViews.carouselFacts(),newFacts=ids.map(k=>lazy.byId.get(k)),factsAfter=(performance.now()-t)/1000;
+   check(JSON.stringify(oldFacts)===JSON.stringify(newFacts),'scoped facts mismatch');
+   t=performance.now();const oldHistory=oldViews.read('/home/history-index').filter(x=>requested.has(x.id)),historyBefore=(performance.now()-t)/1000;
+   t=performance.now();const newHistory=newViews.historyFor(ids),historyAfter=(performance.now()-t)/1000;
+   check(JSON.stringify(oldHistory)===JSON.stringify(newHistory),'scoped history mismatch');
+   t=performance.now();const oldWatch=oldViews.read('/home/recommendation-watch-status?ids='+ids.join(',')),watchBefore=(performance.now()-t)/1000;
+   t=performance.now();const newWatch=newViews.read('/home/recommendation-watch-status?ids='+ids.join(',')),watchAfter=(performance.now()-t)/1000;
+   check(JSON.stringify(oldWatch)===JSON.stringify(newWatch),'scoped watch mismatch');
+   const scoped={selected:ids.length,facts:{before:factsBefore,after:factsAfter},history:{before:historyBefore,after:historyAfter},watch:{before:watchBefore,after:watchAfter}};
    const privatePacket=await next.read(otherKey),privateData=await U.decode(privatePacket,null,other);
    check(privateData.entries.size===8000&&[...privateData.entries.values()].every(r=>r.row.rating===9),'profile mix');
    let failed=false;try{await U.decode(privatePacket,null,scope)}catch{failed=true}check(failed,'wrong profile accepted');
@@ -72,7 +93,7 @@ const server=http.createServer((req,res)=>{res.setHeader('content-type','text/ht
    const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(name,1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
    await new Promise((resolve,reject)=>{const t=db.transaction(['rows','shared'],'readwrite'),rows=t.objectStore('rows'),shared=t.objectStore('shared'),r=rows.get([key,a.changed[0].id]);r.onsuccess=()=>shared.delete(r.result.sharedKey);t.oncomplete=resolve;t.onerror=()=>reject(t.error);});
    db.close();failed=false;try{await next.read(key)}catch{failed=true}check(failed,'missing shared data accepted');
-   return {rows:n,otherRows:8000,secureContext:isSecureContext,webCrypto:!!crypto.subtle,before:[first,fourth],after:[second,third],reopen:{latency:latency/1000,sequential,parallel}};
+   return {rows:n,otherRows:8000,secureContext:isSecureContext,webCrypto:!!crypto.subtle,before:[first,fourth],after:[second,third],reopen:{latency:latency/1000,sequential,parallel},scoped};
   });
   assert.equal(result.secureContext,false);
   assert.equal(result.webCrypto,false);

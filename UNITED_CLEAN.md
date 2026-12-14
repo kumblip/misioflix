@@ -35,3 +35,6 @@ Ta sama metoda SQLite obsługuje BoxSet globalnie i w rzeczywistej bibliotece ko
 
 ## Selektywne karuzele gatunkowe i własne po autoryzacji katalogu
 Wspólne filtry są obliczane tylko dla członków aktualnie skonfigurowanych karuzel, z pamięcią wyniku w obrębie jednego renderowania. Nie odczytujemy drugi raz tego samego indeksu członkostwa bez dodatkowego filtra językowego. Fallback ogranicza kandydatów do istniejącej puli. Własne karuzele czytają fakty i plan bezpośrednio z aktywnego katalogu przez ID; grupy sezonów powstają tylko przy warunku na liczbę odcinków sezonu. Odczyt statusów dla wskazanych ID nie buduje globalnej mapy. Przy zmianie generacji adapter faktów wygasa. Nie zmieniono sortowania, predykatów, formatu bazy ani protokołu. To optymalizacja po autoryzacji pełnego katalogu; zimny pierwszy widok propozycji nadal wymaga synchronizacji.
+
+## Historia i Dokończ po ID członków karuzeli
+Zwykła karuzela gatunkowa i przefiltrowana biblioteka odczytują historię tylko swoich członków. Dokończ pobiera fakty wyłącznie dla puli danej karuzeli. Pełny widok historii nadal korzysta z pełnego indeksu; częściowy wynik nigdy nie trafia do jego cache. Zachowano dokładne sortowanie i reguły kwalifikacji. Benchmark Chromium porównuje także odczyty 80 ID na katalogu 12 tys. rekordów.

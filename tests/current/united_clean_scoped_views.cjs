@@ -4,6 +4,11 @@ const V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js');
 const home=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/home.js','utf8');
 const id=n=>n.toString(16).padStart(32,'0');
 const N=12000,all=Array.from({length:N},(_,i)=>({id:id(i+1),type:'Movie',nativeType:'Movie',anime:false,library_ids:[],facts:{id:id(i+1),type:'Movie',rating:i%10},watch:{status:i%2?'started':'unwatched'},...(i%7===0?{plannedAt:'2026-01-01'}:{})}));
+// Scope history and Finish to the selected root IDs, including ties and missing records.
+for(let i=0;i<12;i++){
+ const r=all[i];r.type=r.nativeType=i%3?'Series':'Movie';r.facts={...r.facts,type:r.type,remaining:i%4,watch_status:'started'};
+ r.history={id:r.id,type:r.type,lastPlayed:i%2?'2026-01-02T10:00:00Z':'2026-01-01T10:00:00Z',name:'Title '+(i%3)};
+}
 const season={id:id(N+1),type:'Season',nativeType:'Season',facts:{id:id(N+1),type:'Season',parent_series_id:all[0].id,episode_count:12}};const records=new Map([...all,season].map(r=>[r.id,r]));
 let gets=0,scans=0,revision='a',ready=true;
 const store={ready:()=>ready,viewRevision:()=>revision,revision:()=>revision,header:()=>({libraries:[],languageRevision:'1'}),get:k=>{gets++;return records.get(k);},view:(key,{filter})=>{scans++;return [...records.values()].filter(filter).map(r=>r.id);}};
@@ -33,6 +38,13 @@ const newer=views.carouselFacts();assert.equal(newer.byId.get(all[0].id),all[0].
 const count=gets,scanCount=scans;
 const watch=views.read('/home/recommendation-watch-status?ids='+all.slice(0,3).map(r=>r.id).concat(id(N+50)).join(','));
 assert.deepEqual(Object.keys(watch),all.slice(0,3).map(r=>r.id));assert.equal(gets-count,4);assert.equal(scans,scanCount);
+const ids=all.slice(0,8).map(r=>r.id).reverse().concat(id(N+50),all[0].id);
+const expectedHistory=views.read('/home/history-index').filter(r=>ids.includes(r.id));
+const expectedFinish=views.read('/home/finish-facts').items.filter(r=>ids.includes(r.id));
+const beforeScopedGets=gets,beforeScopedScans=scans;
+assert.deepEqual(views.historyFor(ids),expectedHistory);
+assert.deepEqual(views.finishFor(ids).map(r=>r.id).sort(),expectedFinish.map(r=>r.id).sort());
+assert.equal(scans,beforeScopedScans);assert.equal(gets-beforeScopedGets,18);
 ready=false;assert.equal(newer.current(),false);assert.equal(newer.byId.get(all[0].id),undefined);
-console.log('MF_CLEAN_SCOPED_VIEWS '+JSON.stringify({rows:N,rails:rails.length,oldGlobalChecks:N,selectedChecks:checks,firstFactsReads:20,firstFactsScans:0,watchReads:4}));
+console.log('MF_CLEAN_SCOPED_VIEWS '+JSON.stringify({rows:N,rails:rails.length,oldGlobalChecks:N,selectedChecks:checks,firstFactsReads:20,firstFactsScans:0,watchReads:4,historyAndFinishReads:18,historyAndFinishScans:0}));
 console.log('PASS United Clean scoped views: identical membership/order, lazy facts, seasons, generation invalidation, scoped watch status');

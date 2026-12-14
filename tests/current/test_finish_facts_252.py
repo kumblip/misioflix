@@ -18,7 +18,7 @@ class FinishFacts252(unittest.TestCase):
         self.assertIn("'home/finish-facts'",(ROOT/'Web/diagnostics.js').read_text())
     def test_ordinary_rails_use_light_facts_only(self):
         code=(ROOT/'Web/home.js').read_text()
-        self.assertIn('Promise.all([finishFacts(),row.filtered?',code)
+        self.assertIn('const facts=await finishFacts(pool.map(item=>compactId(item.id)))',code)
         self.assertIn('row.finishOrder=finishOrdered(pool,facts)',code)
-        self.assertIn('await (row.customFacts?carouselFacts():finishFacts())',code)
+        self.assertIn('await (row.customFacts?carouselFacts():finishFacts(row.base.map(item=>compactId(item.id))))',code)
         self.assertIn("row.customFacts?customOrdered(row.base,'finish',facts):finishOrdered(row.base,facts)",code)

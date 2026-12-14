@@ -1706,10 +1706,16 @@
   function finishOrdered(pool,facts){
     return customOrdered(pool.filter(item=>facts.byId.has(compactId(item.id))),'finish',facts);
   }
-  function finishFacts(){
+  function finishFacts(scopeIds=null){
     const serial=epoch,token=currentToken(),identity=registryIdentity();
     const current=()=>isCurrent(serial)&&token===currentToken()&&identity===registryIdentity();
     if(!current())return Promise.reject(Error('Zmieniono użytkownika'));
+    const u=typeof unitedRuntime==='function'?unitedRuntime():null;
+    if(Array.isArray(scopeIds)&&u?.store.ready()&&!u.dirty&&typeof u.views.finishFor==='function'){
+      const byId=new Map();
+      for(const row of u.views.finishFor(scopeIds))if(validId(row?.id)&&customFinish(row)!==null)byId.set(compactId(row.id),row);
+      return Promise.resolve({byId});
+    }
     const prior=finishFactsCache;
     if(prior?.serial===serial&&prior.token===token&&prior.identity===identity&&(!prior.data||Date.now()-prior.at<=60000))return prior.promise;
     const cache={serial,token,identity,data:null,at:0,promise:null,controller:new AbortController()};finishFactsCache=cache;prior?.controller?.abort();
@@ -2012,7 +2018,14 @@
   }
   let historyIndexCache=null;
   function historyCacheCurrent(){return historyIndexCache?.epoch===epoch && historyIndexCache?.token===owner && owner===currentToken();}
-  async function loadHistoryIndex(force=false){
+  async function loadHistoryIndex(force=false,scopeIds=null){
+    // A partial history result must never replace the global history cache.
+    const u=typeof unitedRuntime==='function'?unitedRuntime():null;
+    if(!force&&Array.isArray(scopeIds)&&u?.store.ready()&&!u.dirty&&typeof u.views.historyFor==='function'){
+      const map=new Map();
+      for(const row of u.views.historyFor(scopeIds))if(validId(row?.id)&&['Movie','Series'].includes(row.type)&&row.lastPlayed&&Number.isFinite(Date.parse(row.lastPlayed)))map.set(compactId(row.id),row);
+      return [...map.values()].sort((a,b)=>Date.parse(b.lastPlayed)-Date.parse(a.lastPlayed));
+    }
     if(historyCacheCurrent() && historyIndexCache.promise)return historyIndexCache.promise;
     if(!force && historyCacheCurrent() && historyIndexCache.rows)return historyIndexCache.rows;
     const serial=epoch,token=owner;
@@ -2407,7 +2420,7 @@
         : `/home/shelf?libraryId=${encodeURIComponent(row.lib.id)}&`;
       let data;
       if(mode==='finish'){
-        if(reset||!row.finishOrder){const [facts,pool]=await Promise.all([finishFacts(),row.filtered?getLibraryFilterIndex(row.filtered).then(map=>map.get(compactId(row.lib.id))||[]):getRecommendationCatalog().then(c=>c.items.filter(item=>item.library_ids?.some(id=>compactId(id)===compactId(row.lib.id))))]);if(!isCurrent(serial)||!row.section.isConnected)return;row.finishOrder=finishOrdered(pool,facts);}
+        if(reset||!row.finishOrder){const pool=await (row.filtered?getLibraryFilterIndex(row.filtered).then(map=>map.get(compactId(row.lib.id))||[]):getRecommendationCatalog().then(c=>c.items.filter(item=>item.library_ids?.some(id=>compactId(id)===compactId(row.lib.id)))));if(!isCurrent(serial)||!row.section.isConnected)return;const facts=await finishFacts(pool.map(item=>compactId(item.id)));if(!isCurrent(serial)||!row.section.isConnected)return;row.finishOrder=finishOrdered(pool,facts);}
         data=await historyCardPage(row.finishOrder,start,reset?SHELF_LIMIT:SHELF_MORE_LIMIT,()=>isCurrent(serial)&&row.section.isConnected,row.lib.id);
       }else if(row.filtered){
         data=await filteredLibraryPage(row,mode,start,reset);
@@ -4327,7 +4340,7 @@
     const pool=(await getLibraryFilterIndex(row.filtered)).get(compactId(row.lib.id))||[];
     if(mode==='recent'){
       const ids=new Set(pool.map(item=>compactId(item.id)));
-      return (await loadHistoryIndex()).filter(item=>ids.has(compactId(item.id)));
+      return (await loadHistoryIndex(false,[...ids])).filter(item=>ids.has(compactId(item.id)));
     }
     if(mode==='random')return randomizeRecommendations(pool);
     return [...pool].sort((a,b)=>String(b.date_added||'').localeCompare(String(a.date_added||'')));
@@ -4770,7 +4783,7 @@
       if(!alive())return;const u=unitedRuntime();if(!u?.store.ready())return;
       const revision=u.store.viewRevision();let updated=null;
       if(libraryId&&row.sourceRow&&u.views.compatible(libraryId)){
-        try{updated=listingMode==='finish'?finishOrdered((await getLibraryFilterIndex(row.sourceRow.filtered)).get(compactId(libraryId))||[],await finishFacts()):await libraryOrderedPool(row.sourceRow,listingMode);}catch{return;}
+        try{if(listingMode==='finish'){const pool=(await getLibraryFilterIndex(row.sourceRow.filtered)).get(compactId(libraryId))||[];updated=finishOrdered(pool,await finishFacts(pool.map(item=>compactId(item.id))));}else updated=await libraryOrderedPool(row.sourceRow,listingMode);}catch{return;}
         if(!alive()||!u.store.ready()||u.store.viewRevision()!==revision)return;
       }else if(sourceKey){const source=recommendationRows.get(sourceKey);if(source?.mode===listingMode&&!source.needsLoad)updated=source.ordered;else if(source?.mode===listingMode&&!['recent','finish'].includes(listingMode))updated=source.ordered;}
       if(updated&&listingMode==='random'){const byId=new Map(updated.map(x=>[compactId(x.id),x]));const retained=[];for(const x of ordered){const id=compactId(x.id);if(byId.has(id)){retained.push(byId.get(id));byId.delete(id);}}updated=retained.concat([...byId.values()]);}
@@ -4839,12 +4852,12 @@
     if(reset)row.rail?.clear();
     setShelfSortBusy(row,true);
     try{
-      if(reset&&row.mode==='finish'){const facts=await (row.customFacts?carouselFacts():finishFacts());if(!alive())return;row.ordered=row.customFacts?customOrdered(row.base,'finish',facts):finishOrdered(row.base,facts);row.offset=0;}
+      if(reset&&row.mode==='finish'){const facts=await (row.customFacts?carouselFacts():finishFacts(row.base.map(item=>compactId(item.id))));if(!alive())return;row.ordered=row.customFacts?customOrdered(row.base,'finish',facts):finishOrdered(row.base,facts);row.offset=0;}
       if(reset&&row.mode==='recent'&&row.customFacts){row.ordered=customOrdered(row.base,'recent',row.customFacts);row.offset=0;}
       if(reset&&row.mode==='recent'&&!row.customFacts){
         row.section.hidden=false;
         if(!row.renderedCards.size)row.scroll.replaceChildren(own('p','mf-home-empty','Ładowanie…'));
-        const entries=await loadHistoryIndex();
+        const entries=await loadHistoryIndex(false,row.base.map(item=>compactId(item.id)));
         if(!alive())return;
         // Intersect the actual playback index with the existing authorized
         // genre/library/personal-filter pool. The index supplies chronological order.
