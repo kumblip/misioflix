@@ -4,16 +4,19 @@ const home=fs.readFileSync(path.join(web,'home.js'),'utf8'),mal=fs.readFileSync(
 const id=n=>n.toString(16).padStart(32,'0'),h=n=>n.repeat(64);
 function malContext(){
  const s={server:id(10),uid:id(11),token:'token',paint:0};const window={};const c=vm.createContext({window,document:{querySelectorAll:()=>[]},apiClient:()=>({serverId:s.server}),valid:v=>/^[a-f0-9]{32}$/i.test(v),compact:v=>String(v),userId:()=>s.uid,token:()=>s.token,homeRoute:()=>true,onUserSwitch:()=>{},loadBindings:()=>({}),decorateMalCards:()=>s.paint++,storedIndexState:()=>({entries:{},full:false}),saveCache:()=>{},saveIndexEntry:()=>{},sessionValidated:new Set(),schedule:()=>{},Date});
- vm.runInContext(mal.slice(mal.indexOf('  let homeArchive='),mal.indexOf('  function loadIndex('))+'\n'+mal.slice(mal.indexOf('  function storeVisible('),mal.indexOf('  function showDetailMalRating(')),c);
+ vm.runInContext(mal.slice(mal.indexOf('  let homeArchive='),mal.indexOf('  function storeIndex('))+'\n'+mal.slice(mal.indexOf('  function storeVisible('),mal.indexOf('  function showDetailMalRating(')),c);
  return {s,c,window,apply:p=>window.MisioFlixApplyStartupMal(p,window.MisioFlixStartupMalGeneration())};
 }
 const entry=(n,status='watching')=>({mal_id:n,status,score:7});
 const full=(account=42)=>({account,complete:true,full:true,asOf:'2025-01-01T00:00:00Z',count:1,entries:{1:entry(1)},versions:{1:h('a')},removed:[]});
-test('MAL complete snapshot and delta are isolated; incomplete same account retains last complete data',()=>{
+test('MAL complete United snapshots are isolated; incomplete and obsolete delta packets cannot overwrite them',()=>{
  const {s,c,apply,window}=malContext();assert.ok(apply(full()));const first=s.paint;assert.equal(c.currentHomeArchive(s.uid).entries[1].status,'watching');
  assert.equal(apply({account:42,complete:false}).changed,false);assert.equal(s.paint,first);
- assert.equal(apply({...full(),full:false,entries:{},versions:{},removed:[]}).changed,false);assert.equal(s.paint,first);
- assert.ok(apply({...full(),full:false,entries:{2:entry(2)},versions:{2:h('b')},removed:[1]}));assert.equal(c.currentHomeArchive(s.uid).entries[1],undefined);
+ assert.equal(apply(full()).changed,false);assert.equal(s.paint,first);
+ assert.equal(apply({...full(),full:false,entries:{},versions:{},removed:[]}),null);assert.equal(s.paint,first);
+ assert.equal(apply({...full(),full:false,entries:{2:entry(2)},versions:{2:h('b')},removed:[1]}),null);
+ assert.equal(apply({...full(),removed:[1]}),null);assert.equal(c.currentHomeArchive(s.uid).entries[1].status,'watching');
+ const update=apply({...full(),entries:{2:entry(2)},versions:{2:h('b')}});assert.ok(update);assert.deepEqual([...update.changedIds].sort(),[1,2]);assert.equal(c.currentHomeArchive(s.uid).entries[1],undefined);assert.equal(c.currentHomeArchive(s.uid).entries[2].status,'watching');
  const old=window.MisioFlixStartupMalGeneration();s.uid=id(12);c.resetHomeArchive();assert.equal(window.MisioFlixApplyStartupMal(full(),old),null);assert.equal(c.currentHomeArchive(s.uid),null);
  assert.ok(apply(full(84)));s.server=id(13);assert.equal(c.currentHomeArchive(s.uid),null);
 });

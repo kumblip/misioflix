@@ -62,18 +62,17 @@
       return {account:packet.account,versions:null,changed:!!prior,changedIds:prior?Object.keys(prior.entries).map(Number):[]};
     }
     if(packet.account<=0||!packet.entries||typeof packet.entries!=='object'||Array.isArray(packet.entries)||!packet.versions||typeof packet.versions!=='object'||!Array.isArray(packet.removed)||!Number.isInteger(packet.count)||packet.count<0||packet.count>20000)return null;
-    if(packet.full!==true&&(!prior?.full||prior.account!==packet.account||!prior.versions))return null;
-    const entries=packet.full===true?{}:{...prior.entries},versions=packet.full===true?{}:{...prior.versions};
-    const changedIds=new Set(),removed=new Set();
-    for(const id of packet.removed){if(!Number.isSafeInteger(id)||id<=0||removed.has(id)||!(id in entries))return null;removed.add(id);delete entries[id];delete versions[id];changedIds.add(id);}
+    // United supplies complete MAL headers even when the catalog packet is a delta.
+    if(packet.full!==true||packet.removed.length!==0)return null;
+    const entries={},versions={},changedIds=new Set();
     for(const [key,value] of Object.entries(packet.entries)){
       const id=Number(key),hash=packet.versions[key];
-      if(!Number.isSafeInteger(id)||id<=0||String(id)!==key||removed.has(id)||!value||value.mal_id!==id||typeof value.status!=='string'||!/^[a-f0-9]{64}$/i.test(hash||''))return null;
+      if(!Number.isSafeInteger(id)||id<=0||String(id)!==key||!value||value.mal_id!==id||typeof value.status!=='string'||!/^[a-f0-9]{64}$/i.test(hash||''))return null;
       if(prior?.account!==packet.account||prior?.versions?.[key]!==hash)changedIds.add(id);
       entries[id]=value;versions[id]=hash;
     }
     if(Object.keys(entries).length!==packet.count||Object.keys(packet.versions).length!==Object.keys(packet.entries).length)return null;
-    if(packet.full===true)for(const id of Object.keys(prior?.entries||{}))if(!(id in entries)||prior.account!==packet.account)changedIds.add(Number(id));
+    for(const id of Object.keys(prior?.entries||{}))if(!(id in entries)||prior.account!==packet.account)changedIds.add(Number(id));
     // A detail read/edit during the request increments generation. It may not
     // be overwritten by this older archive. Do not write archive data into the
     // editor's localStorage or into MAL/Jellyfin history.
