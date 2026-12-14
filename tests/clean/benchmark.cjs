@@ -28,7 +28,7 @@ const server=http.createServer((req,res)=>{res.setHeader('content-type','text/ht
    function packet(s,privateValue,offset=0,count=n){
     const headerJson=JSON.stringify({schemaVersion:1,server:s.server,profile:s.profile,libraries:[{id:lib,name:'Filmy',category:'movies'}],coverage:['media'],malAccount:0,languageRevision:'r'});
     const changed=Array.from({length:count},(_,i)=>{
-     const k=id(i+100+offset),row={id:k,type:'Movie',nativeType:'Movie',title:'Tytuł Żółć '+i,year:2025,library_ids:[lib],shelf_ids:[lib],genres:['Drama','Akcja'],date_added:'2025-01-01',rating:privateValue,card:{id:k,type:'Movie',title:'Film '+i,anime:false},plot:'Opis '+('x'.repeat(220))};
+     const k=id(i+100+offset),row={id:k,type:'Movie',nativeType:'Movie',title:'Tytuł Żółć '+(i+offset),year:2025,library_ids:[lib],shelf_ids:[lib],genres:['Drama','Akcja'],date_added:'2025-01-01',rating:privateValue,card:{id:k,type:'Movie',title:'Film '+(i+offset),anime:false},plot:'Opis '+('x'.repeat(220))};
      const json=JSON.stringify(row);return {id:k,json,hash:B.sha256(json)};
     });
     const revision=B.sha256(B.manifest(B.sha256(headerJson),new Map(changed.map(r=>[r.id,r]))));
