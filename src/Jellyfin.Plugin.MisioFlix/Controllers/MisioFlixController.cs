@@ -3,7 +3,6 @@ using System.Linq;
 using System;
 using System.IO;
 using System.Reflection;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -404,24 +403,23 @@ public sealed class MisioFlixController : ControllerBase
     public async Task<IActionResult> HomeShelf([FromQuery] Guid libraryId,
         [FromQuery] string? mode, [FromQuery] int startIndex=0,
         [FromQuery] int limit=12, CancellationToken cancel=default,
-        [FromQuery] bool cardSync = false, [FromQuery] string? known = null, [FromQuery] bool unitedPage = false)
+        [FromQuery] bool unitedPage = false)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
         if (libraryId == Guid.Empty || startIndex < 0 || startIndex > 40000 || limit < 1 || limit > 25)
             return BadRequest(new { error="Nieprawidłowe parametry karuzeli" });
         Response.Headers.CacheControl = "private, no-store";
-        if (cardSync && known?.Length > 2600) return BadRequest();
         try {
             if(unitedPage)
             {
-                if(cardSync||startIndex!=0||mode!="latest")return BadRequest();
+                if(startIndex!=0||mode!="latest")return BadRequest();
                 var page=await _catalog.ReadUnitedLatestShelfAsync(Request,libraryId,limit,cancel).ConfigureAwait(false);
                 // A missing/incompatible page is not permission to rebuild
                 // another catalogue or return an unverified subset.
                 return page is null?Conflict():Ok(page);
             }
             var shelf = await _catalog.ReadHomeShelfAsync(Request, libraryId, mode, startIndex, limit, cancel).ConfigureAwait(false);
-            return Ok(cardSync ? ShelfCardSyncResponse(shelf, known, cancel) : shelf);
+            return Ok(shelf);
         }
         catch (UnauthorizedAccessException) { return Forbid(); }
         catch (ArgumentOutOfRangeException) { return BadRequest(); }
@@ -434,8 +432,7 @@ public sealed class MisioFlixController : ControllerBase
     [HttpGet("api/home/shelves")]
     [MisioFlixMeasure("shelves")]
     [Authorize]
-    public async Task<IActionResult> HomeShelves([FromQuery] string? ids, CancellationToken cancel,
-        [FromQuery] bool cardSync = false, [FromQuery] string? known = null)
+    public async Task<IActionResult> HomeShelves([FromQuery] string? ids, CancellationToken cancel)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
         var pieces=(ids ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -445,11 +442,9 @@ public sealed class MisioFlixController : ControllerBase
         var libraryIds=pieces.Select(Guid.Parse).Distinct().ToArray();
         if (libraryIds.Any(id => id == Guid.Empty)) return BadRequest();
         Response.Headers.CacheControl = "private, no-store";
-        if (cardSync && known?.Length > 2600) return BadRequest();
         try {
             var shelves = await _catalog.ReadHomeShelvesAsync(Request, libraryIds, cancel).ConfigureAwait(false);
-            if (!cardSync) return Ok(shelves);
-            return Ok(new { cardSync = 1, shelves = shelves.Select(shelf => ShelfCardSyncResponse(shelf, known, cancel)).ToArray() });
+            return Ok(shelves);
         }
         catch (UnauthorizedAccessException) { return Forbid(); }
         catch (HttpRequestException) { return StatusCode(502, new { error="Nie udało się odczytać bibliotek" }); }
@@ -517,14 +512,13 @@ public sealed class MisioFlixController : ControllerBase
     [MisioFlixMeasure("recommendationCards")]
     [Authorize]
     public async Task<IActionResult> HomeRecommendationCards([FromQuery] string? ids, CancellationToken cancel,
-        [FromQuery] bool cardSync = false, [FromQuery] string? known = null,
         [FromQuery] string? carouselKey = null, [FromQuery] string mode = "random", [FromQuery] int limit = 10)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
         if(carouselKey is not null)
         {
             Response.Headers.CacheControl="private, no-store";
-            if(cardSync||!string.IsNullOrEmpty(ids)||carouselKey.Length is <1 or >2000||mode is not ("random" or "latest")||limit is <1 or >25)return BadRequest();
+            if(!string.IsNullOrEmpty(ids)||carouselKey.Length is <1 or >2000||mode is not ("random" or "latest")||limit is <1 or >25)return BadRequest();
             try
             {
                 var page=await _catalog.ReadUnitedProposalPageAsync(Request,carouselKey,mode,limit,cancel).ConfigureAwait(false);
@@ -538,10 +532,9 @@ public sealed class MisioFlixController : ControllerBase
             ids.Split(',', StringSplitOptions.RemoveEmptyEntries).Length > 25)
             return BadRequest(new { error = "Zbyt wiele identyfikatorów kart" });
         Response.Headers.CacheControl = "private, no-store";
-        if (cardSync && known?.Length > 2600) return BadRequest();
         try {
             var cards = await _catalog.ReadHomeRecommendationCardsAsync(Request, ids, cancel).ConfigureAwait(false);
-            return Ok(cardSync ? CardSyncResponse(cards, known, cancel) : cards);
+            return Ok(cards);
         }
         catch (UnauthorizedAccessException) { return Unauthorized(); }
         catch (HttpRequestException) { return StatusCode(502, new { error = "Nie można odczytać propozycji" }); }
@@ -552,85 +545,20 @@ public sealed class MisioFlixController : ControllerBase
     [MisioFlixMeasure("libraryCards")]
     [Authorize]
     public async Task<IActionResult> HomeLibraryCards([FromQuery] Guid libraryId,
-        [FromQuery] string? ids, CancellationToken cancel,
-        [FromQuery] bool cardSync = false, [FromQuery] string? known = null)
+        [FromQuery] string? ids, CancellationToken cancel)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
         if (libraryId == Guid.Empty || string.IsNullOrWhiteSpace(ids) || ids.Length > 1024 ||
             ids.Split(',', StringSplitOptions.RemoveEmptyEntries).Length > 25)
             return BadRequest(new { error = "Nieprawidłowe identyfikatory biblioteki lub kart" });
         Response.Headers.CacheControl = "private, no-store";
-        if (cardSync && known?.Length > 2600) return BadRequest();
         try {
             var cards = await _catalog.ReadOwnLibraryCardsAsync(Request, libraryId, ids, cancel).ConfigureAwait(false);
-            return Ok(cardSync ? CardSyncResponse(cards, known, cancel) : cards);
+            return Ok(cards);
         }
         catch (UnauthorizedAccessException) { return Forbid(); }
         catch (HttpRequestException) { return StatusCode(502, new { error = "Nie można odczytać kart biblioteki" }); }
         catch (InvalidOperationException) { return StatusCode(503, new { error = "Niedostępne dane" }); }
-    }
-
-    // The full tile (including personal status, collection data and ratings)
-    // is fingerprinted only AFTER the normal authenticated, scoped read.
-    // This is a transfer optimization, never a cached permission decision.
-    public sealed record ShelfSyncRequest(Guid[]? Ids, Dictionary<string,string>? Known);
-    [HttpPost("api/home/shelves/sync")]
-    [Authorize]
-    [RequestSizeLimit(40_000)]
-    [MisioFlixMeasure("shelves")]
-    public async Task<IActionResult> HomeShelvesSync([FromBody] ShelfSyncRequest input, CancellationToken cancel)
-    {
-        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
-        Response.Headers.CacheControl = "private, no-store";
-        if (input.Ids is null || input.Ids.Length is < 1 or > 12 || input.Ids.Any(id=>id==Guid.Empty) ||
-            input.Known is null || input.Known.Count > 300 || input.Known.Any(x=>!Guid.TryParseExact(x.Key,"N",out _) || x.Value is null || x.Value.Length!=64 || !x.Value.All(Uri.IsHexDigit))) return BadRequest();
-        try {
-            var shelves = await _catalog.ReadHomeShelvesAsync(Request,input.Ids.Distinct().ToArray(),cancel).ConfigureAwait(false);
-            return Ok(new { cardSync = 1, shelves = shelves.Select(shelf => ShelfCardSyncPacket(shelf,input.Known,cancel)).ToArray() });
-        }
-        catch (UnauthorizedAccessException) { return Forbid(); }
-        catch (HttpRequestException) { return StatusCode(502); }
-        catch (InvalidOperationException) { return StatusCode(503); }
-    }
-
-    private static readonly JsonSerializerOptions CardSyncJson = new(JsonSerializerDefaults.Web);
-    private static object ShelfCardSyncResponse(HomeShelfResponse shelf, string? known, CancellationToken cancel) => new
-    {
-        shelf.libraryId, shelf.libraryName, shelf.mode, shelf.startIndex, shelf.hasMore, shelf.nextStartIndex,
-        order = shelf.items.Select(tile => tile.id).ToArray(),
-        cardPayload = CardSyncResponse(shelf.items, known, cancel)
-    };
-    private static object ShelfCardSyncPacket(HomeShelfResponse shelf, IReadOnlyDictionary<string,string> known, CancellationToken cancel) => new
-    {
-        shelf.libraryId, shelf.libraryName, shelf.mode, shelf.startIndex, shelf.hasMore, shelf.nextStartIndex,
-        order = shelf.items.Select(tile => tile.id).ToArray(),
-        cardPayload = CardSyncPacket(shelf.items, known, cancel)
-    };
-    private static object CardSyncResponse(List<HomeTile> cards, string? known, CancellationToken cancel)
-    {
-        var fingerprints = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var piece in (known ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries).Take(25))
-        {
-            var parts = piece.Split(':');
-            if (parts.Length == 2 && Guid.TryParseExact(parts[0], "N", out var id) &&
-                parts[1].Length == 64 && parts[1].All(Uri.IsHexDigit))
-                fingerprints[id.ToString("N")] = parts[1];
-        }
-        return CardSyncPacket(cards, fingerprints, cancel);
-    }
-    private static object CardSyncPacket(List<HomeTile> cards, IReadOnlyDictionary<string,string> fingerprints, CancellationToken cancel)
-    {
-        var unchanged = new List<string>();
-        var changed = new List<object>();
-        foreach (var tile in cards)
-        {
-            cancel.ThrowIfCancellationRequested();
-            var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(tile, CardSyncJson))).ToLowerInvariant();
-            if (fingerprints.TryGetValue(tile.id, out var previous) && StringComparer.OrdinalIgnoreCase.Equals(previous, hash))
-                unchanged.Add(tile.id);
-            else changed.Add(new { hash, item = tile });
-        }
-        return new { cardSync = 1, unchanged, changed };
     }
 
     [HttpGet("api/home/recommendation-watch-status")]
@@ -657,22 +585,21 @@ public sealed class MisioFlixController : ControllerBase
     [Authorize]
     public async Task<IActionResult> HomeCollections([FromQuery] string? mode,
         [FromQuery] int startIndex=0, [FromQuery] int limit=12,
-        CancellationToken cancel=default, [FromQuery] bool cardSync = false, [FromQuery] string? known = null, [FromQuery] bool unitedPage = false)
+        CancellationToken cancel=default, [FromQuery] bool unitedPage = false)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
         if (startIndex < 0 || startIndex > 40000 || limit < 1 || limit > 25)
             return BadRequest(new { error="Nieprawidłowe parametry kolekcji" });
         Response.Headers.CacheControl = "private, no-store";
-        if (cardSync && known?.Length > 2600) return BadRequest();
         try {
             if(unitedPage)
             {
-                if(cardSync||startIndex!=0||mode!="latest")return BadRequest();
+                if(startIndex!=0||mode!="latest")return BadRequest();
                 var page=await _catalog.ReadUnitedLatestShelfAsync(Request,null,limit,cancel).ConfigureAwait(false);
                 return page is null?Conflict():Ok(page);
             }
             var shelf = await _catalog.ReadHomeCollectionsAsync(Request, mode, startIndex, limit, cancel).ConfigureAwait(false);
-            return Ok(cardSync ? ShelfCardSyncResponse(shelf, known, cancel) : shelf);
+            return Ok(shelf);
         }
         catch (UnauthorizedAccessException) { return Unauthorized(); }
         catch (HttpRequestException) { return StatusCode(502, new { error="Nie udało się pobrać kolekcji" }); }

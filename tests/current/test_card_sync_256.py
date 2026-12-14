@@ -8,15 +8,11 @@ class CardSync256(unittest.TestCase):
  def test_fresh_permission_checks(self):
   for method,reader in [('HomeRecommendationCards','ReadHomeRecommendationCardsAsync'),('HomeLibraryCards','ReadOwnLibraryCardsAsync')]:
    body=C.split('public async Task<IActionResult> '+method+'(',1)[1].split('catch (UnauthorizedAccessException)',1)[0]
-   self.assertLess(body.index(reader),body.index('CardSyncResponse(cards, known, cancel)'))
-   self.assertIn('private, no-store',body);self.assertIn('known?.Length > 2600',body)
- def test_complete_tile_fingerprint(self):
-  body=C.split('private static object CardSyncResponse(',1)[1].split('[HttpGet(',1)[0]
-  self.assertIn('SerializeToUtf8Bytes(tile, CardSyncJson)',body)
-  self.assertIn('foreach (var tile in cards)',body)
-  self.assertIn('SHA256.HashData',body)
-  self.assertIn('unchanged.Add(tile.id)',body)
-  self.assertIn('changed.Add(new { hash, item = tile })',body)
+   self.assertLess(body.index(reader),body.index('return Ok(cards)'))
+   self.assertIn('private, no-store',body)
+ def test_retired_protocol_absent(self):
+  for token in ('CardSyncResponse','CardSyncPacket','CardSyncJson','ShelfSyncRequest','api/home/shelves/sync','bool cardSync'):
+   self.assertNotIn(token,C)
  def test_no_optimistic_display(self):
   self.assertNotIn('SHARED_CARD_LIMIT',H)
   self.assertNotIn('sharedCardGeneration',H)
@@ -25,5 +21,5 @@ class CardSync256(unittest.TestCase):
   self.assertIn('if(value===undefined)throw Error',H)
   for method,reader in [('HomeShelf','ReadHomeShelfAsync'),('HomeShelves','ReadHomeShelvesAsync')]:
    b=C.split('public async Task<IActionResult> '+method+'(',1)[1].split('catch (UnauthorizedAccessException)',1)[0]
-   self.assertLess(b.index(reader),b.index('ShelfCardSyncResponse('))
+   self.assertLess(b.index(reader),b.index('return Ok(shelf)' if method=='HomeShelf' else 'return Ok(shelves)'))
    self.assertIn('private, no-store',b)

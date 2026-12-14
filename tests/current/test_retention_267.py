@@ -12,12 +12,12 @@ class Retention267(unittest.TestCase):
   self.assertNotIn('SHARED_CARD_BYTES',H)
   self.assertNotIn('sharedCardPayloads',H)
  def test_authorized_shelf_batch_and_collection(self):
-  batch=C.split('public async Task<IActionResult> HomeShelvesSync(',1)[1].split('private static readonly JsonSerializerOptions CardSyncJson',1)[0]
-  self.assertLess(batch.index('ReadHomeShelvesAsync(Request'),batch.index('ShelfCardSyncPacket('))
-  self.assertIn('input.Known.Count > 300',batch)
+  batch=C.split('public async Task<IActionResult> HomeShelves(',1)[1].split('// Public to authenticated Home users',1)[0]
+  self.assertLess(batch.index('ReadHomeShelvesAsync(Request'),batch.index('return Ok(shelves)'))
+  self.assertIn('pieces.Length is < 1 or > 12',batch)
   self.assertIn('private, no-store',batch)
   coll=C.split('public async Task<IActionResult> HomeCollections(',1)[1].split('[HttpGet(',1)[0]
-  self.assertLess(coll.index('ReadHomeCollectionsAsync(Request'),coll.index('ShelfCardSyncResponse('))
+  self.assertLess(coll.index('ReadHomeCollectionsAsync(Request'),coll.index('return Ok(shelf)'))
   self.assertIn('private, no-store',coll)
  def test_semantic_import_not_export_timestamp(self):
   sig=S.split('private static (Dictionary<int,string> Statuses',1)[1].split('private sealed class WatchlistImportBusyException',1)[0]
