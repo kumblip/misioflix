@@ -31,3 +31,13 @@ test('session supports Jellyfin client with current server fallback',()=>{
  let sid='server-a';const ctx={ApiClient:{getCurrentUserId:()=> 'user',accessToken:()=> 'token'},ConnectionManager:{getCurrentServer:()=>({Id:sid})},performance:{now:()=>0},addEventListener(){}};ctx.window=ctx;vm.createContext(ctx);vm.runInContext(src,ctx);
  const d=ctx.MisioFlixDiagnosticSession;d.setEnabled(true);assert.equal(d.isEnabled(),true);sid='server-b';assert.equal(d.isEnabled(),false);
 });
+
+test('current rail and Finish timings are captured but retired proposal batch timings are ignored', () => {
+  const d=createDiagnostics({enabled:true});
+  d.record('home.fetchRecommendationCardBatch',50);
+  d.record('home.virtualRail',4);
+  d.record('home.finishFacts',7);
+  const metrics=d.snapshot().metrics;
+  assert.equal(metrics.length,2);
+  assert.deepEqual(metrics.map(m=>m.meanMs).sort((a,b)=>a-b),[4,7]);
+});
