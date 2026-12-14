@@ -869,6 +869,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  }
  const collectionPrepared=(await prepareStable('collection graph')).data;
  assertCollectionWatcherBoundary(collectionPrepared);
+ assert.deepEqual(collectionPrepared.checkpointReadiness.nativeFamilyRecheck,{profiles:2,rechecked:true});
  const cp=collectionPrepared.checkpointReadiness.collectionProjection;
  assert.equal(cp.profiles,2);assert.ok(cp.collections>=1);assert.ok(cp.edges>=2);assert.ok(cp.countReads>=1);assert.ok(cp.badges>=2);
  assert.equal(cp.zeroCounts,0);assert.equal(collectionPrepared.checkpointReadiness.authoritative,false);
@@ -907,6 +908,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.ok(!limitedCollection.visible.includes(playbackId)&&!limitedCollection.members.includes(playbackId));
  assert.equal(adminCollection.receipt.Edges,2);assert.equal(adminCollection.receipt.CountReads,1);
  console.log('MF_LIVE_COLLECTION_PROJECTION '+JSON.stringify({...cp,adminMembers:adminCollection.members.length,limitedMembers:limitedCollection.members.length,restricted:true,authoritative:false}));
+ console.log('MF_LIVE_COLLECTION_COUNT_RECHECK '+JSON.stringify({profiles:collectionPrepared.checkpointReadiness.nativeFamilyRecheck.profiles,rechecked:true,countReads:cp.countReads}));
  // Exercise the real private visibility endpoints, not manufactured files.
  const resumeTarget=tvRoot.id,resumeItem=compact(episodes[1].Id);
  await post('/MisioFlix/api/resume/hide',{catalogId:resumeTarget},admin.token);

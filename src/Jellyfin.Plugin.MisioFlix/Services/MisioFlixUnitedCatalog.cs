@@ -263,22 +263,38 @@ public sealed partial class MisioFlixCatalogService
     internal sealed record UnitedNativeFamilyShape(IReadOnlyDictionary<Guid,bool> Roots,IReadOnlyDictionary<Guid,Guid> Seasons);
     private async Task<global::MisioFlix.United.Development.NativeFamilyEvidence> ReadUnitedNativeFamilyAsync(
         Uri origin,string auth,global::MisioFlix.United.Development.Scope scope,UnitedNativeFamilyShape shape,
-        CancellationToken ct,IReadOnlyDictionary<Guid,(Guid Id,string Name)[]>? consumedMemberships=null)
+        CancellationToken ct,IReadOnlyDictionary<Guid,(Guid Id,string Name)[]>? consumedMemberships=null,
+        IReadOnlyDictionary<Guid,int>? consumedCounts=null)
     {
         var family=new global::MisioFlix.United.Development.NativeFamilyObservation(scope,shape.Roots,shape.Seasons);
         var uid=scope.Profile.ToString("N");
         var user=_users.GetUserById(scope.Profile)??throw new UnauthorizedAccessException("United user missing");
+        if((consumedMemberships is null)!=(consumedCounts is null))
+            throw new InvalidOperationException("United collection count observation incomplete");
+        var memberships=new Dictionary<Guid,(Guid Id,string Name)[]>();
         foreach(var root in shape.Roots.Keys)
         {
             ct.ThrowIfCancellationRequested();
             // The first pass hashes the actual consumed memberships. The
             // final pass reads Jellyfin again, without using that cache.
             var found=consumedMemberships is null
-                ?_collections.GetCollectionsContainingItem(user,root).Select(x=>(x.Id,x.Name)).ToArray()
+                ?_collections.GetCollectionsContainingItem(user,root).Select(x=>(x.Id,x.Name)).OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id).ToArray()
                 :consumedMemberships.TryGetValue(root,out var cached)?cached:throw new InvalidOperationException("United collection observation incomplete");
             if(!family.CollectionMembership(scope.Profile,root,found,ct))
                 throw new InvalidOperationException("United collection observation incomplete");
+            memberships.Add(root,found);
         }
+        // On replay, use the same strict, user-scoped count reader as the
+        // original projection. It deduplicates selected collections, bounds
+        // concurrency to three, and never joins a previous count read.
+        if(consumedCounts is null)
+        {
+            var freshCounts=new Dictionary<Guid,int>();
+            await ReadCollectionMembershipAsync(origin,auth,uid,shape.Roots.Keys,ct,memberships,freshCounts).ConfigureAwait(false);
+            consumedCounts=freshCounts;
+        }
+        if(!family.CollectionCounts(scope.Profile,consumedCounts,ct))
+            throw new InvalidOperationException("United collection count observation incomplete");
         int offset=0;
         while(true)
         {
@@ -530,7 +546,7 @@ public sealed partial class MisioFlixCatalogService
                 roots.ToDictionary(x=>Guid.Parse(x.id),x=>x.type=="Series"),
                 source.Values.Where(x=>x.type=="Season").ToDictionary(x=>Guid.Parse(x.id),x=>Guid.Parse(x.parent_series_id)));
             input.NativeFamilyShape=shape;
-            input.NativeFamilyEvidence=await ReadUnitedNativeFamilyAsync(origin,auth,new(scope.Server,scope.Profile),shape,ct,memberships).ConfigureAwait(false);
+            input.NativeFamilyEvidence=await ReadUnitedNativeFamilyAsync(origin,auth,new(scope.Server,scope.Profile),shape,ct,memberships,observedCollectionCounts??throw new IOException("United collection count observation missing")).ConfigureAwait(false);
         }
 #endif
         var finalViews=await GetHomeLibrariesAsync(origin,auth,uid,ct).ConfigureAwait(false);

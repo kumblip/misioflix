@@ -14,6 +14,8 @@ internal sealed class NativeFamilyObservation(Scope scope,IReadOnlyDictionary<Gu
     private readonly HashSet<Guid> _seen=new();
     private readonly List<string> _pages=new();
     private readonly Dictionary<Guid,string> _collections=new();
+    private readonly HashSet<Guid> _selectedCollections=new();
+    private Dictionary<Guid,int>? _collectionCounts;
     private int? _total;
     private int _offset,_edges;
     private bool _ended,_failed,_sealed;
@@ -62,21 +64,36 @@ internal sealed class NativeFamilyObservation(Scope scope,IReadOnlyDictionary<Gu
     internal bool CollectionMembership(Guid profile,Guid root,IReadOnlyCollection<(Guid Id,string Name)> memberships,CancellationToken cancel=default)
     {
         cancel.ThrowIfCancellationRequested();
-        if(_failed||_sealed||!ValidScope(profile)||!_roots.ContainsKey(root)||_collections.ContainsKey(root)||
+        if(_failed||_sealed||_collectionCounts is not null||!ValidScope(profile)||!_roots.ContainsKey(root)||_collections.ContainsKey(root)||
            memberships.Count>1000000-_edges||memberships.Any(x=>x.Id==Guid.Empty||x.Name is null)||
            memberships.Select(x=>x.Id).Distinct().Count()!=memberships.Count)return Refuse();
         _edges+=memberships.Count;
+        if(memberships.Count!=0)
+            _selectedCollections.Add(memberships.OrderBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.Id).First().Id);
         _collections.Add(root,Digest(memberships.OrderBy(x=>x.Id).Select(x=>new{id=x.Id,name=x.Name})));
+        return true;
+    }
+    // The badge consumes the native count of the first alphabetical
+    // collection per root, not the number of projected members. Require an
+    // explicit count (including observed zero) for exactly those identities.
+    internal bool CollectionCounts(Guid profile,IReadOnlyDictionary<Guid,int> counts,CancellationToken cancel=default)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(_failed||_sealed||_collectionCounts is not null||!ValidScope(profile)||
+           !_roots.Keys.ToHashSet().SetEquals(_collections.Keys)||counts.Count>60000||
+           !_selectedCollections.SetEquals(counts.Keys)||counts.Any(x=>x.Key==Guid.Empty||x.Value<0))
+            return Refuse();
+        _collectionCounts=new(counts);
         return true;
     }
     internal NativeFamilyEvidence? Seal()
     {
-        if(_failed||_sealed||!ValidScope(scope.Profile)||!_ended||_roots.Count>60000||_seasons.Count>60000||
+        if(_failed||_sealed||!ValidScope(scope.Profile)||!_ended||_collectionCounts is null||_roots.Count>60000||_seasons.Count>60000||
            _roots.Keys.Any(x=>x==Guid.Empty)||_seasons.Any(x=>x.Key==Guid.Empty||_roots.ContainsKey(x.Key)||
              !_roots.TryGetValue(x.Value,out var series)||!series)||
            !_roots.Keys.ToHashSet().SetEquals(_collections.Keys))return null;
         _sealed=true;
-        return new(scope,_offset,_collections.Count,_edges,Digest(new{version="mf-native-family-v1",server=scope.S,profile=scope.P,
-            roots=_roots.OrderBy(x=>x.Key),seasons=_seasons.OrderBy(x=>x.Key),pages=_pages,collections=_collections.OrderBy(x=>x.Key)}));
+        return new(scope,_offset,_collections.Count,_edges,Digest(new{version="mf-native-family-v2",server=scope.S,profile=scope.P,
+            roots=_roots.OrderBy(x=>x.Key),seasons=_seasons.OrderBy(x=>x.Key),pages=_pages,collections=_collections.OrderBy(x=>x.Key),counts=_collectionCounts.OrderBy(x=>x.Key)}));
     }
 }
