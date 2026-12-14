@@ -298,14 +298,14 @@ public sealed partial class MisioFlixCatalogService
             // Restricted and legacy callers retain their existing checks.
             var direct=new Dictionary<Guid,HashSet<Guid>>();
             var live=new Dictionary<Guid,UnitedStartupItem>();
-            if(requiredShelf is Guid shelf)
+            if(requiredShelf is Guid requestedLibrary)
             {
                 if(!engineUser||requiredShelfIds is null||requiredShelfIds.Count==0||
-                    !views.Any(v=>v.id==shelf.ToString("N"))||
-                    requiredShelfIds.Any(id=>!rows.TryGetValue(id,out var row)||!Strings(Get(row,"shelf_ids")).Contains(shelf.ToString("N"))))return false;
-                var found=await ReadUnitedStartupIdsAsync(origin,auth,uid,requiredShelfIds,cancel,parent:shelf).ConfigureAwait(false);
+                    !views.Any(v=>v.id==requestedLibrary.ToString("N"))||
+                    requiredShelfIds.Any(id=>!rows.TryGetValue(id,out var row)||!Strings(Get(row,"shelf_ids")).Contains(requestedLibrary.ToString("N"))))return false;
+                var found=await ReadUnitedStartupIdsAsync(origin,auth,uid,requiredShelfIds,cancel,parent:requestedLibrary).ConfigureAwait(false);
                 if(found is null)return false;
-                direct.Add(shelf,found.Keys.ToHashSet());
+                direct.Add(requestedLibrary,found.Keys.ToHashSet());
                 foreach(var (id,item) in found)live.Add(id,item);
             }
             else if(requiredShelfIds is not null)return false;
