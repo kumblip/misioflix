@@ -63,8 +63,8 @@ function verifyTitles(state,allowed,forbidden=[]){
  const shelf=(lib,limit)=>'/MisioFlix/api/home/shelf?libraryId='+compact(lib.Id)+'&mode=latest&startIndex=0&limit='+limit+'&unitedPage=true';
  const results=[];
  for(const lib of [a,b]){
-  const expected=adapter.shelf(compact(lib.Id),'latest',0,10);
-  const expanded=adapter.shelf(compact(lib.Id),'latest',0,25);
+  const expected=adapter.read('/home/shelf?libraryId='+compact(lib.Id)+'&mode=latest&startIndex=0&limit=10');
+  const expanded=adapter.read('/home/shelf?libraryId='+compact(lib.Id)+'&mode=latest&startIndex=0&limit=25');
   assert.equal(expected.items.length,10);assert.equal(expanded.items.length,12);
   const first=await req(shelf(lib,10),{token:admin.token}),more=await req(shelf(lib,25),{token:admin.token});
   assert.deepEqual(first.data.items.map(x=>x.id),expected.items.map(x=>x.id));
