@@ -466,6 +466,45 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
             .OrderBy(x=>x.Rank,StringComparer.Ordinal).ThenBy(x=>x.Id.ToString("N"),StringComparer.Ordinal)
             .Take(limit).Select(x=>x.Id).ToArray();
     }
+    // Rank only the requested shelf using the ordinary membership index.
+    private static Guid[]? ReadUnsealedLibraryPreview(SqliteConnection db,SqliteTransaction tx,Scope scope,string key,int limit,string context,CancellationToken cancel)
+    {
+        using var doc=JsonDocument.Parse(context);
+        var header=doc.RootElement;
+        if(!HeaderScope(header,scope)||CGet(header,"libraries").ValueKind!=JsonValueKind.Array||
+           CGet(header,"legacyLibraries").ValueKind!=JsonValueKind.Array)return null;
+        var lib=key[8..];
+        if(CGet(header,"legacyLibraries").EnumerateArray().Any(x=>x.GetString()==lib))return null;
+        var matches=CGet(header,"libraries").EnumerateArray().Where(x=>CText(x,"id")==lib).ToArray();
+        if(matches.Length!=1)return null;
+        var category=CText(matches[0],"category");
+        if(category is not ("anime" or "movies" or "series" or "mixed" or "collections"))return null;
+        const string sql="""
+SELECT p.item,json_type(s.json,'$.date_added'),json_extract(s.json,'$.date_added')
+ FROM profile_relations r JOIN profile_items p
+ ON p.server=r.server AND p.profile=r.profile AND p.item=r.item
+ JOIN shared_items s ON s.server=p.server AND s.item=p.item AND s.content_hash=p.shared_hash
+ WHERE r.server=$s AND r.profile=$p AND r.kind='shelf_ids' AND r.target=$lib
+ AND json_type(p.personal_json,'$.card')='object'
+ AND (($category='collections' AND json_extract(s.json,'$.type')='BoxSet')
+ OR ($category<>'collections' AND json_extract(s.json,'$.type') IN ('Movie','Series')
+ AND CASE WHEN $category='anime' THEN
+ CASE WHEN json_type(p.personal_json,'$.cardVariants.anime')='object' THEN json_type(p.personal_json,'$.cardVariants.anime.anime') ELSE json_type(p.personal_json,'$.card.anime') END='true'
+ ELSE CASE WHEN json_type(p.personal_json,'$.cardVariants.movies')='object' THEN json_type(p.personal_json,'$.cardVariants.movies.anime') ELSE json_type(p.personal_json,'$.card.anime') END='false' END))
+ ORDER BY COALESCE(json_extract(s.json,'$.date_added'),'') COLLATE BINARY DESC,p.item COLLATE BINARY LIMIT $limit
+""";
+        using var c=Command(db,tx,sql,Args(scope,("$lib",lib),("$category",category),("$limit",limit)));
+        using var r=c.ExecuteReader();var ids=new List<Guid>(limit);var seen=new HashSet<Guid>();
+        while(r.Read())
+        {
+            cancel.ThrowIfCancellationRequested();
+            string? type=r.IsDBNull(1)?null:r.GetString(1);
+            if(type is not (null or "null" or "text")||type=="text"&&!RankedDate(r.GetString(2))||
+               !GuidN(r.GetString(0)))return null;
+            var id=Guid.ParseExact(r.GetString(0),"N");if(!seen.Add(id))return null;ids.Add(id);
+        }
+        return ids.ToArray();
+    }
     private static bool ProposalViewKey(string key)=>key.StartsWith("genre:",StringComparison.Ordinal)||
         key.StartsWith("genre-lang:genre:",StringComparison.Ordinal)||key.StartsWith("custom:",StringComparison.Ordinal);
 
@@ -489,21 +528,31 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
         try
         {
             if(!authorization.StillCurrent())return null;
-            var at=clock();SliceStamp slice;ViewReadStamp view;ProjectionViewPage candidate;string? contextHash=null;Guid[]? wholeIds=null,rankedIds=null;
+            var at=clock();SliceStamp slice;ViewReadStamp view=null!;ProjectionViewPage candidate;string? contextHash=null,previewContext=null;Guid[]? wholeIds=null,rankedIds=null;
             using(var db=OpenSliceRead())
             using(var tx=db.BeginTransaction(deferred:true))
             {
                 var captured=ReadVisibleStamp(db,tx,scope,allowPreview);
                 if(captured is null||expectedRevision is not null&&expectedRevision!=captured.Anchor.Revision)return null;
                 slice=captured;
-                var indexed=ReadViewStamp(db,tx,scope,slice);if(indexed is null)return null;view=indexed;
+                if(slice.PreviewOnly)
+                {
+                    var context=ReadStartupPayload(db,tx,scope,slice.Anchor.Revision);
+                    if(context is null)return null;
+                    previewContext=context.Value.Payload;contextHash=context.Value.Hash;
+                }
+                else
+                {
+                    var indexed=ReadViewStamp(db,tx,scope,slice);if(indexed is null)return null;view=indexed;
+                }
                 IReadOnlyList<ReadProjectionRow>? wholeRows=null;
                 IReadOnlyList<ReadProjectionRow>? rows;
                 int? next;
                 if(ranked)
                 {
                     if(SlicePending(slice,at)&&!slice.PreviewOnly)return null;
-                    rankedIds=random?ReadRandomPreview(db,tx,scope,slice,view,key,limit,authorization.RandomSeed!,cancel):
+                    rankedIds=slice.PreviewOnly?ReadUnsealedLibraryPreview(db,tx,scope,key,limit,previewContext!,cancel):
+                        random?ReadRandomPreview(db,tx,scope,slice,view,key,limit,authorization.RandomSeed!,cancel):
                         history?ReadHistoryRank(db,tx,scope,view,key,limit,authorization.HistoryMode!):ReadLatestPreview(db,tx,scope,view,key,limit);
                     if(rankedIds is null)return null;
                     rows=ReadSliceRows(db,tx,scope,rankedIds,cancel);if(rows is null)return null;
@@ -533,10 +582,14 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
                 }
                 if(authorization.RequireAccessContext)
                 {
-                    var context=ReadStartupPayload(db,tx,scope,slice.Anchor.Revision);
-                    if(context is null)return null;
-                    contextHash=context.Value.Hash;
-                    candidate=candidate with {AccessContext=context.Value.Payload};
+                    if(slice.PreviewOnly)candidate=candidate with {AccessContext=previewContext};
+                    else
+                    {
+                        var context=ReadStartupPayload(db,tx,scope,slice.Anchor.Revision);
+                        if(context is null)return null;
+                        contextHash=context.Value.Hash;
+                        candidate=candidate with {AccessContext=context.Value.Payload};
+                    }
                 }
                 if(authorization.RequireAccessRelations)
                 {
@@ -550,12 +603,13 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
             cancel.ThrowIfCancellationRequested();
             using(var db=OpenSliceRead())
             using(var tx=db.BeginTransaction(deferred:true))
-                if(ReadVisibleStamp(db,tx,scope,allowPreview)!=slice||ReadViewStamp(db,tx,scope,slice)!=view||
-                    authorization.RequireAccessContext&&ReadStartupPayload(db,tx,scope,slice.Anchor.Revision)?.Hash!=contextHash||
+                if(ReadVisibleStamp(db,tx,scope,allowPreview)!=slice||!slice.PreviewOnly&&ReadViewStamp(db,tx,scope,slice)!=view||
+                    (authorization.RequireAccessContext||slice.PreviewOnly)&&ReadStartupPayload(db,tx,scope,slice.Anchor.Revision)?.Hash!=contextHash||
+                    slice.PreviewOnly&&!authorization.RequireAccessRelations&&!AccessClosureCurrent(db,tx,scope,candidate.Rows,cancel)||
                     authorization.RequireAccessRelations&&!AccessClosureCurrent(db,tx,scope,candidate.AccessRows,cancel)||
                     authorization.IncludeMalFrames&&(!MalFramesCurrent(db,tx,scope,slice,candidate.Rows,candidate.MalFrames)||
                         !AccessClosureCurrent(db,tx,scope,candidate.Rows,cancel))||
-                    ranked&&((random?ReadRandomPreview(db,tx,scope,slice,view,key,limit,authorization.RandomSeed!,cancel):
+                    ranked&&!slice.PreviewOnly&&((random?ReadRandomPreview(db,tx,scope,slice,view,key,limit,authorization.RandomSeed!,cancel):
                         history?ReadHistoryRank(db,tx,scope,view,key,limit,authorization.HistoryMode!):ReadLatestPreview(db,tx,scope,view,key,limit)) is not { } latestIds||
                         !latestIds.SequenceEqual(rankedIds!)||!AccessClosureCurrent(db,tx,scope,candidate.Rows,cancel))||
                     authorization.RequireWholeView&&(!ReadViewIds(db,tx,scope,slice,view,key,0,SliceRowLimit+1,cancel).SequenceEqual(wholeIds!)||

@@ -347,6 +347,22 @@ END;
             phase="unitedSaveCarouselFailed";
             SaveCarouselViews(db,tx,server,profile,snapshot.CarouselViews?.ToDictionary(x=>x.Key,x=>x.Value,StringComparer.Ordinal)??header.Carousels,cancel);
             Time("unitedSaveCarousels");
+#if UNITED_ENGINE_DEVELOPMENT
+            Execute(db,tx,"SAVEPOINT mf_startup_preview");
+            try
+            {
+                global::MisioFlix.United.Development.EngineStore.RefreshUnsealedStartupRead(db,tx,
+                    new global::MisioFlix.United.Development.Scope(scope.Server,scope.Profile),
+                    snapshot.Revision,snapshot.HeaderJson,snapshot.Entries.Count);
+            }
+            catch(Exception ex) when(IsDiskError(ex))
+            {
+                Execute(db,tx,"ROLLBACK TO mf_startup_preview");
+                ObserveDiskError(ex,observe);
+            }
+            Execute(db,tx,"RELEASE mf_startup_preview");
+            Time("unitedSavePreview");
+#endif
             phase="unitedSaveEvidenceFailed";
             PutColdEvidence(db,tx,server,profile,snapshot);
             Time("unitedSaveEvidence");

@@ -319,6 +319,15 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  await wait('Jellyfin restart',async()=>{const r=await req('/MisioFlix/api/health',{token:admin.token});return r.data?.enabled;});
  const restart=await sync(admin,server,changed.state,{label:'after-server-restart'});
  verifyTitles(restart.state,['A','B']);assert.equal(restart.state.entries.get(id)?.row.watch_status,'watched');
+ // Verify the ordinary save and restart without administrative preparation.
+ if(stagedPreviewReady){
+  const recovered=await post(partialPath,{kind:'startup'},admin.token);
+  assert.equal(recovered.data.previewOnly,true);assert.equal(recovered.data.revision,restart.state.revision);
+  const page=await post(partialPath,{kind:'latest',revision:recovered.data.revision,key:'library:'+compact(a.Id),limit:10},admin.token);
+  assert.equal(page.data.previewOnly,true);assert.equal(page.data.rows.length,10);
+  assert.ok(page.data.rows.every(r=>JSON.parse(r.json).title.startsWith('MF Fixture A ')));
+  console.log('MF_LIVE_NORMAL_CACHE_PREVIEW '+JSON.stringify({startup:recovered.seconds,latest:page.seconds,count:page.data.rows.length}));
+ }
  const historySaved=ownedAudit(admin.id),limitedOwned=ownedAudit(limited.id);
  // Verify private history survives the same server restart as native data.
  assert.ok(historySaved.events.some(e=>e[1]===3&&e[2]===id&&e[3]===id),'no durable history event');

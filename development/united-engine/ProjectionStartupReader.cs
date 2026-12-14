@@ -181,11 +181,11 @@ CREATE INDEX IF NOT EXISTS united_mal_mapping_lookup ON profile_items(server,pro
     // One bounded, derived startup metadata fragment per profile. No media,
     // MAL entries, full resume lists, pending report, hidden rows or view IDs.
     // The full header and authoritative sources remain the source of truth.
-    private static void PutStartupRead(SqliteConnection db,SqliteTransaction tx,Scope scope,HeaderWriteResult header,RankDelta? delta=null)
+    private static void PutStartupRead(SqliteConnection db,SqliteTransaction tx,Scope scope,HeaderWriteResult header,RankDelta? delta=null,bool includeMalFrames=true)
     {
         using var doc=JsonDocument.Parse(header.FullHeader);
         var source=doc.RootElement;
-        PutMalFrameReceipts(db,tx,scope,header,source,delta);
+        if(includeMalFrames)PutMalFrameReceipts(db,tx,scope,header,source,delta);
         var small=new JsonObject();
         foreach(var field in new[]{"schemaVersion","server","profile","malAccount","languageRevision","malConnection",
             "libraries","legacyLibraries","carouselRules"})
@@ -211,6 +211,21 @@ CREATE INDEX IF NOT EXISTS united_mal_mapping_lookup ON profile_items(server,pro
         }
         Run(db,tx,"INSERT INTO united_startup_read(server,profile,revision,payload,payload_hash) VALUES($s,$p,$r,$json,$hash) ON CONFLICT(server,profile) DO UPDATE SET revision=excluded.revision,payload=excluded.payload,payload_hash=excluded.payload_hash WHERE revision<>excluded.revision OR payload<>excluded.payload OR payload_hash<>excluded.payload_hash",
             Args(scope,("$r",header.Revision),("$json",payload),("$hash",StartupHash(scope,header.Revision,payload))));
+    }
+
+    // Ordinary cache writes already have the full header in memory. Refresh
+    // only its small startup fragment; do not rebuild rankings, MAL receipts
+    // or authoritative source evidence.
+    internal static void RefreshUnsealedStartupRead(SqliteConnection db,SqliteTransaction tx,Scope scope,string revision,string header,int count)
+    {
+        if(scope.IsShared)return;
+        using(var table=Command(db,tx,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='united_read_anchor'"))
+            if(table.ExecuteScalar() is not null)
+            {
+                using var anchor=Command(db,tx,"SELECT 1 FROM united_read_anchor WHERE server=$s AND profile=$p",Args(scope));
+                if(anchor.ExecuteScalar() is not null)return;
+            }
+        PutStartupRead(db,tx,scope,new HeaderWriteResult(revision,header,count,null,0),includeMalFrames:false);
     }
 
     private static (string Payload,string Hash)? ReadStartupPayload(SqliteConnection db,SqliteTransaction tx,Scope scope,string revision)
