@@ -8,7 +8,14 @@ const path='src/Jellyfin.Plugin.MisioFlix/Web/united-catalog.js';
 const baseline='368a194f74fa792cea4ff9bb551a48d507b85681';
 const old=execFileSync('git',['show',baseline+':'+path],{encoding:'utf8'});
 const current=fs.readFileSync(path,'utf8');
-const server=http.createServer((req,res)=>{res.setHeader('content-type','text/html');res.end('<!doctype html><title>United clean test</title>');});
+let posterRequests=0;
+const server=http.createServer((req,res)=>{
+ if(req.url.startsWith('/Items/')){
+  posterRequests++;res.setHeader('content-type','image/svg+xml');res.setHeader('cache-control','no-store');
+  setTimeout(()=>res.end('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="480"><rect width="320" height="480" fill="#426e90"/></svg>'),60);return;
+ }
+ res.setHeader('content-type','text/html');res.end('<!doctype html><title>United clean test</title>');
+});
 (async()=>{
  await new Promise(resolve=>server.listen(0,'0.0.0.0',resolve));
  // Non-loopback hostname avoids the secure context and tests the actual HTTP SHA path.
@@ -98,5 +105,40 @@ const server=http.createServer((req,res)=>{res.setHeader('content-type','text/ht
   assert.equal(result.secureContext,false);
   assert.equal(result.webCrypto,false);
   console.log('MF_CLEAN_IDB '+JSON.stringify(result));
+  // Test actual application pool and handoff functions in Chromium. A
+  // deterministic transport isolates rendering from NAS/network variability.
+  const home=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/home.js','utf8');
+  const pick=(a,b)=>{const i=home.indexOf(a),j=home.indexOf(b,i+1);assert(i>=0&&j>i);return home.slice(i,j);};
+  const pool=pick('  // Shared primary-image pool','  function ensureHomeCollectionPreviewObserver(){');
+  const handoff=pick('  function clearEarlyProposalPages(','  function validEarlyProposalPage(');
+  await page.addScriptTag({content:`(()=>{let owner='fixture',identity='server:user:fixture';const registryIdentity=()=>identity,currentToken=()=>owner;
+    ${pool}
+    let earlyProposalJob=null,earlyProposalOrders=new Map();
+    ${handoff}
+    window.posterFixture={trackPoster,takeSharedPoster,sharedPosterStats,clearSharedPosters,setIdentity:x=>identity=x,
+      finish:(rows,preserve=true)=>{earlyProposalJob={rows,orders:new Map(),scopeCurrent:()=>true,controller:new AbortController()};clearEarlyProposalPages(preserve);}};
+  })();`});
+  const countsBefore=posterRequests;
+  const handoffResult=await page.evaluate(async()=>{
+    const api=window.posterFixture,check=(v,m)=>{if(!v)throw Error(m)};
+    const delay=ms=>new Promise(r=>setTimeout(r,ms));
+    const url=i=>'/Items/'+String(i).padStart(32,'0')+'/Images/Primary?maxHeight=480&quality=84';
+    const make=(base,reuse)=>{const section=document.createElement('section'),images=[];
+      for(let i=0;i<10;i++){const src=url(base+i);const img=(reuse&&api.takeSharedPoster(src))||document.createElement('img');img.className='mf-home-cover';img.width=64;img.height=96;if(!img.src)img.src=src;api.trackPoster(img,src);section.appendChild(img);images.push(img);}
+      document.body.appendChild(section);return {section,images};};
+    const decoded=async row=>{await Promise.all(row.images.map(img=>img.decode()));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));};
+    // 400 ms canonical delay, 80 ms early page response, actual delayed HTTP posters.
+    let at=performance.now();await delay(400);let row=make(100,false);const baseTiles=(performance.now()-at)/1000;await decoded(row);const basePosters=(performance.now()-at)/1000;row.section.remove();api.clearSharedPosters();
+    at=performance.now();const canonical=delay(400);await delay(80);row=make(200,false);const earlyTiles=(performance.now()-at)/1000;await decoded(row);const earlyPosters=(performance.now()-at)/1000;await canonical;
+    const prior=row.images.slice();const handoffAt=performance.now();api.finish([row]);const next=make(200,true);await decoded(next);
+    const reused=next.images.filter((img,i)=>img===prior[i]).length;check(reused===10,'poster nodes were recreated');const transfer=(performance.now()-handoffAt)/1000;
+    next.section.remove();api.clearSharedPosters();
+    // Filter cancellation is not a handoff, and account change flushes the pool.
+    const rejected=make(300,false);await decoded(rejected);api.finish([rejected],false);check(api.sharedPosterStats().size===0,'cancelled page offered posters');
+    const changed=make(400,false);await decoded(changed);api.finish([changed]);api.setIdentity('server:other:fixture');check(!api.takeSharedPoster(url(400)),'other user reused a poster');
+    return {baseTiles,basePosters,earlyTiles,earlyPosters,transfer,reused};
+  });
+  assert.equal(posterRequests-countsBefore,40,'canonical transfer should not cause extra HTTP requests');
+  console.log('MF_CLEAN_POSTER_HANDOFF '+JSON.stringify({...handoffResult,requests:posterRequests-countsBefore,controlledCanonicalSeconds:0.4,controlledPageSeconds:0.08,controlledPosterSeconds:0.06}));
  }finally{await browser.close();server.close();}
 })().catch(error=>{console.error(error);server.close();process.exitCode=1;});

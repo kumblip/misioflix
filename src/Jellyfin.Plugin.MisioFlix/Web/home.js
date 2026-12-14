@@ -2286,9 +2286,15 @@
     return row;
   }
   function acceptShelfResponse(row,data,mode,start){
+    const handoff=row.unitedPagePending===true&&data?.unitedPage!==true;
     row.unitedPagePending=data?.unitedPage===true;
     if(typeof rememberInitialShelf==='function'&&!row.restoringInitialShelf&&!row.unitedPagePending)rememberInitialShelf(row,data,mode,start);
-    row.loaded=true;if(row.section.style)row.section.style.minHeight="";row.rail?.clear();row.scroll.replaceChildren();
+    row.loaded=true;if(row.section.style)row.section.style.minHeight="";row.rail?.clear();
+    const discarded=handoff?Array.from(row.scroll.children):[];
+    row.scroll.replaceChildren();
+    // Only the canonical card can consume a poster; no old DTO or handler
+    // survives the handoff. The existing scoped, pixel-bounded pool owns it.
+    if(handoff&&typeof shareDiscardedPosters==='function')for(const node of discarded)shareDiscardedPosters(node);
     const list=Array.isArray(data?.items)?data.items:[];
     if(mode==='recent')list.forEach(item=>{const card=historyCard(item);row.rail?.record(card,item,mode);row.scroll.appendChild(card);});
     else list.forEach(item=>{const card=makeCard(item);row.rail?.record(card,item,mode);row.scroll.appendChild(card);});
@@ -2606,16 +2612,32 @@
     controls.setAttribute('aria-pressed',String(showHiddenResume));
     area.scrollLeft=oldOffset;
   }
+  let resumeReadGeneration=0;
   async function loadResume(serial){
+    const read=++resumeReadGeneration;
+    const alive=()=>isCurrent(serial)&&read===resumeReadGeneration;
+    const state=typeof unitedFirstPageState==='function'?unitedFirstPageState():null;
+    const controller=state?new AbortController():null;
+    const identity=state?registryIdentity():null,mutation=state?startupSyncMutation:null;
+    let earlyPainted=false,settled=false;
+    const normalize=data=>({items:Array.isArray(data?.items)?data.items:[],hidden:Array.isArray(data?.hidden)?data.hidden:[]});
     try{
+      // The native endpoint already reads only resumable entries and their
+      // authorized roots. Never make it build a second catalogue.
+      if(state)void requestUnshared('/home/resume','GET',undefined,18000,controller.signal).then(data=>{
+        if(settled||!alive()||identity!==registryIdentity()||mutation!==startupSyncMutation||unitedFirstPageState()!==state||
+           !Array.isArray(data?.items)||!Array.isArray(data?.hidden))return;
+        resumeData=normalize(data);paintResume();earlyPainted=true;
+      }).catch(()=>{/* canonical read owns failure/retry */});
       const data=await request('/home/resume');
-      if(!isCurrent(serial))return;
-      resumeData={items:Array.isArray(data.items)?data.items:[],hidden:Array.isArray(data.hidden)?data.hidden:[]};
-      paintResume();
+      settled=true;if(!alive())return;
+      const next=normalize(data);
+      const unchanged=earlyPainted&&JSON.stringify(resumeData)===JSON.stringify(next);
+      resumeData=next;if(!unchanged)paintResume();
     }catch(e){
-      if(!isCurrent(serial))return;
+      if(!alive())return;
       homeRoot.querySelector('.mf-home-resume-items')?.replaceChildren(own('p','mf-home-empty','Nie udało się załadować oglądanych pozycji.'));
-    }
+    }finally{settled=true;controller?.abort();}
   }
   // Search stays outside the homepage flow. Open on demand, in a modal INSIDE
   // the original Jellyfin Web document, without a second router or page shell.
@@ -5022,11 +5044,14 @@
     });
     const customPresets=recommendationPresets.filter(p=>p.definition);
     const needsPending=customPresets.some(p=>p.definition.pending==='yes');
-    const facts=customPresets.length&&carouselFactsCache?.serial===epoch&&carouselFactsCache?.token===currentToken()&&Date.now()-carouselFactsCache.at<=60000&&carouselFactsCache.data?.current?.()!==false?carouselFactsCache.data:null;
+    let facts=customPresets.length&&carouselFactsCache?.serial===epoch&&carouselFactsCache?.token===currentToken()&&Date.now()-carouselFactsCache.at<=60000&&carouselFactsCache.data?.current?.()!==false?carouselFactsCache.data:null;
     if(customPresets.length&&(!facts||needsPending&&facts.pending===null&&!carouselFactsCache?.pendingSettled)){
       const serial=epoch,areaNow=area;
       const loading=carouselFacts(needsPending);const cache=carouselFactsCache;
-      if(cache&&!cache.paintWaiting){cache.paintWaiting=true;loading.then(()=>{if(!isCurrent(serial)||carouselFactsCache!==cache)return;cache.pendingSettled=needsPending;cache.paintWaiting=false;paintRecommendationSets();}).catch(()=>{if(isCurrent(serial)&&areaNow.isConnected){cache.paintWaiting=false;const msg=own('p','mf-home-empty','Nie udało się wczytać własnych karuzel. '),retry=own('button','mf-home-button','Ponów');retry.type='button';retry.addEventListener('click',()=>{carouselFactsCache=null;clearFinishFacts();paintRecommendationSets();});msg.appendChild(retry);areaNow.appendChild(msg);}});}
+      // The authorized adapter can supply facts synchronously. Do not remove
+      // custom rails and paint them again on the next microtask in that case.
+      if(cache?.data&&cache.data.current?.()!==false)facts=cache.data;
+      if(cache&&(!facts||needsPending&&facts.pending===null&&!cache.pendingSettled)&&!cache.paintWaiting){cache.paintWaiting=true;loading.then(()=>{if(!isCurrent(serial)||carouselFactsCache!==cache)return;cache.pendingSettled=needsPending;cache.paintWaiting=false;paintRecommendationSets();}).catch(()=>{if(isCurrent(serial)&&areaNow.isConnected){cache.paintWaiting=false;const msg=own('p','mf-home-empty','Nie udało się wczytać własnych karuzel. '),retry=own('button','mf-home-button','Ponów');retry.type='button';retry.addEventListener('click',()=>{carouselFactsCache=null;clearFinishFacts();paintRecommendationSets();});msg.appendChild(retry);areaNow.appendChild(msg);}});}
     }
     const useCarouselLanguages=recommendationAudioMode==='default'&&recommendationSubtitlesMode==='default';
     const nextRows=new Map();
@@ -5443,9 +5468,13 @@
   function clearEarlyProposalPages(preserve=false){
     const job=earlyProposalJob;earlyProposalJob=null;earlyProposalOrders=new Map();
     if(!job)return;
-    if(preserve&&job.scopeCurrent())earlyProposalOrders=job.orders;
+    const handoff=preserve&&job.scopeCurrent();
+    if(handoff)earlyProposalOrders=job.orders;
     job.observer?.disconnect();job.controller.abort();
-    for(const row of job.rows){row.section.remove();}
+    for(const row of job.rows){
+      row.section.remove();
+      if(handoff&&typeof shareDiscardedPosters==='function')shareDiscardedPosters(row.section);
+    }
   }
   function validEarlyProposalPage(page,spec){
     const items=page?.items;
