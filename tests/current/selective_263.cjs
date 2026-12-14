@@ -29,10 +29,10 @@ test('local-watch coalesces dirty notifications during active request and catche
  for(let i=0;i<100;i++)ctx.schedule(200);assert.equal(timers.length,1);timers.shift().fn();assert.equal(calls.length,1);assert.equal(calls[0],null);
 });
 
-test('startup keeps foreground first; 267 prepares the shared watch index after initial foreground work',()=>{
- const startup=section(home,'// Full search catalogs and the global watch index are fetched on demand.','    }finally{mounting=false;}');
+test('startup keeps foreground first without a second watch-index warmup',()=>{
+ const startup=section(home,'// All consumers share the authorized United generation','    }finally{mounting=false;}');
  for(const name of ['loadResume(serial)','paintWatchlistShelf()','prepareRecommendations(serial)','librariesReadyPromise'])assert.ok(startup.includes(name));
- assert.ok(startup.indexOf('Promise.allSettled')<startup.indexOf('scheduleWatchWarmup(serial)'));
+ assert.ok(startup.includes('Promise.allSettled'));assert.ok(!home.includes('function scheduleWatchWarmup('));
  assert.ok(!home.includes('function scheduleStartupSync('));assert.ok(!home.includes('function warmCatalogSnapshot('));
 });
 

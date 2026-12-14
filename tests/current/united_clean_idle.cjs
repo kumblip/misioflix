@@ -9,7 +9,7 @@ const state={lastActivity:0,expired:false,identity:'A',store:{invalidateAccess()
 const noop=()=>{};
 const ctx={UNITED_IDLE_MS:H,UNITED_REFRESH_MS:H,Date:{now:()=>now},setTimeout:(fn,delay)=>{timers.set(++timerId,{fn,at:now+delay});return timerId;},clearTimeout:id=>timers.delete(id),
  unitedState:state,unitedSessionAlive:x=>x===state,unitedPlayerBusy:()=>playing,stopUnitedStream:()=>stopped++,
- activeSearch:null,closeSearch:noop,closeOwnLibraryPage:noop,unmountHome:noop,clearRetainedHome:noop,clearSharedMetadata:noop,clearSharedPosters:noop,clearRecommendationCardCache:noop,invalidateWatchIndex:noop,clearFinishFacts:noop,
+ activeSearch:null,closeSearch:noop,closeOwnLibraryPage:noop,unmountHome:noop,clearRetainedHome:noop,clearSharedMetadata:noop,clearSharedPosters:noop,clearRecommendationCardCache:noop,resetRecommendationWatchStatuses:noop,clearFinishFacts:noop,
  historyIndexCache:{},carouselFactsCache:{},watchlistCache:{},resumeData:{items:[1],hidden:[2]},librariesCache:[1],
  window:{MisioFlixUnitedViews:{create:store=>({store})}},document:{hidden:false},blockUnitedPresentation:noop,homeRoute:()=>true,schedule:()=>wake++,queueUnitedSignal:()=>queued++,signalAhead:()=>false};
 vm.createContext(ctx);vm.runInContext(s.slice(a,b),ctx);

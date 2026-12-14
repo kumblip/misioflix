@@ -39,7 +39,7 @@ class ProposalOrderAndNavigation110(unittest.TestCase):
         self.assertIn('aria-label\',\'Zobacz wszystkie propozycje: ',HOME)
         self.assertIn('let ordered=[...row.ordered]',HOME)
         self.assertIn("const ids=ordered.slice(offset,offset+24)",HOME)
-        self.assertIn("request('/home/recommendation-cards?ids='",HOME)
+        self.assertIn("unitedRead('/home/recommendation-cards?ids='",HOME)
         self.assertIn("if(!alive())return",HOME)
         self.assertIn('observeFeed(more,',HOME)
         self.assertIn("card.querySelector('.mf-home-card-desc')?.remove()",HOME)

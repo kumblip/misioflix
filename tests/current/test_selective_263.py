@@ -20,7 +20,8 @@ class Selective263(unittest.TestCase):
  def test_legacy_catalog_contracts_and_bounded_cache_only_warmup(self):
   # Reproduce the exact two assertions reported by GitHub without replacing the old tests.
   mount=HOME.split('function mount(host)',1)[1].split('function unmountHome()',1)[0]
-  self.assertLess(mount.index('Promise.allSettled'),mount.index('scheduleWatchWarmup(serial)'))
+  self.assertIn('Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady])',mount)
+  self.assertNotIn('scheduleWatchWarmup',HOME)
   method=C.split('public async Task<CatalogResponse> ReadForAuthenticatedUserAsync',1)[1].split('private static bool? KnownPolishAudio',1)[0]
   self.assertIn('await EnsureLanguageIndexAsync(cancel)',method)
   self.assertIn('GetHomeLibrariesAsync(origin, auth, userId, cancel)',method)

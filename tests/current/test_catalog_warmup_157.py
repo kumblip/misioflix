@@ -24,7 +24,7 @@ class CatalogWarmup157(unittest.TestCase):
   self.assertLess(b.index('await getRecommendationCatalog()'),b.index('paintRecommendationSets()'))
   self.assertNotIn('scheduleCatalogWarmup(serial)',b)
   mount=H.split('function mount(host){',1)[1].split('function unmountHome(){',1)[0]
-  self.assertIn('Promise.allSettled([librariesReadyPromise,proposalsReady])',mount)
-  self.assertLess(mount.index('Promise.allSettled'),mount.index('scheduleWatchWarmup(serial)'))
+  self.assertIn('Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady])',mount)
+  self.assertNotIn('scheduleWatchWarmup',H)
   self.assertIn('await initializeRecommendations(serial)',H.split('async function prepareRecommendations(serial){',1)[1].split('async function initializeRecommendations',1)[0])
   self.assertNotIn('function scheduleCatalogWarmup(',H)
