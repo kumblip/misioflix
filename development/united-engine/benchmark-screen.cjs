@@ -226,7 +226,7 @@ async function proposalHandoff(page,mode){
   const area=document.createElement('div');document.body.appendChild(area);
   const own=(tag,cls='',text='')=>{const el=document.createElement(tag);el.className=cls;el.textContent=text;return el;};
   const dependencies={
-   homePreferences:prefs,recommendationIncludeAnime:true,recommendationAudioMode:'all',recommendationSubtitlesMode:'all',recommendationWatchMode:'all',
+   homePreferences:prefs,homePreferencesReady:true,recommendationCatalogGeneration:1,recommendationIncludeAnime:true,recommendationAudioMode:'all',recommendationSubtitlesMode:'all',recommendationWatchMode:'all',
    retainedOrder:null,registryIdentity:()=> 'synthetic',catalogFullKey:()=> 'proposals',homeViewSaved:()=>({rails:new Map([[key,{mode}]])}),
    partialCurrent:s=>s===state&&!committed&&!denied,partialStartup:async()=>{const p=await reader.startup();return {...p,metadata:{...p.metadata,carouselRules:prefs}};},
    unitedSessionAlive:()=>!denied,authorizedProposalOrder:()=>null,compactId:x=>x,SHELF_LIMIT:10,own,

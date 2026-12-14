@@ -1,5 +1,7 @@
 using Microsoft.Data.Sqlite;
 using System.Text;
+using System.Buffers.Binary;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace MisioFlix.United.Development;
@@ -457,14 +459,47 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
     // are traversed; no full row, private payload or MAL archive is read
     // for the discarded members. Bounded even for a sparse huge universe.
     internal static string RandomRank(string seed,Guid id)=>ProjectionRowCodec.Hash(seed+":"+id.ToString("N"));
+    // SHA-256's unsigned big-endian words compare exactly like the old
+    // lowercase hex string. Keep only the best K ranks in a max heap;
+    // no per-member hash strings and no whole-membership sort buffer.
+    private readonly record struct RandomRankKey(ulong A,ulong B,ulong C,ulong D,Guid Id):IComparable<RandomRankKey>
+    {
+        public int CompareTo(RandomRankKey other)
+        {
+            int c=A.CompareTo(other.A);if(c!=0)return c;
+            c=B.CompareTo(other.B);if(c!=0)return c;
+            c=C.CompareTo(other.C);if(c!=0)return c;
+            c=D.CompareTo(other.D);if(c!=0)return c;
+            return string.CompareOrdinal(Id.ToString("N"),other.Id.ToString("N"));
+        }
+    }
+    internal static Guid[] SelectRandomPrefix(IEnumerable<Guid> ids,string seed,int limit,CancellationToken cancel)
+    {
+        if(!GuidN(seed)||limit<1||limit>LatestPreviewLimit)throw new ArgumentException("Invalid random prefix");
+        var best=new PriorityQueue<Guid,RandomRankKey>(limit,Comparer<RandomRankKey>.Create((a,b)=>b.CompareTo(a)));
+        Span<byte> input=stackalloc byte[65];Span<byte> digest=stackalloc byte[32];Span<char> idText=stackalloc char[32];
+        Encoding.ASCII.GetBytes(seed.AsSpan(),input);input[32]=(byte)':';
+        foreach(var id in ids)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(!id.TryFormat(idText,out int written,"N")||written!=32)throw new InvalidDataException("Invalid random identity");
+            for(int i=0;i<32;i++)input[33+i]=(byte)idText[i];
+            SHA256.HashData(input,digest);
+            var rank=new RandomRankKey(BinaryPrimitives.ReadUInt64BigEndian(digest),BinaryPrimitives.ReadUInt64BigEndian(digest[8..]),
+                BinaryPrimitives.ReadUInt64BigEndian(digest[16..]),BinaryPrimitives.ReadUInt64BigEndian(digest[24..]),id);
+            if(best.Count<limit)best.Enqueue(id,rank);
+            else if(best.TryPeek(out _,out var worst)&&rank.CompareTo(worst)<0)best.EnqueueDequeue(id,rank);
+        }
+        var result=new Guid[best.Count];
+        for(int i=result.Length-1;i>=0;i--)result[i]=best.Dequeue();
+        return result;
+    }
     private static Guid[]? ReadRandomPreview(SqliteConnection db,SqliteTransaction tx,Scope scope,SliceStamp slice,
         ViewReadStamp stamp,string key,int limit,string seed,CancellationToken cancel)
     {
         var ids=ReadViewIds(db,tx,scope,slice,stamp,key,0,RandomMemberLimit+1,cancel);
         if(ids.Length>RandomMemberLimit)return null;
-        return ids.Select(id=>{cancel.ThrowIfCancellationRequested();return (Id:id,Rank:RandomRank(seed,id));})
-            .OrderBy(x=>x.Rank,StringComparer.Ordinal).ThenBy(x=>x.Id.ToString("N"),StringComparer.Ordinal)
-            .Take(limit).Select(x=>x.Id).ToArray();
+        return SelectRandomPrefix(ids,seed,limit,cancel);
     }
     // Rank only the requested shelf using the ordinary membership index.
     private static Guid[]? ReadUnsealedLibraryPreview(SqliteConnection db,SqliteTransaction tx,Scope scope,string key,int limit,string context,CancellationToken cancel)
@@ -533,9 +568,7 @@ SELECT p.item,json_type(s.json,'$.date_added'),json_extract(s.json,'$.date_added
         if(members is null||members.Length>RandomMemberLimit||members.Length>slice.Anchor.Count||
            members.Any(id=>!GuidN(id))||members.Distinct(StringComparer.Ordinal).Count()!=members.Length)return null;
         if(seed is not null)
-            return members.Select(id=>{cancel.ThrowIfCancellationRequested();var g=Guid.ParseExact(id,"N");return (Id:g,Rank:RandomRank(seed,g));})
-                .OrderBy(x=>x.Rank,StringComparer.Ordinal).ThenBy(x=>x.Id.ToString("N"),StringComparer.Ordinal)
-                .Take(limit).Select(x=>x.Id).ToArray();
+            return SelectRandomPrefix(members.Select(id=>Guid.ParseExact(id,"N")),seed,limit,cancel);
         // Only rank facts for members of this shelf, not entire JSON rows.
         // json_each avoids one query per ID and SQLite's variable limit.
         const string sql="""

@@ -127,6 +127,32 @@ internal static class ProjectionViewTests
         Check(Read(recent with {RequireWholeView=true},genre,0,10,revision) is null&&
             Read(recent with {VerifyAsync=(p,c)=>Task.FromResult(false)},genre,0,10,revision) is null,"history rank requires live unrestricted authorization");
         const string seed="0123456789abcdef0123456789abcdef";
+        // Compare the bounded heap with the previous exact ranking at the
+        // real maximum membership size; report allocations, not a flaky
+        // wall-clock threshold. No new database or durable ranking index.
+        var largeIds=Enumerable.Range(1,EngineStore.RandomMemberLimit).Select(i=>new Guid(i,0,0,new byte[8])).ToArray();
+        Guid[] Previous()=>largeIds.Select(id=>(Id:id,Rank:EngineStore.RandomRank(seed,id)))
+            .OrderBy(x=>x.Rank,StringComparer.Ordinal).ThenBy(x=>x.Id.ToString("N"),StringComparer.Ordinal)
+            .Take(25).Select(x=>x.Id).ToArray();
+        _=Previous();_=EngineStore.SelectRandomPrefix(largeIds,seed,25,CancellationToken.None);
+        long before=GC.GetAllocatedBytesForCurrentThread();var sw=System.Diagnostics.Stopwatch.StartNew();
+        var reference=Previous();sw.Stop();double oldSeconds=sw.Elapsed.TotalSeconds;
+        long oldBytes=GC.GetAllocatedBytesForCurrentThread()-before;
+        before=GC.GetAllocatedBytesForCurrentThread();sw.Restart();
+        var bounded=EngineStore.SelectRandomPrefix(largeIds,seed,25,CancellationToken.None);sw.Stop();double newSeconds=sw.Elapsed.TotalSeconds;
+        long newBytes=GC.GetAllocatedBytesForCurrentThread()-before;
+        Check(reference.SequenceEqual(bounded)&&EngineStore.SelectRandomPrefix(largeIds.Reverse(),seed,10,CancellationToken.None)
+            .SequenceEqual(reference.Take(10)),"bounded random prefix exact at maximum membership");
+        Check(EngineStore.SelectRandomPrefix(Array.Empty<Guid>(),seed,10,CancellationToken.None).Length==0&&
+            EngineStore.SelectRandomPrefix(largeIds.Take(3),seed,25,CancellationToken.None).Length==3,"bounded random empty and short membership");
+        using(var cancelled=new CancellationTokenSource())
+        {
+            cancelled.Cancel();bool rejected=false;
+            try{EngineStore.SelectRandomPrefix(largeIds,seed,25,cancelled.Token);}catch(OperationCanceledException){rejected=true;}
+            Check(rejected,"bounded random observes cancellation");
+        }
+        Check(newBytes<oldBytes,"bounded random allocates less than old rank materialization");
+        Console.WriteLine("MF_RANDOM_PREFIX_BENCH "+JsonSerializer.Serialize(new{members=largeIds.Length,limit=25,oldSeconds,newSeconds,oldBytes,newBytes}));
         var randomAuth=auth with {RandomSeed=seed};
         var expectedRandom=expected.OrderBy(id=>EngineStore.RandomRank(seed,id),StringComparer.Ordinal)
             .ThenBy(id=>id.ToString("N"),StringComparer.Ordinal).Take(25).ToArray();

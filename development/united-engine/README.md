@@ -448,3 +448,6 @@ F.4c: mobilny test zimnego urządzenia wykonujemy na katalogu przygotowanym zwyk
 Podczas startu przeglądarki pojedyncze HTTP 409 może wynikać z równoczesnej zmiany zapisanej projekcji. Wspólny odczyt startowy dopuszcza dwa krótkie ponowienia (100 i 250 ms), bez ponawiania 401/403, bez zmiany uprawnień i bez wydłużenia istniejącego limitu oczekiwania na pełną synchronizację.
 
 Próba podglądu propozycji jest przypisana do konkretnej generacji widoku. Ponowne zainicjowanie po zmianie języków lub bibliotek usuwa tylko poprzednią próbę propozycji, nie wspólny odczyt startowy ani kolejkę bibliotek. Diagnostyka eksperymentalna rejestruje jedynie etap i liczby, bez identyfikatorów i danych prywatnych.
+
+### Wydajność jednej bazy: losowa pierwsza strona
+Obie ścieżki rankingu (przygotowana i autorytatywna) używają tej samej ograniczonej kolejki priorytetowej. Przeglądamy identyfikatory członkostwa, zachowujemy tylko 10/25 najlepszych skrótów binarnych SHA-256, bez materializacji tekstowych rankingów całej karuzeli. Dokładna kolejność i rozszerzenie strony pozostają zgodne z dotychczasowym algorytmem. Test 50 000 członków porównuje wynik i alokacje; nie dodajemy tabel, checkpointów ani osobnego źródła danych.
