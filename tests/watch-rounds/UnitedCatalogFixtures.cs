@@ -13,27 +13,38 @@ internal static class UnitedCatalogFixtures
     {
         var store=new UnitedCatalogStore(Path.Combine(directory,"united-page-fixture"));var server=Guid.NewGuid();
         var a=new UnitedCatalogScope(server,Guid.NewGuid());var b=new UnitedCatalogScope(server,Guid.NewGuid());
-        var library=Guid.NewGuid();var otherLibrary=Guid.NewGuid();var lib=library.ToString("N");var other=otherLibrary.ToString("N");
+        var library=Guid.NewGuid();var otherLibrary=Guid.NewGuid();var collections=Guid.NewGuid();var lib=library.ToString("N");var other=otherLibrary.ToString("N");var boxes=collections.ToString("N");
         const int n=2400;
         UnitedCatalogProjection Project(UnitedCatalogScope scope,int rating)
         {
-            var header=JsonSerializer.SerializeToElement(new{schemaVersion=1,server=server.ToString("N"),profile=scope.Profile.ToString("N"),malAccount=0,languageRevision="1",coverage=new[]{"media"},legacyLibraries=Array.Empty<string>(),libraries=new[]{new{id=lib,name="Film",category="movies"},new{id=other,name="Inne",category="movies"}}});
+            var header=JsonSerializer.SerializeToElement(new{schemaVersion=1,server=server.ToString("N"),profile=scope.Profile.ToString("N"),malAccount=0,languageRevision="1",coverage=new[]{"media"},legacyLibraries=Array.Empty<string>(),libraries=new[]{new{id=lib,name="Film",category="movies"},new{id=other,name="Inne",category="movies"},new{id=boxes,name="Kolekcje",category="collections"}}});
             var rows=Enumerable.Range(1,n).Select(i=>{
                 var id=new Guid(i,0,0,new byte[8]).ToString("N");var membership=i%2==0?lib:other;
                 return JsonSerializer.SerializeToElement(new{id,type="Movie",nativeType="Movie",anime=false,title="Film "+i,date_added=new DateTime(2020,1,1).AddMinutes(i).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),library_ids=new[]{membership},shelf_ids=new[]{membership},rating,card=new{id,type="Movie",title="Film "+i,anime=false,userRating=rating}});
             }).ToArray();
-            return new(scope,header,rows,new Probe());
+            var boxRows=Enumerable.Range(1,12).Select(i=>{
+                var id=new Guid(i+10000,0,0,new byte[8]).ToString("N");
+                var membership=i%2==0?new[]{boxes}:Array.Empty<string>();
+                return JsonSerializer.SerializeToElement(new{id,type="BoxSet",nativeType="BoxSet",anime=false,title="Kolekcja "+i,date_added=new DateTime(2020,1,1).AddMinutes(i).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),library_ids=membership,shelf_ids=membership,card=new{id,type="BoxSet",title="Kolekcja "+i,anime=false,collectionCount=i}});
+            });
+            return new(scope,header,rows.Concat(boxRows).ToArray(),new Probe());
         }
         void Check(bool success,string error){if(!success)throw new Exception("United latest page: "+error);}
         var full=await store.ExchangeAsync(a,1,null,_=>Task.FromResult(Project(a,7)),default);
         await store.ExchangeAsync(b,1,null,_=>Task.FromResult(Project(b,9)),default);
         store.ClearBaselines();
-        var expected=full.Changed.Where(e=>{using var doc=JsonDocument.Parse(e.Json);return doc.RootElement.GetProperty("shelf_ids")[0].GetString()==lib;})
+        var expected=full.Changed.Where(e=>{using var doc=JsonDocument.Parse(e.Json);return doc.RootElement.GetProperty("shelf_ids").EnumerateArray().Any(x=>x.GetString()==lib);})
             .OrderByDescending(e=>{using var doc=JsonDocument.Parse(e.Json);return doc.RootElement.GetProperty("date_added").GetString();},StringComparer.Ordinal).ThenBy(e=>e.Id,StringComparer.Ordinal).ToArray();
         var sw=System.Diagnostics.Stopwatch.StartNew();var page=store.ReadLatestLibraryPage(a,library,10,default);sw.Stop();double seconds=sw.Elapsed.TotalSeconds;
         Check(page is not null&&page.Revision==full.Revision&&page.HasMore&&page.Rows.Length==11&&page.Rows.SequenceEqual(expected.Take(11)),"exact first page plus lookahead");
         var expanded=store.ReadLatestLibraryPage(a,library,25,default);
         Check(expanded is not null&&expanded.Rows.SequenceEqual(expected.Take(26))&&expanded.Rows.Take(10).SequenceEqual(page!.Rows.Take(10)),"exact extension");
+        var globalExpected=full.Changed.Where(e=>{using var doc=JsonDocument.Parse(e.Json);return doc.RootElement.GetProperty("type").GetString()=="BoxSet";})
+            .OrderByDescending(e=>{using var doc=JsonDocument.Parse(e.Json);return doc.RootElement.GetProperty("date_added").GetString();},StringComparer.Ordinal).ThenBy(e=>e.Id,StringComparer.Ordinal).ToArray();
+        var globalPage=store.ReadLatestLibraryPage(a,null,10,default);
+        Check(globalPage is not null&&globalPage.HasMore&&globalPage.Rows.SequenceEqual(globalExpected.Take(11)),"global collections page");
+        var physicalPage=store.ReadLatestLibraryPage(a,collections,10,default);
+        Check(physicalPage is not null&&!physicalPage.HasMore&&physicalPage.Rows.SequenceEqual(globalExpected.Where(e=>{using var doc=JsonDocument.Parse(e.Json);return doc.RootElement.GetProperty("shelf_ids").EnumerateArray().Any(x=>x.GetString()==boxes);})),"physical collections page");
         var privatePage=store.ReadLatestLibraryPage(b,library,10,default);
         Check(privatePage is not null&&privatePage.Rows.All(e=>{using var row=JsonDocument.Parse(e.Json);return row.RootElement.GetProperty("rating").GetInt32()==9;}),"private profile");
         Check(store.ReadLatestLibraryPage(a,Guid.NewGuid(),10,default) is null&&store.ReadLatestLibraryPage(new(server,Guid.NewGuid()),library,10,default) is null&&store.ReadLatestLibraryPage(a,library,26,default) is null,"unknown scope and bounds");

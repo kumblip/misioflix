@@ -2300,11 +2300,14 @@
     return new Promise((resolve,reject)=>{unitedPageQueue.push({read,resolve,reject});drainUnitedPages();});
   }
   function unitedLatestEligible(row){
-    return !row.filtered&&validId(row.lib.id)&&['movies','series','mixed','anime'].includes(row.lib.category);
+    return !row.filtered&&(row.lib.id==='collections'||validId(row.lib.id)&&['movies','series','mixed','anime','collections'].includes(row.lib.category));
+  }
+  function unitedFirstPagePath(row){
+    return (row.lib.id==='collections'?'/home/collections?':'/home/shelf?libraryId='+encodeURIComponent(row.lib.id)+'&')+'mode=latest&startIndex=0&limit='+SHELF_LIMIT;
   }
   function reconcileUnitedFirstPage(row,state){
     if(!row.unitedPagePending||row.busy||!row.loaded||row.mode!=='latest'||!row.section.isConnected||!state?.store.ready()||state.dirty)return;
-    const data=state.views.read('/home/shelf?libraryId='+encodeURIComponent(row.lib.id)+'&mode=latest&startIndex=0&limit='+SHELF_LIMIT);
+    const data=state.views.read(unitedFirstPagePath(row));
     if(!data)return;
     row.syncScroll=row.scroll.scrollLeft;acceptShelfResponse(row,data,'latest',0);
   }
@@ -2327,7 +2330,7 @@
       if(mutation!==startupSyncMutation||unitedFirstPageState()!==state)return request(path);
       const items=page?.items;
       if(compactId(page?.libraryId)!==compactId(row.lib.id)||page?.mode!=='latest'||page.startIndex!==0||
-        !Array.isArray(items)||items.length>SHELF_LIMIT||items.some(x=>!validId(x?.id)||!['Movie','Series'].includes(x.type))||
+        !Array.isArray(items)||items.length>SHELF_LIMIT||items.some(x=>!validId(x?.id)||(row.lib.category==='collections'?x.type!=='BoxSet':!['Movie','Series'].includes(x.type)))||
         new Set(items.map(x=>compactId(x.id))).size!==items.length||page.nextStartIndex!==items.length||typeof page.hasMore!=='boolean'||page.hasMore&&items.length!==SHELF_LIMIT)return request(path);
       return {...page,unitedPage:true};
     });
@@ -2434,7 +2437,7 @@
       // Before appending anything, rebase a bounded page on the authorized
       // full generation. A different order cannot cause duplicated/skipped tiles.
       if(!reset&&row.unitedPagePending){
-        const first=await request('/home/shelf?libraryId='+encodeURIComponent(row.lib.id)+'&mode=latest&startIndex=0&limit='+SHELF_LIMIT);
+        const first=await request(unitedFirstPagePath(row));
         if(!isCurrent(serial)||!row.section.isConnected)return;
         row.syncScroll=row.scroll.scrollLeft;acceptShelfResponse(row,first,'latest',0);
         if(!row.hasMore)return;

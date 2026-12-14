@@ -82,7 +82,7 @@ public sealed partial class MisioFlixCatalogService
     // The existing shelf API can opt into a small saved page. No full
     // catalogue, source projection or additional persistent cache is built.
     // Native Jellyfin authorizes the selected IDs and their direct library.
-    public async Task<HomeShelfResponse?> ReadUnitedLatestShelfAsync(HttpRequest caller,Guid library,int limit,CancellationToken cancel)
+    public async Task<HomeShelfResponse?> ReadUnitedLatestShelfAsync(HttpRequest caller,Guid? library,int limit,CancellationToken cancel)
     {
         JsonElement? authenticated=null;
         var (origin,auth,uid)=await AuthenticatedUserAsync(caller,cancel,me=>authenticated=me.Clone()).ConfigureAwait(false);
@@ -95,18 +95,18 @@ public sealed partial class MisioFlixCatalogService
         var scope=new UnitedCatalogScope(server,profile);var store=UnitedStore();
         var page=store.ReadLatestLibraryPage(scope,library,limit,cancel);if(page is null)return null;
         var views=await GetHomeLibrariesAsync(origin,auth,uid,cancel).ConfigureAwait(false);
-        var view=views.SingleOrDefault(v=>v.id==library.ToString("N"));
-        if(view is null)throw new UnauthorizedAccessException("Library is not accessible to this user");
-        if(page.Library.Deserialize<HomeLibrary>()!=view||page.LanguageRevision!=_languageIndex.Revision||page.MalAccount!=_mal.LinkedMalAccountId(uid))return null;
+        var view=library is null?null:views.SingleOrDefault(v=>v.id==library.Value.ToString("N"));
+        if(library is not null&&view is null)throw new UnauthorizedAccessException("Library is not accessible to this user");
+        if((library is not null&&page.Library.Deserialize<HomeLibrary>()!=view)||page.LanguageRevision!=_languageIndex.Revision||page.MalAccount!=_mal.LinkedMalAccountId(uid))return null;
         var expected=new Dictionary<Guid,string>();var cards=new List<HomeTile>();
-        var category=view.category=="anime"?"anime":"movies";
+        var category=library is null||view?.category=="collections"?"collections":view?.category=="anime"?"anime":"movies";
         foreach(var entry in page.Rows)
         {
             using var json=JsonDocument.Parse(entry.Json);var row=json.RootElement;
             var type=Text(Get(row,"type"));var native=Text(Get(row,"nativeType"));
             // Folder surrogates and collection badges need the normal full
             // relation handling. Do not silently drop them or approximate.
-            if(native!=type||type is not ("Movie" or "Series")||Strings(Get(row,"collection_ids")).Count!=0)return null;
+            if(native!=type||(category=="collections"?type!="BoxSet":type is not ("Movie" or "Series"))||Strings(Get(row,"collection_ids")).Count!=0)return null;
             var card=Get(Get(row,"cardVariants"),category);if(card.ValueKind!=JsonValueKind.Object)card=Get(row,"card");
             var tile=card.ValueKind==JsonValueKind.Object?card.Deserialize<HomeTile>():null;
             if(tile is null||tile.id!=entry.Id||tile.type!=type||tile.anime!=(category=="anime")||
@@ -115,11 +115,25 @@ public sealed partial class MisioFlixCatalogService
         }
         var allowed=await ReadUnitedStartupIdsAsync(origin,auth,uid,expected.Keys,cancel,parent:library).ConfigureAwait(false);
         if(allowed is null||expected.Any(x=>!allowed.TryGetValue(x.Key,out var row)||row.Type!=x.Value||row.Root!=x.Key))return null;
+        // A BoxSet card exposes a child count. Recheck that value using the
+        // caller's native API, without loading or projecting member records.
+        if(category=="collections"&&cards.Count!=0)
+        {
+            var ids=Uri.EscapeDataString(string.Join(',',expected.Keys.Select(x=>x.ToString("N"))));
+            using var live=await GetJsonAsync(origin,$"Items?UserId={Uri.EscapeDataString(uid)}&Ids={ids}&Recursive=true&IncludeItemTypes=BoxSet&CollapseBoxSetItems=false&Fields=ChildCount&EnableUserData=false&EnableImages=false&EnableTotalRecordCount=false&Limit={cards.Count}",auth,cancel).ConfigureAwait(false);
+            var items=Get(live.RootElement,"Items");if(items.ValueKind!=JsonValueKind.Array)return null;
+            var counts=new Dictionary<Guid,int?>();
+            foreach(var item in items.EnumerateArray())
+            {
+                if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||!expected.ContainsKey(id)||Text(Get(item,"Type"))!="BoxSet"||!counts.TryAdd(id,PositiveInt(Get(item,"ChildCount"))))return null;
+            }
+            if(counts.Count!=cards.Count||cards.Any(x=>!counts.TryGetValue(Guid.Parse(x.id),out var count)||count!=x.collectionCount))return null;
+        }
         var finalPolicy=await UnitedStartupPolicyAsync(origin,auth,profile,cancel).ConfigureAwait(false);
         if(finalPolicy!=policy||UnitedSourceClock.Current(profile)!=clock||UnitedSourceClock.Ticket(profile)!=ticket||
             caller.Headers.Authorization.ToString()!=auth||page.MalAccount!=_mal.LinkedMalAccountId(uid)||
             page.LanguageRevision!=_languageIndex.Revision||Plugin.Instance?.Configuration.Enabled!=true||!store.IsDurable(scope,page.Revision))return null;
-        return new(view.id,view.name,"latest",0,page.HasMore,cards.Take(limit).ToList(),Math.Min(cards.Count,limit));
+        return new(view?.id??"collections",view?.name??"Kolekcje","latest",0,page.HasMore,cards.Take(limit).ToList(),Math.Min(cards.Count,limit));
     }
 
     private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null,long? diagnostic=null)

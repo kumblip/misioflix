@@ -248,14 +248,14 @@ END;
     // A small, read-only view over the same durable catalogue. It is not a
     // complete snapshot, a freshness proof or an authorization decision.
     internal sealed record LatestLibraryPage(string Revision,JsonElement Library,string LanguageRevision,int MalAccount,UnitedCatalogEntry[] Rows,bool HasMore);
-    internal LatestLibraryPage? ReadLatestLibraryPage(UnitedCatalogScope scope,Guid library,int limit,CancellationToken cancel)
+    internal LatestLibraryPage? ReadLatestLibraryPage(UnitedCatalogScope scope,Guid? library,int limit,CancellationToken cancel)
     {
         if(scope.Server==Guid.Empty||scope.Profile==Guid.Empty||library==Guid.Empty||limit is <1 or >25)return null;
         try
         {
             cancel.ThrowIfCancellationRequested();if(!File.Exists(DatabasePath))return null;
             using var db=OpenDatabase(false);using var tx=db.BeginTransaction(deferred:true);
-            var server=scope.Server.ToString("N");var profile=scope.Profile.ToString("N");var lib=library.ToString("N");
+            var server=scope.Server.ToString("N");var profile=scope.Profile.ToString("N");var lib=library?.ToString("N")??"";
             string revision,core;
             using(var cmd=Command(db,tx,"SELECT revision,header_json FROM profiles WHERE server=$p0 AND profile=$p1",server,profile))
             using(var r=cmd.ExecuteReader()){if(!r.Read())return null;revision=r.GetString(0);core=r.GetString(1);}
@@ -264,8 +264,8 @@ END;
             if(StringArray(h,"legacyLibraries").Contains(lib)||!h.GetProperty("malAccount").TryGetInt32(out int malAccount))return null;
             var libraries=new JsonArray();ReadDatabaseLibraries(db,tx,server,profile,libraries,cancel);
             var savedLibrary=libraries.SingleOrDefault(x=>x?["id"]?.GetValue<string>()==lib);
-            var category=savedLibrary?["category"]?.GetValue<string>();
-            if(category is not ("movies" or "series" or "mixed" or "anime"))return null;
+            var category=library is null?"collections":savedLibrary?["category"]?.GetValue<string>();
+            if(category is not ("movies" or "series" or "mixed" or "anime" or "collections"))return null;
             var variant=category=="anime"?"anime":"movies";
             // Rank only indexed members and return one extra ID for pagination.
             // JSON rows and their relationships are reconstructed only below.
@@ -280,8 +280,18 @@ WHERE r.server=$p0 AND r.profile=$p1 AND r.kind='shelf_ids' AND r.target=$p2
 ORDER BY COALESCE(json_extract(s.json,'$.date_added'),'') COLLATE BINARY DESC,p.item COLLATE BINARY
 LIMIT $p5
 """;
+            // BoxSets use the same stored rows, without reconstructing their members.
+            const string boxSql="""
+SELECT p.item FROM profile_items p
+JOIN shared_items s ON s.server=p.server AND s.item=p.item AND s.content_hash=p.shared_hash
+WHERE p.server=$p0 AND p.profile=$p1 AND json_extract(s.json,'$.type')='BoxSet'
+ AND json_type(p.personal_json,'$.card')='object'
+ AND ($p2='' OR EXISTS(SELECT 1 FROM profile_relations r WHERE r.server=p.server AND r.profile=p.profile AND r.item=p.item AND r.kind='shelf_ids' AND r.target=$p2))
+ORDER BY COALESCE(json_extract(s.json,'$.date_added'),'') COLLATE BINARY DESC,p.item COLLATE BINARY
+LIMIT $p3
+""";
             var ids=new List<string>(limit+1);
-            using(var cmd=Command(db,tx,rankedSql,server,profile,lib,variant,category=="anime"?1:0,limit+1))
+            using(var cmd=category=="collections"?Command(db,tx,boxSql,server,profile,lib,limit+1):Command(db,tx,rankedSql,server,profile,lib,variant,category=="anime"?1:0,limit+1))
             using(var r=cmd.ExecuteReader())while(r.Read()){cancel.ThrowIfCancellationRequested();ids.Add(r.GetString(0));}
             Require(ids.All(GuidN)&&ids.Distinct(StringComparer.Ordinal).Count()==ids.Count,"Invalid United page ranking");
             var selected=ids.ToArray();var relations=ReadRelations(db,tx,server,profile,cancel,selected);
@@ -294,7 +304,7 @@ LIMIT $p5
                 var json=JoinRow(common,RestoreRelations(r.GetString(4),relations.GetValueOrDefault(id)));
                 Require(Digest(json)==rowHash,"Invalid United personal record");
                 using var row=JsonDocument.Parse(json);var e=row.RootElement;
-                Require(Field(e,"id")==id&&StringArray(e,"shelf_ids").Contains(lib)&&StringArray(e,"library_ids").Contains(lib),"Invalid United page membership");
+                Require(Field(e,"id")==id&&(library is null?Field(e,"type")=="BoxSet":StringArray(e,"shelf_ids").Contains(lib)&&StringArray(e,"library_ids").Contains(lib)),"Invalid United page membership");
                 rows.Add(id,new(id,rowHash,json));
             }
             Require(rows.Count==selected.Length,"Incomplete United page");

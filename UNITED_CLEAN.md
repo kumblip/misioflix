@@ -29,3 +29,6 @@ Istniejący indeks carousel_members wybiera maksymalnie 26 identyfikatorów (25 
 
 ## Pierwsza karuzela na stronie głównej
 Zimna lista bibliotek korzysta z istniejącego /home/libraries, zamiast czekać na całą generację. Pierwsze strony nieprzefiltrowanych karuzel latest mogą korzystać z selektywnego odczytu (maksymalnie trzy jednocześnie). Kolejne karuzele nie mają limitu liczby i nie czekają na zamknięcie partii. 409 wraca do dotychczasowej synchronizacji; odmowa dostępu nie jest obchodzona. Wczesny wynik nie jest zapisywany jako katalog ani zachowywany jako zweryfikowana karuzela. Po synchronizacji pierwsza strona jest uzgadniana z istniejącym odczytem; paginacja najpierw uzgadnia kolejność. Inne sortowania, kolekcje, filtry i ciepła ścieżka pozostają bez zmian. Nie deklarujemy jeszcze pomiaru czasu pierwszego plakatu.
+
+## Selektywne kolekcje (latest)
+Ta sama metoda SQLite obsługuje BoxSet globalnie i w rzeczywistej bibliotece kolekcji. Wybiera tylko pierwszą stronę oraz jedną pozycję lookahead. Natywny Jellyfin potwierdza dostęp do ID, zakres biblioteki (jeśli dotyczy) i aktualną liczbę elementów kolekcji; przy niezgodności wracamy do dotychczasowego odczytu. Nie hydratyzujemy rekordów członków kolekcji. Istniejące /home/collections i /home/shelf z unitedPage=true, bez nowych tabel i endpointów. Losowanie i filtrowanie pozostają bez zmian.

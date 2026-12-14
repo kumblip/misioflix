@@ -91,4 +91,25 @@ function verifyTitles(state,allowed,forbidden=[]){
  assert.ok(!denied.data?.items);
  await req(shelf(a,10),{token:limited.token,accept:[409]});
  console.log('MF_CLEAN_LIVE_SHELF '+JSON.stringify({results,restrictedDenied:true,fullRows:initial.state.entries.size}));
+ // Create collections only after ordinary movie pages were checked: their
+ // existing collection badges deliberately require the normal fallback.
+ const movieIds=list.slice(0,4).map(x=>x.Id);
+ for(let i=0;i<2;i++){
+  const q=new URLSearchParams({Name:'MF Collection '+i,Ids:movieIds.slice(i*2,i*2+2).join(',')});
+  await post('/Collections?'+q,undefined,admin.token);
+ }
+ await wait('two collections',async()=>{const r=await req('/Items?Recursive=true&IncludeItemTypes=BoxSet&UserId='+admin.id,{token:admin.token});return r.data?.Items?.length===2;});
+ const withBoxes=await sync(admin,server,null,{fresh:true,label:'collections'});
+ const boxStore=U.create({getSession:()=>({server,profile:admin.id,session:'ci-box'}),transport:async()=>withBoxes.reply.data});
+ await boxStore.open();
+ const boxAdapter=V.create(boxStore),boxPath='/home/collections?mode=latest&startIndex=0&limit=10';
+ const expectedBoxes=boxAdapter.read(boxPath);
+ assert.equal(expectedBoxes.items.length,2);
+ const boxPage=await req('/MisioFlix/api'+boxPath+'&unitedPage=true',{token:admin.token});
+ assert.deepEqual(boxPage.data.items.map(x=>x.id),expectedBoxes.items.map(x=>x.id));
+ assert.equal(boxPage.data.hasMore,false);assert.equal(boxPage.data.nextStartIndex,2);
+ for(let i=0;i<expectedBoxes.items.length;i++)for(const k of Object.keys(expectedBoxes.items[i]))assert.deepEqual(boxPage.data.items[i][k]??null,expectedBoxes.items[i][k]??null,'collection field '+k);
+ await req('/MisioFlix/api'+boxPath+'&unitedPage=true',{token:limited.token,accept:[409]});
+ await req('/MisioFlix/api'+boxPath+'&unitedPage=true',{accept:[401,403]});
+ console.log('MF_CLEAN_LIVE_COLLECTIONS '+JSON.stringify({seconds:boxPage.seconds,rows:boxPage.data.items.length,bytes:boxPage.bytes}));
 })().catch(error=>{console.error(error.stack||error.message);process.exit(1);});
