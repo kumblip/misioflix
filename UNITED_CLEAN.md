@@ -53,3 +53,6 @@ Na zimnym uruchomieniu istniejący /home/watchlist/ready może wcześniej odsło
 
 ## Pełna strona i aktualizacje przyrostowe
 CI uruchamia natywną stronę Jellyfin z wstrzykniętymi zasobami w Chromium (390×844, CPU ×4, opóźnienie 0,040 s, 5 Mb/s). Oddzielny świeży kontekst ma sesję logowania, ale nie bazę IndexedDB; mierzymy pierwsze kafelki, rzeczywisty plakat i pełne kontrolki karuzeli. To emulacja, nie fizyczny telefon. Test prywatnej mutacji porównuje odpowiedź delta z pełnym katalogiem i niezmienionym drugim profilem. W rzeczywistym IndexedDB test liczy operacje zapisu pojedynczej prywatnej zmiany. Dekoder łączy ustalanie zmienionych rekordów z istniejącą pętlą budżetu; wszystkie kontrole relacji, skrótów i formatu pozostają.
+
+## Retencja RAM – trzy godziny aktywności urządzenia
+Odtwarzanie jest aktywnością; operacja synchronizacji lub oczekujący zapis nie przedłuża już retencji o kolejne trzy godziny. Po przekroczeniu terminu pozwalamy aktywnej operacji się skończyć, następnie zwalniamy RAM, również prywatne DTO Kontynuuj oglądanie i listę bibliotek. IndexedDB pozostaje, bez usuwania danych. Następna rzeczywista aktywność ponownie uruchamia istniejącą autoryzację. Test wirtualnego zegara sprawdza termin, przedłużenie przez aktywność, odtwarzanie, kończącą się synchronizację i wznowienie.

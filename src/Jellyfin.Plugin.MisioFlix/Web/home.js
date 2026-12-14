@@ -333,14 +333,19 @@
     clearTimeout(state.idleTimer);if(!unitedSessionAlive(state)||state.expired)return;
     state.idleTimer=setTimeout(()=>{
       if(!unitedSessionAlive(state)||state.expired)return;
-      if(unitedPlayerBusy()||state.pending||state.mutationPromise){state.lastActivity=Date.now();scheduleUnitedIdle(state);return;}
+      if(unitedPlayerBusy()){state.lastActivity=Date.now();scheduleUnitedIdle(state);return;}
+      // A transport or disk operation is not device activity. Let an in-flight
+      // exchange finish, but do not grant it another three hours of RAM.
+      if(state.pending||state.mutationPromise){scheduleUnitedIdle(state);return;}
       if(Date.now()-state.lastActivity<UNITED_IDLE_MS){scheduleUnitedIdle(state);return;}
       // Do not delete the durable IndexedDB base. Discard its RAM references
       // and the old view adapters; a real user action reopens it with auth.
       state.expired=true;stopUnitedStream(state);clearTimeout(state.timer);clearTimeout(state.mutationTimer);
       if(activeSearch)closeSearch();closeOwnLibraryPage();unmountHome();clearRetainedHome();
       clearSharedMetadata();clearSharedPosters();clearRecommendationCardCache();invalidateWatchIndex(true);
-      historyIndexCache=null;carouselFactsCache=null;watchlistCache=null;clearFinishFacts();state.store.invalidateAccess();state.views=window.MisioFlixUnitedViews.create(state.store);
+      historyIndexCache=null;carouselFactsCache=null;watchlistCache=null;clearFinishFacts();
+      resumeData={items:[],hidden:[]};librariesCache=[];
+      state.store.invalidateAccess();state.views=window.MisioFlixUnitedViews.create(state.store);
       state.last=0;state.reconciliationPending=false;state.wasReady=false;state.sourceRevision=null;state.accessRevision=null;state.latestSignal=null;state.malApplied=null;state.dirty=false;state.pendingIds=null;state.pendingHeader=false;state.pendingLibraries=null;state.pendingWatch=false;
       blockUnitedPresentation(false);
     },Math.max(1000,UNITED_IDLE_MS-(Date.now()-state.lastActivity)));
