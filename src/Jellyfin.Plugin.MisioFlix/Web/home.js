@@ -502,10 +502,24 @@
     if(!partialCurrent(state))return null;
     if(!state.partialStart){
       const reader=state.partial;
-      state.partialStart=reader.startup().then(p=>partialCurrent(state)&&state.partial===reader&&(!p.reconciliationPending||p.previewOnly===true)?p:null).catch(error=>{
-        if(/^HTTP (401|403)$/.test(error.message))throw error;
+      // A concurrent startup publication can invalidate a read between
+      // its SQLite snapshot and native authorization. One shared, bounded
+      // retry window avoids permanently discarding the fast path on a
+      // transient 409. Never retry access denial or a superseded session.
+      state.partialStart=(async()=>{
+        for(const delay of [0,100,250]){
+          if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
+          if(!partialCurrent(state)||state.partial!==reader)return null;
+          try{
+            const p=await reader.startup();
+            return partialCurrent(state)&&state.partial===reader&&(!p.reconciliationPending||p.previewOnly===true)?p:null;
+          }catch(error){
+            if(/^HTTP (401|403)$/.test(error.message))throw error;
+            if(error.message!=='HTTP 409')return null;
+          }
+        }
         return null;
-      });
+      })();
     }
     const p=await state.partialStart;if(!p)state.startupGate?.release('no-preview');return partialCurrent(state)?p:null;
   }

@@ -35,7 +35,7 @@ function verifyTitles(state,allowed,forbidden=[]){
  for(const prefix of forbidden)assert.ok(!titles.some(t=>t.startsWith('MF Fixture '+prefix+' ')),'restricted title leaked');
 }
 async function liveWeb(user,label,context,first=false,early=false){
- const page=await context.newPage();const errors=[],syncs=[],network=[],syncRequests=[];
+ const page=await context.newPage();const errors=[],syncs=[],network=[],syncRequests=[],partialRequests=[];
  let releaseSync=()=>{},heldSync=false,earlyMarks=null,gateTimer=null;
  if(early){
   // Hold real full-catalog requests, not the independent small reads.
@@ -49,7 +49,10 @@ async function liveWeb(user,label,context,first=false,early=false){
  }
  page.on('pageerror',e=>{const stack=String(e.stack||e).split('\n').slice(0,9).join('\n').replace(/https?:\/\/[^/\s]+/g,'[origin]').replace(/\?[^)\s]+/g,'');errors.push(stack.slice(0,1800));console.log('MF_LIVE_WEB_ERROR '+JSON.stringify({label,stack:stack.slice(0,1800)}));});
  page.on('response',r=>{const p=new URL(r.url()).pathname;if(p.endsWith(syncPath))syncs.push(r.status());if(p.includes('/MisioFlix/')||p.endsWith('/Users/Me')||p.endsWith('/System/Info/Public'))network.push({path:p,status:r.status()});});
- page.on('request',r=>{if(new URL(r.url()).pathname===syncPath&&r.method()==='POST'){try{const b=r.postDataJSON();syncRequests.push({revision:typeof b.revision==='string'&&b.revision.length===64,startup:b.startup===true,fresh:b.fresh===true});}catch{syncRequests.push({invalid:true});}}});
+ page.on('request',r=>{const p=new URL(r.url()).pathname;
+  if(p===syncPath&&r.method()==='POST'){try{const b=r.postDataJSON();syncRequests.push({revision:typeof b.revision==='string'&&b.revision.length===64,startup:b.startup===true,fresh:b.fresh===true});}catch{syncRequests.push({invalid:true});}}
+  if(p===partialPath&&r.method()==='POST'){try{const b=r.postDataJSON();partialRequests.push({kind:b.kind,revision:typeof b.revision==='string',ids:b.ids===null,key:b.key===null});}catch{partialRequests.push({invalid:true});}}
+ });
  // Seed only Jellyfin's ordinary saved session using a real token issued
  // by AuthenticateByName. Do not stub the ApiClient, DOM or HTTP responses.
  await page.addInitScript(({first,origin,server,user})=>{
@@ -105,7 +108,19 @@ async function liveWeb(user,label,context,first=false,early=false){
   else assert.equal(syncRequests[0].revision,true,'reload must validate a persisted revision, not silently download a new full catalog');
   assert.equal(errors.length,0,'unexpected browser exception');
   console.log('MF_LIVE_WEB '+JSON.stringify({label,readyAt,firstCard,firstPoster,proposalCards,libraryCards:libraryMarks,stats:await page.evaluate(()=>window.MisioFlixUnitedStats()),syncs,syncRequests}));
- }catch(e){releaseSync();await diagnose();throw e;}finally{releaseSync();}
+ }catch(e){
+  if(early){
+   // Compare the actual browser client header format against the direct
+   // CI client after a refused browser start. Never log the token.
+   try{
+    const browserAuth='MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-home", Version="0.4.29", Token="'+user.token+'"';
+    const body={kind:'startup',revision:null,ids:null,key:null};
+    const direct=await req(partialPath,{method:'POST',token:user.token,body,accept:[200,409],headers:{Authorization:browserAuth}});
+    console.log('MF_LIVE_EARLY_REFUSAL '+JSON.stringify({partialRequests,browserHeaderReplay:direct.status}));
+   }catch(error){console.log('MF_LIVE_EARLY_REFUSAL '+JSON.stringify({partialRequests,replayFailed:true}));}
+  }
+  releaseSync();await diagnose();throw e;
+ }finally{releaseSync();}
  // Flush real IndexedDB writes before reloading the document.
  // A native UI transition or source notice may abort the current flight.
  // Retry ONLY a superseded AbortError, never a storage failure, and still
