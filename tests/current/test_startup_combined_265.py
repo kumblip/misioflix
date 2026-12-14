@@ -5,9 +5,14 @@ C=(R/'Services/MisioFlixCatalogService.cs').read_text(); A=(R/'Controllers/Misio
 class StartupCombined265(unittest.TestCase):
  def test_shared_import_only_after_complete_global_authenticated_projection(self):
   b=C.split('public async Task<CatalogResponse> ReadForAuthenticatedUserAsync',1)[1].split('// An unknown/incomplete index',1)[0]
-  self.assertLess(b.index('"Users/Me"'),b.index('includeWatchlist && light && !libraryId.HasValue && !carouselFacts && !watchlistMapping'))
-  self.assertLess(b.index('start = checked(start + received)'),b.index('ImportMalWatchlistAsync(caller, userId, uid, cancel, response)'))
-  self.assertIn('var uid = Guid.Parse(userId)',b);self.assertIn('_history.ReadWatchlist(uid)',b)
+  self.assertNotIn('includeWatchlist',C);self.assertNotIn('StartupWatchlist',C)
+  self.assertNotIn('ImportMalWatchlistAsync',b)
+  self.assertLess(b.index('"Users/Me"'),b.index('start = checked(start + received)'))
+  u=(R/'Services/MisioFlixUnitedCatalog.cs').read_text().split('private async Task<UnitedCatalogProjection> BuildUnitedProjectionAsync',1)[1]
+  self.assertLess(u.index('ReadForAuthenticatedUserAsync(caller,ct,carouselFacts:true,united:capture)'),u.index('ImportMalWatchlistAsync(caller,uid,scope.Profile,ct'))
+  self.assertLess(u.index('if(capture.Profile!=scope.Profile'),u.index('ImportMalWatchlistAsync(caller,uid,scope.Profile,ct'))
+  self.assertLess(u.index('ImportMalWatchlistAsync(caller,uid,scope.Profile,ct'),u.index('_history.ReadWatchlist(scope.Profile)'))
+  self.assertIn('catch(WatchlistImportBusyException) { throw new InvalidOperationException',u)
   route=A.split('[HttpPost("api/catalog/united/sync")]',1)[1].split('public sealed record CachedShelfAccessRequest',1)[0]
   for term in ('[Authorize]','private, no-store','ReadUnitedCatalogAsync'):self.assertIn(term,route)
  def test_standalone_import_and_fresh_scope_preserved(self):

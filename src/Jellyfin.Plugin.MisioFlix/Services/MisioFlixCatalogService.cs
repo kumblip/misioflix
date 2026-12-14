@@ -185,7 +185,7 @@ public sealed partial class MisioFlixCatalogService
         finally { HomePreferencesGate.Release(); }
     }
 
-    public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, Guid? libraryId = null, bool light = false, bool carouselFacts = false, bool watchlistMapping = false, IReadOnlySet<Guid>? watchlistRoots = null, bool includeWatchlist = false, IReadOnlySet<int>? watchlistPlanIds = null, IReadOnlySet<Guid>? watchlistRelevantRoots = null, UnitedCapture? united = null, Guid? targetItem = null)
+    public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(HttpRequest caller, CancellationToken cancel, Guid? libraryId = null, bool light = false, bool carouselFacts = false, bool watchlistMapping = false, IReadOnlySet<Guid>? watchlistRoots = null, IReadOnlySet<int>? watchlistPlanIds = null, IReadOnlySet<Guid>? watchlistRelevantRoots = null, UnitedCapture? united = null, Guid? targetItem = null)
     {
         // A complete catalogue is produced only through United. Targeted details
         // and the MAL watchlist mapping are not independent catalogue snapshots.
@@ -637,30 +637,7 @@ public sealed partial class MisioFlixCatalogService
         var mediaGenres = result.Where(x => !x.anime).SelectMany(x => x.genres)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(x => x, StringComparer.CurrentCultureIgnoreCase).ToArray();
-        var response = new CatalogResponse(result, new GenreSets(animeGenres, mediaGenres), languageSnapshot.Revision);
-        // Reuse only this request's complete authorized light projection, never
-        // a persisted catalog or a permission result from another request.
-        if (includeWatchlist && light && !libraryId.HasValue && !carouselFacts && !watchlistMapping)
-        {
-            var uid = Guid.Parse(userId);
-            var measure = MisioFlixDiagnostics.Begin("watchlist");
-            var started = measure.HasValue && catalogDiagnostic == measure && catalogStarted != 0
-                ? catalogStarted : System.Diagnostics.Stopwatch.GetTimestamp();
-            try
-            {
-                await ImportMalWatchlistAsync(caller, userId, uid, cancel, response).ConfigureAwait(false);
-                response = response with { StartupWatchlist = _history.ReadWatchlist(uid) };
-                if (measure is long gen) MisioFlixDiagnostics.Complete("watchlist", gen, System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds, false);
-            }
-            catch (OperationCanceledException) { if (measure is long gen) MisioFlixDiagnostics.Cancel("watchlist", gen); throw; }
-            catch (WatchlistImportBusyException) { if (measure is long gen) MisioFlixDiagnostics.Cancel("watchlist", gen); }
-            catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or UnauthorizedAccessException or InvalidOperationException)
-            {
-                // Failure must not hide proposals; client uses ordinary watchlist route.
-                if (measure is long gen) MisioFlixDiagnostics.Complete("watchlist", gen, 0, true);
-            }
-        }
-        return response;
+        return new CatalogResponse(result, new GenreSets(animeGenres, mediaGenres), languageSnapshot.Revision);
     }
 
     // An unknown/incomplete index entry is not proof of original-language audio.
@@ -3428,12 +3405,7 @@ public sealed partial class MisioFlixCatalogService
 }
 
 public sealed record GenreSets(string[] anime, string[] media);
-public sealed record CatalogResponse(List<CatalogItem> items, GenreSets genres, string languageRevision = "0")
-{
-    // Internal authenticated scope, never returned as part of the JSON protocol.
-    [System.Text.Json.Serialization.JsonIgnore]
-    internal Dictionary<Guid,DateTimeOffset>? StartupWatchlist { get; init; }
-}
+public sealed record CatalogResponse(List<CatalogItem> items, GenreSets genres, string languageRevision = "0");
 
 public sealed class CatalogItem
 {
