@@ -4638,7 +4638,8 @@
           virtual=ownLibraryWindow(grid,more,status,alive,
             (ids,signal)=>listingCards(ids,()=>alive()&&!signal.aborted),
             ()=>{virtual.reset([]);status.textContent='Brak dostępu do pozycji.';},
-            {metric:'listing',maxAge:RECOMMENDATION_CARD_TTL_MS,
+            {metric:'listing',maxAge:45000, // existing virtual window, not a second catalog
+
               render:(item,poster)=>{const card=recentMode?historyCard(item,true,poster):renderPreparedCard(item,false,poster);card.classList.add('mf-home-genre-card');return card;},
               afterMount:recentMode?()=>globalThis.window?.MisioFlixPaintSearchHistory?.():null});
           virtual.reset(unique);return;
