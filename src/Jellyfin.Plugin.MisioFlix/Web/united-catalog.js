@@ -12,6 +12,18 @@
   const need=(v,msg)=>{if(!v)throw Error(msg);};
   const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
   const frozen=x=>{if(x&&typeof x==='object'&&!Object.isFrozen(x)){for(const v of Object.values(x))frozen(v);Object.freeze(x);}return x;};
+  // JSON.parse without a reviver produces an exclusively owned, acyclic
+  // graph. Avoid repeated Object.isFrozen checks and primitive recursion.
+  // Never apply this shortcut to application objects or reused baselines.
+  function freezeParsed(x){
+    if(x===null||typeof x!=='object')return x;
+    if(Array.isArray(x)){
+      for(let i=0;i<x.length;i++){const v=x[i];if(v!==null&&typeof v==='object')freezeParsed(v);}
+    }else{
+      for(const k of Object.keys(x)){const v=x[k];if(v!==null&&typeof v==='object')freezeParsed(v);}
+    }
+    return Object.freeze(x);
+  }
   // Pure SHA-256 fallback for a Jellyfin server served over HTTP (no secure WebCrypto context).
   const K=new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
   const encoder=new TextEncoder(),hexTable=Array.from({length:256},(_,x)=>x.toString(16).padStart(2,'0'));
@@ -19,18 +31,34 @@
   const trace=(event,counts)=>globalThis.MisioFlixDiagnosticSession?.united?.(event,counts);
   const phase=name=>globalThis.MisioFlixDiagnosticSession?.start?.('united.'+name)||(()=>{});
   const rotate=(x,n)=>(x>>>n)|(x<<(32-n));
+  // Synchronous SHA has no await or externally supplied callback while these
+  // buffers are in use. Reuse bounded scratch for small UTF-8 records; large
+  // inputs still allocate only their actual encoded length.
+  const hashScratch=new Uint8Array(16384),hashInput=new DataView(hashScratch.buffer);
+  const hashTail=new Uint8Array(128),hashPadded=new DataView(hashTail.buffer),W=new Uint32Array(64);
   function sha256(value){
-    const bytes=encoder.encode(value),n=bytes.length,len=Math.ceil((n+9)/64)*64;
-    const buf=new Uint8Array(len);buf.set(bytes);buf[n]=128;
-    const v=new DataView(buf.buffer);v.setUint32(len-8,Math.floor(n/0x20000000));v.setUint32(len-4,n*8);
-    const H=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]),W=new Uint32Array(64);
-    for(let i=0;i<len;i+=64){
-      for(let j=0;j<16;j++)W[j]=v.getUint32(i+j*4);
+    let bytes,n,input;
+    if(typeof value==='string'&&value.length<=5461&&typeof encoder.encodeInto==='function'){
+      const encoded=encoder.encodeInto(value,hashScratch);
+      need(encoded.read===value.length,'Incomplete United UTF-8 input');
+      bytes=hashScratch;n=encoded.written;input=hashInput;
+    }else{
+      bytes=encoder.encode(value);n=bytes.length;input=new DataView(bytes.buffer,bytes.byteOffset,n);
+    }
+    const full=n-n%64,tailLength=n%64<56?64:128;
+    hashTail.fill(0,0,tailLength);hashTail.set(bytes.subarray(full,n));hashTail[n%64]=128;
+    hashPadded.setUint32(tailLength-8,Math.floor(n/0x20000000));hashPadded.setUint32(tailLength-4,n*8);
+    let h0=0x6a09e667,h1=0xbb67ae85,h2=0x3c6ef372,h3=0xa54ff53a,h4=0x510e527f,h5=0x9b05688c,h6=0x1f83d9ab,h7=0x5be0cd19;
+    for(let i=0;i<full+tailLength;i+=64){
+      const v=i<full?input:hashPadded,offset=i<full?i:i-full;
+      for(let j=0;j<16;j++)W[j]=v.getUint32(offset+j*4);
       for(let j=16;j<64;j++){const a=W[j-15],b=W[j-2];W[j]=(W[j-16]+(rotate(a,7)^rotate(a,18)^(a>>>3))+W[j-7]+(rotate(b,17)^rotate(b,19)^(b>>>10)))>>>0;}
-      let [a,b,c,d,e,f,g,h]=H;
+      let a=h0,b=h1,c=h2,d=h3,e=h4,f=h5,g=h6,h=h7;
       for(let j=0;j<64;j++){const t1=(h+(rotate(e,6)^rotate(e,11)^rotate(e,25))+((e&f)^(~e&g))+K[j]+W[j])>>>0,t2=((rotate(a,2)^rotate(a,13)^rotate(a,22))+((a&b)^(a&c)^(b&c)))>>>0;h=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0;}
-      [a,b,c,d,e,f,g,h].forEach((x,j)=>H[j]=(H[j]+x)>>>0);
-    }return Array.from(H,x=>x.toString(16).padStart(8,'0')).join('');
+      h0=(h0+a)>>>0;h1=(h1+b)>>>0;h2=(h2+c)>>>0;h3=(h3+d)>>>0;h4=(h4+e)>>>0;h5=(h5+f)>>>0;h6=(h6+g)>>>0;h7=(h7+h)>>>0;
+    }
+    const word=x=>x.toString(16).padStart(8,'0');
+    return word(h0)+word(h1)+word(h2)+word(h3)+word(h4)+word(h5)+word(h6)+word(h7);
   }
   async function digest(text){if(globalThis.crypto?.subtle){return hex(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256',encoder.encode(text))));}return sha256(text);}
   const sessionKey=s=>s&&guid(s.server)&&guid(s.profile)&&typeof s.session==='string'&&s.session.length?JSON.stringify([s.server,s.profile,s.session]):null;
@@ -41,14 +69,14 @@
     need(await digest(e.json)===e.hash,'United record checksum mismatch');
     const row=JSON.parse(e.json);
     need(plain(row)&&row.id===e.id&&types.has(row.type)&&typeof row.title==='string'&&Array.isArray(row.library_ids)&&row.library_ids.every(guid)&&new Set(row.library_ids).size===row.library_ids.length,'Invalid United record');
-    return {id:e.id,hash:e.hash,json:e.json,row:frozen(row)};
+    return {id:e.id,hash:e.hash,json:e.json,row:freezeParsed(row)};
   }
   async function decodeHeader(json,expected){
     need(typeof json==='string'&&json.length<=MAX_HEADER_BYTES,'Invalid United header');const h=JSON.parse(json);
     need(plain(h)&&h.schemaVersion===SCHEMA&&h.server===expected.server&&h.profile===expected.profile&&Array.isArray(h.libraries)&&Array.isArray(h.coverage)&&h.coverage.every(x=>typeof x==='string')&&new Set(h.coverage).size===h.coverage.length,'United scope or schema mismatch');
     need((h.malAccount===null||Number.isSafeInteger(h.malAccount)&&h.malAccount>=0)&&typeof h.languageRevision==='string','Invalid United header revisions');
     const ids=new Set();for(const lib of h.libraries){need(plain(lib)&&guid(lib.id)&&typeof lib.name==='string'&&typeof lib.category==='string'&&!ids.has(lib.id),'Invalid library');ids.add(lib.id);}
-    return {header:frozen(h),headerHash:await digest(json),ids};
+    return {header:freezeParsed(h),headerHash:await digest(json),ids};
   }
   function checkRelations(entries,libraries){
     for(const {row} of entries.values()){
@@ -230,6 +258,73 @@
     });}
     const range=key=>IDBKeyRange.bound([key,''],[key,'\uffff']);
     const readReq=(r,safe,fn)=>{r.onsuccess=safe(()=>fn(r.result));};
+    function readSharedRows(s,key,rows,safe,done){
+      const server=key.split(':')[0],prefix=server+':',positions=new Map();
+      need(rows.length<=MAX_ROWS,'United disk row count exceeded');
+      const changed=new Array(rows.length);
+      let bytes=0;
+      for(let i=0;i<rows.length;i++){
+        const row=rows[i];
+        need(row?.key===key&&guid(row.id)&&hash(row.hash)&&typeof row.sharedKey==='string'&&row.sharedKey.startsWith(prefix)&&hash(row.sharedKey.slice(prefix.length)),'Invalid United disk row');
+        // Most shared hashes belong to exactly one row in this profile.
+        // Avoid allocating a separate array for every single-row group.
+        const group=positions.get(row.sharedKey);
+        if(group===undefined)positions.set(row.sharedKey,i);
+        else if(typeof group==='number')positions.set(row.sharedKey,[group,i]);
+        else group.push(i);
+      }
+      const keys=[...positions.keys()].sort();
+      if(!keys.length){done(changed);return;}
+      function consume(k,entry){
+        need(entry?.key===k&&entry.refs>0&&typeof entry.json==='string'&&entry.json.length<=6*1024*1024+4096,'Missing United shared record');
+        const shared=JSON.parse(entry.json);
+        const group=positions.get(k);
+        function restore(i){
+          const {id,hash,layout}=rows[i],json=joinDiskObject(shared,layout);
+          bytes+=6*json.length+1024;need(bytes<=MAX_BYTES,'United data budget exceeded');
+          changed[i]={id,hash,json};rows[i]=null;
+        }
+        if(typeof group==='number')restore(group);else for(const i of group)restore(i);
+      }
+      function dispatch(groups){
+        const points=groups.filter(g=>g.length===1),bulk=groups.filter(g=>g.length>1);
+        let pointCursor=0,bulkCursor=0,left=groups.length;
+        const complete=next=>{if(!--left){done(changed);return;}next();};
+        const nextPoint=()=>{
+          if(pointCursor>=points.length)return;
+          const k=points[pointCursor++][0];
+          readReq(s.shared.get(k),safe,entry=>{consume(k,entry);complete(nextPoint);});
+        };
+        const nextBulk=()=>{
+          if(bulkCursor>=bulk.length)return;
+          const group=bulk[bulkCursor++];
+          readReq(s.shared.getAll(IDBKeyRange.bound(group[0],group.at(-1)),group.length),safe,entries=>{
+            need(entries.length===group.length,'Missing United shared record');
+            for(let i=0;i<group.length;i++)consume(group[i],entries[i]);complete(nextBulk);
+          });
+        };
+        for(let i=0;i<Math.min(128,points.length);i++)nextPoint();
+        for(let i=0;i<Math.min(4,bulk.length);i++)nextBulk();
+      }
+      const point=()=>dispatch(keys.map(k=>[k]));
+      if(keys.length<128||typeof s.shared.getAllKeys!=='function'){point();return;}
+      // The listing is keys only, never raw metadata, bounded even if the
+      // database contains many profiles or orphaned records.
+      const cap=4*MAX_ROWS+1;
+      readReq(s.shared.getAllKeys(IDBKeyRange.bound(keys[0],keys.at(-1)),cap),safe,directory=>{
+        if(directory.length>=cap){point();return;}
+        const groups=[];let group=[],matched=0;
+        const flush=()=>{if(group.length){groups.push(group);group=[];}};
+        for(const k of directory){
+          if(!positions.has(k)){flush();continue;}
+          group.push(k);matched++;
+          if(group.length===256)flush();
+        }
+        flush();need(matched===keys.length,'Missing United shared record');
+        dispatch(groups);
+      });
+    }
+
     async function prepare(key,packet){
       const server=key.split(':')[0];need(guid(server)&&guid(key.split(':')[1])&&key.split(':').length===2,'Invalid United disk scope');
       const changed=[];
@@ -296,11 +391,18 @@
     return {
       read:key=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{
         if(!value){done(null);return;}need(value.format===3,'Invalid United disk format');
-        readReq(s.rows.getAll(range(key)),safe,rows=>readReq(s.malEntries.getAll(range(key)),safe,mal=>{
-          const headerJson=joinDiskHeader(value.headerLayout,new Map(mal.map(x=>[x.part,x.value]))),common=new Map(),keys=[...new Set(rows.map(r=>r.sharedKey))];
-          function finish(){const changed=rows.map(({id,hash,sharedKey,layout})=>({id,hash,json:joinDiskObject(common.get(sharedKey),layout)}));const external=JSON.parse(headerJson).carouselIndexHash!==undefined;const carouselViews=external?mal.filter(x=>x.part.startsWith('carousel:')).map(x=>({key:x.part.slice(9),membersJson:x.value})):undefined;done({...value.packet,headerJson,changed,removed:[],carouselViews,removedCarouselViews:external?[]:undefined});}
-          if(!keys.length)finish();else{let left=keys.length;for(const k of keys)readReq(s.shared.get(k),safe,entry=>{need(entry&&entry.refs>0&&k.startsWith(key.split(':')[0]+':'),'Missing United shared record');common.set(k,JSON.parse(entry.json));if(!--left)finish();});}
-        }));
+        let changed=null,mal=null;
+        function finish(){
+          if(changed===null||mal===null)return;
+          const headerJson=joinDiskHeader(value.headerLayout,new Map(mal.map(x=>[x.part,x.value])));
+          const external=JSON.parse(headerJson).carouselIndexHash!==undefined;
+          const carouselViews=external?mal.filter(x=>x.part.startsWith('carousel:')).map(x=>({key:x.part.slice(9),membersJson:x.value})):undefined;
+          done({...value.packet,headerJson,changed,removed:[],carouselViews,removedCarouselViews:external?[]:undefined});
+        }
+        // Independent reads within one consistent transaction. Start both
+        // before waiting for the shared row reconstruction.
+        readReq(s.rows.getAll(range(key)),safe,rows=>readSharedRows(s,key,rows,safe,result=>{changed=result;finish();}));
+        readReq(s.malEntries.getAll(range(key)),safe,result=>{mal=result;finish();});
       })),
       readViews:(key,revision)=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>done(value?.packet?.revision===revision?value.viewIndexes||[]:[]))),
       writeViews:(key,revision,indexes)=>tx('readwrite',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{if(value?.packet?.revision!==revision){done(false);return;}s.snapshots.put({...value,viewIndexes:indexes});done(true);})),

@@ -1,0 +1,65 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {execFileSync}=require('node:child_process');
+const fs=require('node:fs');
+const http=require('node:http');
+const {chromium}=require('playwright');
+const path='src/Jellyfin.Plugin.MisioFlix/Web/united-catalog.js';
+const baseline='368a194f74fa792cea4ff9bb551a48d507b85681';
+const old=execFileSync('git',['show',baseline+':'+path],{encoding:'utf8'});
+const current=fs.readFileSync(path,'utf8');
+const server=http.createServer((req,res)=>{res.setHeader('content-type','text/html');res.end('<!doctype html><title>United clean test</title>');});
+(async()=>{
+ await new Promise(resolve=>server.listen(0,'0.0.0.0',resolve));
+ // Non-loopback hostname avoids the secure context and tests the actual HTTP SHA path.
+ const browser=await chromium.launch({headless:true,args:['--host-resolver-rules=MAP mf-clean.test 127.0.0.1','--no-proxy-server']});
+ try{
+  const page=await browser.newPage({viewport:{width:390,height:844}});
+  await page.goto('http://mf-clean.test:'+server.address().port);
+  await page.addScriptTag({content:old+'\nwindow.BeforeUnited=window.MisioFlixUnited;'});
+  await page.addScriptTag({content:current});
+  const result=await page.evaluate(async()=>{
+   const U=window.MisioFlixUnited,B=window.BeforeUnited;
+   const check=(v,m)=>{if(!v)throw Error(m)};
+   const id=n=>n.toString(16).padStart(32,'0');
+   const scope={server:id(1),profile:id(2)},other={server:id(1),profile:id(3)};
+   const lib=id(4),key=scope.server+':'+scope.profile,otherKey=other.server+':'+other.profile;
+   const n=12000;
+   function packet(s,privateValue,offset=0,count=n){
+    const headerJson=JSON.stringify({schemaVersion:1,server:s.server,profile:s.profile,libraries:[{id:lib,name:'Filmy',category:'movies'}],coverage:['media'],malAccount:0,languageRevision:'r'});
+    const changed=Array.from({length:count},(_,i)=>{
+     const k=id(i+100+offset),row={id:k,type:'Movie',nativeType:'Movie',title:'Tytuł Żółć '+i,year:2025,library_ids:[lib],shelf_ids:[lib],genres:['Drama','Akcja'],date_added:'2025-01-01',rating:privateValue,card:{id:k,type:'Movie',title:'Film '+i,anime:false},plot:'Opis '+('x'.repeat(220))};
+     const json=JSON.stringify(row);return {id:k,json,hash:B.sha256(json)};
+    });
+    const revision=B.sha256(B.manifest(B.sha256(headerJson),new Map(changed.map(r=>[r.id,r]))));
+    return {schemaVersion:1,mode:'full',baseRevision:null,revision,headerJson,count:changed.length,changed,removed:[]};
+   }
+   for(const t of ['', 'abc','Żółć 日本語 😀',...Array.from({length:140},(_,i)=>'z'.repeat(i)), 'ż'.repeat(5461),'😀'.repeat(3000),'a'.repeat(120000)])check(B.sha256(t)===U.sha256(t),'SHA-256 mismatch');
+   const a=packet(scope,7),b=packet(other,9,6000,8000);
+   const name='mf-clean-comparison',storage=B.indexedDBStorage({dbName:name});
+   await storage.write(key,a,20000000);
+   await storage.write(otherKey,b,15000000);
+   const next=U.indexedDBStorage({dbName:name});
+   async function run(store,api){
+    const at=performance.now(),raw=await store.read(key),read=(performance.now()-at)/1000;
+    const t=performance.now(),decoded=await api.decode(raw,null,scope),decode=(performance.now()-t)/1000;
+    check(raw.changed.length===a.changed.length&&raw.headerJson===a.headerJson&&raw.revision===a.revision,'packet mismatch');
+    check(raw.changed.every((r,i)=>r.id===a.changed[i].id&&r.hash===a.changed[i].hash&&r.json===a.changed[i].json),'wire bytes changed');
+    check(decoded.entries.size===n&&[...decoded.entries.values()].every(r=>r.row.rating===7&&Object.isFrozen(r.row)&&Object.isFrozen(r.row.card)),'private rows/freeze mismatch');
+    return {read,decode,total:read+decode};
+   }
+   const first=await run(storage,B),second=await run(next,U),third=await run(next,U),fourth=await run(storage,B);
+   const privatePacket=await next.read(otherKey),privateData=await U.decode(privatePacket,null,other);
+   check(privateData.entries.size===8000&&[...privateData.entries.values()].every(r=>r.row.rating===9),'profile mix');
+   let failed=false;try{await U.decode(privatePacket,null,scope)}catch{failed=true}check(failed,'wrong profile accepted');
+   // A damaged record must not become a successful partial read.
+   const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(name,1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+   await new Promise((resolve,reject)=>{const t=db.transaction(['rows','shared'],'readwrite'),rows=t.objectStore('rows'),shared=t.objectStore('shared'),r=rows.get([key,a.changed[0].id]);r.onsuccess=()=>shared.delete(r.result.sharedKey);t.oncomplete=resolve;t.onerror=()=>reject(t.error);});
+   db.close();failed=false;try{await next.read(key)}catch{failed=true}check(failed,'missing shared data accepted');
+   return {rows:n,otherRows:8000,secureContext:isSecureContext,webCrypto:!!crypto.subtle,before:[first,fourth],after:[second,third]};
+  });
+  assert.equal(result.secureContext,false);
+  assert.equal(result.webCrypto,false);
+  console.log('MF_CLEAN_IDB '+JSON.stringify(result));
+ }finally{await browser.close();server.close();}
+})().catch(error=>{console.error(error);server.close();process.exitCode=1;});

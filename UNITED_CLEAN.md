@@ -1,0 +1,22 @@
+# MisioFlix United — czysta ścieżka wydajnościowa
+
+Punkt wyjścia: wersja produkcyjna 0.4.279.0, commit 368a194f74fa792cea4ff9bb551a48d507b85681. Archiwalna gałąź united-engine-test pozostaje nienaruszona (9372d9cb7c3e3103f846dc05ae683a972e88c9b2). Nie włączamy dodatkowego eksperymentalnego silnika, dziennika/checkpointów v2, autorytatywnej publikacji manifestów ani odrębnych endpointów podglądu. Istniejące funkcje i protokół produkcyjny są punktem odniesienia.
+
+## Zakres
+Strona główna, biblioteki i kolekcje, karuzele biblioteczne/gatunkowe/własne, dwie wyszukiwarki, NFO, języki, szczegóły, odtwarzanie natywne, Oglądaj dalej, Do obejrzenia, historia/rundy, statystyki, oceny własne Jellyfin, ręczna edycja i archiwum MAL, ramki, personalizacja urządzeń, aktualizacje i kopie zapasowe. Nie dodajemy wyświetlania ocen społeczności do kafelków ani szczegółów. Istniejący warunek/sortowanie według oceny społeczności w kreatorze pozostaje, ponieważ jest odrębną funkcją.
+
+## Wspólna baza
+SQLite i IndexedDB w dotychczasowym formacie; nie usuwamy baz, danych użytkowników, migracji ani fallbacków koniecznych do zachowania funkcji. Jellyfin odpowiada za uprawnienia, biblioteki i odtwarzanie. Nie zmieniamy autoryzacji ani treści wire, schematu bazy lub rev/hash.
+
+## Pierwsze przeniesione optymalizacje
+- SHA-256 na HTTP: ograniczone wielokrotnego użytku bufory; dokładnie te same skróty. Nie rezygnujemy z kontroli istniejących danych, nie dodajemy nowych.
+- Zamrażanie świeżo odczytanych obiektów JSON bez powtórnego sprawdzania ich stanu.
+- Odczyt IndexedDB: łączenie sąsiadujących potrzebnych kluczy współdzielonych w porcje, bez odczytywania obcych wartości. Niezależne odczyty nagłówka i rekordów w tej samej transakcji. Ten sam wynik bajtowy i dotychczasowy mechanizm autoryzacji.
+- Karuzele: użycie już dostępnego rekordu i zakresu biblioteki, bez ponownego store.get dla każdego kandydata. Jednokrotne zebranie gatunków.
+- Testy produkcyjnych funkcji oraz osobny pomiar rzeczywistego Chromium na identycznych danych. Żadnej publikacji wydania z tej gałęzi.
+
+## Następne kroki
+1. Weryfikacja powyższego i rzeczywistego Jellyfin.
+2. Mały odczyt potrzebnych rekordów zamiast pełnej hydratacji przy pierwszym widoku, na istniejącym katalogu. Nie kopiować wcześniejszych mechanizmów publikacji.
+3. Selektywne aktualizacje i pomiary pamięci, czasu do pierwszego kafelka i plakatu na słabym urządzeniu.
+4. Regresja wszystkich funkcji, dopiero potem migracja.

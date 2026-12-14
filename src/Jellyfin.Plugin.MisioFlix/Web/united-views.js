@@ -18,16 +18,23 @@
     }
     const inScope=(r,key)=>r.library_ids.includes(key);
     function rows(key,filter,compare=null,random=false){const ids=store.view(key,{filter,compare,random});return ids.map(x=>store.get(x));}
-    function card(key,scope=null){const r=store.get(id(key));if(!r?.card)return null;
-      if(!scope)return native(r)&&root(r)?r.card:null;
-      if(scope==='collections')return r.type==='BoxSet'?r.card:null;
-      const view=lib(scope);if(!view||!compatible(scope)||!inScope(r,scope))return null;
-      if(view.category==='collections')return r.type==='BoxSet'?r.card:null;
-      if(!root(r))return null;
-      const cat=view.category==='anime'?'anime':'movies';
-      const c=r.cardVariants?.[cat]||r.card;
-      return c.anime===(cat==='anime')?c:null;
+    // Capture the authenticated scope once per synchronous shelf read,
+    // instead of re-entering store.get/header for every candidate record.
+    function scopedCard(scope){
+      if(!scope)return r=>r?.card&&native(r)&&root(r)?r.card:null;
+      if(scope==='collections')return r=>r?.card&&r.type==='BoxSet'?r.card:null;
+      const h=header(),view=h.libraries.find(x=>x.id===scope);
+      if(!view||(h.legacyLibraries||[]).includes(scope))return ()=>null;
+      const collection=view.category==='collections',cat=view.category==='anime'?'anime':'movies';
+      return r=>{
+        if(!r?.card||!inScope(r,scope))return null;
+        if(collection)return r.type==='BoxSet'?r.card:null;
+        if(!root(r))return null;
+        const c=r.cardVariants?.[cat]||r.card;
+        return c.anime===(cat==='anime')?c:null;
+      };
     }
+    function card(key,scope=null){const r=store.get(id(key));return r?.card?scopedCard(scope)(r):null;}
     function catalog(kind,scope=''){
       if(kind==='proposals'&&scope==='proposals')scope='';
       const supplied=scope;scope=guid(id(scope))?id(scope):'';
@@ -41,7 +48,9 @@
           if(r.nativeType==='Folder'&&!animeScope)return false;
           return kind==='own'?root(r):root(r)||r.type==='Season'&&r.anime;
         });
-        const genres={anime:[],media:[]};for(const [key,anime] of [['anime',true],['media',false]])genres[key]=[...new Set(items.filter(r=>r.anime===anime).flatMap(r=>r.genres||[]))].sort((a,b)=>a.localeCompare(b,'pl'));
+        const sets={anime:new Set(),media:new Set()};
+        for(const row of items)if(row.anime===true||row.anime===false)for(const genre of row.genres||[])sets[row.anime?'anime':'media'].add(genre);
+        const genres={anime:[...sets.anime].sort((a,b)=>a.localeCompare(b,'pl')),media:[...sets.media].sort((a,b)=>a.localeCompare(b,'pl'))};
         return {items,genres,languageRevision:header().languageRevision};
       });
     }
@@ -50,9 +59,10 @@
       if(!compatible(scope))return undefined;
       const view=lib(scope),collection=scope==='collections'||view?.category==='collections';
       if(!['latest','random'].includes(mode)||!Number.isInteger(start)||start<0||!Number.isInteger(limit)||limit<1||limit>25)return undefined;
-      const filter=r=>(scope==='collections'?r.type==='BoxSet':r.shelf_ids?.includes(scope)&&(collection?r.type==='BoxSet':root(r)))&&!!card(r.id,scope);
+      const project=scopedCard(scope);
+      const filter=r=>(scope==='collections'?r.type==='BoxSet':r.shelf_ids?.includes(scope)&&(collection?r.type==='BoxSet':root(r)))&&!!project(r);
       const ordered=store.view('shelf:'+scope+':'+mode,{filter,compare:(a,b)=>String(b.date_added||'').localeCompare(String(a.date_added||'')),random:mode==='random',shuffle,persistent:true,rowLocal:true,version:'shelf-v1',candidateIds:store.materialized?.('library:'+scope)??null});
-      const from=mode==='random'?0:start,items=store.page(ordered,from,mode==='random'?5:limit).map(r=>card(r.id,scope)).filter(Boolean);
+      const from=mode==='random'?0:start,items=store.page(ordered,from,mode==='random'?5:limit).map(project).filter(Boolean);
       return {libraryId:scope,libraryName:view?.name||'Kolekcje',mode,startIndex:start,items,hasMore:mode!=='random'&&from+limit<ordered.length,nextStartIndex:from+items.length};
     }
     function watchlist(){return once('watchlist',()=>Object.fromEntries(rows('watchlist',r=>typeof r.plannedAt==='string').map(r=>[r.id,r.plannedAt])));}

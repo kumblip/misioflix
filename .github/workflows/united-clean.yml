@@ -1,0 +1,35 @@
+name: MisioFlix United Clean — testy bez publikacji
+on:
+  workflow_dispatch:
+  push:
+    branches: [united-clean-test]
+permissions:
+  contents: read
+jobs:
+  functions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund postcss@8
+      - name: Istniejące funkcje i rundy oglądania
+        run: |
+          node --check src/Jellyfin.Plugin.MisioFlix/Web/united-catalog.js
+          node --check src/Jellyfin.Plugin.MisioFlix/Web/united-views.js
+          python3 tools/run_tests.py
+          dotnet run --project tests/watch-rounds/WatchRounds.csproj --configuration Release
+      - name: Kompilacja bez publikacji
+        run: dotnet build src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj --configuration Release
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: npm install --no-save --no-package-lock --no-audit --no-fund playwright@1.58.2
+      - run: npx playwright install --with-deps chromium
+      - name: Porównanie tej samej bazy IndexedDB i kodu produkcyjnego
+        run: node tests/clean/benchmark.cjs
