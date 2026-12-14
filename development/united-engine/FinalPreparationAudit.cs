@@ -197,14 +197,15 @@ internal sealed partial class EngineStore
           candidates.All(x=>x is not null&&x.Scope.Server==server&&x.Fingerprints>=0&&x.Dependencies>=0&&ReceiptHash(x.Fingerprint))&&
           candidates.Select(x=>x.Scope.Profile).ToHashSet().SetEquals(profiles.Append(Guid.Empty));
 
-    // Staging is not an authoritative observation. Even if a caller edits
-    // the manifest to claim no blockers, no checkpoint can be published here.
+    // These are the remaining unconditional blockers. Output consumption
+    // has its own actual final source replay in the host, not a mandatory
+    // fixed blocker. Even if a caller edits the manifest to claim no
+    // blockers, no checkpoint can be published here.
     // A future authoritative producer must establish independent domain
     // coverage and invoke the real CAS writer; never synthesize checkpoints
     // from these receipts or infer source continuity from a digest.
     internal static IReadOnlyList<string> UnprovenPublicationDomains { get; } = Array.AsReadOnly(new[]
-        {"authoritative-publication-not-integrated","nfo-event-delivery","pending-mal-output-consumption",
-         "resume-output-consumption","shared-metadata-coverage","source-consumption-proof"});
+        {"authoritative-publication-not-integrated","nfo-event-delivery","shared-metadata-coverage","source-consumption-proof"});
 
     internal static bool ValidPublicationBlockers(string[]? blockers)
         =>blockers is not null&&!blockers.Any(string.IsNullOrWhiteSpace)&&

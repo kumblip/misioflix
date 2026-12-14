@@ -168,7 +168,9 @@ public sealed partial class MisioFlixCatalogService
             throw new IOException("United final pending MAL candidates changed");
         return global::MisioFlix.United.Development.EngineStore.CapturePendingReplay(scope,linked,
             new(capture.PendingCandidates!,capture.PendingUnknowns,capture.PendingHistoryCandidates),
-            JsonSerializer.SerializeToElement(report,new JsonSerializerOptions(JsonSerializerDefaults.Web)),cancel);
+            JsonSerializer.SerializeToElement(report,new JsonSerializerOptions(JsonSerializerDefaults.Web)),cancel,
+            linked>0?capture.Archive(_malArchive,uid)?.ConsumedArchive:null,
+            MisioFlixWatchHistoryService.ObserveStoredPendingCandidates);
     }
 #endif
 

@@ -728,6 +728,7 @@ public sealed partial class UnitedCatalogStore
         IReadOnlyDictionary<Guid,string> nativeFields,IReadOnlyDictionary<Guid,string> repeatedFields,global::MisioFlix.United.Development.NfoWatcherCoverage watchers,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.ResumeVisibilityEvidence> resumeVisibility,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.NativeResumeReplayOutput> repeatedResume,
+        IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.ResumeHistoryProof> repeatedResumeHistory,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.PendingMalReplay> repeatedPending,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.MalLinkObservation> repeatedMalLinks,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.PreparationAccessObservation> repeatedPolicies,
@@ -761,10 +762,13 @@ public sealed partial class UnitedCatalogStore
                 throw new IOException("United resume visibility profile coverage differs");
             if(repeatedResume.Count!=profiles.Count||!repeatedResume.Keys.ToHashSet().SetEquals(profiles.Keys))
                 throw new IOException("United native resume recheck profile coverage differs");
+            if(repeatedResumeHistory.Count!=profiles.Count||!repeatedResumeHistory.Keys.ToHashSet().SetEquals(profiles.Keys))
+                throw new IOException("United final resume history replay profile coverage differs");
             if(repeatedPending.Count!=profiles.Count||!repeatedPending.Keys.ToHashSet().SetEquals(profiles.Keys))
                 throw new IOException("United final pending MAL replay profile coverage differs");
             if(repeatedMalLinks.Count!=profiles.Count||!repeatedMalLinks.Keys.ToHashSet().SetEquals(profiles.Keys))
                 throw new IOException("United final MAL link profile coverage differs");
+            var outputSources=new List<global::MisioFlix.United.Development.FinalOutputConsumption>();
             foreach(var receipt in receipts)
             {
                 global::MisioFlix.United.Development.EngineStore.VerifyCurrentPrivateSources(db,tx,receipt,
@@ -776,13 +780,14 @@ public sealed partial class UnitedCatalogStore
                 if(receipt.Revision!=profiles[receipt.Scope.Profile]||receipt.Journal.Shared!=expected)
                     throw new IOException("United private consumption receipt missing or superseded");
                 global::MisioFlix.United.Development.EngineStore.VerifySharedMetadataConsumption(db,tx,receipt,coreFields,cancel);
-                global::MisioFlix.United.Development.EngineStore.VerifyPreparationProjectionShape(db,tx,receipt,cancel,repeatedResume[receipt.Scope.Profile],repeatedPending[receipt.Scope.Profile]);
+                outputSources.Add(global::MisioFlix.United.Development.EngineStore.VerifyFinalOutputConsumption(db,tx,receipt,
+                    repeatedResumeHistory[receipt.Scope.Profile],repeatedResume[receipt.Scope.Profile],repeatedPending[receipt.Scope.Profile],cancel));
             }
             cancel.ThrowIfCancellationRequested();
             if(!stillCurrent())throw new IOException("United shared external preparation superseded");
             var materials=global::MisioFlix.United.Development.EngineStore.ObservePublicationMaterials(db,tx,inventory,nativeFields,repeatedFields,receipts,repeatedMalLinks,externalMaterial,cancel);
             var coverage=global::MisioFlix.United.Development.EngineStore.SummarizePreparationCoverage(inventory.Scope.Server,profiles,receipts,
-                result,sharedExternal,metadata,watchers,privateMaps);
+                result,sharedExternal,metadata,watchers,privateMaps,outputSources);
             var audit=global::MisioFlix.United.Development.EngineStore.SealFinalPreparation(db,tx,inventory,external,expected,profiles,nativeFields,
                 metadata,receipts,privateMaps,watchers,coverage,materials.Candidates,cancel,stillCurrent);
             cancel.ThrowIfCancellationRequested();

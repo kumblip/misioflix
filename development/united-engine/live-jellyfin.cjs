@@ -540,7 +540,9 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(watches.outside,0);assert.equal(watches.covered+watches.uncertainPaths,watches.candidates);
  assert.ok(watches.roots>=4,'native A/B/C libraries plus configured watcher root');
  assert.ok(readiness.blockers.includes('source-consumption-proof')&&readiness.blockers.includes('shared-metadata-coverage'));
- assert.ok(readiness.blockers.includes('resume-output-consumption')&&readiness.blockers.includes('pending-mal-output-consumption')&&readiness.blockers.includes('nfo-event-delivery'));
+ assert.ok(!readiness.blockers.includes('resume-output-consumption')&&!readiness.blockers.includes('pending-mal-output-consumption'));
+ assert.ok(readiness.blockers.includes('nfo-event-delivery')&&readiness.blockers.includes('authoritative-publication-not-integrated'));
+ console.log('MF_LIVE_OUTPUT_SOURCE_COVERAGE '+JSON.stringify({profiles:globalFamily.profiles,resume:true,pending:true,remaining:readiness.blockers}));
   assert.ok(!readiness.blockers.includes('resume-header-consumption')&&!readiness.blockers.includes('pending-mal-header-consumption'));
   assert.equal(readiness.pendingMalOutput.profiles,globalFamily.profiles);assert.equal(readiness.pendingMalOutput.connectedProfiles,0);assert.equal(readiness.pendingMalOutput.candidateCoverageProfiles,globalFamily.profiles);
   assert.equal(readiness.pendingMalOutput.recheckedProfiles,globalFamily.profiles);assert.equal(readiness.pendingMalOutput.rechecked,true);

@@ -379,6 +379,7 @@ public sealed partial class MisioFlixCatalogService
                     // replay. Run outside the SQLite writer, under the same
                     // administrator authorization and observation guard.
                     var repeatedResume=new Dictionary<Guid,NativeResumeReplayOutput>();long replayOutputBytes=0;
+                    var repeatedResumeHistory=new Dictionary<Guid,ResumeHistoryProof>();long replayHistoryRecords=0;
                     var repeatedPending=new Dictionary<Guid,PendingMalReplay>();long pendingReplayBytes=0;
                     var repeatedFamilies=new Dictionary<Guid,NativeFamilyEvidence>();
                     var repeatedListings=new Dictionary<Guid,NativeListingEvidence>();
@@ -395,7 +396,10 @@ public sealed partial class MisioFlixCatalogService
                         // The first pass proves local selection against SQLite.
                         // Repeated native identities and watched decisions must
                         // be complete and match that pass's bound digest.
-                        _=observation.HistoryProof(MisioFlixWatchHistoryService.ObserveStoredResumeHistory);
+                        var historyProof=observation.HistoryProof(MisioFlixWatchHistoryService.ObserveStoredResumeHistory);
+                        replayHistoryRecords+=(long)historyProof.Candidates.Length+historyProof.Lookups.Length+historyProof.Watched.Length;
+                        if(replayHistoryRecords>2000000)throw new IOException("United final resume history replay budget exceeded");
+                        repeatedResumeHistory.Add(profile,historyProof);
                         var replayOutput=observation.CaptureVerifiedOutput(cancel);
                         replayOutputBytes+=System.Text.Encoding.UTF8.GetByteCount(replayOutput.Output.GetRawText());
                         if(replayOutputBytes>64L*1024*1024)throw new IOException("United final resume replay budget exceeded");
@@ -443,7 +447,7 @@ public sealed partial class MisioFlixCatalogService
                     if(watcherCoverage.Candidates!=externalInventory.Summary.NfoCandidates)
                         throw new IOException("United NFO watcher coverage count differs");
                     if(!current())throw new IOException("United final preparation superseded");
-                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,finalExternal,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility,repeatedResume,repeatedPending,repeatedMalLinks,repeatedPolicies,repeatedFamilies,repeatedListings,coreFields,finalLanguageRows).ConfigureAwait(false);
+                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,finalExternal,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility,repeatedResume,repeatedResumeHistory,repeatedPending,repeatedMalLinks,repeatedPolicies,repeatedFamilies,repeatedListings,coreFields,finalLanguageRows).ConfigureAwait(false);
                     finalExternalChecked=true;finalExternalFiles=finalFiles.Length;finalLanguageRecords=finalLanguage.Count;
                     recheckedPolicies=repeatedPolicies.Count;recheckedFamilies=repeatedFamilies.Count;recheckedListings=repeatedListings.Count;recheckedPending=repeatedPending.Count;
                     replayFullPages=replayShared.FullPages;replayLightPages=replayShared.LightPages;replayTargetedPages=replayShared.TargetedPages;

@@ -220,7 +220,7 @@ internal static class PreparationSourceReceiptTests
             cmd.Parameters.AddWithValue("$s",a.S);cmd.Parameters.AddWithValue("$p",raw);cmd.Parameters.AddWithValue("$h",corrupt?hash:digest);
             cmd.ExecuteNonQuery();
         }
-        Check(gateBlockers.Length==6&&EngineStore.UnprovenPublicationDomains is not string[],
+        Check(gateBlockers.Length==4&&EngineStore.UnprovenPublicationDomains is not string[],
             "publication domain registry is fixed and read-only");
         foreach(var missing in gateBlockers)
         {
@@ -741,6 +741,20 @@ internal static class PreparationSourceReceiptTests
         VerifyPendingReplay(replay);
         Check(Refused(()=>VerifyPendingReplay(replay with{Scope=new(a.Server,Guid.NewGuid())})),"pending replay rejects other profile");
         Check(Refused(()=>VerifyPendingReplay(replay with{Account=43})),"pending replay rejects relink");
+        Check(Refused(()=>VerifyPendingReplay(replay with{HistoryCandidates=[movie,inaccessible]})),"raw pending history substitution refused");
+        Check(Refused(()=>VerifyPendingReplay(replay with{Candidates=[pendingCandidate with{MalId=999}]})),"raw pending mapping substitution refused");
+        var replayArchive=new MalArchiveConsumed(a.Profile,42,1,hash);
+        var durableReplayArchive=new MalArchiveObservation(a,42,1,rev,replayArchive);
+        void VerifyPendingSources(PendingMalReplay value,MalArchiveObservation source,IReadOnlyCollection<Guid> ids)
+            =>EngineStore.VerifyPendingReplaySources(a,value,source,ids,CancellationToken.None);
+        VerifyPendingSources(replay with{Archive=replayArchive},durableReplayArchive,[movie]);
+        Check(Refused(()=>VerifyPendingSources(replay,durableReplayArchive,[movie])),"pending replay requires actually consumed archive");
+        Check(Refused(()=>VerifyPendingSources(replay with{Archive=replayArchive with{Fingerprint=rev}},durableReplayArchive,[movie])),
+            "pending replay rejects stale archive even when report matches");
+        Check(Refused(()=>VerifyPendingSources(replay with{Archive=replayArchive},durableReplayArchive,[inaccessible])),
+            "pending replay rejects same-count durable history substitution");
+        Check(Refused(()=>VerifyPendingSources(replay with{Archive=replayArchive with{Profile=b.Profile}},durableReplayArchive,[movie])),
+            "pending replay refuses another profile archive");
         Check(Refused(()=>VerifyPendingReplay(replay with{Output=PendingHeader([],0).GetProperty("pendingMal")})),"pending replay rejects substituted report");
         Check(Refused(()=>VerifyPendingReplay(replay,audit:initialAudit with{UnknownFingerprint=null})),"old pending receipt cannot prove final replay");
         Check(Refused(()=>VerifyPendingReplay(EngineStore.CapturePendingReplay(a,42,coverageInput with{HistoryCandidates=[movie,inaccessible]},
@@ -752,6 +766,9 @@ internal static class PreparationSourceReceiptTests
         var initialUnknown=PendingAudit(unknownHeader,unknownCoverage) with{Coverage=CandidateAudit(unknownCoverage,[movie])};
         var replayUnknown=EngineStore.CapturePendingReplay(a,42,unknownCoverage,unknownHeader.GetProperty("pendingMal"),CancellationToken.None);
         VerifyPendingReplay(replayUnknown,unknownHeader,initialUnknown);
+        Check(replayUnknown.UnknownByRoot.GetValueOrDefault(movie)==1,"actual pending unknown distribution retained for writer");
+        Check(Refused(()=>VerifyPendingReplay(replayUnknown with{UnknownByRoot=new Dictionary<Guid,int>{{inaccessible,1}}},unknownHeader,initialUnknown)),
+            "raw unknown root substitution refused even with same total and audit");
         Check(Refused(()=>VerifyPendingReplay(EngineStore.CapturePendingReplay(a,42,unknownCoverage with{UnknownByRoot=new Dictionary<Guid,int>{{inaccessible,1}}},
             replayUnknown.Output,CancellationToken.None),unknownHeader,initialUnknown)),"pending replay rejects changed unknown root with identical total");
         var disconnectedHeader=JsonSerializer.SerializeToElement(new{server=a.S,profile=a.P,malAccount=0,pendingMal=PendingHeader([],0,false).GetProperty("pendingMal")});

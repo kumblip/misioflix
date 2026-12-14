@@ -63,7 +63,12 @@ internal sealed record PendingOutputAudit(int Candidates,int Items,int Unknown,b
     PendingCandidateAudit? Coverage=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     string? UnknownFingerprint=null);
-internal sealed record PendingMalReplay(Scope Scope,int Account,PendingOutputAudit Audit,JsonElement Output);
+// The writer needs the actual unknown distribution, not just its hash.
+internal sealed record PendingMalReplay(Scope Scope,int Account,PendingOutputAudit Audit,JsonElement Output,
+    IReadOnlyDictionary<Guid,int> UnknownByRoot,IReadOnlyCollection<Guid> HistoryCandidates,
+    IReadOnlyCollection<PendingCandidateInput> Candidates,MalArchiveConsumed? Archive=null,
+    Func<Guid,string,IReadOnlyCollection<Guid>>? ReadStoredCandidates=null);
+internal sealed record FinalOutputConsumption(Scope Scope,string Revision,ResumeHistoryAudit Resume,PendingOutputAudit Pending);
 internal sealed record ViewingProjectionAudit(int Rows,int WithViewingHistory,int WithSearchHistory,int MalMappings,int MalComparisons,
     int UnknownComparisons,int UnprojectedMappings,int ResumeOverrides,bool HistoricalArchive,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -330,7 +335,12 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
                 var pending=CGet(headerDocument.RootElement,"pendingMal");
                 if(pending.ValueKind!=JsonValueKind.Object||ReceiptDigest(CanonicalFamilyRow(pending,PendingReportBytes))!=pendingAudit.Fingerprint)
                     throw new InvalidDataException("United projected pending MAL differs from source");
-                if(repeatedPending is not null)VerifyRepeatedPendingProjection(receipt.Scope,pendingAudit,repeatedPending,headerDocument.RootElement,cancel);
+                if(repeatedPending is not null)
+                {
+                    VerifyRepeatedPendingProjection(receipt.Scope,pendingAudit,repeatedPending,headerDocument.RootElement,cancel);
+                    if(resumeRoots is null||repeatedPending.UnknownByRoot.Keys.Any(id=>!resumeRoots.ContainsKey(id)))
+                        throw new InvalidDataException("United final pending MAL unknown root outside projection");
+                }
             }
         }
         var n=projection.Native;var l=projection.Language;var f=projection.Nfo;var p=receipt.Consumption;
@@ -347,12 +357,13 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
 
     internal static PreparationCoverageSummary SummarizePreparationCoverage(Guid server,IReadOnlyDictionary<Guid,string> expected,
         IReadOnlyCollection<PreparationSourceReceipt> receipts,SharedFamilyStageSummary? family,SharedExternalSummary? external,
-        SharedNativeMetadataAudit? nativeMetadata,NfoWatcherCoverage? watchers,IReadOnlyCollection<PrivateDependencyStageSummary> dependencies)
+        SharedNativeMetadataAudit? nativeMetadata,NfoWatcherCoverage? watchers,IReadOnlyCollection<PrivateDependencyStageSummary> dependencies,
+        IReadOnlyCollection<FinalOutputConsumption>? outputSources=null)
     {
         var blockers=new SortedSet<string>(StringComparer.Ordinal)
         {
-            // Existing audits deliberately do not prove these output and
-            // ingress domains. Never infer them from matching counts.
+            // Actual output source replay can discharge its two blockers;
+            // it cannot prove the other producer or ingress domains.
             "source-consumption-proof","shared-metadata-coverage","authoritative-publication-not-integrated",
             "resume-output-consumption","pending-mal-output-consumption","nfo-event-delivery"
         };
@@ -360,6 +371,16 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             receipts.Count==expected.Count&&receipts.Select(x=>x.Scope.Profile).Distinct().Count()==receipts.Count&&
             receipts.All(r=>r.Scope.Server==server&&expected.TryGetValue(r.Scope.Profile,out var revision)&&r.Revision==revision&&ValidReceipt(r));
         if(!setMatches)blockers.Add("profile-receipt-coverage");
+        if(setMatches&&outputSources is not null&&outputSources.Count==expected.Count&&
+           outputSources.Select(x=>x.Scope.Profile).ToHashSet().SetEquals(expected.Keys)&&
+           outputSources.All(x=>x.Scope.Server==server&&x.Revision==expected[x.Scope.Profile]))
+        {
+            var byProfile=receipts.ToDictionary(x=>x.Scope.Profile);
+            if(outputSources.All(x=>x.Resume==byProfile[x.Scope.Profile].Consumption?.ResumeHistory))
+                blockers.Remove("resume-output-consumption");
+            if(outputSources.All(x=>x.Pending==byProfile[x.Scope.Profile].Consumption?.Viewing?.Pending))
+                blockers.Remove("pending-mal-output-consumption");
+        }
         int projections=receipts.Count(r=>r.Projection is not null);
         int privates=receipts.Count(r=>r.Consumption is {HistoryPreferences:not null,Collections:not null,Recommendations:not null,Viewing:not null});
         if(projections!=expected.Count)blockers.Add("projection-consumption");
@@ -968,7 +989,8 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
     // Only preparation evidence. A fresh request-local traversal computes the
     // report and candidate/unknown fingerprints; no report copy is persisted.
     internal static PendingMalReplay CapturePendingReplay(Scope scope,int linked,PendingProjectionInput input,
-        JsonElement output,CancellationToken cancel)
+        JsonElement output,CancellationToken cancel,MalArchiveConsumed? archive=null,
+        Func<Guid,string,IReadOnlyCollection<Guid>>? readStoredCandidates=null)
     {
         cancel.ThrowIfCancellationRequested();
         if(scope.Server==Guid.Empty||scope.IsShared||input.HistoryCandidates is null||
@@ -983,7 +1005,9 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
            (long)n+u>coverage.Eligible||connected.ValueKind!=(linked>0?JsonValueKind.True:JsonValueKind.False)||
            output.EnumerateObject().Count()!=4)
             throw new InvalidDataException("United final pending MAL replay differs");
-        return new(scope,linked,new(coverage.Eligible,n,u,linked>0,ReceiptDigest(CanonicalFamilyRow(output,PendingReportBytes)),coverage,unknown),output.Clone());
+        return new(scope,linked,new(coverage.Eligible,n,u,linked>0,ReceiptDigest(CanonicalFamilyRow(output,PendingReportBytes)),coverage,unknown),
+            output.Clone(),new System.Collections.ObjectModel.ReadOnlyDictionary<Guid,int>(input.UnknownByRoot.ToDictionary(x=>x.Key,x=>x.Value)),
+            Array.AsReadOnly(input.HistoryCandidates.ToArray()),Array.AsReadOnly(input.Candidates.ToArray()),archive,readStoredCandidates);
     }
 
     internal static void VerifyRepeatedPendingProjection(Scope scope,PendingOutputAudit? audit,PendingMalReplay repeated,
@@ -994,10 +1018,73 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         if(scope.Server==Guid.Empty||scope.IsShared||!HeaderScope(header,scope)||repeated.Scope!=scope||
            account.ValueKind!=JsonValueKind.Number||!account.TryGetInt32(out int linked)||linked!=repeated.Account||linked<0||
            audit is null||audit.Coverage is null||audit.UnknownFingerprint is null||audit!=repeated.Audit||
+           PendingCandidateFingerprint(linked,repeated.HistoryCandidates,repeated.Candidates,cancel)!=audit.Coverage||
+           PendingUnknownFingerprint(repeated.UnknownByRoot,cancel)!=audit.UnknownFingerprint||
+           repeated.UnknownByRoot.Values.Sum(x=>(long)x)!=audit.Unknown||
            actual.ValueKind!=JsonValueKind.Object||repeated.Output.ValueKind!=JsonValueKind.Object||
            !JsonElement.DeepEquals(actual,repeated.Output)||
            ReceiptDigest(CanonicalFamilyRow(repeated.Output,PendingReportBytes))!=audit.Fingerprint)
             throw new InvalidDataException("United final pending MAL replay differs");
+    }
+
+    // Compare the replay's actual consumed MAL archive and actual history
+    // candidate set to independently read storage. A matching report can
+    // otherwise hide a stale archive if none of its changes affect output.
+    internal static void VerifyPendingReplaySources(Scope scope,PendingMalReplay replay,MalArchiveObservation durable,
+        IReadOnlyCollection<Guid> storedCandidates,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(scope.IsShared||scope.Server==Guid.Empty||replay.Scope!=scope||durable.Scope!=scope||
+           durable.Account!=replay.Account||replay.Account<0||
+           storedCandidates.Count>PrivateDependencyInventory.Limit||
+           storedCandidates.Any(id=>id==Guid.Empty)||storedCandidates.Distinct().Count()!=storedCandidates.Count||
+           !storedCandidates.ToHashSet().SetEquals(replay.HistoryCandidates)||
+           (replay.Account==0?replay.Archive is not null||durable.Content is not null||durable.Records!=0||storedCandidates.Count!=0:
+               replay.Archive is null||durable.Content is null||replay.Archive!=durable.Content||
+               replay.Archive.Profile!=scope.Profile||replay.Archive.Account!=replay.Account||
+               replay.Archive.Records!=durable.Records||!ReceiptHash(replay.Archive.Fingerprint)))
+            throw new InvalidDataException("United final pending MAL replay source differs");
+    }
+
+    // One scoped proof produced only after replaying actual source data.
+    // No additional native I/O or service locks under the SQLite transaction.
+    internal static FinalOutputConsumption VerifyFinalOutputConsumption(SqliteConnection db,SqliteTransaction tx,
+        PreparationSourceReceipt receipt,ResumeHistoryProof resumeHistory,NativeResumeReplayOutput resume,
+        PendingMalReplay pending,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var scope=receipt.Scope;
+        var history=VerifyResumeHistoryConsumption(db,tx,scope,resumeHistory,cancel);
+        if(history!=receipt.Consumption?.ResumeHistory)
+            throw new InvalidDataException("United final resume history replay differs");
+        var archive=ObserveMalArchive(db,tx,scope,pending.Account,cancel)
+            ??throw new InvalidDataException("United final pending MAL archive unavailable");
+        if(pending.Account>0&&(receipt.Consumption?.MalInputFingerprint!=archive.Content?.Fingerprint||
+            receipt.Consumption.LinkedMalRecords!=archive.Records))
+            throw new InvalidDataException("United final pending MAL archive differs from consumed source");
+        var candidates=new HashSet<Guid>();
+        if(pending.Account>0)
+        {
+            var read=pending.ReadStoredCandidates??throw new InvalidDataException("United final pending MAL history reader missing");
+            int records=0;
+            using var c=Command(db,tx,"SELECT record_key,json FROM source_records WHERE domain='watch-history' AND owner=$p ORDER BY record_key",("$p",scope.P));
+            using var rows=c.ExecuteReader();
+            while(rows.Read())
+            {
+                cancel.ThrowIfCancellationRequested();
+                if(++records>PrivateDependencyInventory.Limit||!Guid.TryParseExact(rows.GetString(0),"N",out var id)||id==Guid.Empty)
+                    throw new InvalidDataException("United final pending MAL history identity differs");
+                foreach(var candidate in read(id,rows.GetString(1)))
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    if(candidate==Guid.Empty||!candidates.Add(candidate)||candidates.Count>PrivateDependencyInventory.Limit)
+                        throw new InvalidDataException("United final pending MAL history identity differs");
+                }
+            }
+        }
+        VerifyPendingReplaySources(scope,pending,archive,candidates,cancel);
+        VerifyPreparationProjectionShape(db,tx,receipt,cancel,resume,pending);
+        return new(scope,receipt.Revision,history,pending.Audit);
     }
 
     // Recalculate the ordered pending report from the actual candidate
