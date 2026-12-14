@@ -18,6 +18,10 @@ internal sealed record FinalPreparationAudit(int Profiles,int FamilyNodes,int Me
 internal sealed record CheckpointPublicationGate(string Status,bool ManifestCurrent,bool PublicationAllowed,int Profiles,string? Fingerprint,string[] Blockers);
 internal sealed record PreparedPublicationBaseline(string ManifestFingerprint,FullServerBatch Batch);
 internal sealed record PreparedPublicationInspection(CheckpointPublicationGate Gate,PreparedPublicationBaseline? Baseline);
+// The independent producer must supply the actual candidate input again,
+// not a digest copied from the manifest. Extra authoritative indices can
+// exist, but a staged source key cannot silently disappear or change.
+internal sealed record PreparedCandidateReplay(Scope Scope,PublicationIndexCandidate Index,IReadOnlyList<object> SourceKeys);
 
 internal sealed partial class EngineStore
 {
@@ -248,11 +252,47 @@ internal sealed partial class EngineStore
         return true;
     }
 
+    internal static bool VerifyPreparedCandidateReplay(FinalPreparationManifest manifest,FullServerObservation observation,
+        IReadOnlyCollection<PreparedCandidateReplay>? replay,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var server=observation.Batch.Shared.Scope.Server;
+        var sources=observation.Profiles.Select(p=>p.Sources).Prepend(observation.Shared).ToArray();
+        var profiles=observation.Batch.Profiles.Select(p=>p.Scope.Profile).ToArray();
+        if(!ValidCandidateSeals(manifest.Candidates,server,profiles)||manifest.Server!=server||
+           replay is null||replay.Count!=sources.Length||replay.Count!=profiles.Length+1||
+           replay.Select(x=>x.Scope).Distinct().Count()!=replay.Count||
+           sources.Select(x=>x.Batch.Scope).Distinct().Count()!=sources.Length||
+           !replay.Select(x=>x.Scope).ToHashSet().SetEquals(sources.Select(x=>x.Batch.Scope)))
+            return false;
+        try
+        {
+            foreach(var item in replay)
+            {
+                cancel.ThrowIfCancellationRequested();
+                var source=sources.Single(x=>x.Batch.Scope==item.Scope);
+                var seal=manifest.Candidates!.Single(x=>x.Scope==item.Scope);
+                if(!ValidFullSources(source)||item.Index.Fingerprints.Count!=seal.Fingerprints||
+                   item.Index.Dependencies.Count!=seal.Dependencies||
+                   SealPublicationCandidate(item.Scope,item.Index,item.SourceKeys,cancel)!=seal)
+                    return false;
+                var fingerprints=source.Fingerprints.ToDictionary(x=>(x.Domain,x.Source));
+                var dependencies=source.Dependencies.ToHashSet();
+                if(item.Index.Fingerprints.Any(x=>!fingerprints.TryGetValue((x.Domain,x.Source),out var actual)||actual!=x)||
+                   item.Index.Dependencies.Any(x=>!dependencies.Contains(x)))return false;
+            }
+            return true;
+        }
+        catch(Exception ex) when(ex is ArgumentException or InvalidDataException or InvalidOperationException or OverflowException)
+        {return false;}
+    }
+
     // Host-facing staged path: a matching baseline is NOT source authority.
     // The independently produced observations and a durable gate permitting
     // publication are both required. Current preparation manifests deny it.
     internal CommitResult ReconcilePreparedServer(PreparedPublicationBaseline baseline,FullServerObservation observation,
-        Func<DateTimeOffset> clock,Func<bool> stillCurrent,CancellationToken cancel=default)
+        Func<DateTimeOffset> clock,Func<bool> stillCurrent,CancellationToken cancel=default,
+        IReadOnlyCollection<PreparedCandidateReplay>? replay=null)
     {
         ArgumentNullException.ThrowIfNull(clock);ArgumentNullException.ThrowIfNull(stillCurrent);
         cancel.ThrowIfCancellationRequested();
@@ -261,7 +301,18 @@ internal sealed partial class EngineStore
         var server=baseline.Batch.Shared.Scope.Server;
         var profiles=baseline.Batch.Profiles.Select(x=>x.Scope.Profile).ToArray();
         return ReconcileFullServerCore(observation,clock,stillCurrent,cancel,(db,tx)=>
-            CheckPreparedPublicationGate(baseline,InspectCheckpointPublication(db,tx,server,profiles,cancel)));
+        {
+            var refused=CheckPreparedPublicationGate(baseline,InspectCheckpointPublication(db,tx,server,profiles,cancel));
+            if(refused is not null)return refused;
+            // Do not trust a previously inspected manifest or a caller's
+            // digest. Bind the independent replay at the actual writer CAS.
+            using var c=Command(db,tx,"SELECT payload FROM united_preparation_final_audit WHERE server=$s AND payload_hash=$h",
+                ("$s",server.ToString("N")),("$h",baseline.ManifestFingerprint));
+            if(c.ExecuteScalar() is not string raw||ReceiptDigest(raw)!=baseline.ManifestFingerprint||
+               JsonSerializer.Deserialize<FinalPreparationManifest>(raw) is not { } manifest||
+               !VerifyPreparedCandidateReplay(manifest,observation,replay,cancel))return CommitResult.Ineligible;
+            return null;
+        });
     }
 
     // Capture the exact current preparation manifest and the complete CAS

@@ -169,6 +169,24 @@ internal static class PreparationSourceReceiptTests
         var gateManifest=new FinalPreparationManifest(3,a.Server,first.Journal.Shared,
             [new(a.Profile,rev,first.Journal.Private,hash,hash,projectionHash),new(b.Profile,rev,second.Journal.Private,hash,hash,otherHash)],
             inventory.Fingerprint,metadataStaged.Fingerprint,hash,3,0,0,0,new(true,0,0,0,0,0,0,0),gateCoverage,false,hash,candidates);
+        // A fresh raw replay is distinct from the digest in a manifest.
+        // Its staged subset must also be present in the full writer input.
+        var emptyIndex=EngineStore.MergePublicationIndices([],[],default);
+        var rawKeys=new object[]{new{source=hash,present=false}};
+        var replays=new[]{new PreparedCandidateReplay(a.Shared,index,rawKeys),new PreparedCandidateReplay(a,emptyIndex,[]),new PreparedCandidateReplay(b,emptyIndex,[])};
+        var replayManifest=gateManifest with{Candidates=replays.Select(x=>EngineStore.SealPublicationCandidate(x.Scope,x.Index,x.SourceKeys,default)).ToArray()};
+        var replayBatch=store.CaptureFullServer(a.Server,registry)!;
+        var checkpoints=Enum.GetValues<Domain>().Select(x=>new Checkpoint(x,hash)).ToArray();
+        FullSourceObservation Full(Batch batch,PublicationIndexCandidate material)=>new(batch,true,checkpoints,material.Fingerprints,material.Dependencies);
+        var replayObservation=new FullServerObservation(replayBatch,Full(replayBatch.Shared,index),
+            replayBatch.Profiles.Select(x=>new FullProfileObservation(Full(x,emptyIndex),default,[],new Dictionary<Guid,int>())).ToArray());
+        Check(EngineStore.VerifyPreparedCandidateReplay(replayManifest,replayObservation,replays,default),"raw candidate replay matches every scoped writer subset");
+        Check(!EngineStore.VerifyPreparedCandidateReplay(replayManifest,replayObservation,null,default),"missing replay cannot promote staged material");
+        Check(!EngineStore.VerifyPreparedCandidateReplay(replayManifest,replayObservation,[replays[0],replays[1],replays[1]],default),"duplicate replay cannot replace another profile");
+        Check(!EngineStore.VerifyPreparedCandidateReplay(replayManifest,replayObservation,[replays[0] with{SourceKeys=[new{source=hash,present=true}]},replays[1],replays[2]],default),"same-count unresolved key change refuses writer material");
+        Check(!EngineStore.VerifyPreparedCandidateReplay(replayManifest,replayObservation with{Shared=Full(replayBatch.Shared,emptyIndex)},replays,default),"writer cannot omit staged fingerprint");
+        var extraIndex=EngineStore.MergePublicationIndices(index.Fingerprints.Append(new(Domain.Language,movie,movie,rev)),[],default);
+        Check(EngineStore.VerifyPreparedCandidateReplay(replayManifest,replayObservation with{Shared=Full(replayBatch.Shared,extraIndex)},replays,default),"independent complete producer may add extra verified indices");
         Check(EngineStore.ValidPublicationManifest(gateManifest,a.Server,registry),"publication gate validates bounded manifest shape");
         Check(!EngineStore.ValidPublicationManifest(gateManifest with{Version=1},a.Server,registry),"publication gate rejects legacy unbound manifest");
         Check(!EngineStore.ValidPublicationManifest(gateManifest with{Version=2},a.Server,registry),"publication gate rejects manifest without v3 contract");

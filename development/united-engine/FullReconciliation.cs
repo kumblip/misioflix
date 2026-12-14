@@ -308,6 +308,85 @@ internal sealed partial class EngineStore
         return new(new(sharedScope,shared,shared,Array.Empty<JournalEntry>(),true),batches.AsReadOnly());
     }
 
+    // Freeze writer inputs before calling any host guard or clock. In
+    // particular, the shared indices must not be reread from a mutable
+    // producer list after private profile drafts have been materialized.
+    private static FullSourceObservation FreezeFullSource(FullSourceObservation source)
+        =>source with{Checkpoints=source.Checkpoints.ToArray(),Fingerprints=source.Fingerprints.ToArray(),
+            Dependencies=source.Dependencies.ToArray()};
+
+    // Verify exact physical source data after all writes, not merely a
+    // checkpoint count or revision label. SQL-trigger faults, incomplete
+    // writes and same-count substitutions must roll back the whole server.
+    private static void VerifyFullPublishedSource(SqliteConnection db,SqliteTransaction tx,Batch batch,
+        FullSourceObservation source,long sharedGeneration,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var scope=batch.Scope;var state=Read(db,tx,scope);
+        var expected=batch.Base with{Generation=checked(batch.Base.Generation+1),Serial=checked(batch.Base.Serial+1),
+            Cursor=batch.Base.Head,Gap=false,GapReason=0,Prepared=true,SharedGeneration=scope.IsShared?0:sharedGeneration};
+        if(state!=expected)throw new InvalidDataException("Full published source state differs");
+        VerifyFinalRows(db,tx,"SELECT domain,sequence,fingerprint FROM united_source_checkpoint WHERE server=$s AND scope=$p",
+            FullCheckpoints(source).Select(c=>(c.Domain,state.Cursor,c.Fingerprint)),
+            x=>((Domain)x.GetInt32(0),x.GetInt64(1),x.GetString(2)),cancel,Args(scope));
+        VerifyFinalRows(db,tx,"SELECT domain,source_id,root,fingerprint FROM united_source_fingerprint WHERE server=$s AND scope=$p",
+            source.Fingerprints.Select(x=>x with{Fingerprint=x.Fingerprint!.ToLowerInvariant()}),
+            x=>new FingerprintEdit((Domain)x.GetInt32(0),FinalId(x.GetString(1)),FinalId(x.GetString(2)),x.GetString(3)),cancel,Args(scope));
+        VerifyFinalRows(db,tx,"SELECT kind,source_id,dependent_id FROM united_dependency WHERE server=$s AND scope=$p",
+            source.Dependencies,
+            x=>new DependencyEdit((DependencyKind)x.GetInt32(0),FinalId(x.GetString(1)),FinalId(x.GetString(2)),false),cancel,Args(scope));
+    }
+
+    // Reconstruct from the actual written common/personal payload and
+    // ordered relations. A valid row_hash label alone is insufficient.
+    // Two ordered readers keep only one row's relation list in memory.
+    private static void VerifyFullPublishedProjection(SqliteConnection db,SqliteTransaction tx,Scope scope,
+        FullProfileDraft draft,CancellationToken cancel)
+    {
+        var result=draft.Result;var snapshot=draft.Snapshot;var partition=draft.Partition;
+        VerifyFinalRows(db,tx,"SELECT revision,header_json,row_count FROM profiles WHERE server=$s AND profile=$p",
+            new[]{(result.Revision,partition.Core,result.Count)},r=>(r.GetString(0),r.GetString(1),r.GetInt32(2)),cancel,Args(scope));
+        VerifyFinalRows(db,tx,"SELECT p.library,p.ordinal,p.shared_hash,s.json,p.personal_json FROM profile_libraries p JOIN shared_libraries s ON s.server=p.server AND s.library=p.library AND s.content_hash=p.shared_hash WHERE p.server=$s AND p.profile=$p",
+            partition.Libraries.Select(x=>(x.Key,x.Value.Ordinal,x.Value.Hash,x.Value.Common,x.Value.Personal)),
+            r=>(r.GetString(0),r.GetInt32(1),r.GetString(2),r.GetString(3),r.GetString(4)),cancel,Args(scope));
+        VerifyFinalRows(db,tx,"SELECT mal_id,entry_json,version_json FROM profile_mal_entries WHERE server=$s AND profile=$p",
+            partition.Mal.Select(x=>(x.Key,x.Value.Entry,x.Value.Version)),
+            r=>(r.GetString(0),r.GetString(1),r.GetString(2)),cancel,Args(scope));
+        VerifyFinalRows(db,tx,"SELECT view_key,members_json FROM profile_carousel_views WHERE server=$s AND profile=$p",
+            snapshot.CarouselViews!.Select(x=>(x.Key,x.Value)),r=>(r.GetString(0),r.GetString(1)),cancel,Args(scope));
+        using(var rows=Command(db,tx,"SELECT p.item,p.row_hash,p.shared_hash,s.json,p.personal_json FROM profile_items p JOIN shared_items s ON s.server=p.server AND s.item=p.item AND s.content_hash=p.shared_hash WHERE p.server=$s AND p.profile=$p ORDER BY p.item COLLATE BINARY",Args(scope)))
+        using(var relations=Command(db,tx,"SELECT item,kind,ordinal,target FROM profile_relations WHERE server=$s AND profile=$p ORDER BY item COLLATE BINARY,kind COLLATE BINARY,ordinal",Args(scope)))
+        using(var rr=rows.ExecuteReader())
+        using(var links=relations.ExecuteReader())
+        {
+            bool hasLink=links.Read();
+            foreach(var entry in snapshot.Entries.Values)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if(!rr.Read()||rr.GetString(0)!=entry.Id||rr.GetString(1)!=entry.Hash||
+                   Hash(rr.GetString(3))!=rr.GetString(2))
+                    throw new InvalidDataException("Full published row identity differs");
+                var list=new List<DatabaseRelation>();
+                while(hasLink&&links.GetString(0)==entry.Id)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    list.Add(new(links.GetString(1),links.GetInt32(2),links.GetString(3)));
+                    hasLink=links.Read();
+                }
+                if(JoinRow(rr.GetString(3),RestoreRelations(rr.GetString(4),list))!=entry.Json)
+                    throw new InvalidDataException("Full published row payload differs");
+            }
+            if(rr.Read()||hasLink)throw new InvalidDataException("Full published row coverage differs");
+        }
+        var seal=ReadProjectionSeal(db,tx,scope,allowPending:false);
+        var slice=ReadSliceStamp(db,tx,scope);
+        if(seal is null||seal.Revision!=result.Revision||
+           !seal.PendingUnknowns.OrderBy(x=>x.Key).SequenceEqual(draft.Unknown.OrderBy(x=>x.Key))||
+           slice is null||slice.Anchor.Revision!=result.Revision||slice.Anchor.NextCheck!=result.NextCheck||
+           ReadViewStamp(db,tx,scope,slice) is null)
+            throw new InvalidDataException("Full published reader evidence differs");
+    }
+
     // Only a trusted host with authoritative domain coverage may call this
     // writer. No conversion from preparation receipts or staged maps exists.
     // The guard must also attest the unchanged user registry. All shared and
@@ -324,19 +403,24 @@ internal sealed partial class EngineStore
         ArgumentNullException.ThrowIfNull(clock);ArgumentNullException.ThrowIfNull(stillCurrent);
         cancel.ThrowIfCancellationRequested();
         var captured=observation.Batch;var shared=captured.Shared;
+        var capturedProfiles=captured.Profiles.ToArray();
         if(!shared.Scope.IsShared||shared.Scope.Server==Guid.Empty||shared.Base!=shared.Shared||
            !ReferenceEquals(observation.Shared.Batch,shared)||!ValidFullSources(observation.Shared)||
-           captured.Profiles.Count is <1 or >FullServerProfileLimit||observation.Profiles.Count!=captured.Profiles.Count||
-           captured.Profiles.Any(b=>b.Scope.IsShared||b.Scope.Server!=shared.Scope.Server||b.Shared!=shared.Base||!b.Reconcile)||
-           captured.Profiles.Select(b=>b.Scope.Profile).Distinct().Count()!=captured.Profiles.Count)
+           capturedProfiles.Length is <1 or >FullServerProfileLimit||observation.Profiles.Count!=capturedProfiles.Length||
+           capturedProfiles.Any(b=>b.Scope.IsShared||b.Scope.Server!=shared.Scope.Server||b.Shared!=shared.Base||!b.Reconcile)||
+           capturedProfiles.Select(b=>b.Scope.Profile).Distinct().Count()!=capturedProfiles.Length)
             return CommitResult.Ineligible;
         var inputs=observation.Profiles.ToArray();
         if(inputs.Select(p=>p.Sources.Batch.Scope.Profile).Distinct().Count()!=inputs.Length||
-           inputs.Any(p=>!ValidFullSources(p.Sources)||!captured.Profiles.Any(b=>ReferenceEquals(b,p.Sources.Batch))))
+           inputs.Any(p=>!ValidFullSources(p.Sources)||!capturedProfiles.Any(b=>ReferenceEquals(b,p.Sources.Batch))))
             return CommitResult.Ineligible;
+        var sharedSource=FreezeFullSource(observation.Shared);
+        inputs=inputs.Select(p=>p with{Sources=FreezeFullSource(p.Sources),
+            Rows=p.Rows.ToArray(),PendingUnknowns=p.PendingUnknowns.ToDictionary(x=>x.Key,x=>x.Value)}).ToArray();
+        if(!ValidFullSources(sharedSource)||inputs.Any(p=>!ValidFullSources(p.Sources)))return CommitResult.Ineligible;
         bool RegistryMatches(SqliteConnection db,SqliteTransaction tx)=>FullServerRegistryMatches(db,tx,shared.Scope.Server,
-            captured.Profiles.Select(b=>b.Scope.Profile),cancel);
-        bool Matches(SqliteConnection db,SqliteTransaction tx)=>RegistryMatches(db,tx)&&SameBatch(db,tx,shared)&&captured.Profiles.All(b=>SameBatch(db,tx,b));
+            capturedProfiles.Select(b=>b.Scope.Profile),cancel);
+        bool Matches(SqliteConnection db,SqliteTransaction tx)=>RegistryMatches(db,tx)&&SameBatch(db,tx,shared)&&capturedProfiles.All(b=>SameBatch(db,tx,b));
         try
         {
             CheckFullObservation(stillCurrent,cancel);
@@ -364,8 +448,8 @@ internal sealed partial class EngineStore
                 if(!Matches(db,tx))return CommitResult.Superseded;
                 if(publicationPrecondition?.Invoke(db,tx) is CommitResult refused)return refused;
                 CheckFullObservation(stillCurrent,cancel);
-                var prepared=new Prepared([new(DeltaKind.Reset,shared.Scope.Server)],FullCheckpoints(observation.Shared),
-                    observation.Shared.Fingerprints,observation.Shared.Dependencies);
+                var prepared=new Prepared([new(DeltaKind.Reset,shared.Scope.Server)],FullCheckpoints(sharedSource),
+                    sharedSource.Fingerprints,sharedSource.Dependencies);
                 CommitResult Write(Batch b,Prepared p,Action<SqliteConnection,SqliteTransaction> apply,Action<SqliteConnection,SqliteTransaction> finalize)
                     =>CommitTransaction(db,tx,b,p,apply,finalize,null,out _);
                 var status=Write(shared,prepared,(d,t)=>{
@@ -381,8 +465,17 @@ internal sealed partial class EngineStore
                     var result=PublishFullProfile(draft,batch with {Shared=newShared},clock,cancel,stillCurrent,Write);
                     if(result.Status!=CommitResult.Committed)return result.Status;
                 }
+                // Verify the actual payloads and source indices only after
+                // the last private write, while rollback still covers all.
+                VerifyFullPublishedSource(db,tx,shared,sharedSource,newShared.Generation,cancel);
+                foreach(var (batch,draft) in drafts)
+                {
+                    var input=inputs.Single(x=>ReferenceEquals(x.Sources.Batch,batch));
+                    VerifyFullPublishedSource(db,tx,batch,input.Sources,newShared.Generation,cancel);
+                    VerifyFullPublishedProjection(db,tx,batch.Scope,draft,cancel);
+                }
                 // A deadline of an earlier profile may expire while writing
-                // a later profile. Recheck ALL clocks before commit.
+                // a later profile or auditing it. Recheck ALL clocks before commit.
                 foreach(var (_,draft) in drafts)CheckFullClock(draft,clock,cancel,stillCurrent);
                 CheckFullObservation(stillCurrent,cancel);
                 if(!RegistryMatches(db,tx))return CommitResult.Superseded;

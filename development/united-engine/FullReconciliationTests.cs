@@ -275,6 +275,44 @@ internal static class FullReconciliationTests
             catch(OperationCanceledException){cancelled=true;}
             Check(cancelled&&PreviousGenerationIntact(),"cancellation during replacement preserves previously published server generation");
         }
+        // A successful SQL statement is not proof of correct durable
+        // material. Mutate the earlier/shared write from a late trigger
+        // without changing counts or the recorded revision.
+        Sql("CREATE TRIGGER corrupt_full_checkpoint AFTER INSERT ON profile_validation WHEN NEW.server='"+serverA.S+
+            "' AND NEW.profile='"+replacing.Batch.Profiles[1].Scope.P+"' BEGIN UPDATE united_source_checkpoint SET fingerprint='"+new string('e',64)+
+            "' WHERE server=NEW.server AND scope='"+serverA.Shared.P+"' AND domain=1; END;");
+        failed=false;try{store.ReconcileFullServer(replacing,()=>now,()=>true);}catch(InvalidDataException){failed=true;}
+        Sql("DROP TRIGGER corrupt_full_checkpoint");
+        Check(failed&&PreviousGenerationIntact(),"late same-count checkpoint substitution rolls back all scopes");
+        Sql("CREATE TRIGGER corrupt_full_row AFTER INSERT ON profile_validation WHEN NEW.server='"+serverA.S+
+            "' AND NEW.profile='"+replacing.Batch.Profiles[1].Scope.P+"' BEGIN UPDATE profile_items SET personal_json=json_set(personal_json,'$.card.progress',99) WHERE server=NEW.server AND profile='"+
+            replacing.Batch.Profiles[0].Scope.P+"' AND item='"+movie.ToString("N")+"'; END;");
+        failed=false;try{store.ReconcileFullServer(replacing,()=>now,()=>true);}catch(InvalidDataException){failed=true;}
+        Sql("DROP TRIGGER corrupt_full_row");
+        Check(failed&&PreviousGenerationIntact(),"late personal payload substitution with unchanged row hash rolls back all scopes");
+        Sql("CREATE TRIGGER corrupt_full_dependency AFTER INSERT ON profile_validation WHEN NEW.server='"+serverA.S+
+            "' AND NEW.profile='"+replacing.Batch.Profiles[1].Scope.P+"' BEGIN UPDATE united_dependency SET dependent_id='"+root.ToString("N")+
+            "' WHERE server=NEW.server AND scope='"+serverA.Shared.P+"'; END;");
+        failed=false;try{store.ReconcileFullServer(replacing,()=>now,()=>true);}catch(InvalidDataException){failed=true;}
+        Sql("DROP TRIGGER corrupt_full_dependency");
+        Check(failed&&PreviousGenerationIntact(),"late dependency substitution with unchanged count rolls back all scopes");
+        // Source arrays are mutable at the host boundary. Freeze before
+        // executing its clock or guard, not at each individual scope write.
+        var mutableShared=replacing.Shared.Fingerprints.ToArray();
+        var frozenReplacing=replacing with{Shared=replacing.Shared with{Fingerprints=mutableShared}};
+        int freezeClockCalls=0;
+        Check(store.ReconcileFullServer(frozenReplacing,()=>{if(++freezeClockCalls==1)
+            mutableShared[0]=mutableShared[0] with{Fingerprint=new string('f',64)};return now;},()=>true)==CommitResult.Committed&&
+            Scalar("SELECT fingerprint FROM united_source_fingerprint WHERE "+IndexWhere(serverA.Shared))==new string('d',64),
+            "writer uses frozen observation despite later mutable producer array change");
+        // Re-capture for the ordinary replacement test after the successful
+        // frozen publication. The old batch must never be replayed.
+        Check(store.ReconcileFullServer(replacing,()=>now,()=>true)==CommitResult.Superseded,
+            "frozen writer publication consumes original batch");
+        replacing=replacing with{Batch=CaptureServer().Batch};
+        var freshBatch=replacing.Batch;
+        replacing=replacing with{Shared=replacing.Shared with{Batch=freshBatch.Shared},
+            Profiles=replacing.Profiles.Select(p=>p with{Sources=p.Sources with{Batch=freshBatch.Profiles.Single(b=>b.Scope==p.Sources.Batch.Scope)}}).ToArray()};
         Check(store.ReconcileFullServer(replacing,()=>now,()=>true)==CommitResult.Committed&&
             CheckpointCount()==27&&Rev(serverA)!=existingARev&&Rev(serverB)!=existingBRev&&
             store.ReadProjectionSeal(serverA)?.Revision==Rev(serverA)&&store.ReadProjectionSeal(serverB)?.Revision==Rev(serverB)&&
