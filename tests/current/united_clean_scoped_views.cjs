@@ -11,7 +11,7 @@ for(let i=0;i<12;i++){
 }
 const season={id:id(N+1),type:'Season',nativeType:'Season',facts:{id:id(N+1),type:'Season',parent_series_id:all[0].id,episode_count:12}};const records=new Map([...all,season].map(r=>[r.id,r]));
 let gets=0,scans=0,revision='a',ready=true;
-const store={ready:()=>ready,viewRevision:()=>revision,revision:()=>revision,header:()=>({libraries:[],languageRevision:'1'}),get:k=>{gets++;return records.get(k);},view:(key,{filter})=>{scans++;return [...records.values()].filter(filter).map(r=>r.id);}};
+const store={ready:()=>ready,viewRevision:()=>revision,revision:()=>revision,header:()=>({libraries:[],languageRevision:'1'}),get:k=>{gets++;return records.get(k);},view:(key,{filter,compare})=>{scans++;const selected=[...records.values()].filter(filter);if(compare)selected.sort((a,b)=>compare(a,b)||(a.id<b.id?-1:a.id>b.id?1:0));return selected.map(r=>r.id);}};
 const views=V.create(store);
 const ctx={recommendationCandidates:all,compactId:x=>String(x).replace(/-/g,'').toLowerCase()};
 vm.createContext(ctx);

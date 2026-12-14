@@ -99,7 +99,27 @@ function verifyTitles(state,allowed,forbidden=[]){
   await post('/Collections?'+q,undefined,admin.token);
  }
  await wait('two collections',async()=>{const r=await req('/Items?Recursive=true&IncludeItemTypes=BoxSet&UserId='+admin.id,{token:admin.token});return r.data?.Items?.length===2;});
- const withBoxes=await sync(admin,server,null,{fresh:true,label:'collections'});
+ // Creating collections starts a native asynchronous scan. A successful
+ // list of BoxSets alone does not mean that the source has stopped changing.
+ let idleObservations=0;
+ await wait('collection scan idle',async()=>{
+  const tasks=(await req('/ScheduledTasks',{token:admin.token})).data;
+  assert.ok(Array.isArray(tasks));
+  const scan=tasks.find(t=>t.Key==='RefreshLibrary'||t.Name==='Scan Media Library');
+  assert.ok(scan,'native library scan task missing');
+  idleObservations=scan.State==='Idle'?idleObservations+1:0;
+  return idleObservations>=3;
+ },30000);
+ let withBoxes;
+ for(let attempt=0;attempt<4;attempt++){
+  try{withBoxes=await sync(admin,server,null,{fresh:true,label:'collections'});break;}
+  catch(error){
+   // A concurrent scan may invalidate a sync; never treat 503 as a pass.
+   if(!error.message.includes('HTTP 503')||attempt===3)throw error;
+   console.log('MF_LIVE_COLLECTION_SCAN_RETRY '+(attempt+1));await sleep(1500);
+  }
+ }
+ assert.ok(withBoxes);
  const boxStore=U.create({getSession:()=>({server,profile:admin.id,session:'ci-box'}),transport:async()=>withBoxes.reply.data});
  await boxStore.open();
  const boxAdapter=V.create(boxStore),boxPath='/home/collections?mode=latest&startIndex=0&limit=10';
