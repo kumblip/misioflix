@@ -49,6 +49,22 @@ const server=http.createServer((req,res)=>{res.setHeader('content-type','text/ht
     return {read,decode,total:read+decode};
    }
    const first=await run(storage,B),second=await run(next,U),third=await run(next,U),fourth=await run(storage,B);
+   // Controlled transport latency models the existing authenticated
+   // endpoint; this is a dependency benchmark, not live Jellyfin timing.
+   const delayed=ms=>new Promise(r=>setTimeout(r,ms));
+   const latency=400;
+   async function reopen(api,store){
+    let requests=0,sentAt=0;const at=performance.now();
+    const u=api.create({getSession:()=>({...scope,session:'fixture'}),storage:store,transport:async req=>{
+     requests++;sentAt=(performance.now()-at)/1000;check(req.revision===a.revision,'wrong revision');
+     await delayed(latency);return {schemaVersion:1,mode:'unchanged',baseRevision:a.revision,revision:a.revision,headerJson:'',count:n,changed:[],removed:[]};
+    }});
+    const pending=u.open();check(!u.ready(),'early publication');await pending;
+    check(u.ready()&&u.get(a.changed[0].id).rating===7&&requests===1,'reopen mismatch');
+    return {sentAt,total:(performance.now()-at)/1000,requests};
+   }
+   const serialStorage={...next};delete serialStorage.readRevision;
+   const sequential=await reopen(U,serialStorage),parallel=await reopen(U,next);
    const privatePacket=await next.read(otherKey),privateData=await U.decode(privatePacket,null,other);
    check(privateData.entries.size===8000&&[...privateData.entries.values()].every(r=>r.row.rating===9),'profile mix');
    let failed=false;try{await U.decode(privatePacket,null,scope)}catch{failed=true}check(failed,'wrong profile accepted');
@@ -56,7 +72,7 @@ const server=http.createServer((req,res)=>{res.setHeader('content-type','text/ht
    const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(name,1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
    await new Promise((resolve,reject)=>{const t=db.transaction(['rows','shared'],'readwrite'),rows=t.objectStore('rows'),shared=t.objectStore('shared'),r=rows.get([key,a.changed[0].id]);r.onsuccess=()=>shared.delete(r.result.sharedKey);t.oncomplete=resolve;t.onerror=()=>reject(t.error);});
    db.close();failed=false;try{await next.read(key)}catch{failed=true}check(failed,'missing shared data accepted');
-   return {rows:n,otherRows:8000,secureContext:isSecureContext,webCrypto:!!crypto.subtle,before:[first,fourth],after:[second,third]};
+   return {rows:n,otherRows:8000,secureContext:isSecureContext,webCrypto:!!crypto.subtle,before:[first,fourth],after:[second,third],reopen:{latency:latency/1000,sequential,parallel}};
   });
   assert.equal(result.secureContext,false);
   assert.equal(result.webCrypto,false);

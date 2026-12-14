@@ -127,3 +127,39 @@ test('Existing IndexedDB device does not opt into first-device startup',async()=
  const s=snapshot(header(),rows(2));let request;const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),storage:{read:async()=>packet(s),write:async()=>{}},transport:async req=>{request=req;return packet(s,s);}});
  await u.open();assert.equal(request.startup,undefined);assert.equal(request.revision,s.revision);
 });
+
+
+test('IndexedDB revision hint overlaps authenticated sync and verified local read without early publication',async()=>{
+ const s=snapshot(header(),rows(3));let releaseDisk,releaseReply;const calls=[];
+ const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),storage:{
+  readRevision:async()=>s.revision,read:()=>new Promise(r=>releaseDisk=r),write:async()=>{}
+ },transport:req=>{calls.push(req);return new Promise(r=>releaseReply=r);}});
+ const job=u.open();while(!releaseReply||!releaseDisk)await new Promise(r=>setImmediate(r));
+ assert.equal(calls.length,1);assert.equal(calls[0].revision,s.revision);assert.equal(u.ready(),false);
+ releaseReply(packet(s,s));await new Promise(r=>setImmediate(r));assert.equal(u.ready(),false);
+ releaseDisk(packet(s));await job;assert.equal(u.ready(),true);assert.equal(u.get(id(1000)).rating,7);assert.equal(calls.length,1);
+});
+test('Stale revision hint and corrupted disk recover using only the verified baseline',async()=>{
+ const s=snapshot(header(),rows(3)),n=snapshot(header(),rows(3).map(r=>({...r,rating:3})));
+ for(const broken of [false,true]){
+  const calls=[];let stored=packet(n);
+  if(broken)stored.changed[0].json=stored.changed[0].json.replace('Tytuł','FAŁSZ');
+  const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),storage:{readRevision:async()=>s.revision,read:async()=>stored,write:async()=>{}},transport:async req=>{
+    calls.push(req);return packet(n,req.revision===s.revision?s:req.revision===n.revision?n:null);
+  }});
+  await u.open();assert.equal(calls.length,2);assert.equal(calls[0].revision,s.revision);
+  assert.equal(calls[1].revision,broken?null:n.revision);assert.equal(u.get(id(1000)).rating,3);
+ }
+});
+test('Denial during parallel local restore never opens catalogue or retries access',async()=>{
+ const s=snapshot(header(),rows(2));let calls=0;
+ const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),storage:{readRevision:async()=>s.revision,read:async()=>packet(s),write:async()=>{}},transport:async()=>{calls++;throw Error('HTTP 403');}});
+ await assert.rejects(u.open(),/403/);assert.equal(u.ready(),false);assert.equal(calls,1);
+});
+test('Parallel restore cannot publish after switching profile',async()=>{
+ const s=snapshot(header(),rows(2));let releaseDisk,releaseReply,session={server:S,profile:A,session:'A'};
+ const u=U.create({getSession:()=>session,storage:{readRevision:async()=>s.revision,read:()=>new Promise(r=>releaseDisk=r),write:async()=>{}},transport:()=>new Promise(r=>releaseReply=r)});
+ const job=u.open(),rejection=assert.rejects(job,/superseded/);
+ while(!releaseReply||!releaseDisk)await new Promise(r=>setImmediate(r));
+ session=null;assert.equal(u.ready(),false);releaseReply(packet(s,s));releaseDisk(packet(s));await rejection;assert.equal(u.ready(),false);
+});

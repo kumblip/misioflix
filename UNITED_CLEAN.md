@@ -20,3 +20,6 @@ SQLite i IndexedDB w dotychczasowym formacie; nie usuwamy baz, danych użytkowni
 2. Mały odczyt potrzebnych rekordów zamiast pełnej hydratacji przy pierwszym widoku, na istniejącym katalogu. Nie kopiować wcześniejszych mechanizmów publikacji.
 3. Selektywne aktualizacje i pomiary pamięci, czasu do pierwszego kafelka i plakatu na słabym urządzeniu.
 4. Regresja wszystkich funkcji, dopiero potem migracja.
+
+## Równoległe wznowienie na urządzeniu
+Odczyt samej rewizji z istniejącego rekordu IndexedDB uruchamia dotychczasowe żądanie sync równolegle z odtwarzaniem katalogu. Rewizja jest tylko wskazówką transportu, nie uprawnieniem. Odpowiedź delta/unchanged bez zgodnej, zweryfikowanej podstawy powoduje jedno ponowienie z prawidłową rewizją lub pełną odpowiedź. Brak nowych tabel, endpointów, checkpointów i zmian formatu. Testy obejmują zmianę profilu, uszkodzenie rekordu i odmowę dostępu. Benchmark z kontrolowanym opóźnieniem transportu mierzy zależność operacji, nie rzeczywisty serwer.

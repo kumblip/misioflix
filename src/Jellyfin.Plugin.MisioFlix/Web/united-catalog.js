@@ -389,6 +389,9 @@
       if(result?.conflict){need(typeof full==='function','United disk base changed');return save(key,null,full(),bytes,null);}return result;
     }
     return {
+      // The revision is a transport hint, never a permission grant or a
+      // substitute for decoding the durable records.
+      readRevision:key=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>done(value?.format===3&&hash(value.packet?.revision)?value.packet.revision:null))),
       read:key=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{
         if(!value){done(null);return;}need(value.format===3,'Invalid United disk format');
         let changed=null,mal=null;
@@ -489,10 +492,38 @@
       if(flight)return flight;if(active&&!force)return Promise.resolve(active.revision);
       const gen=generation,expected={...scope};controller=new AbortController();const signal=controller.signal;
       let job;job=(async()=>{
-        const baselineSource=active?'ram':candidate?'candidate':'disk';const baseline=active||candidate||await loadDisk(expected,key,gen);need(current(key,gen),'United session superseded');
-        if(!active&&baseline)candidate=baseline; // private, unexposed delta baseline for a retry
-        trace('request-'+(baseline?baselineSource:'empty'),{rows:baseline?.entries.size||0,force:+!!force,fresh:+!!fresh,fullCheck:+!!fullCheck,startup:+(!baseline&&!force&&!fresh&&!fullCheck)});
-        stats.requests++;const transportEnd=phase("transport");let packet;try{packet=await transport({revision:baseline?.revision||null,schemaVersion:SCHEMA,compactHeader:true,headerDelta:true,...(!baseline&&!force&&!fresh&&!fullCheck?{startup:true}:{}),...(fresh?{fresh:true}:{}),...(fullCheck?{fullCheck:true}:{})},{signal,scope:expected});}finally{transportEnd();}
+        const baselineSource=active?'ram':candidate?'candidate':'disk';
+        async function send(revision,rows=0){
+          need(current(key,gen),'United session superseded');
+          const startup=!revision&&!force&&!fresh&&!fullCheck;
+          trace('request-'+(revision?baselineSource:'empty'),{rows,force:+!!force,fresh:+!!fresh,fullCheck:+!!fullCheck,startup:+startup});
+          stats.requests++;const transportEnd=phase("transport");
+          try{return await transport({revision,schemaVersion:SCHEMA,compactHeader:true,headerDelta:true,...(startup?{startup:true}:{}),...(fresh?{fresh:true}:{}),...(fullCheck?{fullCheck:true}:{})},{signal,scope:expected});}
+          finally{transportEnd();}
+        }
+        let baseline=active||candidate,packet;
+        if(!baseline&&typeof storage?.readRevision==='function'){
+          // One small metadata read starts the existing authenticated exchange
+          // while IndexedDB reconstructs the local baseline. Neither result
+          // can publish on its own. A concurrent write or corrupt local data
+          // may invalidate the hint; retry once with the verified revision.
+          let hint=null;
+          try{const value=await storage.readRevision(diskKey(expected));if(hash(value))hint=value;}catch(error){onError(error);}
+          need(current(key,gen),'United session superseded');
+          const disk=loadDisk(expected,key,gen);
+          // Keep the rejection handled while the local reconstruction runs.
+          const reply=send(hint).then(value=>({value}),error=>({error}));
+          baseline=await disk;need(current(key,gen),'United session superseded');
+          if(!active&&baseline)candidate=baseline;
+          const result=await reply;if('error' in result)throw result.error;
+          packet=result.value;
+          if(hint!==(baseline?.revision||null)&&['delta','unchanged'].includes(packet?.mode))
+            packet=await send(baseline?.revision||null,baseline?.entries.size||0);
+        }else{
+          baseline=baseline||await loadDisk(expected,key,gen);need(current(key,gen),'United session superseded');
+          if(!active&&baseline)candidate=baseline; // private, unexposed delta baseline for a retry
+          packet=await send(baseline?.revision||null,baseline?.entries.size||0);
+        }
         if(!current(key,gen)){stats.discarded++;throw Error('United session superseded');}
         if(['full','delta','unchanged'].includes(packet?.mode))trace('response-'+packet.mode,{rows:packet.count,changed:packet.changed?.length,removed:packet.removed?.length,headerEdits:packet.headerEdits?.length,carouselViews:packet.carouselViews?.length});
         let next;const decodeEnd=phase("wireDecode");try{next=await decode(packet,baseline,expected);need(requireCoverage.every(c=>next.header.coverage.includes(c)),'United projection is incomplete');}catch(e){if(current(key,gen))clear('invalid authorized response');throw e;}finally{decodeEnd();}const publishEnd=phase("publish");try{publish(next,key,gen,!active&&persistedRevision===next.revision&&packet.mode==='unchanged',packet);}finally{publishEnd();}stats[packet.mode]++;trace('published',{rows:next.entries.size,changed:next.changed.length,removed:next.removed.length});return next.revision;
