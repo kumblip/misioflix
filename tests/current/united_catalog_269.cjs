@@ -36,7 +36,7 @@ test('Removed library is an empty/denied United scope, not a legacy catalog requ
  const V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js'),f=fixture(4),u=f.create();await u.open();const v=V.create(u);
  assert.deepEqual(v.catalog('own',C).items,[]);assert.deepEqual(v.catalog('search','invalid').items,[]);
  assert.deepEqual(v.read('/home/library-cards?libraryId='+C+'&ids='+id(1000)),[]);assert.deepEqual(v.read('/home/shelf?libraryId='+C).items,[]);
- assert.equal(v.supports('/catalog/access','POST'),false);assert.equal(f.calls,1);
+ assert.equal(V.supports('/catalog/access','POST'),false);assert.equal(v.read('/catalog/access','POST',{libraryId:C,ids:[id(1000)],types:{[id(1000)]:'Movie'}}),undefined);assert.equal(f.calls,1);
 });
 test('Ordinary sync and foreground revalidation can use server proof, explicit refresh forces full verification, mutation permits a selective proof',async()=>{
  const s=snapshot(header(),rows(2)),requests=[];
