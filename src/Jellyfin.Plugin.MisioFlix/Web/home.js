@@ -2312,10 +2312,10 @@
     const state=unitedFirstPageState();
     if(!state)return request(path);
     const mutation=startupSyncMutation,identity=registryIdentity();
-    const current=()=>isCurrent(serial)&&row.section.isConnected&&identity===registryIdentity()&&mutation===startupSyncMutation;
+    const current=()=>isCurrent(serial)&&row.section.isConnected&&identity===registryIdentity();
     return queueUnitedPage(async()=>{
       if(!current())return;
-      if(unitedFirstPageState()!==state)return request(path);
+      if(mutation!==startupSyncMutation||unitedFirstPageState()!==state)return request(path);
       let page;
       try{page=await requestUnshared(path+'&unitedPage=true');}
       catch(error){
@@ -2324,7 +2324,7 @@
         return request(path);
       }
       if(!current())return;
-      if(unitedFirstPageState()!==state)return request(path);
+      if(mutation!==startupSyncMutation||unitedFirstPageState()!==state)return request(path);
       const items=page?.items;
       if(compactId(page?.libraryId)!==compactId(row.lib.id)||page?.mode!=='latest'||page.startIndex!==0||
         !Array.isArray(items)||items.length>SHELF_LIMIT||items.some(x=>!validId(x?.id)||!['Movie','Series'].includes(x.type))||
@@ -2413,7 +2413,7 @@
         data=await historyCardPage(row.historyRows,start,reset?SHELF_LIMIT:SHELF_MORE_LIMIT,()=>isCurrent(serial)&&row.section.isConnected,row.lib.id);
       }else {
         const path=endpoint+`mode=${mode}&startIndex=${start}&limit=${mode==='random'?RANDOM_LIMIT:(reset?SHELF_LIMIT:SHELF_MORE_LIMIT)}`+(mode==='random'&&row.unitedShuffle?'&shuffle=1':'');
-        data=reset&&start===0&&mode==='latest'&&unitedLatestEligible(row)?await readUnitedFirstPage(row,path,serial):await request(path);
+        data=reset&&start===0&&mode==='latest'&&unitedFirstPageState()&&unitedLatestEligible(row)?await readUnitedFirstPage(row,path,serial):await request(path);
       }
       return data;
   }
@@ -2425,6 +2425,7 @@
     row.busy=true;row.unitedShuffle=reset&&row.loaded&&mode==='random';
     let start=reset?0:row.offset;
     if(reset){
+      row.unitedPagePending=false;
       row.rail?.clear();row.scroll.replaceChildren(own('p','mf-home-empty','Ładowanie…'));
       row.scroll.scrollLeft=0;
     }
