@@ -150,7 +150,7 @@ internal static class FullReconciliationTests
         long CheckpointCount()=>long.Parse(Scalar("SELECT count(*) FROM united_source_checkpoint WHERE server='"+serverA.S+"'"));
         var captured=CaptureServer();var cBefore=store.GetState(serverA);var dBefore=store.GetState(serverB);var globalBefore=store.GetState(serverA.Shared);
         var indexLimit=EngineStore.PublicationIndexLimit;
-        var tooManyFingerprints=Enumerable.Range(1,indexLimit+1)
+        var tooManyFingerprints=Enumerable.Range(1,EngineStore.SharedFullPublicationIndexLimit+1)
             .Select(i=>new FingerprintEdit(Domain.Metadata,new Guid(i,0,0,new byte[8]),root,new string('a',64))).ToArray();
         var tooManyDependencies=tooManyFingerprints.Select(f=>new DependencyEdit(DependencyKind.Family,f.Source,root,false)).ToArray();
         int oversizedClockCalls=0,oversizedGuardCalls=0;
@@ -159,7 +159,7 @@ internal static class FullReconciliationTests
         Check(store.ReconcileFullServer(captured with{Shared=captured.Shared with{Fingerprints=tooManyFingerprints}},
             OversizedClock,OversizedGuard)==CommitResult.Ineligible&&oversizedClockCalls==0&&oversizedGuardCalls==0&&CheckpointCount()==0,
             "oversized shared fingerprints refused before observation guard, clock or materialization");
-        var tooLargeProfile=captured.Profiles[1] with{Sources=captured.Profiles[1].Sources with{Dependencies=tooManyDependencies}};
+        var tooLargeProfile=captured.Profiles[1] with{Sources=captured.Profiles[1].Sources with{Dependencies=tooManyDependencies[..(indexLimit+1)]}};
         Check(store.ReconcileFullServer(captured with{Profiles=[captured.Profiles[0],tooLargeProfile]},
             OversizedClock,OversizedGuard)==CommitResult.Ineligible&&oversizedClockCalls==0&&oversizedGuardCalls==0&&CheckpointCount()==0,
             "oversized private dependencies refuse entire server before drafting");
@@ -311,6 +311,50 @@ internal static class FullReconciliationTests
             "registration reactivates identity without resurrecting its seal");
         Check(store.ReadProjectionSeal(serverB) is null&&store.GetState(serverB)!=priorRegistry.Profiles.Single(p=>p.Scope==serverB).Base,
             "retirement and reactivation cannot replay earlier private base");
+        // A separate synthetic server: actual full writer, two profiles,
+        // two durable index sizes, and late failure after the shared write.
+        // Measure the writer only, not client loading or native traversal.
+        var largeA=new Scope(Guid.NewGuid(),Guid.NewGuid());var largeB=new Scope(largeA.Server,Guid.NewGuid());
+        store.Register(largeA);store.Register(largeB);
+        FullServerObservation Large(int count,string hash)
+        {
+            var batch=store.CaptureFullServer(largeA.Server,[largeA.Profile,largeB.Profile])!;
+            var fp=Enumerable.Range(1,count).Select(i=>new FingerprintEdit(Domain.Metadata,new Guid(i,0,0,new byte[8]),root,hash)).ToArray();
+            var deps=fp.Select(f=>new DependencyEdit(DependencyKind.Family,f.Source,root,false)).ToArray();
+            FullSourceObservation Private(Batch b)=>new(b,true,cps,[],[]);
+            return new(batch,new(batch.Shared,true,cps,fp,deps),batch.Profiles.Select(b=>
+                new FullProfileObservation(Private(b),Header(b.Scope),rows,new Dictionary<Guid,int>{{movie,1}})).ToArray());
+        }
+        string largeWhere=IndexWhere(largeA.Shared);
+        string LargeCount(string table)=>Scalar("SELECT count(*) FROM "+table+" WHERE "+largeWhere);
+        string LargeHash()=>Scalar("SELECT min(fingerprint)||':'||max(fingerprint) FROM united_source_fingerprint WHERE "+largeWhere);
+        void BenchLarge(int count,string hash)
+        {
+            var observation=Large(count,hash);
+            var allocated=GC.GetTotalAllocatedBytes(true);var watch=System.Diagnostics.Stopwatch.StartNew();
+            var status=store.ReconcileFullServer(observation,()=>now,()=>true);
+            watch.Stop();var allocatedBytes=GC.GetTotalAllocatedBytes(true)-allocated;
+            Check(status==CommitResult.Committed&&LargeCount("united_source_fingerprint")==count.ToString()&&
+                LargeCount("united_dependency")==count.ToString()&&LargeHash()==hash+":"+hash&&
+                store.ReadProjectionSeal(largeA) is not null&&store.ReadProjectionSeal(largeB) is not null,
+                "large shared index commits with both profile seals: "+count);
+            Console.WriteLine("MF_FULL_INDEX_BENCH "+JsonSerializer.Serialize(new{records=count,profiles=2,
+                seconds=watch.Elapsed.TotalSeconds,managedAllocatedBytes=allocatedBytes}));
+        }
+        BenchLarge(indexLimit,new string('d',64));
+        BenchLarge(EngineStore.SharedFullPublicationIndexLimit,new string('e',64));
+        var largeState=store.GetState(largeA.Shared);var largeStateA=store.GetState(largeA);var largeStateB=store.GetState(largeB);
+        var largeRevA=Rev(largeA);var largeRevB=Rev(largeB);
+        var largeReplacement=Large(EngineStore.SharedFullPublicationIndexLimit,new string('f',64));
+        Sql("CREATE TRIGGER reject_large_second BEFORE INSERT ON profile_validation WHEN NEW.server='"+largeA.S+
+            "' AND NEW.profile='"+largeReplacement.Batch.Profiles[1].Scope.P+"' BEGIN SELECT RAISE(ABORT,'large seal fault'); END;");
+        failed=false;try{store.ReconcileFullServer(largeReplacement,()=>now,()=>true);}catch(SqliteException){failed=true;}
+        Sql("DROP TRIGGER reject_large_second;");
+        Check(failed&&store.GetState(largeA.Shared)==largeState&&store.GetState(largeA)==largeStateA&&store.GetState(largeB)==largeStateB&&
+            Rev(largeA)==largeRevA&&Rev(largeB)==largeRevB&&store.ReadProjectionSeal(largeA) is not null&&store.ReadProjectionSeal(largeB) is not null&&
+            LargeCount("united_source_fingerprint")==EngineStore.SharedFullPublicationIndexLimit.ToString()&&
+            LargeCount("united_dependency")==EngineStore.SharedFullPublicationIndexLimit.ToString()&&LargeHash()==new string('e',64)+":"+new string('e',64),
+            "large replacement rolls back all indices and both profile seals after late SQL fault");
         Console.WriteLine("All C# full reconciliation tests passed.");
     }
 }

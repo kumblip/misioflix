@@ -10,7 +10,7 @@ namespace MisioFlix.United.Development;
 internal sealed record NativePublicationMaterial(Scope Scope,SharedNativeMetadataAudit Observed,
     IReadOnlyList<FingerprintEdit> Fingerprints,IReadOnlyList<DependencyEdit> Dependencies)
 {
-    internal bool WithinWriterBudget=>Fingerprints.Count<=EngineStore.PublicationIndexLimit&&Dependencies.Count<=EngineStore.PublicationIndexLimit;
+    internal bool WithinWriterBudget=>Scope.IsShared&&Fingerprints.Count<=EngineStore.SharedFullPublicationIndexLimit&&Dependencies.Count<=EngineStore.SharedFullPublicationIndexLimit;
 }
 internal sealed record MalPublicationTarget(int Entry,Guid Root);
 internal sealed record MalPublicationKey(Guid Source,bool Present,string Fingerprint,IReadOnlyList<Guid> Roots);
@@ -29,7 +29,7 @@ internal sealed record PublicationIndexCandidate(IReadOnlyList<FingerprintEdit> 
 {
     internal bool WithinWriterBudget=>Fingerprints.Count<=EngineStore.PublicationIndexLimit&&Dependencies.Count<=EngineStore.PublicationIndexLimit;
 }
-internal sealed record CombinedPublicationSummary(int Profiles,int WriterIndexLimit,int SharedFingerprints,int SharedDependencies,
+internal sealed record CombinedPublicationSummary(int Profiles,int WriterIndexLimit,int SharedWriterIndexLimit,int SharedFingerprints,int SharedDependencies,
     long PrivateFingerprints,long PrivateDependencies,int MaxPrivateFingerprints,int MaxPrivateDependencies,
     int OverBudgetScopes,bool WithinWriterBudget);
 internal sealed record PublicationMaterialAudit(OwnedPublicationSummary Owned,NativeMalPublicationSummary NativeMal,CombinedPublicationSummary Combined);
@@ -201,7 +201,7 @@ internal sealed partial class EngineStore
         int connected=0;long records=0,keys=0,missing=0,unmapped=0,fingerprints=0,deps=0;
         long history=0,watchlist=0,prefs=0,ownedFingerprints=0,ownedDeps=0,unresolved=0;
         long privateFingerprints=0,privateDeps=0;
-        int maxFingerprints=0,maxDeps=0,overBudget=shared.WithinWriterBudget?0:1;
+        int maxFingerprints=0,maxDeps=0,overBudget=native.WithinWriterBudget?0:1;
         bool withinBudget=native.WithinWriterBudget;
         foreach(var receipt in receipts)
         {
@@ -235,7 +235,7 @@ internal sealed partial class EngineStore
         return new(new(receipts.Count,3L*receipts.Count,history,watchlist,prefs,ownedFingerprints,ownedDeps,unresolved),
             new(native.Observed.Records,native.Fingerprints.Count,native.Dependencies.Count,receipts.Count,
                 connected,records,keys,missing,unmapped,fingerprints,deps,withinBudget),
-            new(receipts.Count,PublicationIndexLimit,shared.Fingerprints.Count,shared.Dependencies.Count,
+            new(receipts.Count,PublicationIndexLimit,SharedFullPublicationIndexLimit,shared.Fingerprints.Count,shared.Dependencies.Count,
                 privateFingerprints,privateDeps,maxFingerprints,maxDeps,overBudget,overBudget==0));
     }
 }

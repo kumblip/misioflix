@@ -35,6 +35,8 @@ internal sealed record Prepared(IReadOnlyList<Delta> Delta,IReadOnlyList<Checkpo
 internal sealed partial class EngineStore
 {
     internal const int PublicationIndexLimit=100_000;
+    internal const int SharedFullPublicationIndexLimit=250_000;
+    internal static int IndexLimit(Batch batch)=>batch.Reconcile&&batch.Scope.IsShared?SharedFullPublicationIndexLimit:PublicationIndexLimit;
     private readonly string _connectionString;
     private readonly int _pendingLimit;
     internal EngineStore(string databasePath,int pendingLimit=4096)
@@ -57,6 +59,49 @@ internal sealed partial class EngineStore
     }
     private static int Run(SqliteConnection db,SqliteTransaction tx,string sql,params (string,object)[] parameters)
     {using var cmd=Command(db,tx,sql,parameters);return cmd.ExecuteNonQuery();}
+    // Reuse the same prepared commands in the same writer transaction.
+    // No intermediate commits, schema changes or changed conflict semantics.
+    private static void WriteSourceIndices(SqliteConnection db,SqliteTransaction tx,Scope scope,
+        FingerprintEdit[] fingerprints,DependencyEdit[] dependencies)
+    {
+        SqliteCommand? putFingerprint=null,deleteFingerprint=null,putDependency=null,deleteDependency=null;
+        try
+        {
+            foreach(var f in fingerprints)
+            {
+                if(f.Fingerprint is null)
+                {
+                    deleteFingerprint??=Command(db,tx,EngineSql.DeleteFingerprint,Args(scope,("$domain",0),("$id","")));
+                    deleteFingerprint.Parameters["$domain"].Value=(int)f.Domain;
+                    deleteFingerprint.Parameters["$id"].Value=f.Source.ToString("N");
+                    deleteFingerprint.ExecuteNonQuery();
+                }
+                else
+                {
+                    putFingerprint??=Command(db,tx,EngineSql.PutFingerprint,Args(scope,("$domain",0),("$id",""),("$root",""),("$hash","")));
+                    putFingerprint.Parameters["$domain"].Value=(int)f.Domain;
+                    putFingerprint.Parameters["$id"].Value=f.Source.ToString("N");
+                    putFingerprint.Parameters["$root"].Value=f.Root.ToString("N");
+                    putFingerprint.Parameters["$hash"].Value=f.Fingerprint.ToLowerInvariant();
+                    putFingerprint.ExecuteNonQuery();
+                }
+            }
+            foreach(var d in dependencies)
+            {
+                var cmd=d.Remove
+                    ?(deleteDependency??=Command(db,tx,EngineSql.DeleteDependency,Args(scope,("$kind",0),("$id",""),("$target",""))))
+                    :(putDependency??=Command(db,tx,EngineSql.PutDependency,Args(scope,("$kind",0),("$id",""),("$target",""))));
+                cmd.Parameters["$kind"].Value=(int)d.Kind;
+                cmd.Parameters["$id"].Value=d.Source.ToString("N");
+                cmd.Parameters["$target"].Value=d.Dependent.ToString("N");
+                cmd.ExecuteNonQuery();
+            }
+        }
+        finally
+        {
+            putFingerprint?.Dispose();deleteFingerprint?.Dispose();putDependency?.Dispose();deleteDependency?.Dispose();
+        }
+    }
     private static void Validate(Scope scope) {if(scope.Server==Guid.Empty)throw new ArgumentException("Empty server");}
     private static (string,object)[] Args(Scope scope,params (string,object)[] rest)=>[("$s",scope.S),("$p",scope.P),..rest];
     internal void Initialize()
@@ -271,8 +316,8 @@ internal sealed partial class EngineStore
         static bool Hash(string h)=>h.Length==64&&h.All(Uri.IsHexDigit);
         if(deltas.Length>4096||deltas.Any(d=>!Enum.IsDefined(d.Kind)||d.Id==Guid.Empty)||deltas.Distinct().Count()!=deltas.Length||
            checkpoints.Any(c=>!Enum.IsDefined(c.Domain)||!Hash(c.Fingerprint))||checkpoints.Select(c=>c.Domain).Distinct().Count()!=checkpoints.Length||
-           fingerprints.Length>PublicationIndexLimit||fingerprints.Any(f=>!Enum.IsDefined(f.Domain)||f.Source==Guid.Empty||f.Root==Guid.Empty||(f.Fingerprint!=null&&!Hash(f.Fingerprint)))||fingerprints.Select(f=>(f.Domain,f.Source)).Distinct().Count()!=fingerprints.Length||
-           dependencies.Length>PublicationIndexLimit||dependencies.Any(d=>!Enum.IsDefined(d.Kind)||d.Source==Guid.Empty||d.Dependent==Guid.Empty)||dependencies.Select(d=>(d.Kind,d.Source,d.Dependent)).Distinct().Count()!=dependencies.Length||
+           fingerprints.Length>IndexLimit(batch)||fingerprints.Any(f=>!Enum.IsDefined(f.Domain)||f.Source==Guid.Empty||f.Root==Guid.Empty||(f.Fingerprint!=null&&!Hash(f.Fingerprint)))||fingerprints.Select(f=>(f.Domain,f.Source)).Distinct().Count()!=fingerprints.Length||
+           dependencies.Length>IndexLimit(batch)||dependencies.Any(d=>!Enum.IsDefined(d.Kind)||d.Source==Guid.Empty||d.Dependent==Guid.Empty)||dependencies.Select(d=>(d.Kind,d.Source,d.Dependent)).Distinct().Count()!=dependencies.Length||
            (deltas.Any(d=>d.Kind==DeltaKind.Reset)&&(!batch.Reconcile||deltas.Length!=1)))
             throw new ArgumentException("Invalid prepared metadata");
         if(RetiredScope(db,tx,batch.Scope))return CommitResult.Ineligible;
@@ -304,13 +349,7 @@ internal sealed partial class EngineStore
         long generation=deltas.Length==0?current.Generation:checked(current.Generation+1);
         apply(db,tx);
         ApplyTemporal(db,tx,batch,temporal,generation);
-        foreach(var f in fingerprints)
-        {
-            var args=Args(batch.Scope,("$domain",(int)f.Domain),("$id",f.Source.ToString("N")));
-            if(f.Fingerprint==null)Run(db,tx,EngineSql.DeleteFingerprint,args);
-            else Run(db,tx,EngineSql.PutFingerprint,[..args,("$root",f.Root.ToString("N")),("$hash",f.Fingerprint.ToLowerInvariant())]);
-        }
-        foreach(var d in dependencies)Run(db,tx,d.Remove?EngineSql.DeleteDependency:EngineSql.PutDependency,Args(batch.Scope,("$kind",(int)d.Kind),("$id",d.Source.ToString("N")),("$target",d.Dependent.ToString("N"))));
+        WriteSourceIndices(db,tx,batch.Scope,fingerprints,dependencies);
         foreach(var cp in checkpoints)Run(db,tx,EngineSql.Checkpoint,Args(batch.Scope,("$domain",(int)cp.Domain),("$seq",current.Head),("$hash",cp.Fingerprint.ToLowerInvariant())));
         for(int i=0;i<deltas.Length;i++)Run(db,tx,EngineSql.Revision,Args(batch.Scope,("$generation",generation),("$ordinal",i),("$kind",(int)deltas[i].Kind),("$id",deltas[i].Id.ToString("N"))));
         if(Run(db,tx,EngineSql.CommitState,Args(batch.Scope,("$generation",generation),("$cursor",current.Head),("$shared",batch.Scope.IsShared?0L:shared.Generation),("$serial",current.Serial),("$base",current.Generation),("$head",current.Head)))!=1)throw new InvalidOperationException("State compare-and-swap failed");

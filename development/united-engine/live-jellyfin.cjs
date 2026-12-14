@@ -624,6 +624,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  const combinedProducer=readiness.combinedPublication;
  assert.equal(combinedProducer.profiles,2);
  assert.equal(combinedProducer.writerIndexLimit,100000);
+ assert.equal(combinedProducer.sharedWriterIndexLimit,250000);
  assert.equal(combinedProducer.sharedFingerprints,nativeMalProducer.nativeFingerprints);
  assert.equal(combinedProducer.sharedDependencies,nativeMalProducer.nativeDependencies);
  assert.equal(combinedProducer.privateFingerprints,ownedProducer.fingerprints+nativeMalProducer.malFingerprints);

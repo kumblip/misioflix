@@ -608,7 +608,7 @@ public sealed partial class MisioFlixCatalogService
                     },
                     combinedPublication=!complete||combinedPublication is null?null:new
                     {
-                        profiles=combinedPublication.Profiles,writerIndexLimit=combinedPublication.WriterIndexLimit,
+                        profiles=combinedPublication.Profiles,writerIndexLimit=combinedPublication.WriterIndexLimit,sharedWriterIndexLimit=combinedPublication.SharedWriterIndexLimit,
                         sharedFingerprints=combinedPublication.SharedFingerprints,sharedDependencies=combinedPublication.SharedDependencies,
                         privateFingerprints=combinedPublication.PrivateFingerprints,privateDependencies=combinedPublication.PrivateDependencies,
                         maxPrivateFingerprints=combinedPublication.MaxPrivateFingerprints,maxPrivateDependencies=combinedPublication.MaxPrivateDependencies,
