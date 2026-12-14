@@ -346,7 +346,7 @@
       historyIndexCache=null;carouselFactsCache=null;watchlistCache=null;clearFinishFacts();
       resumeData={items:[],hidden:[]};librariesCache=[];
       state.store.invalidateAccess();state.views=window.MisioFlixUnitedViews.create(state.store);
-      state.last=0;state.reconciliationPending=false;state.wasReady=false;state.sourceRevision=null;state.accessRevision=null;state.latestSignal=null;state.malApplied=null;state.dirty=false;state.pendingIds=null;state.pendingHeader=false;state.pendingLibraries=null;state.pendingWatch=false;
+      state.last=0;state.reconciliationPending=false;state.wasReady=false;state.sourceRevision=null;state.accessRevision=null;state.latestSignal=null;state.malApplied=null;state.dirty=false;state.pendingIds=null;state.pendingHeader=false;state.pendingLibraries=null;state.pendingWatch=false;state.pendingWatchlist=false;
       blockUnitedPresentation(false);
     },Math.max(1000,UNITED_IDLE_MS-(Date.now()-state.lastActivity)));
   }
@@ -587,10 +587,11 @@
   function queueUnitedViewUpdate(state,event){
     // Merge overlapping refresh notifications; compare only committed rows.
     const ids=new Set([...(state.pendingIds||[]),...event.changed,...event.removed]);state.pendingIds=ids;state.pendingLibraries=new Set([...(state.pendingLibraries||[]),...(event.libraries||[])]);state.pendingHeader=state.pendingHeader||event.headerChanged;state.pendingWatch=state.pendingWatch||event.domains?.includes('watch')||event.domains?.includes('membership')||event.kind!=='local'&&!event.domains;
+    state.pendingWatchlist=state.pendingWatchlist||!Array.isArray(event.domains)||event.domains.includes('watchlist')||event.domains.includes('membership');
     if(state.updateQueued)return;state.updateQueued=true;
     setTimeout(()=>{
       state.updateQueued=false;if(state!==unitedState||state.identity!==registryIdentity()||!state.store.ready()||state.dirty)return;
-      const affected=state.pendingIds||new Set(),libraries=state.pendingLibraries||new Set(),headerChanged=state.pendingHeader;const watchChanged=state.pendingWatch;state.pendingIds=null;state.pendingLibraries=null;state.pendingHeader=false;state.pendingWatch=false;
+      const affected=state.pendingIds||new Set(),libraries=state.pendingLibraries||new Set(),headerChanged=state.pendingHeader;const watchChanged=state.pendingWatch,watchlistChanged=state.pendingWatchlist;state.pendingIds=null;state.pendingLibraries=null;state.pendingHeader=false;state.pendingWatch=false;state.pendingWatchlist=false;
       if(typeof ownRegistryCurrent==='function'&&!accessMatchesRegistry({libraries:state.store.header().libraries},ownRegistryCurrent()?.rows||[])){void (homeRoot?.isConnected&&isCurrent(epoch)?loadLibraries(epoch,true):readLibraryRegistry(true)).catch(()=>{});}
       if(affected.size||watchChanged)libraryFilterIndex=null;
       if(watchChanged){invalidateWatchIndex();recommendationWatchSnapshot=null;recommendationWatchPending=null;libraryFilterIndex=null;historyIndexCache=null;clearFinishFacts();
@@ -603,7 +604,13 @@
         try{if(recommendationInitialized){const data=state.views.catalog('proposals');if(data)applyRecommendationCatalog(data);}}finally{startupSyncApplying=false;}
         for(const row of rows.values())if(row.loaded&&row.retainedShelf&&(libraries.has(row.lib.id)||row.retainedShelf.data.items.some(x=>affected.has(compactId(x.id)))))refreshRetainedShelfLater(row,row.retainedShelf,epoch);
         if(watchChanged&&recommendationWatchMode==='all')scheduleWatchWarmup(epoch);
-        void paintWatchlistShelf(true);if(headerChanged)void loadResume(epoch);
+        // A collapsed plan shelf only displays whether a list exists. An
+        // unrelated rating/metadata edit need not read its entire ID index.
+        // An expanded list still refreshes its current card data.
+        if(headerChanged||watchlistChanged||watchlistShelf?.expanded)void paintWatchlistShelf(true);
+        // Resume IDs are in the header, but visible cards can also change
+        // independently (rating/title/metadata). Reuse the canonical adapter.
+        if(headerChanged||[...resumeData.items,...resumeData.hidden].some(x=>affected.has(compactId(x.item?.id))))void loadResume(epoch);
       }
       if(ownPage?.identity===state.identity)ownPage.applyUnitedGeneration?.(affected,watchChanged);
       if(activeSearch?.applyUnitedGeneration)void Promise.resolve(activeSearch.applyUnitedGeneration(affected,headerChanged)).catch(()=>{});else if(activeSearch?.reload)activeSearch.reload?.(false,false);
