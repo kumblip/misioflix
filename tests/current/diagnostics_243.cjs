@@ -9,6 +9,8 @@ assert.equal(resourceKind('https://private-host.invalid/Users/SECRET/Items?api_k
 assert.equal(resourceKind('https://private-host.invalid/Items/SECRET/Images/Primary?tag=TOKEN',base,'img'),'jf:image');
 assert.equal(resourceKind('https://other.invalid/private/TOKEN',base,'fetch'),'external');
 assert.equal(resourceKind('https://private-host.invalid/MisioFlix/api/SECRET?token=TOKEN',base,'fetch'),'mf:other');
+for(const endpoint of ['catalog/united/sync','catalog/united/changes','catalog/united/prepare','catalog/united/mal-refresh','catalog/shelf-access','home/watchlist/ready','mal/connection/local','mal/refresh'])assert.equal(resourceKind(base+'/MisioFlix/api/'+endpoint+'?token=TOKEN',base,'fetch'),'mf:'+endpoint);
+for(const retired of ['catalog','catalog/sync','catalog/startup','catalog/startup/validate','catalog/access','home/startup-mal'])assert.equal(resourceKind(base+'/MisioFlix/api/'+retired,base,'fetch'),'mf:other');
 let t=0, events={}, scheduled, disconnected=0, timer, observers={};
 class PO{static supportedEntryTypes=['resource','longtask','layout-shift'];constructor(cb){this.cb=cb;}observe({type}){observers[type]=this;}disconnect(){disconnected++;}}
 const doc={hidden:false,querySelectorAll:s=>({length:s.includes('infinite-card')?42:7}),getElementsByTagName:()=>({length:500}),addEventListener:(n,cb)=>events[n]=cb,removeEventListener:n=>delete events[n]};

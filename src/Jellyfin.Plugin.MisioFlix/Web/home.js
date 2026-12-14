@@ -560,7 +560,6 @@
     ownPage?.refreshWatch?.(detail);
   }
   async function requestUnshared(path, method='GET', payload, timeoutMs=18000, signal=null) {
-    if(/^\/catalog(?:$|\?|\/sync(?:$|\?)|\/startup(?:$|[/?]))/.test(path)||/^\/home\/startup-mal\/refresh(?:$|\?)/.test(path))throw Error('Stary katalog wycofany — użyj United');
     const diagOwner = owner;
     const requestIdentity = registryIdentity(), requestToken = currentToken();
     const sameRequestSession=()=>requestToken===currentToken()&&diagOwner===owner&&requestIdentity===registryIdentity();
