@@ -587,9 +587,9 @@
     const adapter=window.MisioFlixUnitedViews,rules=window.MisioFlixCatalogRules;
     // A provisional snapshot contains no live MAL frame. Do not fetch
     // speculative pages that would immediately be rejected by that filter.
-    if(startup.previewOnly&&filters.watch!=='all')return;
+    if(startup.previewOnly&&filters.watch!=='all'){state.startupGate?.release('proposal-filter-needs-catalog');return;}
     const queue=state.partialQueue,plans=adapter.partialProposalPlans(startup,prefs,homeViewSaved()?.rails||new Map());
-    if(!queue||!plans.length)return;
+    if(!queue||!plans.length){state.startupGate?.release('no-proposal-plans');return;}
     state.partialProposalNodes=new Map();state.partialProposalCards=new Map();
     state.partialProposalOrders={revision:startup.revision,orders:new Map()};
     // Reserve all eligible headings in the actual personal order. This also
@@ -683,6 +683,7 @@
     },()=>partialPriority(section),()=>current()&&section.isConnected).then(shown=>{
       if(!shown){section.remove();if(state.partialProposalNodes?.get(plan.key)===section)state.partialProposalNodes.delete(plan.key);}
     })));
+    if(current()&&!state.partialProposalCards?.size)state.startupGate?.release('no-proposal-preview');
   }
   function unitedRuntime(){
     if(typeof window==='undefined'||!window.MisioFlixUnited||!window.MisioFlixUnitedViews||window.MisioFlixColdResetInProgress)return null;
@@ -699,7 +700,7 @@
       getSession,transport:async(body,{signal})=>{
         // Only a no-baseline startup, with an already requested authorized
         // preview on the narrow home screen, may receive the bounded delay.
-        if(body.startup&&state.partialStart&&partialCurrent(state)&&homeRoot?.isConnected&&window.innerWidth<=768&&state.startupGate){
+        if(body.startup&&!body.revision&&state.partialStart&&partialCurrent(state)&&homeRoot?.isConnected&&window.innerWidth<=768&&state.startupGate){
           await state.startupGate.wait(signal);
           if(signal.aborted||!unitedSessionAlive(state))throw Error('Zmieniono sesję Jellyfin');
         }
@@ -7397,6 +7398,11 @@
       beginHomePositionRestore();observeCollectionsFeed();
       document.documentElement.classList.add('mf-home-custom-active');
       syncCollectionsPage();
+      // Launch the shared small authenticated read immediately after the
+      // shell exists. Preferences, registry and independent panels can
+      // proceed in parallel; none owns the start of the preview anymore.
+      const earlyUnited=unitedRuntime();
+      if(partialCurrent(earlyUnited))void partialStartup(earlyUnited).catch(()=>stopUnitedPartial(earlyUnited,false,true));
       homePreferencesPromise=loadHomePreferences(serial);
       librariesReadyPromise=loadLibraries(serial).catch(()=>{});
       if(savedView?.mode==='libraries')homeRoot.querySelector('.mf-home-content-mode-toggle')?.mfRestoreMode?.('libraries');

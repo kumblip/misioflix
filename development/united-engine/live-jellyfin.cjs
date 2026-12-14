@@ -34,8 +34,18 @@ function verifyTitles(state,allowed,forbidden=[]){
  for(const prefix of allowed)assert.equal(titles.filter(t=>t.startsWith('MF Fixture '+prefix+' ')).length,12);
  for(const prefix of forbidden)assert.ok(!titles.some(t=>t.startsWith('MF Fixture '+prefix+' ')),'restricted title leaked');
 }
-async function liveWeb(user,label,context,first=false){
+async function liveWeb(user,label,context,first=false,early=false){
  const page=await context.newPage();const errors=[],syncs=[],network=[],syncRequests=[];
+ let releaseSync=()=>{},heldSync=false,earlyMarks=null;
+ if(early){
+  // Hold only the real full-catalog request. No fabricated API payload,
+  // card, image or DOM. The independent small reads still reach Jellyfin.
+  const gate=new Promise(resolve=>{releaseSync=resolve;});
+  await page.route('**'+syncPath,async route=>{
+   if(route.request().method()==='POST'&&!heldSync){heldSync=true;await gate;}
+   await route.continue();
+  });
+ }
  page.on('pageerror',e=>{const stack=String(e.stack||e).split('\n').slice(0,9).join('\n').replace(/https?:\/\/[^/\s]+/g,'[origin]').replace(/\?[^)\s]+/g,'');errors.push(stack.slice(0,1800));console.log('MF_LIVE_WEB_ERROR '+JSON.stringify({label,stack:stack.slice(0,1800)}));});
  page.on('response',r=>{const p=new URL(r.url()).pathname;if(p.endsWith(syncPath))syncs.push(r.status());if(p.includes('/MisioFlix/')||p.endsWith('/Users/Me')||p.endsWith('/System/Info/Public'))network.push({path:p,status:r.status()});});
  page.on('request',r=>{if(new URL(r.url()).pathname===syncPath&&r.method()==='POST'){try{const b=r.postDataJSON();syncRequests.push({revision:typeof b.revision==='string'&&b.revision.length===64,startup:b.startup===true,fresh:b.fresh===true});}catch{syncRequests.push({invalid:true});}}});
@@ -49,6 +59,21 @@ async function liveWeb(user,label,context,first=false){
  await page.goto(origin+'/web/index.html#/home',{waitUntil:'domcontentloaded'});
  const diagnose=async()=>{const result=await page.evaluate(expected=>{const api=window.ApiClient||window.ConnectionManager?.getApiClient?.();return {route:location.hash.split('?')[0],scripts:[...document.querySelectorAll('script[data-misioflix]')].map(e=>e.getAttribute('data-misioflix')),stats:window.MisioFlixUnitedStats?.()??null,api:!!api,authenticated:String(api?.getCurrentUserId?.()||'').replace(/-/g,'').toLowerCase()===expected,root:!!document.querySelector('#mf-home-0412'),cards:document.querySelectorAll('.mf-home-card').length,loginFields:document.querySelectorAll('input[type=password]').length,locale:navigator.language,lang:document.documentElement.lang,sections:[...document.querySelectorAll('#mf-home-0412 section')].slice(0,15).map(e=>({class:e.className,title:e.querySelector('h2,h3')?.textContent?.slice(0,80),cards:e.querySelectorAll('.mf-home-card').length,text:e.textContent?.trim().slice(0,160)}))};},user.id);console.log('MF_LIVE_WEB_DIAGNOSTIC '+JSON.stringify({label,...result,network,errors:errors.map(e=>e.replace(/[A-Za-z0-9_-]{24,}/g,'[redacted]'))}));return result;};
  try{
+  if(early){
+   const proposal=page.locator('#mf-home-recommendations [data-mf-partial-proposal] .mf-home-card').first();
+   await proposal.waitFor({state:'visible',timeout:10000});
+   const card=await page.evaluate(()=>({seconds:performance.now()/1000,ready:window.MisioFlixUnitedStats?.().ready===true}));
+   assert.equal(card.ready,false,'preview card waited for full catalog');
+   await proposal.scrollIntoViewIfNeeded();
+   await page.waitForFunction(()=>[...document.querySelectorAll('#mf-home-recommendations [data-mf-partial-proposal] img.mf-home-cover')].some(i=>i.complete&&i.naturalWidth>0),null,{timeout:10000});
+   const poster=await page.evaluate(()=>({seconds:performance.now()/1000,ready:window.MisioFlixUnitedStats?.().ready===true}));
+   assert.equal(poster.ready,false,'preview poster waited for full catalog');
+   assert.equal(syncs.length,0,'full catalog returned before preview');
+   assert.ok(network.some(n=>n.path===partialPath&&n.status===200));
+   earlyMarks={card:card.seconds,poster:poster.seconds,heldSync,ready:poster.ready};
+   console.log('MF_LIVE_EARLY_RAIL '+JSON.stringify(earlyMarks));
+   releaseSync();
+  }
   await page.waitForFunction(()=>window.MisioFlixUnitedStats?.().ready&&document.querySelector('#mf-home-0412'),null,{timeout:45000});
   const readyAt=await page.evaluate(()=>performance.now()/1000);
   const state=await diagnose();
@@ -79,7 +104,7 @@ async function liveWeb(user,label,context,first=false){
   else assert.equal(syncRequests[0].revision,true,'reload must validate a persisted revision, not silently download a new full catalog');
   assert.equal(errors.length,0,'unexpected browser exception');
   console.log('MF_LIVE_WEB '+JSON.stringify({label,readyAt,firstCard,firstPoster,proposalCards,libraryCards:libraryMarks,stats:await page.evaluate(()=>window.MisioFlixUnitedStats()),syncs,syncRequests}));
- }catch(e){await diagnose();throw e;}
+ }catch(e){releaseSync();await diagnose();throw e;}finally{releaseSync();}
  // Flush real IndexedDB writes before reloading the document.
  // A native UI transition or source notice may abort the current flight.
  // Retry ONLY a superseded AbortError, never a storage failure, and still
@@ -401,6 +426,8 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.ok(afterLang[0]>beforeLang[0]&&afterLang[3]===1,'language index must invalidate shared scope');
  console.log('MF_LIVE_EXTERNAL '+JSON.stringify({nfo:true,rename:true,durableDelivery:true,language:true,sharedGap:true}));
  const browser=await chromium.launch({headless:true});
+ const mobile=await browser.newContext({viewport:{width:390,height:844},locale:'pl-PL',deviceScaleFactor:1,isMobile:true,hasTouch:true});
+ try{await liveWeb(admin,'native-mobile-early',mobile,true,true);}finally{await mobile.close();}
  const context=await browser.newContext({viewport:{width:800,height:900},locale:'pl-PL'});
  try{
   await liveWeb(admin,'native-first',context,true);

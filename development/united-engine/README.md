@@ -438,3 +438,7 @@ Jedna pozytywna odpowiedź Jellyfin Items w zakresie konkretnej biblioteki dosta
 
 ### Szybki odczyt rekomendacji
 Gatunkowe i obsługiwane niestandardowe karuzele korzystają z zapisanych członkostw zwykłego katalogu. Zależnie od trybu rankujemy identyfikatory (losowość z ziarnem) lub wąskie fakty dat/historii. Odczyt nie buduje nowego katalogu ani nie wymaga autorytatywnych checkpointów. Tylko pierwsze 10/25 pozycji jest hydratowane i autoryzowane. Filtry wymagające aktualnej ramki MAL, nieobsługiwane predykaty, reguły czasowe oraz niejednoznaczny ranking nadal mają fallback. Wszystkie karuzele korzystają z istniejącego wspólnego harmonogramu trzech odczytów, bez limitu liczby karuzel.
+
+
+### Niezależny start karuzel
+Mały odczyt startowy jest uruchamiany od razu po zamontowaniu strony, równolegle z preferencjami i panelami. Dotychczasowy ograniczony head start dotyczy tylko zimnego startu bez rewizji, nie opóźnia sprawdzania IndexedDB. Brak planu lub nieobsługiwany filtr zwalnia synchronizację natychmiast. F.4c ma osobny mobilny scenariusz, w którym zatrzymane jest wyłącznie prawdziwe żądanie pełnego katalogu, a rzeczywisty kafelek i plakat muszą zostać wyświetlone przed jego odpowiedzią. Jest to test zależności, nie miara naturalnego opóźnienia sieci.

@@ -168,10 +168,11 @@
   function partialProposalPlans(startup,prefs,savedModes=new Map()){
     const rules=startup?.metadata?.carouselRules;
     if(startup?.kind!=='startup'||startup.reconciliationPending&&!startup.previewOnly||!rules||!prefs||
-      !Array.isArray(prefs.genreOrder)||!Array.isArray(rules.genreOrder)||
-      !sameStringSet(prefs.genreOrder,rules.genreOrder)||!sameStringSet(prefs.genres??[],rules.genres))return [];
+      !(prefs.genreOrder===null||Array.isArray(prefs.genreOrder))||!Array.isArray(rules.genreOrder)||
+      !sameStringSet(prefs.genreOrder??[],rules.genreOrder)||!sameStringSet(prefs.genres??[],rules.genres))return [];
+    const savedOrder=prefs.genreOrder??[];
     const names=new Map((prefs.genres||[]).filter(n=>typeof n==='string'&&normalized(n)).map(n=>[normalized(n),n.trim()]));
-    const configured=prefs.genreOrder.length?prefs.genreOrder:[...names.keys()].map(g=>proposalGenreKey([g]));
+    const configured=savedOrder.length?savedOrder:[...names.keys()].map(g=>proposalGenreKey([g]));
     const plans=new Map();
     function mode(key,defaultMode,custom=false){
       const saved=savedModes.get(key);
@@ -204,7 +205,7 @@
       const m=mode(def.key,def.sort||'random',true);if(!m)continue;
       plans.set(def.key,{key:def.key,label:def.name,mode:m,kind:'custom',savedTracks:[]});
     }
-    const ranks=new Map(prefs.genreOrder.map((k,i)=>[k,i]));
+    const ranks=new Map(savedOrder.map((k,i)=>[k,i]));
     return [...plans.values()].sort((a,b)=>(ranks.get(a.key)??Number.MAX_SAFE_INTEGER)-(ranks.get(b.key)??Number.MAX_SAFE_INTEGER));
   }
   function historyMode(plan){return ['recent','finish'].includes(plan?.mode)||plan?.kind==='custom'&&['oldest-played','rewatches'].includes(plan?.mode);}
