@@ -99,7 +99,7 @@ const server=http.createServer((req,res)=>{
    const json=JSON.stringify(row),replacement={id:k,json,hash:U.sha256(json)};
    const entries=new Map(a.changed.map(r=>[r.id,r]));entries.set(k,replacement);
    const rev=U.sha256(U.manifest(U.sha256(a.headerJson),entries));
-   const delta={schemaVersion:1,mode:'delta',baseRevision:a.revision,revision:rev,headerJson:'',count:n,changed:[replacement],removed:[]};
+   const delta={schemaVersion:1,mode:'delta',baseRevision:a.revision,revision:rev,headerJson:a.headerJson,count:n,changed:[replacement],removed:[]};
    const full={...a,revision:rev,changed:[...entries.values()]};
    const operations=[],put=IDBObjectStore.prototype.put,del=IDBObjectStore.prototype.delete;
    IDBObjectStore.prototype.put=function(value,...args){operations.push({op:'put',store:this.name});return put.call(this,value,...args);};
@@ -109,7 +109,7 @@ const server=http.createServer((req,res)=>{
    finally{IDBObjectStore.prototype.put=put;IDBObjectStore.prototype.delete=del;}
    check(operations.filter(x=>x.op==='put'&&x.store==='rows').length===1,'private delta rewrote rows');
    check(!operations.some(x=>x.store==='shared'),'private delta touched shared metadata');
-   const deltaRead=await next.read(key);check(deltaRead.revision===rev&&deltaRead.changed.find(x=>x.id===k).json===json,'disk delta mismatch');
+   const deltaRead=await next.read(key);check(deltaRead.revision===rev&&deltaRead.headerJson===a.headerJson&&deltaRead.changed.find(x=>x.id===k).json===json,'disk delta mismatch');
    const incremental={seconds:deltaSeconds,rows:n,changed:1,operations};
    const privatePacket=await next.read(otherKey),privateData=await U.decode(privatePacket,null,other);
    check(privateData.entries.size===8000&&[...privateData.entries.values()].every(r=>r.row.rating===9),'profile mix');
