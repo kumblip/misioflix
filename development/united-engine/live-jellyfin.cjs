@@ -543,6 +543,8 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.ok(readiness.blockers.includes('resume-output-consumption')&&readiness.blockers.includes('pending-mal-output-consumption')&&readiness.blockers.includes('nfo-event-delivery'));
   assert.ok(!readiness.blockers.includes('resume-header-consumption')&&!readiness.blockers.includes('pending-mal-header-consumption'));
   assert.equal(readiness.pendingMalOutput.profiles,globalFamily.profiles);assert.equal(readiness.pendingMalOutput.connectedProfiles,0);assert.equal(readiness.pendingMalOutput.candidateCoverageProfiles,globalFamily.profiles);
+  assert.equal(readiness.pendingMalOutput.recheckedProfiles,globalFamily.profiles);assert.equal(readiness.pendingMalOutput.rechecked,true);
+  console.log('MF_LIVE_PENDING_MAL_RECHECK '+JSON.stringify(readiness.pendingMalOutput));
  assert.equal(readiness.resumeHistory.profiles,globalFamily.profiles);
  assert.equal(readiness.resumeHistory.historyRecords,readiness.historyPreferencesProjection.historyRecords);
  assert.ok(!readiness.blockers.includes('resume-history-coverage'));

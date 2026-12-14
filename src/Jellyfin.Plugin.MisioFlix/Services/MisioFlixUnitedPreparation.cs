@@ -294,7 +294,7 @@ public sealed partial class MisioFlixCatalogService
             NativeMalPublicationSummary? nativeMalPublication=null;
             CombinedPublicationSummary? combinedPublication=null;
             ExternalPublicationSummary? externalPublication=null;
-            int recheckedPolicies=0,recheckedFamilies=0,recheckedListings=0;
+            int recheckedPolicies=0,recheckedFamilies=0,recheckedListings=0,recheckedPending=0;
             int finalExternalFiles=0,finalLanguageRecords=0;bool finalExternalChecked=false;
             int replayFullPages=0,replayLightPages=0,replayTargetedPages=0;
             if(complete)
@@ -378,6 +378,7 @@ public sealed partial class MisioFlixCatalogService
                     // replay. Run outside the SQLite writer, under the same
                     // administrator authorization and observation guard.
                     var repeatedResume=new Dictionary<Guid,NativeResumeReplayOutput>();long replayOutputBytes=0;
+                    var repeatedPending=new Dictionary<Guid,PendingMalReplay>();long pendingReplayBytes=0;
                     var repeatedFamilies=new Dictionary<Guid,NativeFamilyEvidence>();
                     var repeatedListings=new Dictionary<Guid,NativeListingEvidence>();
                     var replayShared=new UnitedSharedInput();
@@ -404,6 +405,11 @@ public sealed partial class MisioFlixCatalogService
                         if(!current())throw new IOException("United private source observation superseded");
                         repeatedListings.Add(profile,await ReadUnitedNativeListingAsync(origin,auth,new(server,profile),listingShapes[profile],replayShared,cancel).ConfigureAwait(false));
                         replayShared.Reuse=true;
+                        var pendingReplay=await ReadUnitedPendingReplayAsync(caller,origin,auth,new(server,profile),familyShapes[profile],cancel).ConfigureAwait(false);
+                        pendingReplayBytes+=System.Text.Encoding.UTF8.GetByteCount(pendingReplay.Output.GetRawText());
+                        if(pendingReplayBytes>64L*1024*1024)throw new IOException("United final pending MAL replay budget exceeded");
+                        repeatedPending.Add(profile,pendingReplay);
+                        if(!current())throw new IOException("United private source observation superseded");
                     }
                     var resumeVisibility=await RecheckUnitedResumeVisibilityAsync(server,profiles,cancel).ConfigureAwait(false);
                     var repeatedMalLinks=new Dictionary<Guid,MalLinkObservation>();
@@ -436,9 +442,9 @@ public sealed partial class MisioFlixCatalogService
                     if(watcherCoverage.Candidates!=externalInventory.Summary.NfoCandidates)
                         throw new IOException("United NFO watcher coverage count differs");
                     if(!current())throw new IOException("United final preparation superseded");
-                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,finalExternal,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility,repeatedResume,repeatedMalLinks,repeatedPolicies,repeatedFamilies,repeatedListings,coreFields,finalLanguageRows).ConfigureAwait(false);
+                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,finalExternal,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility,repeatedResume,repeatedPending,repeatedMalLinks,repeatedPolicies,repeatedFamilies,repeatedListings,coreFields,finalLanguageRows).ConfigureAwait(false);
                     finalExternalChecked=true;finalExternalFiles=finalFiles.Length;finalLanguageRecords=finalLanguage.Count;
-                    recheckedPolicies=repeatedPolicies.Count;recheckedFamilies=repeatedFamilies.Count;recheckedListings=repeatedListings.Count;
+                    recheckedPolicies=repeatedPolicies.Count;recheckedFamilies=repeatedFamilies.Count;recheckedListings=repeatedListings.Count;recheckedPending=repeatedPending.Count;
                     replayFullPages=replayShared.FullPages;replayLightPages=replayShared.LightPages;replayTargetedPages=replayShared.TargetedPages;
                     foreach(var receipt in staged.Receipts)
                         privateConsumption.Add(receipt.Consumption??throw new IOException("United private consumption receipt missing or superseded"));
@@ -555,7 +561,8 @@ public sealed partial class MisioFlixCatalogService
                         connectedProfiles=privateConsumption.Count(x=>x.Viewing?.Pending?.Connected==true),
                         candidateCoverageProfiles=privateConsumption.Count(x=>x.Viewing?.Pending?.Coverage is not null),
                         historyCandidates=privateConsumption.Sum(x=>x.Viewing?.Pending?.Coverage?.HistoryCandidates??0),
-                        excludedCandidates=privateConsumption.Sum(x=>x.Viewing?.Pending?.Coverage?.Excluded??0)
+                        excludedCandidates=privateConsumption.Sum(x=>x.Viewing?.Pending?.Coverage?.Excluded??0),
+                        recheckedProfiles=recheckedPending,rechecked=complete&&recheckedPending==profiles.Length
                     },
                     nativeListingRecheck=sharedFamily is null?null:new
                     {

@@ -677,6 +677,35 @@ internal static class PreparationSourceReceiptTests
         Check(CandidateAudit(seasonPending,[series,seasonId],authorized:seasonAuthorized) is {Eligible:1,Excluded:1},"ambiguous season verified against sibling mappings");
         Check(Refused(()=>CandidateAudit(seasonPending with{Candidates=[seasonCandidate with{Ambiguous=false}]},[series,seasonId],authorized:seasonAuthorized)),
             "false unique season mapping rejected");
+        // Final replay binds the fresh report, account, history candidates,
+        // mappings and per-root unknown distribution to the durable audit.
+        var finalHeader=JsonSerializer.SerializeToElement(new{server=a.S,profile=a.P,malAccount=42,
+            pendingMal=PendingHeader([PendingRow(expectedReasons)],0).GetProperty("pendingMal")});
+        var initialAudit=PendingAudit(finalHeader,coverageInput,pendingArchive) with{Coverage=CandidateAudit(coverageInput,[movie])};
+        var replay=EngineStore.CapturePendingReplay(a,42,coverageInput,finalHeader.GetProperty("pendingMal"),CancellationToken.None);
+        void VerifyPendingReplay(PendingMalReplay value,JsonElement? header=null,PendingOutputAudit? audit=null)
+            =>EngineStore.VerifyRepeatedPendingProjection(a,audit??initialAudit,value,header??finalHeader,CancellationToken.None);
+        VerifyPendingReplay(replay);
+        Check(Refused(()=>VerifyPendingReplay(replay with{Scope=new(a.Server,Guid.NewGuid())})),"pending replay rejects other profile");
+        Check(Refused(()=>VerifyPendingReplay(replay with{Account=43})),"pending replay rejects relink");
+        Check(Refused(()=>VerifyPendingReplay(replay with{Output=PendingHeader([],0).GetProperty("pendingMal")})),"pending replay rejects substituted report");
+        Check(Refused(()=>VerifyPendingReplay(replay,audit:initialAudit with{UnknownFingerprint=null})),"old pending receipt cannot prove final replay");
+        Check(Refused(()=>VerifyPendingReplay(EngineStore.CapturePendingReplay(a,42,coverageInput with{HistoryCandidates=[movie,inaccessible]},
+            replay.Output,CancellationToken.None))),"pending replay rejects changed excluded history");
+        Check(Refused(()=>VerifyPendingReplay(EngineStore.CapturePendingReplay(a,42,coverageInput with{Candidates=[pendingCandidate with{MalId=999}]},
+            replay.Output,CancellationToken.None))),"pending replay rejects changed mapping");
+        var unknownHeader=JsonSerializer.SerializeToElement(new{server=a.S,profile=a.P,malAccount=42,pendingMal=PendingHeader([],1).GetProperty("pendingMal")});
+        var unknownCoverage=unknownInput with{HistoryCandidates=[movie]};
+        var initialUnknown=PendingAudit(unknownHeader,unknownCoverage) with{Coverage=CandidateAudit(unknownCoverage,[movie])};
+        var replayUnknown=EngineStore.CapturePendingReplay(a,42,unknownCoverage,unknownHeader.GetProperty("pendingMal"),CancellationToken.None);
+        VerifyPendingReplay(replayUnknown,unknownHeader,initialUnknown);
+        Check(Refused(()=>VerifyPendingReplay(EngineStore.CapturePendingReplay(a,42,unknownCoverage with{UnknownByRoot=new Dictionary<Guid,int>{{inaccessible,1}}},
+            replayUnknown.Output,CancellationToken.None),unknownHeader,initialUnknown)),"pending replay rejects changed unknown root with identical total");
+        var disconnectedHeader=JsonSerializer.SerializeToElement(new{server=a.S,profile=a.P,malAccount=0,pendingMal=PendingHeader([],0,false).GetProperty("pendingMal")});
+        var disconnectedInput=new PendingProjectionInput([],new Dictionary<Guid,int>(),[]);
+        var disconnectedAudit=PendingAudit(disconnectedHeader,disconnectedInput,linked:0) with{Coverage=CandidateAudit(disconnectedInput,[],linked:0)};
+        VerifyPendingReplay(EngineStore.CapturePendingReplay(a,0,disconnectedInput,disconnectedHeader.GetProperty("pendingMal"),CancellationToken.None),disconnectedHeader,disconnectedAudit);
+        Check(Refused(()=>EngineStore.CapturePendingReplay(a,0,coverageInput,replay.Output,CancellationToken.None)),"disconnected pending replay cannot carry candidates");
         var resumeTime=DateTimeOffset.UnixEpoch.AddDays(1);
         var earlierEpisode=Guid.NewGuid();var missingEpisode=Guid.NewGuid();
         var nativeEpisode=new ResumeNativeIdentity(episode,series,"Episode",1,2);

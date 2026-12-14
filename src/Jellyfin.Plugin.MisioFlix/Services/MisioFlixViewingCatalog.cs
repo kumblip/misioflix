@@ -143,6 +143,35 @@ public sealed partial class MisioFlixCatalogService
         return new(countOnly?Array.Empty<PendingMalRow>():ordered,ordered.Length,unknown,true);
     }
 
+#if UNITED_ENGINE_DEVELOPMENT
+    // Fresh authorized history candidates, a new archive and new summary/
+    // comparison caches. Never reuse the first-pass report or DTO pool.
+    private async Task<global::MisioFlix.United.Development.PendingMalReplay> ReadUnitedPendingReplayAsync(
+        HttpRequest caller,Uri origin,string auth,global::MisioFlix.United.Development.Scope scope,
+        UnitedNativeFamilyShape family,CancellationToken cancel)
+    {
+        var uid=scope.Profile.ToString("N");var linked=_mal.LinkedMalAccountId(uid);
+        var capture=new UnitedCapture{Caller=caller,Authenticated=(origin,auth,uid),Profile=scope.Profile,
+            PendingCandidates=new(),PendingHistoryCandidates=Array.Empty<Guid>()};
+        var ids=linked>0?_history.ReadViewingCandidates(scope.Profile):Array.Empty<Guid>();
+        if(ids.Length>250000)throw new IOException("United final pending MAL candidate budget exceeded");
+        if(linked>0)
+        {
+            // The authorized projection's root/season set has independently
+            // replayed listing/family evidence. Exclude other native items.
+            var wanted=ids.Where(id=>family.Roots.ContainsKey(id)||family.Seasons.ContainsKey(id)).ToArray();
+            capture.Native=await AuthorizedViewingRows(origin,auth,uid,wanted,cancel).ConfigureAwait(false);
+            capture.UseArchive(_malArchive.ReadWatchStatuses(uid,observeUnitedSource:true));
+        }
+        var report=await ReadPendingMalAsync(caller,false,cancel,capture).ConfigureAwait(false);
+        if(_mal.LinkedMalAccountId(uid)!=linked||!ids.ToHashSet().SetEquals(capture.PendingHistoryCandidates!))
+            throw new IOException("United final pending MAL candidates changed");
+        return global::MisioFlix.United.Development.EngineStore.CapturePendingReplay(scope,linked,
+            new(capture.PendingCandidates!,capture.PendingUnknowns,capture.PendingHistoryCandidates),
+            JsonSerializer.SerializeToElement(report,new JsonSerializerOptions(JsonSerializerDefaults.Web)),cancel);
+    }
+#endif
+
     public sealed record ViewingStatisticActivity(string label,double seconds);
     public sealed record ViewingStatisticGenre(string name,double seconds);
     public sealed record ViewingStatisticReport(DateTimeOffset startedAt,double seconds,int movies,int episodes,int seasons,int series,int anime,int rewatches,int rated,double? average,ViewingStatisticActivity[] activity,ViewingStatisticGenre[] genres);

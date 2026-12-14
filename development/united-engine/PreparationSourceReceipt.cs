@@ -60,7 +60,10 @@ internal sealed record PendingProjectionInput(IReadOnlyCollection<PendingCandida
 internal sealed record PendingCandidateAudit(int HistoryCandidates,int Eligible,int Excluded,string Fingerprint);
 internal sealed record PendingOutputAudit(int Candidates,int Items,int Unknown,bool Connected,string Fingerprint,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    PendingCandidateAudit? Coverage=null);
+    PendingCandidateAudit? Coverage=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? UnknownFingerprint=null);
+internal sealed record PendingMalReplay(Scope Scope,int Account,PendingOutputAudit Audit,JsonElement Output);
 internal sealed record ViewingProjectionAudit(int Rows,int WithViewingHistory,int WithSearchHistory,int MalMappings,int MalComparisons,
     int UnknownComparisons,int UnprojectedMappings,int ResumeOverrides,bool HistoricalArchive,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -164,6 +167,7 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             (v.Pending is not { } pending||pending.Candidates>=0&&pending.Candidates<=v.Rows&&pending.Items>=0&&pending.Unknown>=0&&
              (long)pending.Items+pending.Unknown<=pending.Candidates&&ReceiptHash(pending.Fingerprint)&&
              (pending.Connected||pending.Candidates==0)&&
+             (pending.UnknownFingerprint is null||ReceiptHash(pending.UnknownFingerprint))&&
              (pending.Coverage is not { } pc||pc.HistoryCandidates>=0&&pc.Eligible==pending.Candidates&&pc.Excluded>=0&&
               (long)pc.Eligible+pc.Excluded==pc.HistoryCandidates&&ReceiptHash(pc.Fingerprint)))));
 
@@ -253,11 +257,13 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
     // Called with matching receipts in the same writer transaction as the
     // family/dependency/external maps; no new authority or state advancement.
     internal static void VerifyPreparationProjectionShape(SqliteConnection db,SqliteTransaction tx,PreparationSourceReceipt receipt,CancellationToken cancel,
-        NativeResumeReplayOutput? repeatedResume=null)
+        NativeResumeReplayOutput? repeatedResume=null,PendingMalReplay? repeatedPending=null)
     {
         cancel.ThrowIfCancellationRequested();
         if(repeatedResume is not null&&receipt.Projection?.ResumeOutput is null)
             throw new InvalidDataException("United final resume replay output differs");
+        if(repeatedPending is not null&&(receipt.Projection is null||receipt.Consumption?.Viewing?.Pending is null))
+            throw new InvalidDataException("United final pending MAL replay differs");
         if(receipt.Projection is not { } projection)return; // old receipts stay diagnostic-only
         if(!ValidProjectionCoverage(projection,receipt.Rows))throw new InvalidDataException("United preparation coverage mismatch");
         int rows=0,media=0,folders=0,collections=0,roots=0,nativeRoots=0,cards=0,animeCards=0,animeRows=0;
@@ -324,6 +330,7 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
                 var pending=CGet(headerDocument.RootElement,"pendingMal");
                 if(pending.ValueKind!=JsonValueKind.Object||ReceiptDigest(CanonicalFamilyRow(pending,PendingReportBytes))!=pendingAudit.Fingerprint)
                     throw new InvalidDataException("United projected pending MAL differs from source");
+                if(repeatedPending is not null)VerifyRepeatedPendingProjection(receipt.Scope,pendingAudit,repeatedPending,headerDocument.RootElement,cancel);
             }
         }
         var n=projection.Native;var l=projection.Language;var f=projection.Nfo;var p=receipt.Consumption;
@@ -931,9 +938,66 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             }
             else if(candidate.Ambiguous)throw new InvalidDataException("United pending MAL movie mapping differs");
         }
-        return new(candidates.Count,eligible.Count,candidates.Count-eligible.Count,
+        return PendingCandidateFingerprint(linked,actual,pending.Candidates,cancel);
+    }
+
+    private static PendingCandidateAudit PendingCandidateFingerprint(int linked,IReadOnlyCollection<Guid> history,
+        IReadOnlyCollection<PendingCandidateInput> candidates,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var ids=history.ToHashSet();var eligible=candidates.Select(x=>x.Id).ToHashSet();
+        if(linked<0||history.Count>PrivateDependencyInventory.Limit||candidates.Count>FullProjectionCodec.MaxRows||
+           ids.Contains(Guid.Empty)||ids.Count!=history.Count||eligible.Count!=candidates.Count||!eligible.IsSubsetOf(ids)||
+           linked==0&&(ids.Count!=0||eligible.Count!=0)||
+           candidates.Any(c=>c.Root==Guid.Empty||!ids.Contains(c.Root)||c.Type is not ("Movie" or "Season")||
+               (c.Type=="Movie"&&(c.Root!=c.Id||c.Ambiguous))||(c.Type=="Season"&&c.Root==c.Id)))
+            throw new InvalidDataException("United final pending MAL candidate coverage differs");
+        return new(ids.Count,eligible.Count,ids.Count-eligible.Count,
             ReceiptDigest(JsonSerializer.Serialize(new{version="mf-pending-candidates-v1",linked=linked>0,
-                history=candidates.Order(),eligible=eligible.Order(),mappings=pending.Candidates.OrderBy(c=>c.Id)})));
+                history=ids.Order(),eligible=eligible.Order(),mappings=candidates.OrderBy(c=>c.Id)})));
+    }
+
+    private static string PendingUnknownFingerprint(IReadOnlyDictionary<Guid,int> unknown,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(unknown.Count>PendingReportLimit||unknown.Any(x=>x.Key==Guid.Empty||x.Value<=0))
+            throw new InvalidDataException("United final pending MAL unknown coverage differs");
+        return ReceiptDigest(JsonSerializer.Serialize(unknown.OrderBy(x=>x.Key).Select(x=>new{root=x.Key,count=x.Value})));
+    }
+
+    // Only preparation evidence. A fresh request-local traversal computes the
+    // report and candidate/unknown fingerprints; no report copy is persisted.
+    internal static PendingMalReplay CapturePendingReplay(Scope scope,int linked,PendingProjectionInput input,
+        JsonElement output,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(scope.Server==Guid.Empty||scope.IsShared||input.HistoryCandidates is null||
+           output.ValueKind!=JsonValueKind.Object||Encoding.UTF8.GetByteCount(output.GetRawText())>PendingReportBytes)
+            throw new InvalidDataException("United final pending MAL replay differs");
+        var coverage=PendingCandidateFingerprint(linked,input.HistoryCandidates,input.Candidates,cancel);
+        var unknown=PendingUnknownFingerprint(input.UnknownByRoot,cancel);
+        var items=CGet(output,"items");var count=CGet(output,"count");var missing=CGet(output,"unknown");var connected=CGet(output,"connected");
+        if(items.ValueKind!=JsonValueKind.Array||items.GetArrayLength()>PendingReportLimit||
+           count.ValueKind!=JsonValueKind.Number||!count.TryGetInt32(out int n)||n!=items.GetArrayLength()||
+           missing.ValueKind!=JsonValueKind.Number||!missing.TryGetInt32(out int u)||u!=input.UnknownByRoot.Values.Sum(x=>(long)x)||
+           (long)n+u>coverage.Eligible||connected.ValueKind!=(linked>0?JsonValueKind.True:JsonValueKind.False)||
+           output.EnumerateObject().Count()!=4)
+            throw new InvalidDataException("United final pending MAL replay differs");
+        return new(scope,linked,new(coverage.Eligible,n,u,linked>0,ReceiptDigest(CanonicalFamilyRow(output,PendingReportBytes)),coverage,unknown),output.Clone());
+    }
+
+    internal static void VerifyRepeatedPendingProjection(Scope scope,PendingOutputAudit? audit,PendingMalReplay repeated,
+        JsonElement header,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var account=CGet(header,"malAccount");var actual=CGet(header,"pendingMal");
+        if(scope.Server==Guid.Empty||scope.IsShared||!HeaderScope(header,scope)||repeated.Scope!=scope||
+           account.ValueKind!=JsonValueKind.Number||!account.TryGetInt32(out int linked)||linked!=repeated.Account||linked<0||
+           audit is null||audit.Coverage is null||audit.UnknownFingerprint is null||audit!=repeated.Audit||
+           actual.ValueKind!=JsonValueKind.Object||repeated.Output.ValueKind!=JsonValueKind.Object||
+           !JsonElement.DeepEquals(actual,repeated.Output)||
+           ReceiptDigest(CanonicalFamilyRow(repeated.Output,PendingReportBytes))!=audit.Fingerprint)
+            throw new InvalidDataException("United final pending MAL replay differs");
     }
 
     // Recalculate the ordered pending report from the actual candidate
@@ -980,7 +1044,8 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         if(!JsonElement.DeepEquals(actual,expected)||unknown.Count!=pending.UnknownByRoot.Count||
            unknown.Any(x=>pending.UnknownByRoot.GetValueOrDefault(x.Key)!=x.Value))
             throw new InvalidDataException("United projected pending MAL differs from source");
-        return new(pending.Candidates.Count,output.Count,unknown.Values.Sum(),linked>0,ReceiptDigest(CanonicalFamilyRow(actual,PendingReportBytes)));
+        return new(pending.Candidates.Count,output.Count,unknown.Values.Sum(),linked>0,ReceiptDigest(CanonicalFamilyRow(actual,PendingReportBytes)),
+            UnknownFingerprint:PendingUnknownFingerprint(unknown,cancel));
     }
     internal static string[] PendingReasons(ViewingSummaryInput local,MalViewingProgress remote,IEnumerable<ViewingEntryInput> entries)
     {

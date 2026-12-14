@@ -728,6 +728,7 @@ public sealed partial class UnitedCatalogStore
         IReadOnlyDictionary<Guid,string> nativeFields,IReadOnlyDictionary<Guid,string> repeatedFields,global::MisioFlix.United.Development.NfoWatcherCoverage watchers,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.ResumeVisibilityEvidence> resumeVisibility,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.NativeResumeReplayOutput> repeatedResume,
+        IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.PendingMalReplay> repeatedPending,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.MalLinkObservation> repeatedMalLinks,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.PreparationAccessObservation> repeatedPolicies,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.NativeFamilyEvidence> repeatedFamilies,
@@ -760,6 +761,8 @@ public sealed partial class UnitedCatalogStore
                 throw new IOException("United resume visibility profile coverage differs");
             if(repeatedResume.Count!=profiles.Count||!repeatedResume.Keys.ToHashSet().SetEquals(profiles.Keys))
                 throw new IOException("United native resume recheck profile coverage differs");
+            if(repeatedPending.Count!=profiles.Count||!repeatedPending.Keys.ToHashSet().SetEquals(profiles.Keys))
+                throw new IOException("United final pending MAL replay profile coverage differs");
             if(repeatedMalLinks.Count!=profiles.Count||!repeatedMalLinks.Keys.ToHashSet().SetEquals(profiles.Keys))
                 throw new IOException("United final MAL link profile coverage differs");
             foreach(var receipt in receipts)
@@ -773,7 +776,7 @@ public sealed partial class UnitedCatalogStore
                 if(receipt.Revision!=profiles[receipt.Scope.Profile]||receipt.Journal.Shared!=expected)
                     throw new IOException("United private consumption receipt missing or superseded");
                 global::MisioFlix.United.Development.EngineStore.VerifySharedMetadataConsumption(db,tx,receipt,coreFields,cancel);
-                global::MisioFlix.United.Development.EngineStore.VerifyPreparationProjectionShape(db,tx,receipt,cancel,repeatedResume[receipt.Scope.Profile]);
+                global::MisioFlix.United.Development.EngineStore.VerifyPreparationProjectionShape(db,tx,receipt,cancel,repeatedResume[receipt.Scope.Profile],repeatedPending[receipt.Scope.Profile]);
             }
             cancel.ThrowIfCancellationRequested();
             if(!stillCurrent())throw new IOException("United shared external preparation superseded");
