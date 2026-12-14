@@ -434,3 +434,7 @@ Zwykły zapis katalogu aktualizuje tylko mały nagłówek startowy w tej samej t
 
 ### Uproszczenie autoryzacji szybkiej strony
 Jedna pozytywna odpowiedź Jellyfin Items w zakresie konkretnej biblioteki dostarcza identyfikator, typ, powiązanie z korzeniem i przynależność do półki. Dla profili bez ograniczeń nie powtarzamy tej samej kontroli globalnej ani fizycznej. Pozostałe zależności nadal są sprawdzane. Kontrola reguł i lokalnego połączenia MAL jest wykonywana raz przed końcowym Users/Me, a nie przed i po całym weryfikatorze. Ograniczone profile zachowują niezależne kontrole relacji. Brak lub zmiana uprawnień nadal oznacza odmowę szybkiego odczytu. Nie zmieniono produkcyjnego trybu.
+
+
+### Szybki odczyt rekomendacji
+Gatunkowe i obsługiwane niestandardowe karuzele korzystają z zapisanych członkostw zwykłego katalogu. Zależnie od trybu rankujemy identyfikatory (losowość z ziarnem) lub wąskie fakty dat/historii. Odczyt nie buduje nowego katalogu ani nie wymaga autorytatywnych checkpointów. Tylko pierwsze 10/25 pozycji jest hydratowane i autoryzowane. Filtry wymagające aktualnej ramki MAL, nieobsługiwane predykaty, reguły czasowe oraz niejednoznaczny ranking nadal mają fallback. Wszystkie karuzele korzystają z istniejącego wspólnego harmonogramu trzech odczytów, bez limitu liczby karuzel.

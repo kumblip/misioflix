@@ -505,6 +505,83 @@ SELECT p.item,json_type(s.json,'$.date_added'),json_extract(s.json,'$.date_added
         }
         return ids.ToArray();
     }
+    // The ordinary cache already stores per-profile carousel memberships
+    // (compact arrays or bitsets). Rank the requested membership on demand;
+    // never prepare or copy the entire media catalogue for a first page.
+    private static Guid[]? ReadUnsealedProposalPreview(SqliteConnection db,SqliteTransaction tx,Scope scope,
+        SliceStamp slice,string key,int limit,string context,string? seed,string? mode,CancellationToken cancel)
+    {
+        using var header=JsonDocument.Parse(context);var h=header.RootElement;
+        var rules=CGet(h,"carouselRules");var libraries=CGet(h,"libraries");
+        if(!HeaderScope(h,scope)||libraries.ValueKind!=JsonValueKind.Array||
+            !StartupAccessInput.ConfiguredView(key,rules,libraries.EnumerateArray().Select(x=>CText(x,"id"))))return null;
+        if(key.StartsWith("custom:",StringComparison.Ordinal))
+        {
+            var def=CGet(rules,"customCarousels").EnumerateArray().Single(x=>CText(x,"key")==key);
+            if(CText(def,"pending")=="yes"||CTemporal(def)||CTrue(def,"hidden"))return null;
+        }
+        string json;
+        using(var c=Command(db,tx,"SELECT members_json FROM profile_carousel_views WHERE server=$s AND profile=$p AND view_key=$key AND length(CAST(members_json AS BLOB))<=$max",
+            Args(scope,("$key",key),("$max",FullProjectionCodec.MaxRows*35+2))))
+        {
+            if(c.ExecuteScalar() is not string value)return null;json=value;
+        }
+        using var doc=JsonDocument.Parse(json);
+        var universe=doc.RootElement.ValueKind==JsonValueKind.String?StoredIds(db,tx,scope,cancel):Array.Empty<string>();
+        if(doc.RootElement.ValueKind==JsonValueKind.String&&universe.Length!=slice.Anchor.Count)return null;
+        var members=CarouselMembers(doc.RootElement,universe);
+        if(members is null||members.Length>RandomMemberLimit||members.Length>slice.Anchor.Count||
+           members.Any(id=>!GuidN(id))||members.Distinct(StringComparer.Ordinal).Count()!=members.Length)return null;
+        if(seed is not null)
+            return members.Select(id=>{cancel.ThrowIfCancellationRequested();var g=Guid.ParseExact(id,"N");return (Id:g,Rank:RandomRank(seed,g));})
+                .OrderBy(x=>x.Rank,StringComparer.Ordinal).ThenBy(x=>x.Id.ToString("N"),StringComparer.Ordinal)
+                .Take(limit).Select(x=>x.Id).ToArray();
+        // Only rank facts for members of this shelf, not entire JSON rows.
+        // json_each avoids one query per ID and SQLite's variable limit.
+        const string sql="""
+SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),json_extract(s.json,'$.date_added'),
+ json_type(p.personal_json,'$.card'),json_extract(s.json,'$.nativeType'),
+ CASE WHEN $history=1 THEN json_extract(p.personal_json,'$.facts') END,
+ CASE WHEN $history=1 THEN json_extract(p.personal_json,'$.history') END
+ FROM json_each($members) m JOIN profile_items p
+ ON p.server=$s AND p.profile=$p AND p.item=m.value
+ JOIN shared_items s ON s.server=p.server AND s.item=p.item AND s.content_hash=p.shared_hash
+""";
+        var dates=new List<(string Id,string Date)>();
+        var facts=new List<HistoryRankFact>();
+        using(var c=Command(db,tx,sql,Args(scope,("$members",JsonSerializer.Serialize(members)),("$history",mode is null?0:1))))
+        using(var r=c.ExecuteReader())while(r.Read())
+        {
+            cancel.ThrowIfCancellationRequested();
+            string? T(int i)=>r.IsDBNull(i)?null:r.GetString(i);
+            var id=r.GetString(0);var type=T(1);
+            if(type is not ("Movie" or "Series")||T(4)!="object")return null;
+            if(mode is not null)facts.Add(HistoryFact(id,new(type,"",true,false,false,T(5)??type,T(6),T(7))));
+            else
+            {
+                var date=T(3);
+                if(T(2)!="text"||date is not {Length:10 or 20}||!RankedDate(date))return null;
+                dates.Add((id,date));
+            }
+        }
+        if(mode is null)
+        {
+            if(dates.Count!=members.Length||dates.Select(x=>x.Date.Length).Distinct().Count()>1)return null;
+            var ordered=dates.OrderByDescending(x=>x.Date,StringComparer.Ordinal).ThenBy(x=>x.Id,StringComparer.Ordinal).Take(limit+1).ToArray();
+            if(ordered.Select(x=>x.Date).Distinct(StringComparer.Ordinal).Count()!=ordered.Length)return null;
+            return ordered.Take(limit).Select(x=>Guid.ParseExact(x.Id,"N")).ToArray();
+        }
+        bool history=mode=="recent"&&!key.StartsWith("custom:",StringComparison.Ordinal);
+        if(facts.Count!=members.Length||(history?facts.Any(f=>!f.ValidHistory):facts.Any(f=>!f.ValidFacts))||
+            mode=="rewatches"&&facts.Any(f=>f.Rewatches is null))return null;
+        double? Value(HistoryRankFact f)=>mode switch{"finish"=>f.Remaining,"rewatches"=>f.Rewatches,_=>history?f.HistoryDate:f.Date};
+        var selected=facts.Where(f=>Value(f).HasValue);
+        var ranked=(mode is "finish" or "oldest-played"?selected.OrderBy(Value):selected.OrderByDescending(Value))
+            .ThenByDescending(f=>f.Date??0).ThenBy(f=>f.Id,StringComparer.Ordinal).Take(limit+1).ToArray();
+        if(history&&ranked.Select(f=>f.HistoryDate).Distinct().Count()!=ranked.Length)return null;
+        return ranked.Take(limit).Select(f=>Guid.ParseExact(f.Id,"N")).ToArray();
+    }
+
     private static bool ProposalViewKey(string key)=>key.StartsWith("genre:",StringComparison.Ordinal)||
         key.StartsWith("genre-lang:genre:",StringComparison.Ordinal)||key.StartsWith("custom:",StringComparison.Ordinal);
 
@@ -521,10 +598,11 @@ SELECT p.item,json_type(s.json,'$.date_added'),json_extract(s.json,'$.date_added
                expectedRevision is null||!(key.StartsWith("library:",StringComparison.Ordinal)||ProposalViewKey(key)))||
            random&&(authorization.LatestPreview||history||!ProposalViewKey(key)||!GuidN(authorization.RandomSeed!))||
            history&&(authorization.LatestPreview||!HistoryModeAllowed(key,authorization.HistoryMode!)))return null;
-        // Only a first page of a real library may use the unsealed cache.
-        // No recommendations, arbitrary IDs, MAL frames or whole views.
-        bool allowPreview=authorization.AllowStagedPreview&&authorization.LatestPreview&&!random&&!history&&
-            !authorization.RequireWholeView&&!authorization.IncludeMalFrames&&key.StartsWith("library:",StringComparison.Ordinal)&&GuidN(key[8..]);
+        // A bounded preview uses the normal cache, never a full publication.
+        // Saved proposal memberships can be ranked without checkpoint proof.
+        bool allowPreview=authorization.AllowStagedPreview&&ranked&&
+            !authorization.RequireWholeView&&!authorization.IncludeMalFrames&&
+            (ProposalViewKey(key)||authorization.LatestPreview&&key.StartsWith("library:",StringComparison.Ordinal)&&GuidN(key[8..]));
         try
         {
             if(!authorization.StillCurrent())return null;
@@ -551,7 +629,9 @@ SELECT p.item,json_type(s.json,'$.date_added'),json_extract(s.json,'$.date_added
                 if(ranked)
                 {
                     if(SlicePending(slice,at)&&!slice.PreviewOnly)return null;
-                    rankedIds=slice.PreviewOnly?ReadUnsealedLibraryPreview(db,tx,scope,key,limit,previewContext!,cancel):
+                    rankedIds=slice.PreviewOnly?(ProposalViewKey(key)?
+                        ReadUnsealedProposalPreview(db,tx,scope,slice,key,limit,previewContext!,authorization.RandomSeed,authorization.HistoryMode,cancel):
+                        ReadUnsealedLibraryPreview(db,tx,scope,key,limit,previewContext!,cancel)):
                         random?ReadRandomPreview(db,tx,scope,slice,view,key,limit,authorization.RandomSeed!,cancel):
                         history?ReadHistoryRank(db,tx,scope,view,key,limit,authorization.HistoryMode!):ReadLatestPreview(db,tx,scope,view,key,limit);
                     if(rankedIds is null)return null;

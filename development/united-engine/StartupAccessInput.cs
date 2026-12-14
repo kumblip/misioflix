@@ -614,7 +614,7 @@ internal static class StartupAccessInput
         var visible=allowed.ToHashSet(StringComparer.Ordinal);var seen=new HashSet<string>(StringComparer.Ordinal);
         return values.EnumerateArray().All(v=>v.ValueKind==JsonValueKind.String&&v.GetString() is string id&&visible.Contains(id)&&seen.Add(id));
     }
-    private static bool ConfiguredView(string key,JsonElement rules,IEnumerable<string> libraries)
+    internal static bool ConfiguredView(string key,JsonElement rules,IEnumerable<string> libraries)
     {
         if(key.StartsWith("custom:",StringComparison.Ordinal)&&CanonicalGuid(key[7..]))
         {

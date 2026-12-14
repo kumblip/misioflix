@@ -773,7 +773,7 @@ public sealed class MisioFlixController : ControllerBase
                 int limit=input.Limit??10;
                 var p=await _catalog.ReadUnitedEngineViewAsync(Request,rankKey,0,limit,input.Revision,cancel,Capture,
                     latestPreview:input.Kind=="latest",randomSeed:input.Seed,historyMode:input.Mode,includeMalFrames:input.IncludeMalFrames).ConfigureAwait(false);
-                if(p is not null&&p.NextOffset is null&&(!p.ReconciliationPending||p.PreviewOnly&&input.Kind=="latest"))
+                if(p is not null&&p.NextOffset is null&&(!p.ReconciliationPending||p.PreviewOnly))
                     payload=new{kind=input.Kind,server=p.Scope.Server.ToString("N"),profile=p.Scope.Profile.ToString("N"),
                         revision=p.Revision,malAccount=p.MalAccount,key=p.Key,offset=0,nextOffset=(int?)null,seed=input.Seed,mode=input.Mode,limit,
                         reconciliationPending=p.ReconciliationPending,previewOnly=p.PreviewOnly,malFrames=p.MalFrames,rows=p.Rows.Select(r=>new{id=r.Id.ToString("N"),json=r.Json}).ToArray()};

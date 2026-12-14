@@ -585,6 +585,9 @@
       filters.subtitles===recommendationSubtitlesMode&&filters.watch===recommendationWatchMode;
     const current=()=>partialCurrent(state)&&state.partial===reader&&state.partialProposalAttempt===attempt&&matches();
     const adapter=window.MisioFlixUnitedViews,rules=window.MisioFlixCatalogRules;
+    // A provisional snapshot contains no live MAL frame. Do not fetch
+    // speculative pages that would immediately be rejected by that filter.
+    if(startup.previewOnly&&filters.watch!=='all')return;
     const queue=state.partialQueue,plans=adapter.partialProposalPlans(startup,prefs,homeViewSaved()?.rails||new Map());
     if(!queue||!plans.length)return;
     state.partialProposalNodes=new Map();state.partialProposalCards=new Map();
@@ -622,7 +625,7 @@
             if(prefix){result=adapter.partialFilteredPrefix(startup,prefix,plan,filters,rules,window.MisioFlixUnited.sha256);if(result)rankProof=prefix;}
           }catch(error){if(/^HTTP (401|403)$/.test(error.message))throw error;}
         }
-        if(!result&&current()){
+        if(!result&&current()&&!startup.previewOnly){
           const page=await reader.view(plan.key,startup.revision,filters.watch!=='all');
           if(!current())return null;
           result=adapter.partialProposal(startup,page,plan,filters,rules,retainedRecommendationPool,SHELF_LIMIT);

@@ -959,7 +959,8 @@
         const previewOnly=p.previewOnly===true;
         need((p.previewOnly===undefined||typeof p.previewOnly==='boolean')&&(!previewOnly||
           p.reconciliationPending&&!includeMalFrames&&(kind==='startup'&&p.resumeDeferred===true||
-            kind==='latest'&&/^library:[0-9a-f]{32}$/.test(viewKey))),
+            kind==='latest'&&/^library:[0-9a-f]{32}$/.test(viewKey)||
+            ['latest','random','history'].includes(kind)&&/^(genre:|genre-lang:genre:|custom:[0-9a-f]{32}$)/.test(viewKey))),
           'Invalid United provisional preview');
         let metadata=null,expectedIds=ids,bytes=0;
         if(kind==='startup'){

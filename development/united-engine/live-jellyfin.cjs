@@ -258,6 +258,19 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
    const afterPreview=stagedAudit();assert.ok(afterPreview.every(x=>x.checkpoints===0));
    await post(partialPath,{kind:'slice',revision:start.data.revision,ids:[latest.data.rows[0].id]},admin.token,[409]);
    await post(partialPath,{kind:'latest',revision:start.data.revision,key:'library:'+compact(a.Id),limit:10},limited.token,[409]);
+   const genre='genre:'+JSON.stringify([['drama'],false,true,[],[]]),seed='1234567890abcdef1234567890abcdef';
+   const query={kind:'random',revision:start.data.revision,key:genre,seed,limit:10};
+   const proposal=await post(partialPath,query,admin.token);
+   assert.equal(proposal.data.previewOnly,true);assert.equal(proposal.data.rows.length,10);
+   const expanded=await post(partialPath,{...query,limit:25},admin.token);
+   assert.equal(expanded.data.rows.length,24);
+   assert.deepEqual(expanded.data.rows.slice(0,10),proposal.data.rows);
+   const expected=list.map(x=>compact(x.Id)).sort((a,b)=>crypto.createHash('sha256').update(seed+':'+a).digest('hex').localeCompare(crypto.createHash('sha256').update(seed+':'+b).digest('hex')));
+   assert.deepEqual(expanded.data.rows.map(r=>r.id),expected);
+   await post(partialPath,{...query,includeMalFrames:true},admin.token,[409]);
+   await post(partialPath,query,limited.token,[409]);
+   await post(partialPath,{...query,key:'genre:'+JSON.stringify([['not configured'],false,true,[],[]])},admin.token,[409]);
+   console.log('MF_LIVE_PROPOSAL_PREVIEW '+JSON.stringify({random:proposal.seconds,expanded:expanded.seconds,rows:expanded.data.rows.length}));
   }
   console.log('MF_LIVE_PARTIAL '+JSON.stringify({startup:start.seconds,latest:latest.seconds,count:latest.data.rows.length,stagedPreviewReady,authoritative:partialReady}));
  }else{
@@ -867,6 +880,15 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.ok(playbackResumeRecheck.historyCandidates>=1&&playbackResumeRecheck.historyAuthorized>=1);
  console.log('MF_LIVE_NATIVE_RESUME_RECHECK_PLAYBACK '+JSON.stringify(playbackResumeRecheck));
  assert.equal(hp.supportedCarousels,1);assert.equal(hp.unsupportedCarousels,1);
+ if(stagedPreviewReady){
+  const startup=await post(partialPath,{kind:'startup'},admin.token);
+  const query={kind:'random',revision:startup.data.revision,key:supportedKey,seed:'1234567890abcdef1234567890abcdef',limit:10};
+  const page=await post(partialPath,query,admin.token);
+  assert.equal(page.data.previewOnly,true);assert.equal(page.data.rows.length,10);
+  assert.ok(page.data.rows.every(r=>JSON.parse(r.json).type==='Movie'));
+  await post(partialPath,{...query,key:unsupportedKey},admin.token,[409]);
+  console.log('MF_LIVE_CUSTOM_PREVIEW '+JSON.stringify({random:page.seconds,rows:page.data.rows.length}));
+ }
  assert.ok(playbackPrepared.checkpointReadiness.blockers.includes('unsupported-carousel-definitions'));
  assert.equal(playbackPrepared.checkpointReadiness.authoritative,false);
  const durableHistory=source(ownedAudit(admin.id),'watch-history',playbackId);

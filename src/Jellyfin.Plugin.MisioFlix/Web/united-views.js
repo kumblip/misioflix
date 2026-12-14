@@ -167,7 +167,7 @@
   };
   function partialProposalPlans(startup,prefs,savedModes=new Map()){
     const rules=startup?.metadata?.carouselRules;
-    if(startup?.kind!=='startup'||startup.reconciliationPending||!rules||!prefs||
+    if(startup?.kind!=='startup'||startup.reconciliationPending&&!startup.previewOnly||!rules||!prefs||
       !Array.isArray(prefs.genreOrder)||!Array.isArray(rules.genreOrder)||
       !sameStringSet(prefs.genreOrder,rules.genreOrder)||!sameStringSet(prefs.genres??[],rules.genres))return [];
     const names=new Map((prefs.genres||[]).filter(n=>typeof n==='string'&&normalized(n)).map(n=>[normalized(n),n.trim()]));
@@ -238,7 +238,8 @@
   function partialProposal(startup,page,plan,filters,rules,orderPool,limit=10){
     if(startup?.kind!=='startup'||page?.kind!=='view'||startup.revision!==page.revision||
       startup.server!==page.server||startup.profile!==page.profile||startup.malAccount!==page.malAccount||
-      startup.reconciliationPending||page.reconciliationPending||page.key!==plan?.key||
+      (startup.reconciliationPending||page.reconciliationPending)&&
+        !(startup.previewOnly===true&&page.previewOnly===true&&startup.reconciliationPending&&page.reconciliationPending&&filters?.watch==='all')||page.key!==plan?.key||
       page.offset!==0||page.nextOffset!==null||!Array.isArray(page.rows)||page.rows.length>128||
       !startup.metadata||!rules||typeof orderPool!=='function'||![10,25].includes(limit)||
       !['genre','custom'].includes(plan.kind)||!['random','latest'].includes(plan.mode)&&!historyMode(plan)||
