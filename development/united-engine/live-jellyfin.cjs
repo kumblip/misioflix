@@ -621,6 +621,17 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(nativeMalProducer.withinWriterBudget,true);
  assert.equal(nativeMalProducer.authoritative,false);
  console.log('MF_LIVE_NATIVE_MAL_PUBLICATION_INPUT '+JSON.stringify(nativeMalProducer));
+ const combinedProducer=readiness.combinedPublication;
+ assert.equal(combinedProducer.profiles,2);
+ assert.equal(combinedProducer.writerIndexLimit,100000);
+ assert.equal(combinedProducer.sharedFingerprints,nativeMalProducer.nativeFingerprints);
+ assert.equal(combinedProducer.sharedDependencies,nativeMalProducer.nativeDependencies);
+ assert.equal(combinedProducer.privateFingerprints,ownedProducer.fingerprints+nativeMalProducer.malFingerprints);
+ assert.equal(combinedProducer.privateDependencies,ownedProducer.dependencies+nativeMalProducer.malDependencies);
+ assert.equal(combinedProducer.overBudgetScopes,0);
+ assert.equal(combinedProducer.withinWriterBudget,true);
+ assert.equal(combinedProducer.authoritative,false);
+ console.log('MF_LIVE_COMBINED_PUBLICATION_INPUT '+JSON.stringify(combinedProducer));
  console.log('MF_LIVE_PUBLICATION_BASELINE '+JSON.stringify(readiness.publicationBaseline));
  const publicationGate=readiness.publicationGate;
  assert.deepEqual(publicationGate,{status:'blocked',manifestCurrent:true,publicationAllowed:false,profiles:globalFamily.profiles,
@@ -795,6 +806,8 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.ok(playbackProducer.fingerprints>=1&&playbackProducer.dependencies>=1);
  assert.equal(playbackProducer.authoritative,false);
  console.log('MF_LIVE_OWNED_PUBLICATION_PLAYBACK '+JSON.stringify(playbackProducer));
+ assert.equal(playbackPrepared.checkpointReadiness.combinedPublication.privateFingerprints,playbackProducer.fingerprints);
+ assert.equal(playbackPrepared.checkpointReadiness.combinedPublication.privateDependencies,playbackProducer.dependencies);
  console.log('MF_LIVE_PRIVATE_SOURCE_RECHECK_PLAYBACK '+JSON.stringify(playbackPrivateRecheck));
  const playbackResumeRecheck=playbackPrepared.checkpointReadiness.nativeResumeRecheck;
  assert.equal(playbackResumeRecheck.rechecked,true);

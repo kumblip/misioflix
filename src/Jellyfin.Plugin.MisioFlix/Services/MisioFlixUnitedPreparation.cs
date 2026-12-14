@@ -290,6 +290,7 @@ public sealed partial class MisioFlixCatalogService
             bool publicationBaselineCaptured=false;
             OwnedPublicationSummary? ownedPublication=null;
             NativeMalPublicationSummary? nativeMalPublication=null;
+            CombinedPublicationSummary? combinedPublication=null;
             int recheckedPolicies=0,recheckedFamilies=0,recheckedListings=0;
             int finalExternalFiles=0,finalLanguageRecords=0;bool finalExternalChecked=false;
             int replayFullPages=0,replayLightPages=0,replayTargetedPages=0;
@@ -441,7 +442,7 @@ public sealed partial class MisioFlixCatalogService
                     nfoConsumption=staged.Receipts.Select(r=>r.Projection!.Nfo).ToList();
                     resumeOutputs=staged.Receipts.Select(r=>r.Projection!.ResumeOutput??throw new IOException("United projected resume differs from observed output")).ToList();
                     coverage=staged.Coverage;finalAudit=staged.Audit;publicationGate=staged.PublicationGate;
-                    publicationBaselineCaptured=staged.PublicationBaselineCaptured;ownedPublication=staged.OwnedPublication;nativeMalPublication=staged.NativeMalPublication;
+                    publicationBaselineCaptured=staged.PublicationBaselineCaptured;ownedPublication=staged.OwnedPublication;nativeMalPublication=staged.NativeMalPublication;combinedPublication=staged.CombinedPublication;
                 }
                 catch(Exception ex) when(ex is not OperationCanceledException){sharedFamilyError=PreparationFailure(ex);complete=false;}
             }
@@ -604,6 +605,14 @@ public sealed partial class MisioFlixCatalogService
                         profiles=resumeOutputs.Count,sourceRows=resumeOutputs.Sum(x=>x.SourceRows),
                         visibleRows=resumeOutputs.Sum(x=>x.VisibleRows),hiddenRows=resumeOutputs.Sum(x=>x.HiddenRows),
                         excludedRows=resumeOutputs.Sum(x=>x.ExcludedRows)
+                    },
+                    combinedPublication=!complete||combinedPublication is null?null:new
+                    {
+                        profiles=combinedPublication.Profiles,writerIndexLimit=combinedPublication.WriterIndexLimit,
+                        sharedFingerprints=combinedPublication.SharedFingerprints,sharedDependencies=combinedPublication.SharedDependencies,
+                        privateFingerprints=combinedPublication.PrivateFingerprints,privateDependencies=combinedPublication.PrivateDependencies,
+                        maxPrivateFingerprints=combinedPublication.MaxPrivateFingerprints,maxPrivateDependencies=combinedPublication.MaxPrivateDependencies,
+                        overBudgetScopes=combinedPublication.OverBudgetScopes,withinWriterBudget=combinedPublication.WithinWriterBudget,authoritative=false
                     },
                     nativeMalPublication=!complete||nativeMalPublication is null?null:new
                     {

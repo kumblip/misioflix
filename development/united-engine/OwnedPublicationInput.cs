@@ -107,32 +107,17 @@ internal sealed partial class EngineStore
         return new(scope,observed,Array.AsReadOnly(sorted),Array.AsReadOnly(fingerprints),Array.AsReadOnly(dependencies));
     }
 
-    internal static OwnedPublicationSummary ObserveOwnedPublicationInputs(SqliteConnection db,SqliteTransaction tx,
-        SharedFamilyInventory inventory,IReadOnlyCollection<PreparationSourceReceipt> receipts,CancellationToken cancel)
+    private static void VerifyOwnedPublicationMaterial(PreparationSourceReceipt receipt,OwnedPublicationMaterial material)
     {
-        var roots=new OwnedPublicationRoots(inventory,cancel);
-        if(receipts.Count==0||receipts.Select(r=>r.Scope.Profile).Distinct().Count()!=receipts.Count)
-            throw new InvalidDataException("Owned publication input coverage differs");
-        long history=0,watchlist=0,prefs=0,fingerprints=0,deps=0,unresolved=0;
-        foreach(var receipt in receipts)
+        if(material.Scope!=receipt.Scope||material.Observed.Scope!=receipt.Scope)
+            throw new InvalidDataException("Owned publication input scope differs");
+        foreach(var (domain,kind) in new[]{(Domain.History,PreparationSourceKind.History),
+            (Domain.Watchlist,PreparationSourceKind.Watchlist),(Domain.Preferences,PreparationSourceKind.Preferences)})
         {
-            cancel.ThrowIfCancellationRequested();
-            if(!ValidReceipt(receipt)||receipt.Scope.Shared!=inventory.Scope)
-                throw new InvalidDataException("Owned publication input scope differs");
-            var material=ReadOwnedPublicationMaterial(db,tx,receipt.Scope,roots,cancel)
-                ??throw new InvalidDataException("Owned publication input incomplete");
-            foreach(var (domain,kind) in new[]{(Domain.History,PreparationSourceKind.History),
-                (Domain.Watchlist,PreparationSourceKind.Watchlist),(Domain.Preferences,PreparationSourceKind.Preferences)})
-            {
-                var source=material.Observed.Domains.Single(x=>x.Domain==domain);
-                var consumed=receipt.Sources.Single(x=>x.Kind==kind);
-                if(source.Records!=consumed.Records||source.Fingerprint!=consumed.Fingerprint)
-                    throw new InvalidDataException("Owned publication source changed");
-            }
-            history+=material.HistoryKeys;watchlist+=material.WatchlistKeys;
-            prefs+=material.Observed.Domains.Single(x=>x.Domain==Domain.Preferences).Records;
-            fingerprints+=material.Fingerprints.Count;deps+=material.Dependencies.Count;unresolved+=material.Unresolved;
+            var source=material.Observed.Domains.Single(x=>x.Domain==domain);
+            var consumed=receipt.Sources.Single(x=>x.Kind==kind);
+            if(source.Records!=consumed.Records||source.Fingerprint!=consumed.Fingerprint)
+                throw new InvalidDataException("Owned publication source changed");
         }
-        return new(receipts.Count,3L*receipts.Count,history,watchlist,prefs,fingerprints,deps,unresolved);
     }
 }

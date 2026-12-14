@@ -34,6 +34,7 @@ internal sealed record Prepared(IReadOnlyList<Delta> Delta,IReadOnlyList<Checkpo
 /// <summary>Experimental durable coordination only; no Jellyfin callbacks, authorization or reader.</summary>
 internal sealed partial class EngineStore
 {
+    internal const int PublicationIndexLimit=100_000;
     private readonly string _connectionString;
     private readonly int _pendingLimit;
     internal EngineStore(string databasePath,int pendingLimit=4096)
@@ -270,8 +271,8 @@ internal sealed partial class EngineStore
         static bool Hash(string h)=>h.Length==64&&h.All(Uri.IsHexDigit);
         if(deltas.Length>4096||deltas.Any(d=>!Enum.IsDefined(d.Kind)||d.Id==Guid.Empty)||deltas.Distinct().Count()!=deltas.Length||
            checkpoints.Any(c=>!Enum.IsDefined(c.Domain)||!Hash(c.Fingerprint))||checkpoints.Select(c=>c.Domain).Distinct().Count()!=checkpoints.Length||
-           fingerprints.Length>100_000||fingerprints.Any(f=>!Enum.IsDefined(f.Domain)||f.Source==Guid.Empty||f.Root==Guid.Empty||(f.Fingerprint!=null&&!Hash(f.Fingerprint)))||fingerprints.Select(f=>(f.Domain,f.Source)).Distinct().Count()!=fingerprints.Length||
-           dependencies.Length>100_000||dependencies.Any(d=>!Enum.IsDefined(d.Kind)||d.Source==Guid.Empty||d.Dependent==Guid.Empty)||dependencies.Select(d=>(d.Kind,d.Source,d.Dependent)).Distinct().Count()!=dependencies.Length||
+           fingerprints.Length>PublicationIndexLimit||fingerprints.Any(f=>!Enum.IsDefined(f.Domain)||f.Source==Guid.Empty||f.Root==Guid.Empty||(f.Fingerprint!=null&&!Hash(f.Fingerprint)))||fingerprints.Select(f=>(f.Domain,f.Source)).Distinct().Count()!=fingerprints.Length||
+           dependencies.Length>PublicationIndexLimit||dependencies.Any(d=>!Enum.IsDefined(d.Kind)||d.Source==Guid.Empty||d.Dependent==Guid.Empty)||dependencies.Select(d=>(d.Kind,d.Source,d.Dependent)).Distinct().Count()!=dependencies.Length||
            (deltas.Any(d=>d.Kind==DeltaKind.Reset)&&(!batch.Reconcile||deltas.Length!=1)))
             throw new ArgumentException("Invalid prepared metadata");
         if(RetiredScope(db,tx,batch.Scope))return CommitResult.Ineligible;

@@ -10,21 +10,69 @@ namespace MisioFlix.United.Development;
 internal sealed record NativePublicationMaterial(Scope Scope,SharedNativeMetadataAudit Observed,
     IReadOnlyList<FingerprintEdit> Fingerprints,IReadOnlyList<DependencyEdit> Dependencies)
 {
-    internal bool WithinWriterBudget=>Fingerprints.Count<=100000&&Dependencies.Count<=100000;
+    internal bool WithinWriterBudget=>Fingerprints.Count<=EngineStore.PublicationIndexLimit&&Dependencies.Count<=EngineStore.PublicationIndexLimit;
 }
 internal sealed record MalPublicationTarget(int Entry,Guid Root);
 internal sealed record MalPublicationKey(Guid Source,bool Present,string Fingerprint,IReadOnlyList<Guid> Roots);
 internal sealed record MalPublicationMaterial(Scope Scope,MalArchiveObservation Observed,
     IReadOnlyList<MalPublicationKey> Keys,IReadOnlyList<FingerprintEdit> Fingerprints,IReadOnlyList<DependencyEdit> Dependencies)
 {
-    internal bool WithinWriterBudget=>Fingerprints.Count<=100000&&Dependencies.Count<=100000;
+    internal bool WithinWriterBudget=>Fingerprints.Count<=EngineStore.PublicationIndexLimit&&Dependencies.Count<=EngineStore.PublicationIndexLimit;
 }
 internal sealed record NativeMalPublicationSummary(int NativeRecords,int NativeFingerprints,int NativeDependencies,
     int Profiles,int ConnectedProfiles,long MalRecords,long MalKeys,long MalMissing,long MalUnmapped,long MalFingerprints,
     long MalDependencies,bool WithinWriterBudget);
 
+// A candidate index is deliberately NOT FullSourceObservation. No
+// checkpoints, completeness bit, or publication authority can be inferred.
+internal sealed record PublicationIndexCandidate(IReadOnlyList<FingerprintEdit> Fingerprints,IReadOnlyList<DependencyEdit> Dependencies)
+{
+    internal bool WithinWriterBudget=>Fingerprints.Count<=EngineStore.PublicationIndexLimit&&Dependencies.Count<=EngineStore.PublicationIndexLimit;
+}
+internal sealed record CombinedPublicationSummary(int Profiles,int WriterIndexLimit,int SharedFingerprints,int SharedDependencies,
+    long PrivateFingerprints,long PrivateDependencies,int MaxPrivateFingerprints,int MaxPrivateDependencies,
+    int OverBudgetScopes,bool WithinWriterBudget);
+internal sealed record PublicationMaterialAudit(OwnedPublicationSummary Owned,NativeMalPublicationSummary NativeMal,CombinedPublicationSummary Combined);
+
 internal sealed partial class EngineStore
 {
+    internal static PublicationIndexCandidate MergePublicationIndices(IEnumerable<FingerprintEdit> fingerprints,
+        IEnumerable<DependencyEdit> dependencies,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var keys=new Dictionary<(Domain,Guid),FingerprintEdit>();
+        foreach(var f in fingerprints)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(!Enum.IsDefined(f.Domain)||f.Source==Guid.Empty||f.Root==Guid.Empty||
+               !ReceiptHash(f.Fingerprint)||!keys.TryAdd((f.Domain,f.Source),f))
+                throw new InvalidDataException("Publication fingerprint identity invalid or duplicated");
+        }
+        var edges=new HashSet<DependencyEdit>();
+        foreach(var e in dependencies)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(!Enum.IsDefined(e.Kind)||e.Source==Guid.Empty||e.Dependent==Guid.Empty||e.Remove)
+                throw new InvalidDataException("Publication dependency invalid");
+            // Identical edges may be contributed by independent producers.
+            edges.Add(e);
+        }
+        return new(Array.AsReadOnly(keys.Values.OrderBy(x=>x.Domain).ThenBy(x=>x.Source).ToArray()),
+            Array.AsReadOnly(edges.OrderBy(x=>x.Kind).ThenBy(x=>x.Source).ThenBy(x=>x.Dependent).ToArray()));
+    }
+
+    internal static PublicationIndexCandidate MergePrivatePublicationMaterial(OwnedPublicationMaterial owned,
+        MalPublicationMaterial mal,CancellationToken cancel)
+    {
+        if(owned.Scope.IsShared||owned.Scope.Server==Guid.Empty||owned.Scope!=mal.Scope||
+           owned.Observed.Scope!=owned.Scope||mal.Observed.Scope!=mal.Scope||
+           owned.Fingerprints.Any(x=>x.Domain is not (Domain.History or Domain.Watchlist))||
+           mal.Fingerprints.Any(x=>x.Domain!=Domain.Mal)||
+           owned.Dependencies.Any(x=>x.Kind!=DependencyKind.Source)||mal.Dependencies.Any(x=>x.Kind!=DependencyKind.Mal))
+            throw new InvalidDataException("Publication producer scope or domain differs");
+        return MergePublicationIndices(owned.Fingerprints.Concat(mal.Fingerprints),owned.Dependencies.Concat(mal.Dependencies),cancel);
+    }
+
     internal static NativePublicationMaterial? BuildNativePublicationMaterial(SharedFamilyInventory inventory,
         IReadOnlyDictionary<Guid,string> first,IReadOnlyDictionary<Guid,string> repeated,CancellationToken cancel)
     {
@@ -140,7 +188,7 @@ internal sealed partial class EngineStore
         return targets.OrderBy(x=>x.Entry).ThenBy(x=>x.Root).ToArray();
     }
 
-    internal static NativeMalPublicationSummary ObserveNativeMalPublicationInputs(SqliteConnection db,SqliteTransaction tx,
+    internal static PublicationMaterialAudit ObservePublicationMaterials(SqliteConnection db,SqliteTransaction tx,
         SharedFamilyInventory family,IReadOnlyDictionary<Guid,string> first,IReadOnlyDictionary<Guid,string> repeated,
         IReadOnlyCollection<PreparationSourceReceipt> receipts,IReadOnlyDictionary<Guid,MalLinkObservation> links,CancellationToken cancel)
     {
@@ -148,7 +196,12 @@ internal sealed partial class EngineStore
             ??throw new InvalidDataException("Native publication input incomplete");
         if(receipts.Count==0||receipts.Count!=links.Count||receipts.Select(r=>r.Scope.Profile).Distinct().Count()!=receipts.Count)
             throw new InvalidDataException("MAL publication input coverage differs");
+        var roots=new OwnedPublicationRoots(family,cancel);
+        var shared=MergePublicationIndices(native.Fingerprints,native.Dependencies,cancel);
         int connected=0;long records=0,keys=0,missing=0,unmapped=0,fingerprints=0,deps=0;
+        long history=0,watchlist=0,prefs=0,ownedFingerprints=0,ownedDeps=0,unresolved=0;
+        long privateFingerprints=0,privateDeps=0;
+        int maxFingerprints=0,maxDeps=0,overBudget=shared.WithinWriterBudget?0:1;
         bool withinBudget=native.WithinWriterBudget;
         foreach(var receipt in receipts)
         {
@@ -162,13 +215,27 @@ internal sealed partial class EngineStore
             if(consumed.Records!=material.Observed.Records||
                consumed.Fingerprint!=ReceiptDigest(JsonSerializer.Serialize(new{link.Account,link.Username,material.Observed.Fingerprint})))
                 throw new InvalidDataException("MAL publication source changed");
+            var owned=ReadOwnedPublicationMaterial(db,tx,receipt.Scope,roots,cancel)
+                ??throw new InvalidDataException("Owned publication input incomplete");
+            VerifyOwnedPublicationMaterial(receipt,owned);
+            var combined=MergePrivatePublicationMaterial(owned,material,cancel);
+            history+=owned.HistoryKeys;watchlist+=owned.WatchlistKeys;
+            prefs+=owned.Observed.Domains.Single(x=>x.Domain==Domain.Preferences).Records;
+            ownedFingerprints+=owned.Fingerprints.Count;ownedDeps+=owned.Dependencies.Count;unresolved+=owned.Unresolved;
+            privateFingerprints+=combined.Fingerprints.Count;privateDeps+=combined.Dependencies.Count;
+            maxFingerprints=Math.Max(maxFingerprints,combined.Fingerprints.Count);
+            maxDeps=Math.Max(maxDeps,combined.Dependencies.Count);
+            if(!combined.WithinWriterBudget)overBudget++;
             if(link.Account>0)connected++;
             records+=material.Observed.Records;keys+=material.Keys.Count;
             missing+=material.Keys.Count(x=>!x.Present);unmapped+=material.Keys.Count(x=>x.Roots.Count==0);
             fingerprints+=material.Fingerprints.Count;deps+=material.Dependencies.Count;
             withinBudget&=material.WithinWriterBudget;
         }
-        return new(native.Observed.Records,native.Fingerprints.Count,native.Dependencies.Count,receipts.Count,
-            connected,records,keys,missing,unmapped,fingerprints,deps,withinBudget);
+        return new(new(receipts.Count,3L*receipts.Count,history,watchlist,prefs,ownedFingerprints,ownedDeps,unresolved),
+            new(native.Observed.Records,native.Fingerprints.Count,native.Dependencies.Count,receipts.Count,
+                connected,records,keys,missing,unmapped,fingerprints,deps,withinBudget),
+            new(receipts.Count,PublicationIndexLimit,shared.Fingerprints.Count,shared.Dependencies.Count,
+                privateFingerprints,privateDeps,maxFingerprints,maxDeps,overBudget,overBudget==0));
     }
 }

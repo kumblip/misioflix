@@ -78,6 +78,37 @@ internal static class OwnedSourceTests
             $"INSERT INTO source_records VALUES('watchlist','{a.P}','state','{{\"Entries\":{{\"{first:N}\":1}},\"Dismissed\":[\"{season:N}\"],\"Sources\":{{\"{missing:N}\":{{}}}}}}');"+
             $"INSERT INTO source_records VALUES('home-preferences','{a.P}','state','{{}}');");
         var material=Material(a)!;
+        var malSource=MalSourceKey.Encode(101,123);
+        var malHash=new string('a',64);
+        var mal=new MalPublicationMaterial(a,new(a,101,1,malHash),[],
+            [new(Domain.Mal,malSource,first,malHash)],
+            [new(DependencyKind.Mal,malSource,first,false),new(DependencyKind.Mal,malSource,second,false)]);
+        var combined=EngineStore.MergePrivatePublicationMaterial(material,mal,default);
+        Check(combined.Fingerprints.Count==4&&combined.Dependencies.Count==4&&combined.WithinWriterBudget,
+            "combined private index preserves both producers and MAL fanout");
+        bool RefusedIndex(Action action)
+        {try{action();return false;}catch(InvalidDataException){return true;}}
+        Check(RefusedIndex(()=>EngineStore.MergePrivatePublicationMaterial(material,mal with{Scope=b},default)),
+            "combined index refuses foreign profile");
+        Check(RefusedIndex(()=>EngineStore.MergePublicationIndices([..combined.Fingerprints,combined.Fingerprints[0]],combined.Dependencies,default)),
+            "combined index refuses duplicate fingerprint identity");
+        Check(RefusedIndex(()=>EngineStore.MergePublicationIndices(combined.Fingerprints,[new(DependencyKind.Mal,malSource,first,true)],default)),
+            "combined full candidate refuses removal");
+        Check(EngineStore.MergePublicationIndices(combined.Fingerprints,[..combined.Dependencies,combined.Dependencies[0]],default).Dependencies.Count==4,
+            "combined candidate deduplicates identical edges");
+        // Exercise the real writer limit rather than a reduced test limit.
+        // Two individually fitting sets may overflow when combined.
+        var limit=EngineStore.PublicationIndexLimit;
+        var boundary=Enumerable.Range(1,limit+1).Select(i=>new FingerprintEdit(Domain.History,new Guid(i,0,0,new byte[8]),first,malHash)).ToArray();
+        Check(EngineStore.MergePublicationIndices(boundary.Take(limit),[],default).WithinWriterBudget,
+            "exact writer fingerprint limit accepted");
+        var oversized=EngineStore.MergePublicationIndices(boundary.Take(limit/2).Concat(boundary.Skip(limit/2)),[],default);
+        Check(!oversized.WithinWriterBudget&&oversized.Fingerprints.Count==limit+1,
+            "combined fingerprint overflow reported without truncation");
+        var edges=boundary.Select(x=>new DependencyEdit(DependencyKind.Source,x.Source,first,false)).ToArray();
+        Check(EngineStore.MergePublicationIndices([],edges.Take(limit),default).WithinWriterBudget&&
+            !EngineStore.MergePublicationIndices([],edges,default).WithinWriterBudget,
+            "combined dependency budget matches writer");
         Check(material.HistoryKeys==2&&material.WatchlistKeys==3&&material.Unresolved==2&&
             material.Fingerprints.Count==3&&material.Dependencies.Count==2&&
             material.Keys.Single(x=>x.Source==season).Root==second&&
