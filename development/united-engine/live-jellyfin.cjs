@@ -276,8 +276,8 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
     '  if "profiles" not in tables: continue',
     '  anchors=db.execute("SELECT count(*) FROM united_read_anchor").fetchone()[0] if "united_read_anchor" in tables else 0',
     '  profiles=db.execute("SELECT count(*) FROM profiles").fetchone()[0]',
-    '  states=list(db.execute("SELECT scope,head,cursor,gap,prepared FROM united_engine_state")) if "united_engine_state" in tables else []',
-    '  out.append({"profiles":profiles,"anchors":anchors,"engineStateTable":"united_engine_state" in tables,"states":len(states),"allUnprepared":bool(states) and all(r[3]==1 and r[4]==0 for r in states)})',
+    '  states=list(db.execute("SELECT scope,head,cursor,gap,prepared,generation,gap_reason FROM united_engine_state")) if "united_engine_state" in tables else []',
+    '  out.append({"profiles":profiles,"anchors":anchors,"engineStateTable":"united_engine_state" in tables,"states":len(states),"allUnprepared":bool(states) and all(r[3]==1 and r[4]==0 for r in states),"generations":[r[5] for r in states],"gapReasons":[r[6] for r in states]})',
     'print(json.dumps(out))'
   ].join('\n'),process.env.MF_LIVE_WORK],{encoding:'utf8'}));
   assert.ok(audit.some(x=>x.profiles>=2&&x.anchors===0&&x.engineStateTable&&x.allUnprepared),'expected native ingress with unprepared scopes, not a fabricated seal');

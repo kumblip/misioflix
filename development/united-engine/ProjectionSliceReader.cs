@@ -98,8 +98,12 @@ CREATE TABLE IF NOT EXISTS united_read_anchor(
     {
         if(scope.IsShared||RetiredScope(db,tx,scope))return null;
         var state=Read(db,tx,scope);var shared=Read(db,tx,scope.Shared);
-        static bool Staged(State s)=>!s.Prepared&&s.Generation==0&&s.Cursor==0&&s.Gap&&
-            s.GapReason is (int)GapReason.Initial or (int)GapReason.Restart or (int)GapReason.ProjectionReset;
+        // A gap here is the absence of an authoritative freshness claim.
+        // Initial preparation can legitimately retain Unknown after earlier
+        // notifications; this is not an ACL denial. The actual host must
+        // still refuse a faulted ingress and authorize every returned row.
+        // Never downgrade an already published generation to this path.
+        static bool Staged(State s)=>!s.Prepared&&s.Generation==0&&s.Cursor==0&&s.Gap;
         if(!Staged(state)||!Staged(shared))return null;
         using(var table=Command(db,tx,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='united_read_anchor'"))
             if(table.ExecuteScalar() is not null)

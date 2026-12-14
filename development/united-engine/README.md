@@ -2,7 +2,7 @@
 
 - Na gałęzi testowej gotowy katalog SQLite może służyć jako tymczasowy podgląd po aktualnej autoryzacji Jellyfin. Nie należy czekać na komplet autorytatywnych checkpointów, żeby pokazać ograniczony fragment biblioteki.
 - Tylko metadane startu bez wznowień oraz 10/25 najnowszych rekordów rzeczywistej biblioteki, dla profilu bez ograniczeń dostępu do zawartości. Istniejące sprawdzenie uprawnień, kontekstu i relacji pozostaje. Nie ma dodatkowej trwałej tabeli, pełnego skanowania katalogu ani zapisu checkpointów.
-- Podgląd ma `previewOnly=true` i `reconciliationPending=true`. Nie jest kompletnym katalogiem, nie jest zapisywany jako taki w IndexedDB i nie uruchamia rekomendacji, dowolnych slice ani ramek MAL. Pełny odczyt v1 działa równolegle; odrzucenie podglądu nie zmienia fallbacku. Uszkodzenie/nieznana luka dziennika nadal odrzuca tę ścieżkę.
+- Podgląd ma `previewOnly=true` i `reconciliationPending=true`. Nie jest kompletnym katalogiem, nie jest zapisywany jako taki w IndexedDB i nie uruchamia rekomendacji, dowolnych slice ani ramek MAL. Pełny odczyt v1 działa równolegle; odrzucenie podglądu nie zmienia fallbacku. Awaria aktywnego ingressu odrzuca tę ścieżkę. Dawna luka ciągłości w nigdy niepublikowanym zakresie oznacza niepotwierdzoną aktualność, nie odmowę dostępu do danych sprawdzonych na żywo.
 - To odblokowanie widocznych pierwszych stron w trybie eksperymentalnym, a nie przełączenie produkcji na v2.
 
 # United — brama A, prototyp magazynu trwałego
