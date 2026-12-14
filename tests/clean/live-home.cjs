@@ -73,7 +73,14 @@ module.exports=async({origin,username,password,server,admin})=>{
     await page.locator('#mf-home-recommendations .mf-home-card').first().waitFor({state:'visible',timeout:120000});
     // Native resume/hero can push proposals below the initial viewport.
     // The test measures actual first rail at its visible scroll position.
-    await page.locator('#mf-home-recommendations .mf-home-card').first().scrollIntoViewIfNeeded();
+    // The early tile can be replaced while Playwright waits for a stable
+    // element handle. Scroll the currently connected tile synchronously,
+    // re-querying on every attempt instead of retaining a detached handle.
+    await page.waitForFunction(()=>{
+      const card=document.querySelector('#mf-home-recommendations .mf-home-card');
+      if(!card?.isConnected||!card.getBoundingClientRect().width)return false;
+      card.scrollIntoView({block:'nearest',inline:'nearest'});return true;
+    },{},{timeout:30000});
     await page.waitForFunction(()=>window.__mfFullHome?.poster!==null&&window.__mfFullHome?.full!==null,{},{timeout:120000});
     const result=await page.evaluate(()=>{
       const requests=performance.getEntriesByType('resource').flatMap(entry=>{
