@@ -288,6 +288,7 @@ public sealed partial class MisioFlixCatalogService
             SharedNativeMetadataAudit? nativeMetadata=null;
             PreparationCoverageSummary? coverage=null;FinalPreparationAudit? finalAudit=null;CheckpointPublicationGate? publicationGate=null;
             bool publicationBaselineCaptured=false;
+            OwnedPublicationSummary? ownedPublication=null;
             int recheckedPolicies=0,recheckedFamilies=0,recheckedListings=0;
             int finalExternalFiles=0,finalLanguageRecords=0;bool finalExternalChecked=false;
             int replayFullPages=0,replayLightPages=0,replayTargetedPages=0;
@@ -439,7 +440,7 @@ public sealed partial class MisioFlixCatalogService
                     nfoConsumption=staged.Receipts.Select(r=>r.Projection!.Nfo).ToList();
                     resumeOutputs=staged.Receipts.Select(r=>r.Projection!.ResumeOutput??throw new IOException("United projected resume differs from observed output")).ToList();
                     coverage=staged.Coverage;finalAudit=staged.Audit;publicationGate=staged.PublicationGate;
-                    publicationBaselineCaptured=staged.PublicationBaselineCaptured;
+                    publicationBaselineCaptured=staged.PublicationBaselineCaptured;ownedPublication=staged.OwnedPublication;
                 }
                 catch(Exception ex) when(ex is not OperationCanceledException){sharedFamilyError=PreparationFailure(ex);complete=false;}
             }
@@ -603,6 +604,7 @@ public sealed partial class MisioFlixCatalogService
                         visibleRows=resumeOutputs.Sum(x=>x.VisibleRows),hiddenRows=resumeOutputs.Sum(x=>x.HiddenRows),
                         excludedRows=resumeOutputs.Sum(x=>x.ExcludedRows)
                     },
+                    ownedPublication=!complete?null:ownedPublication,
                     publicationBaseline=!complete||publicationGate is null?null:new
                     {
                         captured=publicationBaselineCaptured,profiles=publicationGate.Profiles,authoritative=false

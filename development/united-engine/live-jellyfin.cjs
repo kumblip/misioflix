@@ -604,6 +604,12 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.deepEqual(readiness.accessPolicyRecheck,{profiles:2,rechecked:true});
  console.log('MF_LIVE_ACCESS_POLICY_RECHECK '+JSON.stringify(readiness.accessPolicyRecheck));
  assert.deepEqual(readiness.publicationBaseline,{captured:true,profiles:2,authoritative:false});
+ const ownedProducer=readiness.ownedPublication;
+ assert.equal(ownedProducer.profiles,2);assert.equal(ownedProducer.domains,6);
+ assert.equal(ownedProducer.historyKeys,readiness.historyPreferencesProjection.historyRecords);
+ assert.equal(ownedProducer.preferenceRecords,readiness.historyPreferencesProjection.preferenceRecords);
+ assert.equal(ownedProducer.authoritative,false);
+ console.log('MF_LIVE_OWNED_PUBLICATION_INPUT '+JSON.stringify(ownedProducer));
  console.log('MF_LIVE_PUBLICATION_BASELINE '+JSON.stringify(readiness.publicationBaseline));
  const publicationGate=readiness.publicationGate;
  assert.deepEqual(publicationGate,{status:'blocked',manifestCurrent:true,publicationAllowed:false,profiles:globalFamily.profiles,
@@ -771,6 +777,13 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  const playbackPrivateRecheck=playbackPrepared.checkpointReadiness.privateSourceRecheck;
  assert.equal(playbackPrivateRecheck.rechecked,true);assert.equal(playbackPrivateRecheck.historyRecords,hp.historyRecords);
  assert.equal(playbackPrivateRecheck.preferenceRecords,hp.preferenceRecords);
+ const playbackProducer=playbackPrepared.checkpointReadiness.ownedPublication;
+ assert.equal(playbackProducer.historyKeys,hp.historyRecords);
+ assert.equal(playbackProducer.preferenceRecords,hp.preferenceRecords);
+ assert.equal(playbackProducer.fingerprints+playbackProducer.unresolved,playbackProducer.historyKeys+playbackProducer.watchlistKeys);
+ assert.ok(playbackProducer.fingerprints>=1&&playbackProducer.dependencies>=1);
+ assert.equal(playbackProducer.authoritative,false);
+ console.log('MF_LIVE_OWNED_PUBLICATION_PLAYBACK '+JSON.stringify(playbackProducer));
  console.log('MF_LIVE_PRIVATE_SOURCE_RECHECK_PLAYBACK '+JSON.stringify(playbackPrivateRecheck));
  const playbackResumeRecheck=playbackPrepared.checkpointReadiness.nativeResumeRecheck;
  assert.equal(playbackResumeRecheck.rechecked,true);

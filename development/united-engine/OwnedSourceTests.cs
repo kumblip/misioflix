@@ -60,6 +60,46 @@ internal static class OwnedSourceTests
             try{_=Observe(a,stop.Token);}catch(OperationCanceledException){cancelled=true;}
             Check(cancelled,"owned evidence honors cancellation");
         }
+        // Independently read owned source rows and native family identities.
+        var season=Guid.NewGuid();var missing=Guid.NewGuid();
+        var family=SharedFamilyInventory.Create(a.Shared,3,[new(first,ItemAddressKind.Movie,first),
+            new(second,ItemAddressKind.Series,second),new(season,ItemAddressKind.Season,second)])!;
+        var roots=new OwnedPublicationRoots(family,default);
+        OwnedPublicationMaterial? Material(Scope scope,CancellationToken cancel=default)
+        {
+            using var db=new SqliteConnection($"Data Source={path};Pooling=False");db.Open();
+            using var tx=db.BeginTransaction(deferred:true);
+            return EngineStore.ReadOwnedPublicationMaterial(db,tx,scope,roots,cancel);
+        }
+        Check(Material(a) is {HistoryKeys:0,WatchlistKeys:0,Unresolved:0}&&Material(a.Shared) is null&&
+            Material(new Scope(Guid.NewGuid(),a.Profile)) is null,"owned producer input is scoped and verified empty");
+        Sql($"INSERT INTO source_records VALUES('watch-history','{a.P}','{first:N}','{{}}');"+
+            $"INSERT INTO source_records VALUES('watch-history','{a.P}','{missing:N}','{{}}');"+
+            $"INSERT INTO source_records VALUES('watchlist','{a.P}','state','{{\"Entries\":{{\"{first:N}\":1}},\"Dismissed\":[\"{season:N}\"],\"Sources\":{{\"{missing:N}\":{{}}}}}}');"+
+            $"INSERT INTO source_records VALUES('home-preferences','{a.P}','state','{{}}');");
+        var material=Material(a)!;
+        Check(material.HistoryKeys==2&&material.WatchlistKeys==3&&material.Unresolved==2&&
+            material.Fingerprints.Count==3&&material.Dependencies.Count==2&&
+            material.Keys.Single(x=>x.Source==season).Root==second&&
+            material.Keys.Where(x=>x.Source==missing).All(x=>x.Root==Guid.Empty),
+            "owned producer maps native families, deduplicates edges and retains unknown keys");
+        Check(Material(b) is {HistoryKeys:0,WatchlistKeys:0,Unresolved:0},"owned producer does not read another profile");
+        Sql($"UPDATE source_records SET json='{{\"Entries\":{{\"{first:N}\":2}},\"Dismissed\":[\"{season:N}\"],\"Sources\":{{\"{missing:N}\":{{}}}}}}' WHERE domain='watchlist' AND owner='{a.P}';");
+        var changed=Material(a)!;
+        Check(changed.Keys.Single(k=>k.Source==first&&k.Domain==Domain.Watchlist).Fingerprint!=
+            material.Keys.Single(k=>k.Source==first&&k.Domain==Domain.Watchlist).Fingerprint&&
+            changed.Keys.Where(k=>k.Source!=first||k.Domain!=Domain.Watchlist).SequenceEqual(
+                material.Keys.Where(k=>k.Source!=first||k.Domain!=Domain.Watchlist)),
+            "same-count source change only alters the changed key");
+        Sql("DELETE FROM source_migrations WHERE domain='watchlist';");
+        Check(Material(a) is null,"owned producer refuses missing migration");
+        Sql("INSERT INTO source_migrations VALUES('watchlist'); DELETE FROM source_records;");
+        using(var cancelledSource=new CancellationTokenSource())
+        {
+            cancelledSource.Cancel();bool cancelled=false;
+            try{_=Material(a,cancelledSource.Token);}catch(OperationCanceledException){cancelled=true;}
+            Check(cancelled,"owned producer respects cancellation");
+        }
         var ingress=new EventIngress(store,server);
         const string one="{\"Count\":1}",two="{\"Count\":2}",three="{\"Count\":3}";
         Check(ingress.SaveHistory(a.Profile,first,one)==IngressResult.Offline&&Read("watch-history",a,first.ToString("N"))==null,"offline source cannot write");
