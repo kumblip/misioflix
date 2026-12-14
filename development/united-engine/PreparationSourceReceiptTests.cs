@@ -181,6 +181,16 @@ internal static class PreparationSourceReceiptTests
         FullSourceObservation Full(Batch batch,PublicationIndexCandidate material)=>new(batch,true,checkpoints,material.Fingerprints,material.Dependencies);
         var replayObservation=new FullServerObservation(replayBatch,Full(replayBatch.Shared,index),
             replayBatch.Profiles.Select(x=>new FullProfileObservation(Full(x,emptyIndex),default,[],new Dictionary<Guid,int>())).ToArray());
+        Check(EngineStore.CandidateSealsMatch(replayManifest,a.Server,registry,replayManifest.Candidates!.Reverse().ToArray()),
+            "fresh candidate comparison independent of profile ordering");
+        Check(!EngineStore.CandidateSealsMatch(replayManifest,a.Server,registry,null),
+            "fresh candidate comparison requires actual material");
+        Check(!EngineStore.CandidateSealsMatch(replayManifest,a.Server,registry,[replayManifest.Candidates![0],replayManifest.Candidates[1],replayManifest.Candidates[1]]),
+            "fresh candidate comparison rejects duplicated scope");
+        Check(!EngineStore.CandidateSealsMatch(replayManifest,a.Server,registry,replayManifest.Candidates!.Select(x=>x.Scope.IsShared?x with{Fingerprint=rev}:x).ToArray()),
+            "fresh candidate comparison rejects same-count content change");
+        Check(!EngineStore.CandidateSealsMatch(replayManifest,Guid.NewGuid(),registry,replayManifest.Candidates),
+            "fresh candidate comparison cannot cross server");
         Check(EngineStore.VerifyPreparedCandidateReplay(replayManifest,replayObservation,replays,default),"raw candidate replay matches every scoped writer subset");
         Check(!EngineStore.VerifyPreparedCandidateReplay(replayManifest,replayObservation,null,default),"missing replay cannot promote staged material");
         Check(!EngineStore.VerifyPreparedCandidateReplay(replayManifest,replayObservation,[replays[0],replays[1],replays[1]],default),"duplicate replay cannot replace another profile");

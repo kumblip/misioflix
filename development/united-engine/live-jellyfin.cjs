@@ -613,6 +613,9 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.deepEqual(readiness.accessPolicyRecheck,{profiles:2,rechecked:true});
  console.log('MF_LIVE_ACCESS_POLICY_RECHECK '+JSON.stringify(readiness.accessPolicyRecheck));
  assert.deepEqual(readiness.publicationBaseline,{captured:true,profiles:2,authoritative:false});
+ assert.deepEqual(readiness.publicationSourceRecheck,{profiles:2,candidateScopes:3,localDomainObservations:8,
+   manifestCurrent:true,candidatesMatched:true,publicationAllowed:false,fingerprint:finalAudit.fingerprint});
+ console.log('MF_LIVE_PUBLICATION_SOURCE_RECHECK '+JSON.stringify(readiness.publicationSourceRecheck));
  const ownedProducer=readiness.ownedPublication;
  assert.equal(ownedProducer.profiles,2);assert.equal(ownedProducer.domains,6);
  assert.equal(ownedProducer.historyKeys,readiness.historyPreferencesProjection.historyRecords);

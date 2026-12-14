@@ -18,6 +18,8 @@ internal sealed record FinalPreparationAudit(int Profiles,int FamilyNodes,int Me
 internal sealed record CheckpointPublicationGate(string Status,bool ManifestCurrent,bool PublicationAllowed,int Profiles,string? Fingerprint,string[] Blockers);
 internal sealed record PreparedPublicationBaseline(string ManifestFingerprint,FullServerBatch Batch);
 internal sealed record PreparedPublicationInspection(CheckpointPublicationGate Gate,PreparedPublicationBaseline? Baseline);
+internal sealed record PreparedSourceRecheck(int Profiles,int CandidateScopes,long LocalDomainObservations,
+    bool ManifestCurrent,bool CandidatesMatched,bool PublicationAllowed,string Fingerprint);
 // The independent producer must supply the actual candidate input again,
 // not a digest copied from the manifest. Extra authoritative indices can
 // exist, but a staged source key cannot silently disappear or change.
@@ -231,6 +233,62 @@ internal sealed partial class EngineStore
         return true;
     }
 
+    // Compare fresh producer material with the sealed candidate set, not
+    // just counts. This check is useful BEFORE all authoritative domains
+    // exist; it never creates FullSourceObservation or advances a cursor.
+    internal static bool CandidateSealsMatch(FinalPreparationManifest manifest,Guid server,
+        IReadOnlyCollection<Guid> profiles,IReadOnlyCollection<PublicationCandidateSeal>? repeated)
+        =>manifest.Server==server&&ValidCandidateSeals(manifest.Candidates,server,profiles)&&
+          repeated is not null&&repeated.Count==profiles.Count+1&&
+          ValidCandidateSeals(repeated.ToArray(),server,profiles)&&
+          manifest.Candidates!.OrderBy(x=>x.Scope.Profile).SequenceEqual(repeated.OrderBy(x=>x.Scope.Profile));
+
+    // The host calls this in a fresh read transaction AFTER committing
+    // staging. Only the producer is allowed to supply freshly observed
+    // material. It is not enough to copy candidate seals out of the DB.
+    // Re-read durable source rows, including local MAL, inside that same
+    // snapshot; independently compare the actual writer-shaped keys.
+    internal static PreparedSourceRecheck RecheckPreparedSources(SqliteConnection db,SqliteTransaction tx,
+        SharedFamilyInventory family,IReadOnlyDictionary<Guid,string> nativeFields,
+        IReadOnlyDictionary<Guid,string> repeatedFields,ExternalPublicationMaterial external,
+        IReadOnlyDictionary<Guid,MalLinkObservation> links,IReadOnlyDictionary<Guid,string> revisions,
+        string expectedManifest,CancellationToken cancel,Func<bool> stillCurrent)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var server=family.Scope.Server;var profiles=revisions.Keys.ToArray();
+        if(!stillCurrent()||!ReceiptHash(expectedManifest)||!family.Scope.IsShared||profiles.Length==0)
+            throw new InvalidDataException("United publication source recheck superseded");
+        var gate=InspectCheckpointPublication(db,tx,server,profiles,cancel);
+        if(!gate.ManifestCurrent||gate.Fingerprint!=expectedManifest||gate.PublicationAllowed)
+            throw new InvalidDataException("United publication source recheck manifest differs");
+        string raw;
+        using(var c=Command(db,tx,"SELECT payload FROM united_preparation_final_audit WHERE server=$s AND payload_hash=$h AND length(CAST(payload AS BLOB))<=4194304",
+            ("$s",family.Scope.S),("$h",expectedManifest)))
+            raw=c.ExecuteScalar() as string??throw new InvalidDataException("United publication source recheck manifest missing");
+        var manifest=JsonSerializer.Deserialize<FinalPreparationManifest>(raw);
+        if(ReceiptDigest(raw)!=expectedManifest||!ValidPublicationManifest(manifest,server,profiles))
+            throw new InvalidDataException("United publication source recheck manifest invalid");
+        var receipts=profiles.Order().Select(id=>ReadMatchingPreparationReceipt(db,tx,new(server,id))
+            ??throw new InvalidDataException("United publication source recheck receipt missing")).ToArray();
+        if(receipts.Any(r=>r.Revision!=revisions[r.Scope.Profile])||!stillCurrent())
+            throw new InvalidDataException("United publication source recheck revision differs");
+        foreach(var receipt in receipts)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(!links.TryGetValue(receipt.Scope.Profile,out var link)||link is null)
+                throw new InvalidDataException("United publication source recheck account missing");
+            VerifyCurrentPrivateSources(db,tx,receipt,link,cancel);
+        }
+        // This re-runs the real material producer on the new SQLite snapshot,
+        // with the guarded native/external observations from the host.
+        var repeated=ObservePublicationMaterials(db,tx,family,nativeFields,repeatedFields,receipts,links,external,cancel);
+        if(!CandidateSealsMatch(manifest!,server,profiles,repeated.Candidates))
+            throw new InvalidDataException("United publication source recheck candidate material differs");
+        if(!stillCurrent())throw new InvalidDataException("United publication source recheck superseded");
+        return new(profiles.Length,repeated.Candidates.Length,repeated.Owned.Domains+repeated.NativeMal.Profiles,
+            true,true,false,expectedManifest);
+    }
+
     internal static bool VerifyPreparedCandidateReplay(FinalPreparationManifest manifest,FullServerObservation observation,
         IReadOnlyCollection<PreparedCandidateReplay>? replay,CancellationToken cancel)
     {
@@ -246,15 +304,13 @@ internal sealed partial class EngineStore
             return false;
         try
         {
+            var repeated=replay.Select(item=>SealPublicationCandidate(item.Scope,item.Index,item.SourceKeys,cancel)).ToArray();
+            if(!CandidateSealsMatch(manifest,server,profiles,repeated))return false;
             foreach(var item in replay)
             {
                 cancel.ThrowIfCancellationRequested();
                 var source=sources.Single(x=>x.Batch.Scope==item.Scope);
-                var seal=manifest.Candidates!.Single(x=>x.Scope==item.Scope);
-                if(!ValidFullSources(source)||item.Index.Fingerprints.Count!=seal.Fingerprints||
-                   item.Index.Dependencies.Count!=seal.Dependencies||
-                   SealPublicationCandidate(item.Scope,item.Index,item.SourceKeys,cancel)!=seal)
-                    return false;
+                if(!ValidFullSources(source))return false;
                 var fingerprints=source.Fingerprints.ToDictionary(x=>(x.Domain,x.Source));
                 var dependencies=source.Dependencies.ToHashSet();
                 if(item.Index.Fingerprints.Any(x=>!fingerprints.TryGetValue((x.Domain,x.Source),out var actual)||actual!=x)||

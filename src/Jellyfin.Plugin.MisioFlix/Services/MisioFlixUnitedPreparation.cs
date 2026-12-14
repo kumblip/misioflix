@@ -290,6 +290,7 @@ public sealed partial class MisioFlixCatalogService
             SharedNativeMetadataAudit? nativeMetadata=null;
             PreparationCoverageSummary? coverage=null;FinalPreparationAudit? finalAudit=null;CheckpointPublicationGate? publicationGate=null;
             bool publicationBaselineCaptured=false;
+            PreparedSourceRecheck? sourceRecheck=null;
             OwnedPublicationSummary? ownedPublication=null;
             NativeMalPublicationSummary? nativeMalPublication=null;
             CombinedPublicationSummary? combinedPublication=null;
@@ -456,6 +457,7 @@ public sealed partial class MisioFlixCatalogService
                     nfoConsumption=staged.Receipts.Select(r=>r.Projection!.Nfo).ToList();
                     resumeOutputs=staged.Receipts.Select(r=>r.Projection!.ResumeOutput??throw new IOException("United projected resume differs from observed output")).ToList();
                     coverage=staged.Coverage;finalAudit=staged.Audit;publicationGate=staged.PublicationGate;
+                    sourceRecheck=staged.SourceRecheck;
                     publicationBaselineCaptured=staged.PublicationBaselineCaptured;ownedPublication=staged.OwnedPublication;nativeMalPublication=staged.NativeMalPublication;combinedPublication=staged.CombinedPublication;externalPublication=staged.ExternalPublication;
                 }
                 catch(Exception ex) when(ex is not OperationCanceledException){sharedFamilyError=PreparationFailure(ex);complete=false;}
@@ -654,6 +656,13 @@ public sealed partial class MisioFlixCatalogService
                         historyKeys=ownedPublication.HistoryKeys,watchlistKeys=ownedPublication.WatchlistKeys,
                         preferenceRecords=ownedPublication.PreferenceRecords,fingerprints=ownedPublication.Fingerprints,
                         dependencies=ownedPublication.Dependencies,unresolved=ownedPublication.Unresolved,authoritative=false
+                    },
+                    publicationSourceRecheck=!complete||sourceRecheck is null?null:new
+                    {
+                        profiles=sourceRecheck.Profiles,candidateScopes=sourceRecheck.CandidateScopes,
+                        localDomainObservations=sourceRecheck.LocalDomainObservations,
+                        manifestCurrent=sourceRecheck.ManifestCurrent,candidatesMatched=sourceRecheck.CandidatesMatched,
+                        publicationAllowed=sourceRecheck.PublicationAllowed,fingerprint=sourceRecheck.Fingerprint
                     },
                     publicationBaseline=!complete||publicationGate is null?null:new
                     {

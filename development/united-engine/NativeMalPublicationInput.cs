@@ -226,6 +226,11 @@ internal sealed partial class EngineStore
         ExternalPublicationMaterial external,CancellationToken cancel)
     {
         if(external.Scope!=family.Scope)throw new InvalidDataException("United external publication scope differs");
+        // Verify all producer observations against the receipts in the
+        // current snapshot. Never infer that a matching index count proves
+        // a complete local domain (e.g. empty preferences or MAL archive).
+        if(receipts.Any(r=>r.Consumption?.HistoryPreferences is null))
+            throw new InvalidDataException("United owned publication consumption evidence missing");
         var native=BuildNativePublicationMaterial(family,first,repeated,cancel)
             ??throw new InvalidDataException("Native publication input incomplete");
         if(receipts.Count==0||receipts.Count!=links.Count||receipts.Select(r=>r.Scope.Profile).Distinct().Count()!=receipts.Count)
@@ -256,6 +261,10 @@ internal sealed partial class EngineStore
             var owned=ReadOwnedPublicationMaterial(db,tx,receipt.Scope,roots,cancel)
                 ??throw new InvalidDataException("Owned publication input incomplete");
             VerifyOwnedPublicationMaterial(receipt,owned);
+            var audit=receipt.Consumption!.HistoryPreferences!;
+            if(audit.HistoryRecords!=owned.Observed.Domains.Single(x=>x.Domain==Domain.History).Records||
+               audit.PreferenceRecords!=owned.Observed.Domains.Single(x=>x.Domain==Domain.Preferences).Records)
+                throw new InvalidDataException("United owned publication consumption counts differ");
             var combined=MergePrivatePublicationMaterial(owned,material,cancel);
             candidateSeals.Add(SealPublicationCandidate(receipt.Scope,combined,
                 owned.Keys.OrderBy(x=>x.Domain).ThenBy(x=>x.Source).Cast<object>()
