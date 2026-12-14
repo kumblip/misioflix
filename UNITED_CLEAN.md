@@ -56,3 +56,6 @@ CI uruchamia natywną stronę Jellyfin z wstrzykniętymi zasobami w Chromium (39
 
 ## Retencja RAM – trzy godziny aktywności urządzenia
 Odtwarzanie jest aktywnością; operacja synchronizacji lub oczekujący zapis nie przedłuża już retencji o kolejne trzy godziny. Po przekroczeniu terminu pozwalamy aktywnej operacji się skończyć, następnie zwalniamy RAM, również prywatne DTO Kontynuuj oglądanie i listę bibliotek. IndexedDB pozostaje, bez usuwania danych. Następna rzeczywista aktywność ponownie uruchamia istniejącą autoryzację. Test wirtualnego zegara sprawdza termin, przedłużenie przez aktywność, odtwarzanie, kończącą się synchronizację i wznowienie.
+
+## Rozbicie pełnego pomiaru startu
+Pełny test zapisuje moment dostępności sesji, montażu strony MisioFlix, pierwszego kafelka i plakatu oraz zakończenia synchronizacji. Drugi świeży kontekst stosuje dokładnie tę samą wersję aplikacji, wymuszając 409 tylko dla opcjonalnych pierwszych stron propozycji. Oba ramiona mają tę samą regułę routingu i ograniczenia CPU/łącza; pozostałe odpowiedzi pochodzą z rzeczywistego Jellyfin. To porównanie mechanizmu pierwszych stron, nie pełne porównanie z wersją produkcyjną ani pomiar fizycznego telefonu. Nie stawiamy progu czasowego w CI z powodu różnic runnerów.
