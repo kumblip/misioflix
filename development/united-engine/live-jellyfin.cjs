@@ -36,13 +36,14 @@ function verifyTitles(state,allowed,forbidden=[]){
 }
 async function liveWeb(user,label,context,first=false,early=false){
  const page=await context.newPage();const errors=[],syncs=[],network=[],syncRequests=[];
- let releaseSync=()=>{},heldSync=false,earlyMarks=null;
+ let releaseSync=()=>{},heldSync=false,earlyMarks=null,gateTimer=null;
  if(early){
-  // Hold only the real full-catalog request. No fabricated API payload,
-  // card, image or DOM. The independent small reads still reach Jellyfin.
-  const gate=new Promise(resolve=>{releaseSync=resolve;});
+  // Hold real full-catalog requests, not the independent small reads.
+  // A bounded emergency release keeps failures from hanging browser cleanup.
+  const gate=new Promise(resolve=>{releaseSync=()=>{clearTimeout(gateTimer);resolve();};});
+  gateTimer=setTimeout(releaseSync,20000);
   await page.route('**'+syncPath,async route=>{
-   if(route.request().method()==='POST'&&!heldSync){heldSync=true;await gate;}
+   if(route.request().method()==='POST'){heldSync=true;await gate;}
    await route.continue();
   });
  }
@@ -425,15 +426,31 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  const afterLang=ownedAudit(sharedProfile).state;
  assert.ok(afterLang[0]>beforeLang[0]&&afterLang[3]===1,'language index must invalidate shared scope');
  console.log('MF_LIVE_EXTERNAL '+JSON.stringify({nfo:true,rename:true,durableDelivery:true,language:true,sharedGap:true}));
+ // This is a prepared-server / cold-device test, not a cold server build.
+ // The preceding language refresh invalidates the previously saved metadata.
+ // Restore it through the ordinary cache write, never the administrative
+ // preparation endpoint and never a fabricated SQLite row.
+ const invalidatedPreview=await post(partialPath,{kind:'startup'},admin.token,[200,409]);
+ const browserCache=await sync(admin,server,null,{fresh:true,startup:true,acceptGzip:true,label:'prepare-browser-cache'});
+ verifyTitles(browserCache.state,['A','B']);
+ const preparedStartup=await post(partialPath,{kind:'startup'},admin.token);
+ assert.equal(preparedStartup.data.previewOnly,true);
+ assert.equal(preparedStartup.data.revision,browserCache.state.revision);
+ const genre='genre:'+JSON.stringify([['drama'],false,true,[],[]]);
+ const preparedPage=await post(partialPath,{kind:'random',revision:preparedStartup.data.revision,key:genre,seed:'1234567890abcdef1234567890abcdef',limit:10},admin.token);
+ assert.equal(preparedPage.data.rows.length,10);
+ console.log('MF_LIVE_MOBILE_PRECONDITION '+JSON.stringify({before:invalidatedPreview.status,after:preparedStartup.status,rows:preparedPage.data.rows.length}));
  const browser=await chromium.launch({headless:true});
- const mobile=await browser.newContext({viewport:{width:390,height:844},locale:'pl-PL',deviceScaleFactor:1,isMobile:true,hasTouch:true});
- try{await liveWeb(admin,'native-mobile-early',mobile,true,true);}finally{await mobile.close();}
- const context=await browser.newContext({viewport:{width:800,height:900},locale:'pl-PL'});
  try{
-  await liveWeb(admin,'native-first',context,true);
-  // Same context preserves Jellyfin credentials, browser cache and IndexedDB.
-  await liveWeb(admin,'native-reload',context,false);
- }finally{await context.close();await browser.close();}
+  const mobile=await browser.newContext({viewport:{width:390,height:844},locale:'pl-PL',deviceScaleFactor:1,isMobile:true,hasTouch:true});
+  try{await liveWeb(admin,'native-mobile-early',mobile,true,true);}finally{await mobile.close();}
+  const context=await browser.newContext({viewport:{width:800,height:900},locale:'pl-PL'});
+  try{
+   await liveWeb(admin,'native-first',context,true);
+   // Same context preserves Jellyfin credentials, browser cache and IndexedDB.
+   await liveWeb(admin,'native-reload',context,false);
+  }finally{await context.close();}
+ }finally{await browser.close();}
  // Inject a disposable SQLite journal failure, not a fake HTTP response.
  // The owned source transaction must roll back and the experimental
  // reader must stay unavailable. Test after the ordinary web scenarios.
@@ -1116,4 +1133,4 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  console.log('MF_LIVE_NATIVE_REGISTRY '+JSON.stringify({...retiredAudit,manifestCurrent:true,authoritative:false}));
  console.log('MF_LIVE_COMPLETE '+JSON.stringify({partialReady,stagedPreviewReady,strictPartial:process.env.MF_REQUIRE_LIVE_PARTIAL==='1'}));
  if(!partialReady&&process.env.MF_REQUIRE_LIVE_PARTIAL==='1')throw Error('F.4c release gate: live bounded partial producer not integrated');
-})().then(()=>{scenarioComplete=true;},error=>{console.error(error.stack||error.message);process.exitCode=1;}).finally(()=>clearTimeout(scenarioDeadline));
+})().then(()=>{scenarioComplete=true;clearTimeout(scenarioDeadline);},error=>{console.error(error.stack||error.message);process.exit(1);});
