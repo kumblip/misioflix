@@ -4,9 +4,9 @@ ROOT=Path(__file__).resolve().parents[2]/'src/Jellyfin.Plugin.MisioFlix'
 HOME=(ROOT/'Web/home.js').read_text(); SERVICE=(ROOT/'Services/MisioFlixCatalogService.cs').read_text(); API=(ROOT/'Controllers/MisioFlixController.cs').read_text()
 class CatalogSync255(unittest.TestCase):
  def test_authorized_read_only_delta(self):
-  b=API.split('[HttpPost("api/catalog/sync")]',1)[1].split('[HttpGet(',1)[0]
-  for term in ("[Authorize]","private, no-store","StatusCode(410"): self.assertIn(term,b)
-  self.assertNotIn("ReadForAuthenticatedUserAsync",b);self.assertNotIn("File.Write",b)
+  self.assertNotIn('[HttpPost("api/catalog/sync")]',API)
+  b=API.split('[HttpPost("api/catalog/united/sync")]',1)[1].split('public sealed record CachedShelfAccessRequest',1)[0]
+  for term in ("[Authorize]","private, no-store","ReadUnitedCatalogAsync"): self.assertIn(term,b)
   self.assertIn('[HttpPost("api/catalog/united/sync")]',API)
  def test_compact_index_parity(self):
   self.assertNotIn("if (ownIndex)",SERVICE)

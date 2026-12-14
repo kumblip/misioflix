@@ -8,8 +8,8 @@ H=(ROOT/'Services/MisioFlixWatchHistoryService.cs').read_text()
 D=(ROOT/'Web/diagnostics.js').read_text()
 class ServerIndex256(unittest.TestCase):
  def test_fingerprint_covers_wire_fields(self):
-  action=A.split("public IActionResult OwnCatalogSync(",1)[1].split("[HttpGet(",1)[0]
-  self.assertIn("StatusCode(410",action);self.assertNotIn("OwnCatalogFingerprintCache",action)
+  self.assertNotIn("public IActionResult OwnCatalogSync(",A)
+  self.assertNotIn("OwnCatalogFingerprintCache",A)
   self.assertNotIn("OwnCatalogFingerprintCache",C)
   self.assertFalse((ROOT/"Services/OwnCatalogFingerprintCache.cs").exists())
  def test_scoped_catalog_optimization_only_for_authenticated_anime_view(self):

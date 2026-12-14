@@ -637,15 +637,6 @@ public sealed class MisioFlixController : ControllerBase
         catch(HttpRequestException){return StatusCode(502);}
     }
 
-    [HttpGet("api/catalog")]
-    [MisioFlixMeasure("catalog")]
-    [Authorize]
-    public IActionResult Catalog([FromQuery] Guid? libraryId, CancellationToken cancellationToken, [FromQuery] bool light = false, [FromQuery] bool includeWatchlist = false)
-    {
-        Response.Headers.CacheControl="private, no-store";
-        return StatusCode(410,new {error="Stary katalog wycofany — użyj United"});
-    }
-
     [HttpPost("api/catalog/united/prepare")]
     [Authorize(Policy = Policies.RequiresElevation)]
     public async Task<IActionResult> UnitedPrepare([FromQuery] bool refresh,CancellationToken cancel)
@@ -766,36 +757,6 @@ public sealed class MisioFlixController : ControllerBase
         catch (InvalidOperationException) { return StatusCode(503); }
     }
 
-    [HttpGet("api/catalog/startup")]
-    [Authorize]
-    [MisioFlixMeasure("catalog")]
-    public IActionResult StartupCatalog(CancellationToken cancel)
-    {
-        Response.Headers.CacheControl="private, no-store";
-        return StatusCode(410,new {error="Stary katalog wycofany — użyj United"});
-    }
-
-    public sealed record StartupCatalogRefreshRequest(Dictionary<string,string>? Known, bool RecheckCatalog, int KnownMalAccount = 0, Dictionary<int,string>? KnownMal = null);
-    [HttpPost("api/catalog/startup/validate")]
-    [Authorize]
-    [RequestSizeLimit(4_000_000)]
-    [MisioFlixMeasure("catalog")]
-    public IActionResult StartupCatalogValidate([FromBody] StartupCatalogRefreshRequest input, CancellationToken cancel)
-    {
-        Response.Headers.CacheControl="private, no-store";
-        return StatusCode(410,new {error="Stary katalog wycofany — użyj United"});
-    }
-
-    [HttpPost("api/catalog/startup/refresh")]
-    [Authorize]
-    [RequestSizeLimit(4_000_000)]
-    public IActionResult StartupCatalogRefresh([FromBody] StartupCatalogRefreshRequest input, CancellationToken cancel)
-    {
-        Response.Headers.CacheControl="private, no-store";
-        return StatusCode(410,new {error="Stary katalog wycofany — użyj United"});
-    }
-
-    public sealed record StartupMalRefreshRequest(int KnownMalAccount = 0, Dictionary<int,string>? KnownMal = null);
     [HttpGet("api/home/startup-mal")]
     [Authorize]
     public async Task<IActionResult> StartupMal(CancellationToken cancel)
@@ -807,27 +768,6 @@ public sealed class MisioFlixController : ControllerBase
         catch(HttpRequestException){return StatusCode(502);}
         catch(Exception ex) when(ex is IOException or JsonException or InvalidOperationException){return StatusCode(503);}
     }
-    [HttpPost("api/home/startup-mal/refresh")]
-    [Authorize]
-    [RequestSizeLimit(2_000_000)]
-    public IActionResult StartupMalRefresh([FromBody] StartupMalRefreshRequest input, CancellationToken cancel)
-    {
-        Response.Headers.CacheControl="private, no-store";
-        return StatusCode(410,new {error="Stary katalog wycofany — użyj United"});
-    }
-
-    public sealed record OwnCatalogSyncRequest(Guid LibraryId, Dictionary<string, string>? Known);
-
-    [HttpPost("api/catalog/sync")]
-    [Authorize]
-    [RequestSizeLimit(2_000_000)]
-    [MisioFlixMeasure("catalog")]
-    public IActionResult OwnCatalogSync([FromBody] OwnCatalogSyncRequest input, CancellationToken cancel)
-    {
-        Response.Headers.CacheControl="private, no-store";
-        return StatusCode(410,new {error="Stary katalog wycofany — użyj United"});
-    }
-
     [HttpGet("api/resume")]
     [Authorize]
     [MisioFlixMeasure("nativeResume")]

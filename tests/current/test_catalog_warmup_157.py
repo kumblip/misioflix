@@ -16,8 +16,7 @@ class CatalogWarmup157(unittest.TestCase):
   self.assertIn('Genres,Overview,DateCreated,ChildCount,RecursiveItemCount,ParentId&EnableUserData=true',b)
   self.assertIn('ParsedNfoCache.TryGetValue(file',S)
  def test_wire_projection_contains_only_required_fields(self):
-  b=C.split('[HttpGet("api/catalog")]',1)[1].split('[HttpPost("api/catalog/united/prepare")]',1)[0]
-  self.assertIn("[Authorize]",b);self.assertIn("StatusCode(410",b);self.assertNotIn("ReadForAuthenticatedUserAsync",b)
+  self.assertNotIn('[HttpGet("api/catalog")]',C)
   self.assertIn('[HttpPost("api/catalog/united/sync")]',C)
  def test_home_loads_light_before_deferred_full_catalog_warmup(self):
   b=H.split('async function initializeRecommendations(serial){',1)[1].split('async function loadLibraries',1)[0]

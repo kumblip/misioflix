@@ -19,8 +19,9 @@ class Diagnostics141(unittest.TestCase):
         code=(ROOT/'Services/ScriptInjection.cs').read_text()
         self.assertLess(code.index('assets/diagnostics.js'),code.index('assets/home.js'))
         code=(ROOT/'Controllers/MisioFlixController.cs').read_text()
-        self.assertEqual(code.count('[MisioFlixMeasure('),36)
-        self.assertIn('[HttpPost("api/catalog/startup/validate")]', code)
+        self.assertEqual(code.count('[MisioFlixMeasure('),31)
+        self.assertNotIn('[HttpPost("api/catalog/startup/validate")]', code)
+        self.assertIn('[HttpPost("api/catalog/united/sync")]', code)
         self.assertIn('[MisioFlixMeasure("finishFacts")]',code)
         self.assertIn('"diagnostics.js" => ("Web.diagnostics.js"',code)
     def test_panel_export_and_default_no_activation(self):

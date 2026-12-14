@@ -15,7 +15,7 @@ class Selective263(unittest.TestCase):
   self.assertIn('bool includeLanguageRevision = true',helper); self.assertEqual(helper.count('EnsureLanguageIndexAsync(cancel)'),1)
   self.assertIn('if (includeLanguageRevision && !_languageFlagsLoaded) await EnsureLanguageIndexAsync(cancel)',helper)
   self.assertIn('/Views',helper);self.assertIn('GetJsonAsync(origin, path, auth, cancel)',b);self.assertIn('United required for full catalog reads',b)
-  self.assertIn('public IActionResult OwnCatalogSync',A)
+  self.assertNotIn('public IActionResult OwnCatalogSync',A)
   for phase in ('catalogAuthorization','catalogViews','catalogQuery','catalogProjection'): self.assertIn(phase,D);self.assertIn(phase,C+A)
  def test_legacy_catalog_contracts_and_bounded_cache_only_warmup(self):
   # Reproduce the exact two assertions reported by GitHub without replacing the old tests.
