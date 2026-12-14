@@ -116,7 +116,13 @@ async function liveWeb(user,label,context,first=false,early=false){
     const browserAuth='MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-home", Version="0.4.29", Token="'+user.token+'"';
     const body={kind:'startup',revision:null,ids:null,key:null};
     const direct=await req(partialPath,{method:'POST',token:user.token,body,accept:[200,409],headers:{Authorization:browserAuth}});
-    console.log('MF_LIVE_EARLY_REFUSAL '+JSON.stringify({partialRequests,browserHeaderReplay:direct.status}));
+    const observed=await req('/MisioFlix/api/home/preferences',{token:user.token});
+    const metadata=direct.data?.metadataJson?JSON.parse(direct.data.metadataJson):null;
+    const V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js');
+    const plans=metadata?V.partialProposalPlans({kind:'startup',previewOnly:true,reconciliationPending:true,metadata},observed.data):[];
+    console.log('MF_LIVE_EARLY_REFUSAL '+JSON.stringify({partialRequests,browserHeaderReplay:direct.status,plans:plans.length,
+      prefs:{genres:observed.data?.genres?.length??null,order:observed.data?.genreOrder?.length??null},
+      stored:{genres:metadata?.carouselRules?.genres?.length??null,order:metadata?.carouselRules?.genreOrder?.length??null}}));
    }catch(error){console.log('MF_LIVE_EARLY_REFUSAL '+JSON.stringify({partialRequests,replayFailed:true}));}
   }
   releaseSync();await diagnose();throw e;

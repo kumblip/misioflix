@@ -446,3 +446,5 @@ Mały odczyt startowy jest uruchamiany od razu po zamontowaniu strony, równoleg
 F.4c: mobilny test zimnego urządzenia wykonujemy na katalogu przygotowanym zwykłym zapisem po wcześniejszych testach zmiany języków. Nie podmieniamy odpowiedzi HTTP. Stan przed/po jest raportowany oddzielnie. Błąd testu nie pozostawia otwartego procesu Chromium ani bezterminowego wstrzymania pełnego żądania.
 
 Podczas startu przeglądarki pojedyncze HTTP 409 może wynikać z równoczesnej zmiany zapisanej projekcji. Wspólny odczyt startowy dopuszcza dwa krótkie ponowienia (100 i 250 ms), bez ponawiania 401/403, bez zmiany uprawnień i bez wydłużenia istniejącego limitu oczekiwania na pełną synchronizację.
+
+Próba podglądu propozycji jest przypisana do konkretnej generacji widoku. Ponowne zainicjowanie po zmianie języków lub bibliotek usuwa tylko poprzednią próbę propozycji, nie wspólny odczyt startowy ani kolejkę bibliotek. Diagnostyka eksperymentalna rejestruje jedynie etap i liczby, bez identyfikatorów i danych prywatnych.

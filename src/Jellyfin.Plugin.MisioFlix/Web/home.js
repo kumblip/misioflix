@@ -586,12 +586,20 @@
   // Temporary preview sections never enter recommendationRows, retained
   // cards, search pools or the full catalogue. Normal render owns controls.
   async function previewRecommendations(state,area,alive){
-    if(!partialCurrent(state)||!alive()||area.hidden||state.partialProposalAttempt)return;
-    // Reserve this attempt before the first await. A view switch cancels only
-    // proposal work, not the shared reader, queue or authorized library reads.
-    const attempt={};state.partialProposalAttempt=attempt;
+    if(!partialCurrent(state)||!alive()||area.hidden)return;
+    const generation=recommendationCatalogGeneration;
+    if(state.partialProposalAttempt?.generation===generation)return;
+    // A language/registry refresh can start another recommendation generation
+    // while the first one is awaiting the common startup response. Retire only
+    // the old proposal work, never the shared reader or library queue.
+    if(state.partialProposalAttempt)clearPartialProposalNodes(state);
+    const attempt={generation};state.partialProposalAttempt=attempt;
+    const trace=(stage,extra={})=>{if(state.partialProposalAttempt===attempt)state.partialProposalTrace={stage,...extra};};
+    trace('startup');
     const reader=state.partial,startup=await partialStartup(state);
-    if(!startup||!partialCurrent(state)||state.partial!==reader||state.partialProposalAttempt!==attempt||!alive()||area.hidden)return;
+    if(!startup||!partialCurrent(state)||state.partial!==reader||state.partialProposalAttempt!==attempt||!alive()||area.hidden){
+      trace('startup-unavailable',{received:!!startup,current:partialCurrent(state),alive:!!alive(),hidden:area.hidden});return;
+    }
     const filters={anime:recommendationIncludeAnime,audio:recommendationAudioMode,subtitles:recommendationSubtitlesMode,watch:recommendationWatchMode};
     const prefs=homePreferences;
     const matches=()=>alive()&&!area.hidden&&homePreferences===prefs&&
@@ -601,8 +609,10 @@
     const adapter=window.MisioFlixUnitedViews,rules=window.MisioFlixCatalogRules;
     // A provisional snapshot contains no live MAL frame. Do not fetch
     // speculative pages that would immediately be rejected by that filter.
-    if(startup.previewOnly&&filters.watch!=='all'){state.startupGate?.release('proposal-filter-needs-catalog');return;}
+    if(startup.previewOnly&&filters.watch!=='all'){trace('watch-filter');state.startupGate?.release('proposal-filter-needs-catalog');return;}
     const queue=state.partialQueue,plans=adapter.partialProposalPlans(startup,prefs,homeViewSaved()?.rails||new Map());
+    trace('plans',{count:plans.length,queue:!!queue,preferencesReady:homePreferencesReady,genres:prefs.genres?.length??null,order:prefs.genreOrder?.length??null,
+      storedGenres:startup.metadata?.carouselRules?.genres?.length??null,storedOrder:startup.metadata?.carouselRules?.genreOrder?.length??null});
     if(!queue||!plans.length){state.startupGate?.release('no-proposal-plans');return;}
     state.partialProposalNodes=new Map();state.partialProposalCards=new Map();
     state.partialProposalOrders={revision:startup.revision,orders:new Map()};
@@ -624,6 +634,7 @@
       let result,rankProof=null;
       try{
         const rank=adapter.partialPrefixRequest(plan,filters);
+        trace('rank',{kind:rank?.kind??null,retained:!!retainedOrder});
         // Existing retained orders must not be replaced by a new seed.
         const retained=retainedOrder?.identity===registryIdentity()&&retainedOrder?.scope===catalogFullKey('proposals')&&retainedOrder.orders.has(plan.key);
         if(rank&&!(rank.kind==='random'&&retained)){
@@ -644,12 +655,13 @@
           if(!current())return null;
           result=adapter.partialProposal(startup,page,plan,filters,rules,retainedRecommendationPool,SHELF_LIMIT);
         }
-        if(!result?.items.length||!current())return null;
+        if(!result?.items.length||!current()){trace('prefix-unavailable',{result:!!result,current:current()});return null;}
         const entryFor=item=>{const node=plan.mode==='recent'?historyCard(item):makeCard(item);node.classList.add('mf-home-genre-card');return {item,node,mode:plan.mode};};
         scroll.replaceChildren();
         const preview={plan,section,scroll,matches,entries:result.items.map(entryFor),demand:false};
         for(const entry of preview.entries)scroll.appendChild(entry.node);
         state.partialProposalCards.set(plan.key,preview);
+        trace('painted',{count:preview.entries.length});
         section.style.minHeight='';if(typeof noteStartupRail==='function')noteStartupRail(scroll,1);
         const rememberOrder=value=>{
           if(value.seed)state.partialProposalOrders.orders.set(plan.key,{seed:value.seed,prefix:value.prefix,...(value.depth?{depth:value.depth}:{})});
@@ -929,7 +941,7 @@
     },0);
   }
   if(typeof window!=='undefined'){
-    window.MisioFlixUnitedStats=()=>unitedState?.store.stats()||{ready:false};
+    window.MisioFlixUnitedStats=()=>unitedState?{...unitedState.store.stats(),...(unitedPartialEnabled()?{preview:{active:!!unitedState.partial,dirty:unitedState.dirty,verifyNext:unitedState.verifyNext,attempt:unitedState.partialProposalTrace??null}}:{})}:{ready:false};
     // Details are consumers of an already authorized generation, not a reason
     // to start a new catalogue download. The dedicated detail fallback is bounded.
     window.MisioFlixUnitedDetailRead=(path,token)=>{
@@ -6412,6 +6424,7 @@
       if(homePreferencesPromise)await homePreferencesPromise;
       if(!alive())return;
       if(!homePreferencesReady)throw Error('Nie udało się odczytać preferencji');
+      if(unitedPartialEnabled()&&unitedState)unitedState.partialProposalTrace={stage:'initialize',active:partialCurrent(unitedState)};
       // Startup metadata already binds proposal plans to authorized libraries.
       // Do not wait for unrelated registry UI work before dispatching previews.
       const partial=unitedRuntime();
