@@ -718,7 +718,7 @@ public sealed partial class UnitedCatalogStore
      internal global::MisioFlix.United.Development.State SharedPreparationState(Guid server)
         =>new global::MisioFlix.United.Development.EngineStore(DatabasePath).GetState(new(server,Guid.Empty));
     internal async Task<(global::MisioFlix.United.Development.SharedFamilyStageSummary Family,global::MisioFlix.United.Development.PrivateDependencyStageSummary[] Private,global::MisioFlix.United.Development.SharedExternalSummary External,global::MisioFlix.United.Development.PreparationSourceReceipt[] Receipts,global::MisioFlix.United.Development.PreparationCoverageSummary Coverage,global::MisioFlix.United.Development.FinalPreparationAudit Audit,global::MisioFlix.United.Development.CheckpointPublicationGate PublicationGate)> StageSharedFamilyAsync(
-        global::MisioFlix.United.Development.SharedFamilyInventory inventory,global::MisioFlix.United.Development.SharedExternalInventory external,global::MisioFlix.United.Development.State expected,
+        global::MisioFlix.United.Development.SharedFamilyInventory inventory,global::MisioFlix.United.Development.SharedExternalInventory external,global::MisioFlix.United.Development.FinalExternalObservation finalExternal,global::MisioFlix.United.Development.State expected,
         IReadOnlyDictionary<Guid,string> profiles,Func<bool> stillCurrent,CancellationToken cancel,
         IReadOnlyDictionary<Guid,string> nativeFields,IReadOnlyDictionary<Guid,string> repeatedFields,global::MisioFlix.United.Development.NfoWatcherCoverage watchers,
         IReadOnlyDictionary<Guid,global::MisioFlix.United.Development.ResumeVisibilityEvidence> resumeVisibility,
@@ -733,6 +733,7 @@ public sealed partial class UnitedCatalogStore
         try
         {
             using var db=OpenDatabase(true);using var tx=db.BeginTransaction(deferred:false);
+            external.VerifyFinalObservation(finalExternal,cancel);
             var result=global::MisioFlix.United.Development.EngineStore.StageSharedFamilyInventory(db,tx,inventory,expected,profiles,cancel,stillCurrent);
             var metadata=global::MisioFlix.United.Development.EngineStore.StageNativeMetadata(db,tx,inventory,expected,nativeFields,repeatedFields,cancel,stillCurrent);
             var privateMaps=profiles.OrderBy(x=>x.Key).Select(x=>global::MisioFlix.United.Development.EngineStore.StagePrivateDependencies(db,tx,

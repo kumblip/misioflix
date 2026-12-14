@@ -19,6 +19,23 @@ internal static class SharedExternalInventoryTests
         void Check(bool yes,string label){if(!yes)throw new Exception("Shared external: "+label);Console.WriteLine("PASS shared external: "+label);}
         bool Refused(Action action){try{action();return false;}catch(InvalidDataException){return true;}}
         var first=Build();
+        NfoObservedFile[] finalFiles=[files[0],files[1],observed[1]];
+        var final=new FinalExternalObservation(scope,first.Fingerprint,H('f'),language,finalFiles);
+        first.VerifyFinalObservation(final,default);
+        first.VerifyFinalObservation(final with{Files=finalFiles.Reverse().ToArray()},default);
+        Check(true,"final external read matches exact configuration, language and deduplicated NFO coverage");
+        Check(Refused(()=>first.VerifyFinalObservation(final with{Configuration=H('a')},default)),"late configuration change rejected");
+        Check(Refused(()=>first.VerifyFinalObservation(final with{Language=language with{Fingerprint=H('a')}},default)),"late same-count language change rejected");
+        Check(Refused(()=>first.VerifyFinalObservation(final with{Language=language with{FilePresent=false}},default)),"late language file disappearance rejected");
+        Check(Refused(()=>first.VerifyFinalObservation(final with{Files=[files[0],files[1]]},default)),"missing final profile-only NFO candidate rejected");
+        Check(Refused(()=>first.VerifyFinalObservation(final with{Files=[files[0],files[1],files[1]]},default)),"duplicate final NFO cannot substitute missing candidate");
+        Check(Refused(()=>first.VerifyFinalObservation(final with{Files=[files[0],files[1],new(H('d'),H('b'))]},default)),"late NFO creation rejected");
+        Check(Refused(()=>first.VerifyFinalObservation(final with{Files=[new(H('a'),null),files[1],observed[1]]},default)),"late NFO removal rejected");
+        Check(Refused(()=>first.VerifyFinalObservation(final with{Scope=new(Guid.NewGuid(),Guid.Empty)},default))&&
+            Refused(()=>first.VerifyFinalObservation(final with{InventoryFingerprint=H('a')},default)),"foreign server or inventory substitution rejected");
+        using var stopped=new CancellationTokenSource();stopped.Cancel();bool cancelled=false;
+        try{first.VerifyFinalObservation(final,stopped.Token);}catch(OperationCanceledException){cancelled=true;}
+        Check(cancelled,"final external comparison respects cancellation");
         Check(first.Summary is {NfoCandidates:3,NfoPresent:1,NfoEdges:4,UnmappedNfo:1,LanguageRecords:2,LanguageEdges:5,UnmappedLanguage:1},"candidate and unresolved counts");
         Check(first.Edges.Contains(new(SharedExternalKind.Nfo,H('a'),movie,H('b')))&&
             first.Edges.Contains(new(SharedExternalKind.Nfo,H('a'),series,H('b'))),"one NFO candidate affects multiple families");

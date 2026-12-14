@@ -106,20 +106,29 @@ internal sealed class NfoContentObservation(CancellationToken cancel)
         return _files.Select(x=>new NfoObservedFile(PathDigest(x.Key),x.Value)).OrderBy(x=>x.Key,StringComparer.Ordinal).ToArray();
     }
     internal bool RecheckFiles(IReadOnlyCollection<NfoObservedFile> expected,IReadOnlyCollection<string> paths)
+        =>ReadFilesForRecheck(expected,paths) is not null;
+    // Return the newly read digests rather than re-labeling the expected
+    // values as evidence. Paths and file bytes never enter the receipt.
+    internal NfoObservedFile[]? ReadFilesForRecheck(IReadOnlyCollection<NfoObservedFile> expected,IReadOnlyCollection<string> paths)
     {
+        cancel.ThrowIfCancellationRequested();
         if(_sealed)throw new InvalidOperationException("United NFO recheck sealed");
+        if(expected.Count>SharedExternalInventory.Limit||paths.Count>SharedExternalInventory.Limit)return null;
         var byKey=expected.ToDictionary(x=>x.Key,StringComparer.Ordinal);
         var seen=new HashSet<string>(StringComparer.Ordinal);
+        var observed=new List<NfoObservedFile>(expected.Count);
         foreach(var path in paths)
         {
             cancel.ThrowIfCancellationRequested();
             var key=PathDigest(path);
             if(!seen.Add(key))continue;
-            if(!byKey.TryGetValue(key,out var file))return false;
+            if(!byKey.TryGetValue(key,out var file))return null;
             var bytes=Load(path);
-            if(file.Content!=(bytes is null?null:Digest(bytes)))return false;
+            var actual=new NfoObservedFile(key,bytes is null?null:Digest(bytes));
+            if(file!=actual)return null;
+            observed.Add(actual);
         }
-        return seen.Count==byKey.Count;
+        return seen.Count==byKey.Count?observed.ToArray():null;
     }
     internal static NfoContentEvidence Evidence(IReadOnlyCollection<NfoObservedFile> files,IReadOnlyCollection<FolderNfoCheck>? folders=null)
     {

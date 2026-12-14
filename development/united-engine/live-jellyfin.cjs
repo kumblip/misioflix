@@ -164,7 +164,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
    const r=await post('/MisioFlix/api/catalog/united/prepare?refresh=false',undefined,admin.token);
    const v=r.data, w=v?.checkpointReadiness?.nfoWatchers;
    if(v?.complete&&(!requireWatchers||w?.allCovered===true))return r;
-   const sharedTransient=typeof v?.sharedFamilyError==='string'&&/:(shared-family-stale-receipt|shared-family-superseded|private-consumption-superseded|private-dependency-superseded|shared-external-superseded|shared-observation-unavailable|shared-observation-changed|shared-external-changed|nfo-recheck-changed|profile-set-changed|native-resume-recheck-superseded|private-source-superseded|final-native-family-changed|final-native-listing-changed|final-access-policy-changed|final-preparation-superseded|native-metadata-superseded)$/.test(v.sharedFamilyError);
+   const sharedTransient=typeof v?.sharedFamilyError==='string'&&/:(shared-family-stale-receipt|shared-family-superseded|private-consumption-superseded|private-dependency-superseded|shared-external-superseded|shared-observation-unavailable|shared-observation-changed|shared-external-changed|final-external-changed|nfo-recheck-changed|profile-set-changed|native-resume-recheck-superseded|private-source-superseded|final-native-family-changed|final-native-listing-changed|final-access-policy-changed|final-preparation-superseded|native-metadata-superseded)$/.test(v.sharedFamilyError);
    const profileErrors=(v?.results||[]).filter(x=>x.error).map(x=>x.error);
    const profileTransient=profileErrors.length>0&&profileErrors.every(x=>/:(private-generation|access-generation|source-generation|native-policy|external-observation-changed)$/.test(x));
    const coveragePending=v?.complete&&requireWatchers&&w?.allCovered!==true;
@@ -532,6 +532,10 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.ok(!readiness.blockers.includes('shared-metadata-consumption-coverage'));
  console.log('MF_LIVE_SHARED_METADATA_CONSUMPTION '+JSON.stringify(sharedConsumption));
  assert.equal(readiness.authoritative,false);assert.equal(readiness.nfoContentRechecked,true);
+ assert.equal(readiness.finalExternalRecheck.rechecked,true);
+ assert.equal(readiness.finalExternalRecheck.nfoCandidates,readiness.nfoWatchers.candidates);
+ assert.ok(Number.isInteger(readiness.finalExternalRecheck.languageRecords));
+ console.log('MF_LIVE_FINAL_EXTERNAL_RECHECK '+JSON.stringify(readiness.finalExternalRecheck));
  assert.equal(watches.registrationCurrent,true);assert.equal(watches.candidates,externalMap.nfoCandidates);
  assert.equal(watches.outside,0);assert.equal(watches.covered+watches.uncertainPaths,watches.candidates);
  assert.ok(watches.roots>=4,'native A/B/C libraries plus configured watcher root');
@@ -870,6 +874,8 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  const collectionPrepared=(await prepareStable('collection graph')).data;
  assertCollectionWatcherBoundary(collectionPrepared);
  assert.deepEqual(collectionPrepared.checkpointReadiness.nativeFamilyRecheck,{profiles:2,rechecked:true});
+ assert.equal(collectionPrepared.checkpointReadiness.finalExternalRecheck.rechecked,true);
+ assert.equal(collectionPrepared.checkpointReadiness.finalExternalRecheck.nfoCandidates,collectionPrepared.checkpointReadiness.nfoWatchers.candidates);
  const cp=collectionPrepared.checkpointReadiness.collectionProjection;
  assert.equal(cp.profiles,2);assert.ok(cp.collections>=1);assert.ok(cp.edges>=2);assert.ok(cp.countReads>=1);assert.ok(cp.badges>=2);
  assert.equal(cp.zeroCounts,0);assert.equal(collectionPrepared.checkpointReadiness.authoritative,false);

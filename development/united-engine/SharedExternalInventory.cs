@@ -7,6 +7,10 @@ internal sealed record NfoObservedFile(string Key,string? Content);
 internal sealed record NativeNfoCandidate(Guid Item,string Key);
 internal sealed record FolderNfoCheck(Guid Folder,string TvKey,string MovieKey,string Type);
 internal sealed record ProfileNfoObservation(Scope Scope,NfoContentEvidence Evidence,NfoObservedFile[] Files,FolderNfoCheck[]? Folders=null);
+// Fresh, request-local observation taken after the native replay. It is
+// not an authoritative checkpoint or a proof of future event delivery.
+internal sealed record FinalExternalObservation(Scope Scope,string InventoryFingerprint,string Configuration,
+    LanguageContentEvidence Language,IReadOnlyCollection<NfoObservedFile> Files);
 internal enum SharedExternalKind { Nfo=1,Language=2 }
 internal sealed record SharedExternalEdge(SharedExternalKind Kind,string Source,Guid Root,string? Content);
 internal sealed record SharedExternalSummary(int NfoCandidates,int NfoPresent,int NfoEdges,int UnmappedNfo,int LanguageRecords,int LanguageEdges,int UnmappedLanguage,int NativeWithoutPath,int FolderChecks=0,int FolderSources=0,int UnattributedNfo=0);
@@ -19,6 +23,34 @@ internal sealed record SharedExternalInventory(Scope Scope,string FamilyFingerpr
     int NativeWithoutPath,string Fingerprint,SharedExternalSummary Summary)
 {
     internal const int Limit=1000000;
+    internal void VerifyFinalObservation(FinalExternalObservation observation,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(observation is null||!Scope.IsShared||Scope.Server==Guid.Empty||observation.Scope!=Scope||
+           !Hash(Fingerprint)||observation.InventoryFingerprint!=Fingerprint||
+           !Hash(observation.Configuration)||observation.Configuration!=Configuration||
+           observation.Language!=Language||observation.Files is null||observation.Files.Count>Limit)
+            throw new InvalidDataException("United final external source changed");
+        var expected=new Dictionary<string,string?>(StringComparer.Ordinal);
+        foreach(var edge in Edges)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(edge.Kind!=SharedExternalKind.Nfo)continue;
+            if(expected.TryGetValue(edge.Source,out var prior)&&prior!=edge.Content)
+                throw new InvalidDataException("United final external NFO coverage differs");
+            expected[edge.Source]=edge.Content;
+        }
+        if(expected.Count!=Summary.NfoCandidates||observation.Files.Count!=expected.Count)
+            throw new InvalidDataException("United final external NFO coverage differs");
+        foreach(var file in observation.Files)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(file is null||!Hash(file.Key)||file.Content is not null&&!Hash(file.Content)||
+               !expected.Remove(file.Key,out var content)||content!=file.Content)
+                throw new InvalidDataException("United final external NFO coverage differs");
+        }
+        if(expected.Count!=0)throw new InvalidDataException("United final external NFO coverage differs");
+    }
     internal static bool Hash(string? x)=>x is {Length:64}&&x.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f');
     internal static SharedExternalInventory Build(SharedFamilyInventory family,IReadOnlyCollection<NativeNfoCandidate> candidates,
         IReadOnlyCollection<NfoObservedFile> files,IReadOnlyCollection<ProfileNfoObservation> profiles,

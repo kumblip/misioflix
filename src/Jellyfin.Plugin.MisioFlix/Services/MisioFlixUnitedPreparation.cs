@@ -87,6 +87,8 @@ public sealed partial class MisioFlixCatalogService
             "United shared observation unavailable"=>"shared-observation-unavailable",
             "United shared family or NFO candidates changed"=>"shared-observation-changed",
             "United shared external source changed"=>"shared-external-changed",
+            "United final external source changed"=>"final-external-changed",
+            "United final external NFO coverage differs"=>"final-external-changed",
             "United native resume recheck superseded"=>"native-resume-recheck-superseded",
             "United private source observation superseded"=>"private-source-superseded",
             "United final preparation superseded"=>"final-preparation-superseded",
@@ -273,6 +275,7 @@ public sealed partial class MisioFlixCatalogService
             SharedNativeMetadataAudit? nativeMetadata=null;
             PreparationCoverageSummary? coverage=null;FinalPreparationAudit? finalAudit=null;CheckpointPublicationGate? publicationGate=null;
             int recheckedPolicies=0,recheckedFamilies=0,recheckedListings=0;
+            int finalExternalFiles=0,finalLanguageRecords=0;bool finalExternalChecked=false;
             int replayFullPages=0,replayLightPages=0,replayTargetedPages=0;
             if(complete)
             {
@@ -346,11 +349,8 @@ public sealed partial class MisioFlixCatalogService
                     // classifier inputs that may not be native family paths.
                     var expectedFiles=externalInventory.Edges.Where(e=>e.Kind==SharedExternalKind.Nfo)
                         .Select(e=>new NfoObservedFile(e.Source,e.Content)).Distinct().ToArray();
-                    if(!new NfoContentObservation(cancel).RecheckFiles(expectedFiles,profileNfoPaths)||!current())
-                        throw new IOException("United NFO source changed after profile preparation");
-                    watcherCoverage=MisioFlixUnitedChanges.AuditNfoWatchers(config,profileNfoPaths,cancel);
-                    if(watcherCoverage.Candidates!=externalInventory.Summary.NfoCandidates)
-                        throw new IOException("United NFO watcher coverage count differs");
+                    // Recheck this complete union at the final staging boundary,
+                    // AFTER the native and policy replay, not before it.
                     await VerifyUnitedAdministratorAsync(origin,auth,administrator,cancel).ConfigureAwait(false);
                     if(!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id)))throw new IOException("United profiles changed");
                     // Repeat the actual native user-scoped traversal, including
@@ -399,7 +399,20 @@ public sealed partial class MisioFlixCatalogService
                     await VerifyUnitedAdministratorAsync(origin,auth,administrator,cancel).ConfigureAwait(false);
                     if(!profiles.ToHashSet().SetEquals(_users.GetUsers().Select(u=>u.Id)))throw new IOException("United profiles changed");
                     if(!current())throw new IOException("United private source observation superseded");
-                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility,repeatedResume,repeatedMalLinks,repeatedPolicies,repeatedFamilies,repeatedListings,coreFields).ConfigureAwait(false);
+                    var finalFiles=new NfoContentObservation(cancel).ReadFilesForRecheck(expectedFiles,profileNfoPaths)
+                        ??throw new IOException("United NFO source changed after profile preparation");
+                    var finalLanguage=await ReadUnitedLanguageEvidenceAsync(_languageIndex,cancel).ConfigureAwait(false)
+                        ??throw new IOException("United final external source changed");
+                    var finalConfiguration=UnitedCatalogConfigurationDigest()
+                        ??throw new IOException("United final external source changed");
+                    var finalExternal=new FinalExternalObservation(new(server,Guid.Empty),externalInventory.Fingerprint,finalConfiguration,finalLanguage,finalFiles);
+                    externalInventory.VerifyFinalObservation(finalExternal,cancel);
+                    watcherCoverage=MisioFlixUnitedChanges.AuditNfoWatchers(finalConfiguration,profileNfoPaths,cancel);
+                    if(watcherCoverage.Candidates!=externalInventory.Summary.NfoCandidates)
+                        throw new IOException("United NFO watcher coverage count differs");
+                    if(!current())throw new IOException("United final preparation superseded");
+                    var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,finalExternal,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility,repeatedResume,repeatedMalLinks,repeatedPolicies,repeatedFamilies,repeatedListings,coreFields).ConfigureAwait(false);
+                    finalExternalChecked=true;finalExternalFiles=finalFiles.Length;finalLanguageRecords=finalLanguage.Count;
                     recheckedPolicies=repeatedPolicies.Count;recheckedFamilies=repeatedFamilies.Count;recheckedListings=repeatedListings.Count;
                     replayFullPages=replayShared.FullPages;replayLightPages=replayShared.LightPages;replayTargetedPages=replayShared.TargetedPages;
                     foreach(var receipt in staged.Receipts)
@@ -436,7 +449,11 @@ public sealed partial class MisioFlixCatalogService
                     authoritative=false,
                     // Coverage and source observation are not proof that
                     // every authoritative field was consumed by the producer.
-                    nfoContentRechecked=sharedExternal is not null,
+                    nfoContentRechecked=sharedExternal is not null&&finalExternalChecked,
+                    finalExternalRecheck=sharedExternal is null?null:new
+                    {
+                        rechecked=complete&&finalExternalChecked,nfoCandidates=finalExternalFiles,languageRecords=finalLanguageRecords
+                    },
                     nativeCommonMetadata=sharedFamily is null||nativeMetadata is null?null:new
                     {
                         records=nativeMetadata.Records,durable=true,fields=new[]{"Name","Overview","Genres","DateCreated","ProductionYear","CommunityRating","RunTimeTicks","IndexNumber","ParentIndexNumber","OriginalTitle"},fingerprint=nativeMetadata.Fingerprint
