@@ -142,7 +142,7 @@ test('IndexedDB revision hint overlaps authenticated sync and verified local rea
 test('Stale revision hint and corrupted disk recover using only the verified baseline',async()=>{
  const s=snapshot(header(),rows(3)),n=snapshot(header(),rows(3).map(r=>({...r,rating:3})));
  for(const broken of [false,true]){
-  const calls=[];let stored=packet(n);
+  const calls=[];let stored=structuredClone(packet(n));
   if(broken)stored.changed[0].json=stored.changed[0].json.replace('Tytuł','FAŁSZ');
   const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),storage:{readRevision:async()=>s.revision,read:async()=>stored,write:async()=>{}},transport:async req=>{
     calls.push(req);return packet(n,req.revision===s.revision?s:req.revision===n.revision?n:null);
