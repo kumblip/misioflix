@@ -722,7 +722,7 @@ public sealed partial class UnitedCatalogStore
 
      internal global::MisioFlix.United.Development.State SharedPreparationState(Guid server)
         =>new global::MisioFlix.United.Development.EngineStore(DatabasePath).GetState(new(server,Guid.Empty));
-    internal async Task<(global::MisioFlix.United.Development.SharedFamilyStageSummary Family,global::MisioFlix.United.Development.PrivateDependencyStageSummary[] Private,global::MisioFlix.United.Development.SharedExternalSummary External,global::MisioFlix.United.Development.PreparationSourceReceipt[] Receipts,global::MisioFlix.United.Development.PreparationCoverageSummary Coverage,global::MisioFlix.United.Development.FinalPreparationAudit Audit,global::MisioFlix.United.Development.CheckpointPublicationGate PublicationGate,bool PublicationBaselineCaptured,global::MisioFlix.United.Development.OwnedPublicationSummary OwnedPublication)> StageSharedFamilyAsync(
+    internal async Task<(global::MisioFlix.United.Development.SharedFamilyStageSummary Family,global::MisioFlix.United.Development.PrivateDependencyStageSummary[] Private,global::MisioFlix.United.Development.SharedExternalSummary External,global::MisioFlix.United.Development.PreparationSourceReceipt[] Receipts,global::MisioFlix.United.Development.PreparationCoverageSummary Coverage,global::MisioFlix.United.Development.FinalPreparationAudit Audit,global::MisioFlix.United.Development.CheckpointPublicationGate PublicationGate,bool PublicationBaselineCaptured,global::MisioFlix.United.Development.OwnedPublicationSummary OwnedPublication,global::MisioFlix.United.Development.NativeMalPublicationSummary NativeMalPublication)> StageSharedFamilyAsync(
         global::MisioFlix.United.Development.SharedFamilyInventory inventory,global::MisioFlix.United.Development.SharedExternalInventory external,global::MisioFlix.United.Development.FinalExternalObservation finalExternal,global::MisioFlix.United.Development.State expected,
         IReadOnlyDictionary<Guid,string> profiles,Func<bool> stillCurrent,CancellationToken cancel,
         IReadOnlyDictionary<Guid,string> nativeFields,IReadOnlyDictionary<Guid,string> repeatedFields,global::MisioFlix.United.Development.NfoWatcherCoverage watchers,
@@ -778,6 +778,7 @@ public sealed partial class UnitedCatalogStore
             cancel.ThrowIfCancellationRequested();
             if(!stillCurrent())throw new IOException("United shared external preparation superseded");
             var ownedPublication=global::MisioFlix.United.Development.EngineStore.ObserveOwnedPublicationInputs(db,tx,inventory,receipts,cancel);
+            var nativeMalPublication=global::MisioFlix.United.Development.EngineStore.ObserveNativeMalPublicationInputs(db,tx,inventory,nativeFields,repeatedFields,receipts,repeatedMalLinks,cancel);
             var coverage=global::MisioFlix.United.Development.EngineStore.SummarizePreparationCoverage(inventory.Scope.Server,profiles,receipts,
                 result,sharedExternal,metadata,watchers,privateMaps);
             var audit=global::MisioFlix.United.Development.EngineStore.SealFinalPreparation(db,tx,inventory,external,expected,profiles,nativeFields,
@@ -791,7 +792,7 @@ public sealed partial class UnitedCatalogStore
                 throw new IOException("United checkpoint publication gate inconsistent");
             if(profiles.Count<=global::MisioFlix.United.Development.EngineStore.FullServerProfileLimit&&inspection.Baseline is null)
                 throw new IOException("United checkpoint publication baseline inconsistent");
-            tx.Commit();return (result,privateMaps,sharedExternal,receipts,coverage,audit,publication,inspection.Baseline is not null,ownedPublication);
+            tx.Commit();return (result,privateMaps,sharedExternal,receipts,coverage,audit,publication,inspection.Baseline is not null,ownedPublication,nativeMalPublication);
         }
         finally{DiskGate.Release();}
     }

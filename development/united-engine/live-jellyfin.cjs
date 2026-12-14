@@ -610,6 +610,17 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(ownedProducer.preferenceRecords,readiness.historyPreferencesProjection.preferenceRecords);
  assert.equal(ownedProducer.authoritative,false);
  console.log('MF_LIVE_OWNED_PUBLICATION_INPUT '+JSON.stringify(ownedProducer));
+ const nativeMalProducer=readiness.nativeMalPublication;
+ assert.equal(nativeMalProducer.nativeRecords,nativeMalProducer.nativeFingerprints);
+ assert.equal(nativeMalProducer.nativeRecords,nativeMalProducer.nativeDependencies);
+ assert.ok(nativeMalProducer.nativeRecords>0);
+ assert.equal(nativeMalProducer.profiles,2);
+ assert.equal(nativeMalProducer.connectedProfiles,0);
+ assert.equal(nativeMalProducer.malRecords,0);
+ assert.equal(nativeMalProducer.malKeys,0);
+ assert.equal(nativeMalProducer.withinWriterBudget,true);
+ assert.equal(nativeMalProducer.authoritative,false);
+ console.log('MF_LIVE_NATIVE_MAL_PUBLICATION_INPUT '+JSON.stringify(nativeMalProducer));
  console.log('MF_LIVE_PUBLICATION_BASELINE '+JSON.stringify(readiness.publicationBaseline));
  const publicationGate=readiness.publicationGate;
  assert.deepEqual(publicationGate,{status:'blocked',manifestCurrent:true,publicationAllowed:false,profiles:globalFamily.profiles,

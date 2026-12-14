@@ -58,10 +58,37 @@ internal static class MalSourceTests
         store.Register(a);store.Register(b);
         string rev1=Revision(),rev2=Revision(),rev3=Revision(),rev4=Revision(),otherRev=Revision(),bRev=Revision();
         Seed(a,account,rev1);Seed(a,otherAccount,otherRev);Seed(b,account,bRev);
+        MalPublicationMaterial? Material(Scope scope,MalLinkObservation link,MalPublicationTarget[] targets)
+        {
+            using var db=new SqliteConnection($"Data Source={path};Pooling=False");db.Open();
+            using var tx=db.BeginTransaction(deferred:true);
+            return EngineStore.ReadMalPublicationMaterial(db,tx,scope,link,targets,default);
+        }
+        var linked=new MalLinkObservation(account,"test");
+        MalPublicationTarget[] targets=[new(entry,first),new(entry,second),new(entry,first),new(777,second)];
+        var material=Material(a,linked,targets)!;
+        Check(material.Keys.Count==3&&material.Observed.Records==2&&material.Fingerprints.Count==2&&material.Dependencies.Count==3&&
+            material.Keys.Single(x=>x.Source==MalSourceKey.Encode(account,entry)).Roots.Count==2&&
+            !material.Keys.Single(x=>x.Source==MalSourceKey.Encode(account,777)).Present&&
+            material.Keys.Single(x=>x.Source==MalSourceKey.Encode(account,otherEntry)).Roots.Count==0,
+            "MAL producer retains exact fanout, explicit missing entry and unmapped archive record");
+        Check(Material(a,new(0,null),[]) is {Keys.Count:0}&&Material(a,new(0,null),targets) is null&&
+            Material(a.Shared,linked,targets) is null&&Material(a,new(404,"test"),[]) is null,
+            "MAL producer ignores disconnected archives and refuses invalid scope or missing migration");
+        Check(Material(a,linked,[new(entry,Guid.Empty)]) is null&&
+            Material(a,new(otherAccount,"test"),targets)!.Keys.All(x=>MalSourceKey.TryDecode(x.Source,out var id,out _)&&id==otherAccount)&&
+            Material(b,linked,targets)!.Keys[0].Fingerprint!=material.Keys[0].Fingerprint,
+            "MAL producer binds account and profile, rejects empty root");
         var ingress=new EventIngress(store,server);ingress.Start();Reconcile(a.Shared);Reconcile(a);Reconcile(b);
         var b0=store.GetState(b);var a0=store.GetState(a);
         Check(MalSourceKey.TryDecode(MalSourceKey.Encode(account,entry),out int ac,out int id)&&ac==account&&id==entry&&MalSourceKey.Encode(otherAccount,entry)!=MalSourceKey.Encode(account,entry),"reversible account-specific source identity");
         Check(ingress.SaveMalEntry(a.Profile,account,entry,rev1,Entry(entry,2),Meta(account,rev2,1),[first,second])==IngressResult.Recorded,"single MAL entry transaction");
+        var changedMaterial=Material(a,linked,targets)!;
+        Check(changedMaterial.Keys.Single(x=>x.Source==MalSourceKey.Encode(account,entry)).Fingerprint!=
+            material.Keys.Single(x=>x.Source==MalSourceKey.Encode(account,entry)).Fingerprint&&
+            changedMaterial.Keys.Where(x=>x.Source!=MalSourceKey.Encode(account,entry)).Select(x=>x.Fingerprint).SequenceEqual(
+                material.Keys.Where(x=>x.Source!=MalSourceKey.Encode(account,entry)).Select(x=>x.Fingerprint)),
+            "MAL producer detects same-count entry changes without changing other fingerprints");
         var batch=store.Capture(a)!;
         Check(batch.Entries.Count==2&&batch.Entries.All(e=>e.Change.Domain==MisioFlix.United.Development.Domain.Mal&&e.Change.SourceId==MalSourceKey.Encode(account,entry))&&batch.Entries.Select(e=>e.Change.Root).ToHashSet().SetEquals([first,second]),"exact MAL source and all affected roots");
         Check(Read(a,account,entry.ToString())==Entry(entry,2)&&Read(a,account,"meta")==Meta(account,rev2,1)&&Read(a,account,otherEntry.ToString())==Entry(otherEntry,7),"other entries retained");

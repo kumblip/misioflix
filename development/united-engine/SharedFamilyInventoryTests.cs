@@ -24,7 +24,17 @@ internal static class SharedFamilyInventoryTests
         var hashes=nodes.ToDictionary(x=>x.Id,x=>new string('a',64));
         var repeat=new Dictionary<Guid,string>(hashes);
         Check(SharedNativeMetadataAudit.Compare(first!,hashes,repeat) is {Records:4},"native common metadata covers every global identity");
+        var material=EngineStore.BuildNativePublicationMaterial(first!,hashes,repeat,default)!;
+        Check(material.Fingerprints.Count==4&&material.Dependencies.Count==4&&material.WithinWriterBudget&&
+            material.Fingerprints.Single(x=>x.Source==episode).Root==series&&material.Dependencies.Single(x=>x.Source==season).Dependent==series,
+            "native producer emits exact family fingerprints and dependency edges");
+        var reparented=Make([..nodes[..3],nodes[3] with{Season=Guid.Empty}])!;
+        Check(EngineStore.BuildNativePublicationMaterial(reparented,hashes,repeat,default)!.Fingerprints.Single(x=>x.Source==episode).Fingerprint!=
+            material.Fingerprints.Single(x=>x.Source==episode).Fingerprint,"native source hash binds family address");
+        Check(EngineStore.BuildNativePublicationMaterial(first! with{Fingerprint=new string('b',64)},hashes,repeat,default) is null,
+            "native producer refuses modified inventory digest");
         repeat[episode]=new string('b',64);
+        Check(EngineStore.BuildNativePublicationMaterial(first!,hashes,repeat,default) is null,"native producer refuses changed metadata");
         Check(SharedNativeMetadataAudit.Compare(first!,hashes,repeat) is null,"metadata-only mutation detected");
         repeat.Remove(episode);repeat[Guid.NewGuid()]=new string('a',64);
         Check(SharedNativeMetadataAudit.Compare(first!,hashes,repeat) is null,"same count with wrong metadata identity refused");

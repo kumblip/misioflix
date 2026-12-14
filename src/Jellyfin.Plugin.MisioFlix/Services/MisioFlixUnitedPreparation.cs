@@ -289,6 +289,7 @@ public sealed partial class MisioFlixCatalogService
             PreparationCoverageSummary? coverage=null;FinalPreparationAudit? finalAudit=null;CheckpointPublicationGate? publicationGate=null;
             bool publicationBaselineCaptured=false;
             OwnedPublicationSummary? ownedPublication=null;
+            NativeMalPublicationSummary? nativeMalPublication=null;
             int recheckedPolicies=0,recheckedFamilies=0,recheckedListings=0;
             int finalExternalFiles=0,finalLanguageRecords=0;bool finalExternalChecked=false;
             int replayFullPages=0,replayLightPages=0,replayTargetedPages=0;
@@ -440,7 +441,7 @@ public sealed partial class MisioFlixCatalogService
                     nfoConsumption=staged.Receipts.Select(r=>r.Projection!.Nfo).ToList();
                     resumeOutputs=staged.Receipts.Select(r=>r.Projection!.ResumeOutput??throw new IOException("United projected resume differs from observed output")).ToList();
                     coverage=staged.Coverage;finalAudit=staged.Audit;publicationGate=staged.PublicationGate;
-                    publicationBaselineCaptured=staged.PublicationBaselineCaptured;ownedPublication=staged.OwnedPublication;
+                    publicationBaselineCaptured=staged.PublicationBaselineCaptured;ownedPublication=staged.OwnedPublication;nativeMalPublication=staged.NativeMalPublication;
                 }
                 catch(Exception ex) when(ex is not OperationCanceledException){sharedFamilyError=PreparationFailure(ex);complete=false;}
             }
@@ -603,6 +604,15 @@ public sealed partial class MisioFlixCatalogService
                         profiles=resumeOutputs.Count,sourceRows=resumeOutputs.Sum(x=>x.SourceRows),
                         visibleRows=resumeOutputs.Sum(x=>x.VisibleRows),hiddenRows=resumeOutputs.Sum(x=>x.HiddenRows),
                         excludedRows=resumeOutputs.Sum(x=>x.ExcludedRows)
+                    },
+                    nativeMalPublication=!complete||nativeMalPublication is null?null:new
+                    {
+                        nativeRecords=nativeMalPublication.NativeRecords,nativeFingerprints=nativeMalPublication.NativeFingerprints,
+                        nativeDependencies=nativeMalPublication.NativeDependencies,profiles=nativeMalPublication.Profiles,
+                        connectedProfiles=nativeMalPublication.ConnectedProfiles,malRecords=nativeMalPublication.MalRecords,
+                        malKeys=nativeMalPublication.MalKeys,malMissing=nativeMalPublication.MalMissing,malUnmapped=nativeMalPublication.MalUnmapped,
+                        malFingerprints=nativeMalPublication.MalFingerprints,malDependencies=nativeMalPublication.MalDependencies,
+                        withinWriterBudget=nativeMalPublication.WithinWriterBudget,authoritative=false
                     },
                     ownedPublication=!complete||ownedPublication is null?null:new
                     {
