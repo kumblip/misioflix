@@ -308,6 +308,28 @@ internal sealed partial class EngineStore
         return new(new(sharedScope,shared,shared,Array.Empty<JournalEntry>(),true),batches.AsReadOnly());
     }
 
+    // Match exact typed rows, not just totals or stored hash labels. The
+    // SQLite writer guarantees the same snapshot for every comparison.
+    private static void VerifyFinalRows<T>(SqliteConnection db,SqliteTransaction tx,string sql,
+        IEnumerable<T> expected,Func<SqliteDataReader,T> read,CancellationToken cancel,params (string,object)[] parameters)
+    {
+        var remaining=new HashSet<T>();
+        foreach(var value in expected)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(!remaining.Add(value))throw new InvalidDataException("United final preparation duplicate expectation");
+        }
+        using var c=Command(db,tx,sql,parameters);using var r=c.ExecuteReader();
+        while(r.Read())
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(!remaining.Remove(read(r)))throw new InvalidDataException("United final preparation stored rows differ");
+        }
+        if(remaining.Count!=0)throw new InvalidDataException("United final preparation stored rows missing");
+    }
+    private static Guid FinalId(string value)
+        =>Guid.TryParseExact(value,"N",out var id)?id:throw new InvalidDataException("United final preparation invalid identity");
+
     // Freeze writer inputs before calling any host guard or clock. In
     // particular, the shared indices must not be reread from a mutable
     // producer list after private profile drafts have been materialized.
