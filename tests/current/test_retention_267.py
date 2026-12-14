@@ -30,8 +30,13 @@ class Retention267(unittest.TestCase):
   self.assertIn('LegacyNonPlan=legacyNonPlan.OrderBy',block[1])
   self.assertIn('LegacyPlanDates=legacyPlanDates.OrderBy',block[1])
   self.assertIn('_mal.LinkedMalAccountId(userId)!=linked',block[0])
- def test_mal_only_refresh_does_not_require_catalog_projection(self):
-  block=START.split("public async Task<object> ReadStartupMalAsync(",1)[1].split("// Independently verify",1)[0]
-  self.assertIn("AuthenticatedUserAsync",block);self.assertIn("return StartupMal(userId)",block)
-  self.assertNotIn("ReadForAuthenticatedUserAsync",block)
-  self.assertNotIn("RefreshStartupCatalogAsync",START)
+ def test_mal_projection_uses_only_captured_united_archive(self):
+  block=START.split("private object StartupMal(",1)[1].split("// Independently verify",1)[0]
+  for term in ("UnitedCapture united","united.Archive(_malArchive,userId)","archive.MalUserId != account","_mal.LinkedMalAccountId(userId) != account","full = true","versions, removed = Array.Empty<int>()"):
+   self.assertIn(term,block)
+  for term in ("knownAccount","ReadWatchStatuses(userId)","ReadForAuthenticatedUserAsync","ReadStartupMalAsync"):
+   self.assertNotIn(term,START)
+  self.assertNotIn('[HttpGet("api/home/startup-mal")]',C)
+  self.assertNotIn("'/home/startup-mal'",(R/'Web/united-views.js').read_text())
+  for file in ("MisioFlixUnitedCatalog.cs","MisioFlixUnitedMetadata.cs"):
+   self.assertIn("StartupMal(uid,united:capture)",(R/'Services'/file).read_text())

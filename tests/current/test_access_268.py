@@ -22,7 +22,7 @@ class Access268(unittest.TestCase):
   b=SERVICE.split("public async Task<object> ReadCachedShelfAccessAsync",1)[1].split("public async Task<object> ReadStartupCatalogAsync",1)[0]
   for term in ("AuthenticatedUserAsync", "GetHomeLibrariesAsync", 'group.Key == "collections"', "CollectionLibraryIds(_library, media)", "remaining.Count != 0", "actualType != group.Value[id]", "EnableImages=false&EnableUserData=false", "revision == _languageIndex.Revision"):
    self.assertIn(term,b)
-  endpoint=API.split('[HttpPost("api/catalog/shelf-access")]',1)[1].split('[HttpGet("api/home/startup-mal")]',1)[0]
+  endpoint=API.split('[HttpPost("api/catalog/shelf-access")]',1)[1].split('[HttpGet("api/resume")]',1)[0]
   for term in ("[Authorize]", "private, no-store", "Guid.TryParse", "6000", "input.Hydrate && total > 25"):
    self.assertIn(term,endpoint)
   self.assertIn("row.rail.hydrate(restored,row.mode)",HOME)

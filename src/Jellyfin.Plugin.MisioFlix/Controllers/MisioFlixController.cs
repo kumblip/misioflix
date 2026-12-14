@@ -727,17 +727,6 @@ public sealed class MisioFlixController : ControllerBase
         catch (InvalidOperationException) { return StatusCode(503); }
     }
 
-    [HttpGet("api/home/startup-mal")]
-    [Authorize]
-    public async Task<IActionResult> StartupMal(CancellationToken cancel)
-    {
-        if(Plugin.Instance?.Configuration.Enabled!=true)return NotFound();
-        Response.Headers.CacheControl="private, no-store";
-        try{return Ok(await _catalog.ReadStartupMalAsync(Request,cancel).ConfigureAwait(false));}
-        catch(UnauthorizedAccessException){return Unauthorized();}
-        catch(HttpRequestException){return StatusCode(502);}
-        catch(Exception ex) when(ex is IOException or JsonException or InvalidOperationException){return StatusCode(503);}
-    }
     [HttpGet("api/resume")]
     [Authorize]
     [MisioFlixMeasure("nativeResume")]

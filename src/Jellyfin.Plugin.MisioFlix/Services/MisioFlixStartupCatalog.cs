@@ -15,10 +15,10 @@ public sealed partial class MisioFlixCatalogService
 {
     // The existing durable, account-keyed archive is the MAL startup store.
     // Do not call MAL here and do not classify missing entries from a partial archive.
-    private object StartupMal(string userId, int knownAccount = 0, Dictionary<int,string>? known = null, UnitedCapture? united = null)
+    private object StartupMal(string userId, UnitedCapture united)
     {
         var account = _mal.LinkedMalAccountId(userId);
-        var archive = account > 0 ? (united is null ? _malArchive.ReadWatchStatuses(userId) : united.Archive(_malArchive,userId)) : null;
+        var archive = account > 0 ? united.Archive(_malArchive,userId) : null;
         if (archive is null || !archive.Complete || archive.MalUserId != account || _mal.LinkedMalAccountId(userId) != account)
             return new { account, complete = false };
         var entries = archive.Entries.ToDictionary(x => x.Key, x => {
@@ -28,17 +28,8 @@ public sealed partial class MisioFlixCatalogService
             return new MalEntry(x.Key, x.Value, archive.Scores.GetValueOrDefault(x.Key), progress?.Episodes, rewatches, progress?.Rewatching);
         });
         var versions = entries.ToDictionary(x => x.Key, x => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(x.Value))));
-        var full = known is null || knownAccount != account;
-        var changed = entries.Where(x => full || !known!.TryGetValue(x.Key,out var hash) || hash != versions[x.Key]).ToDictionary(x => x.Key, x => x.Value);
-        var removed = full ? Array.Empty<int>() : known!.Keys.Where(x => !entries.ContainsKey(x)).ToArray();
-        return new { account, complete = true, full, asOf = archive.SnapshotAsOfUtc==DateTimeOffset.MinValue?archive.ReadStartedAtUtc:archive.SnapshotAsOfUtc, count = entries.Count, entries = changed,
-            versions = changed.Keys.ToDictionary(x => x, x => versions[x]), removed };
-    }
-
-    public async Task<object> ReadStartupMalAsync(HttpRequest caller, CancellationToken cancel)
-    {
-        var (_, _, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
-        return StartupMal(userId);
+        return new { account, complete = true, full = true, asOf = archive.SnapshotAsOfUtc==DateTimeOffset.MinValue?archive.ReadStartedAtUtc:archive.SnapshotAsOfUtc, count = entries.Count, entries,
+            versions, removed = Array.Empty<int>() };
     }
 
     // Independently verify the exact retained shelf IDs. Unlike the proposal
