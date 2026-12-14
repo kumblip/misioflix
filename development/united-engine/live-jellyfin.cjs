@@ -326,6 +326,13 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
   const page=await post(partialPath,{kind:'latest',revision:recovered.data.revision,key:'library:'+compact(a.Id),limit:10},admin.token);
   assert.equal(page.data.previewOnly,true);assert.equal(page.data.rows.length,10);
   assert.ok(page.data.rows.every(r=>JSON.parse(r.json).title.startsWith('MF Fixture A ')));
+  const expanded=await post(partialPath,{kind:'latest',revision:recovered.data.revision,key:'library:'+compact(a.Id),limit:25},admin.token);
+  assert.equal(expanded.data.rows.length,12);
+  assert.deepEqual(expanded.data.rows.slice(0,10),page.data.rows);
+  const otherPage=await post(partialPath,{kind:'latest',revision:recovered.data.revision,key:'library:'+compact(b.Id),limit:10},admin.token);
+  assert.ok(otherPage.data.rows.every(r=>JSON.parse(r.json).title.startsWith('MF Fixture B ')));
+  assert.equal(otherPage.data.rows.length,10);
+  await post(partialPath,{kind:'latest',revision:recovered.data.revision,key:'library:'+('1'.repeat(32)),limit:10},admin.token,[409]);
   console.log('MF_LIVE_NORMAL_CACHE_PREVIEW '+JSON.stringify({startup:recovered.seconds,latest:page.seconds,count:page.data.rows.length}));
  }
  const historySaved=ownedAudit(admin.id),limitedOwned=ownedAudit(limited.id);

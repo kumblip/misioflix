@@ -67,7 +67,6 @@ public sealed partial class MisioFlixCatalogService
                     var live=JsonSerializer.SerializeToElement(new{connected=connection.Connected,username=connection.Username,malUserId=connection.MalUserId});
                     return Current()&&JsonElement.DeepEquals(Get(metadata.RootElement,"malConnection"),live);
                 }
-                if(!await HeaderCurrent().ConfigureAwait(false))return false;
                 var rows=candidate.ResumeRows.ToDictionary(row=>row.Id.ToString("N"),
                     row=>new UnitedCatalogEntry(row.Id.ToString("N"),UnitedDigest(row.Json),row.Json),StringComparer.Ordinal);
                 // Reuse the production live ID, type, episode/root, library,
@@ -76,12 +75,9 @@ public sealed partial class MisioFlixCatalogService
                 // Restricted profiles must still use the fully verified route.
                 if(!await VerifyUnitedStartupAccessAsync(caller,origin,auth,uid,scope,
                     new UnitedPatchBaseline(rows,header),null,ct,authenticatedUser:me,allowUnrestrictedEngineUser:restricted is null,
-                    verifyEngineRelations:true,allowRestrictedEngineMetadata:restricted is not null).ConfigureAwait(false))return false;
-                if(!await HeaderCurrent().ConfigureAwait(false))return false;
-                // Final live policy, including playback rights, after every
-                // async dependency and before returning to the read stamp CAS.
-                var last=await UnitedStartupPolicyAsync(origin,auth,profile,ct).ConfigureAwait(false);
-                return last==policy&&Current();
+                    verifyEngineRelations:true,allowRestrictedEngineMetadata:restricted is not null,
+                    beforeFinalPolicy:HeaderCurrent).ConfigureAwait(false))return false;
+                return Current();
             }
             var result=await store.ReadAuthorizedStartupAsync(new StartupAuthorization(new Scope(server,profile),Verify,Current,MetadataOnly:restricted is not null,AllowStagedPreview:restricted is null),
                 revision,()=>DateTimeOffset.UtcNow,cancel).ConfigureAwait(false);
@@ -192,24 +188,31 @@ public sealed partial class MisioFlixCatalogService
                     var live=JsonSerializer.SerializeToElement(new{connected=connection.Connected,username=connection.Username,malUserId=connection.MalUserId});
                     return Current()&&JsonElement.DeepEquals(Get(meta.RootElement,"malConnection"),live);
                 }
-                if(!await HeaderCurrent().ConfigureAwait(false))return false;
                 var entries=closure.ToDictionary(row=>row.Id.ToString("N"),row=>new UnitedCatalogEntry(row.Id.ToString("N"),UnitedDigest(row.Json),row.Json),StringComparer.Ordinal);
+                var shelfRows=restrictedView?whole!:rows;
+                Guid? shelf=viewKey is not null&&viewKey.StartsWith("library:",StringComparison.Ordinal)&&viewKey!="library:collections"&&shelfRows.Count!=0
+                    ?Guid.ParseExact(viewKey[8..],"N"):null;
+                // For unrestricted users one native scoped query covers both
+                // item access and the shelf edge. Restricted verification keeps
+                // the independent direct-child check before final policy.
+                async Task<bool> Finish()
+                {
+                    if(restricted is not null&&shelf is Guid lib)
+                    {
+                        var allowed=await ReadUnitedStartupIdsAsync(origin,auth,uid,shelfRows.Select(r=>r.Id),ct,parent:lib).ConfigureAwait(false);
+                        if(allowed is null)return false;
+                    }
+                    return await HeaderCurrent().ConfigureAwait(false);
+                }
                 if(!await VerifyUnitedStartupAccessAsync(caller,origin,auth,uid,nativeScope,new UnitedPatchBaseline(entries,header),
                     null,ct,authenticatedUser:me,allowUnrestrictedEngineUser:restricted is null,
                     verifyEngineRelations:true,allowRestrictedEngineMovies:restricted is not null&&!restrictedFamily&&content is null&&closure.Count!=0,
                     allowRestrictedEngineFamily:restrictedFamily,allowContentRestrictedEngineMovies:content is not null&&closure.Count!=0,
-                    allowRestrictedEngineMetadata:restrictedView&&closure.Count==0).ConfigureAwait(false))return false;
-                // The saved shelf is not itself proof of a current native
-                // direct-child edge. Validate the requested library page live.
-                var shelfRows=restrictedView?whole!:rows;
-                if(viewKey is not null&&viewKey.StartsWith("library:",StringComparison.Ordinal)&&viewKey!="library:collections"&&shelfRows.Count!=0)
-                {
-                    var allowed=await ReadUnitedStartupIdsAsync(origin,auth,uid,shelfRows.Select(r=>r.Id),ct,parent:Guid.ParseExact(viewKey[8..],"N")).ConfigureAwait(false);
-                    if(allowed is null)return false;
-                }
-                if(!await HeaderCurrent().ConfigureAwait(false))return false;
-                var last=await UnitedStartupPolicyAsync(origin,auth,profile,ct).ConfigureAwait(false);
-                return last==policy&&Current();
+                    allowRestrictedEngineMetadata:restrictedView&&closure.Count==0,
+                    requiredShelf:restricted is null?shelf:null,
+                    requiredShelfIds:restricted is null&&shelf.HasValue?shelfRows.Select(r=>r.Id).ToArray():null,
+                    beforeFinalPolicy:Finish).ConfigureAwait(false))return false;
+                return Current();
             }
             object? result;
             if(ids is not null)

@@ -180,7 +180,7 @@ public sealed partial class MisioFlixCatalogService
         return true;
     }
 #endif
-    private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null,long? diagnostic=null,bool allowUnrestrictedEngineUser=false,bool verifyEngineRelations=false,bool allowRestrictedEngineMovies=false,bool allowRestrictedEngineFamily=false,bool allowContentRestrictedEngineMovies=false,bool allowRestrictedEngineMetadata=false)
+    private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null,long? diagnostic=null,bool allowUnrestrictedEngineUser=false,bool verifyEngineRelations=false,bool allowRestrictedEngineMovies=false,bool allowRestrictedEngineFamily=false,bool allowContentRestrictedEngineMovies=false,bool allowRestrictedEngineMetadata=false,Guid? requiredShelf=null,IReadOnlyCollection<Guid>? requiredShelfIds=null,Func<Task<bool>>? beforeFinalPolicy=null)
     {
         var phase="unitedStartupPolicy";var phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         void Next(string next){observe?.Invoke(phase,System.Diagnostics.Stopwatch.GetElapsedTime(phaseStarted).TotalMilliseconds);phase=next;phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();}
@@ -292,8 +292,26 @@ public sealed partial class MisioFlixCatalogService
             foreach(var entry in pending.EnumerateArray())
                 if(!Guid.TryParse(Text(Get(entry,"id")),out var id)||!rows.ContainsKey(id)||!Guid.TryParse(Text(Get(entry,"scopeId")),out var target)||!rows.ContainsKey(target))return false;
             Next("unitedStartupIds");
-            var live=await ReadUnitedStartupIdsAsync(origin,auth,uid,references,cancel).ConfigureAwait(false);
-            if(live is null)return false;
+            // A native direct-library Items response proves the same ID/type/root
+            // as the unscoped query, plus the required shelf edge. Reuse that
+            // positive result; query only the remaining dependency IDs globally.
+            // Restricted and legacy callers retain their existing checks.
+            var direct=new Dictionary<Guid,HashSet<Guid>>();
+            var live=new Dictionary<Guid,UnitedStartupItem>();
+            if(requiredShelf is Guid shelf)
+            {
+                if(!engineUser||requiredShelfIds is null||requiredShelfIds.Count==0||
+                    !views.Any(v=>v.id==shelf.ToString("N"))||
+                    requiredShelfIds.Any(id=>!rows.TryGetValue(id,out var row)||!Strings(Get(row,"shelf_ids")).Contains(shelf.ToString("N"))))return false;
+                var found=await ReadUnitedStartupIdsAsync(origin,auth,uid,requiredShelfIds,cancel,parent:shelf).ConfigureAwait(false);
+                if(found is null)return false;
+                direct.Add(shelf,found.Keys.ToHashSet());
+                foreach(var (id,item) in found)live.Add(id,item);
+            }
+            else if(requiredShelfIds is not null)return false;
+            var remaining=await ReadUnitedStartupIdsAsync(origin,auth,uid,references.Where(id=>!live.ContainsKey(id)),cancel).ConfigureAwait(false);
+            if(remaining is null)return false;
+            foreach(var (id,item) in remaining)live.Add(id,item);
 #if UNITED_ENGINE_DEVELOPMENT
             if(engineFamily)
             {
@@ -313,7 +331,6 @@ public sealed partial class MisioFlixCatalogService
             // to physical membership in 274. Batch it for large libraries first; only
             // a positive matching ID/type/root can replace a physical lookup. No
             // negative result grants access, and all unproven edges take the old path.
-            var direct=new Dictionary<Guid,HashSet<Guid>>();
             var groups=new Dictionary<Guid,HashSet<Guid>>();
             var viewIds=new HashSet<Guid>();foreach(var view in views){if(!Guid.TryParse(view.id,out var viewId))return false;viewIds.Add(viewId);}
             foreach(var (id,row) in rows)foreach(var library in Strings(Get(row,"library_ids")))
@@ -328,11 +345,13 @@ public sealed partial class MisioFlixCatalogService
                 // The hint may fail for a virtual or nested library; use the existing
                 // per-row physical/scoped verification in that case.
                 Dictionary<Guid,UnitedStartupItem>? found;
-                try{found=await ReadUnitedStartupIdsAsync(origin,auth,uid,ids,cancel,parent:lib,allowMissing:!engineRestricted,recursiveParent:engineFamily).ConfigureAwait(false);}
+                var unverified=ids.Where(id=>!direct.TryGetValue(lib,out var prior)||!prior.Contains(id));
+                try{found=await ReadUnitedStartupIdsAsync(origin,auth,uid,unverified,cancel,parent:lib,allowMissing:!engineRestricted,recursiveParent:engineFamily).ConfigureAwait(false);}
                 catch(HttpRequestException){found=null;}
                 if(found is null){if(engineRestricted)return false;continue;}
-                direct[lib]=found.Where(x=>live.TryGetValue(x.Key,out var row)&&row==x.Value).Select(x=>x.Key).ToHashSet();
-                if(engineRestricted&&!direct[lib].SetEquals(ids))return false;
+                if(!direct.TryGetValue(lib,out var verified))direct[lib]=verified=new();
+                verified.UnionWith(found.Where(x=>live.TryGetValue(x.Key,out var row)&&row==x.Value).Select(x=>x.Key));
+                if(engineRestricted&&!verified.SetEquals(ids))return false;
             }
             observe?.Invoke("unitedStartupDirectScope",System.Diagnostics.Stopwatch.GetElapsedTime(directStarted).TotalMilliseconds);
             double localMs=0,physicalMs=0,collectionMs=0;int localCalls=0,physicalCalls=0,collectionCalls=0,directEdges=0,localSkipped=0;
@@ -487,6 +506,9 @@ public sealed partial class MisioFlixCatalogService
                 }
             }
 #endif
+            // Finish all header and caller-specific checks BEFORE the one
+            // final native policy query. No second Users/Me is needed outside.
+            if(beforeFinalPolicy is not null&&!await beforeFinalPolicy().ConfigureAwait(false))return false;
             Next("unitedStartupFinalPolicy");
             var finalPolicy=await UnitedStartupPolicyAsync(origin,auth,scope.Profile,cancel).ConfigureAwait(false);
 #if UNITED_ENGINE_DEVELOPMENT

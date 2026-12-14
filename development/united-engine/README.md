@@ -430,3 +430,7 @@ Lokalnie 15 testów SQL, bez SDK .NET 10. C# przygotowany: ponowny A.2, nowe prz
 
 
 Zwykły zapis katalogu aktualizuje tylko mały nagłówek startowy w tej samej transakcji. Podgląd biblioteki pobiera 10/25 identyfikatorów z istniejącego indeksu relacji i sortuje rekordy tej biblioteki w SQLite. Bez administracyjnego przygotowania i budowania rankingów pozostałych karuzel. F.4c sprawdza ponowny odczyt po zwykłej zmianie i restarcie.
+
+
+### Uproszczenie autoryzacji szybkiej strony
+Jedna pozytywna odpowiedź Jellyfin Items w zakresie konkretnej biblioteki dostarcza identyfikator, typ, powiązanie z korzeniem i przynależność do półki. Dla profili bez ograniczeń nie powtarzamy tej samej kontroli globalnej ani fizycznej. Pozostałe zależności nadal są sprawdzane. Kontrola reguł i lokalnego połączenia MAL jest wykonywana raz przed końcowym Users/Me, a nie przed i po całym weryfikatorze. Ograniczone profile zachowują niezależne kontrole relacji. Brak lub zmiana uprawnień nadal oznacza odmowę szybkiego odczytu. Nie zmieniono produkcyjnego trybu.
