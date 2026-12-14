@@ -214,6 +214,54 @@ internal static class FullReconciliationTests
             "shared and two private scopes publish twenty-seven checkpoints atomically");
         Check(store.ReconcileFullServer(captured,()=>now,()=>true)==CommitResult.Superseded&&CheckpointCount()==27,
             "consumed server batch cannot be replayed");
+        // A failed full server replacement must preserve an already
+        // readable generation, not merely leave an initially empty DB empty.
+        var existing=CaptureServer();
+        var existingShared=store.GetState(serverA.Shared);
+        var existingA=store.GetState(serverA);var existingB=store.GetState(serverB);
+        var existingARev=Rev(serverA);var existingBRev=Rev(serverB);
+        var existingAMal=Mal(serverA);var existingBMal=Mal(serverB);
+        var existingADue=Due(serverA);var existingBDue=Due(serverB);
+        string IndexSnapshot(string table,string columns)
+            =>Scalar("SELECT group_concat(value,';') FROM (SELECT "+columns+" AS value FROM "+table+
+                " WHERE server='"+serverA.S+"' ORDER BY value)");
+        var previousCheckpoints=IndexSnapshot("united_source_checkpoint","scope||':'||domain||':'||fingerprint");
+        var previousFingerprints=IndexSnapshot("united_source_fingerprint","scope||':'||domain||':'||fingerprint");
+        var previousDeps=IndexSnapshot("united_dependency","scope||':'||kind||':'||source_id||':'||dependent_id");
+        FullSourceObservation ChangedSource(FullSourceObservation s)=>s with{
+            Checkpoints=s.Checkpoints.Select(c=>c with{Fingerprint=new string('c',64)}).ToArray(),
+            Fingerprints=[new(Domain.Metadata,source,root,new string('d',64))],
+            Dependencies=[new(DependencyKind.Family,source,movie,false)]};
+        var replacing=existing with{
+            Shared=ChangedSource(existing.Shared),
+            Profiles=existing.Profiles.Select(p=>p with{
+                Sources=ChangedSource(p.Sources),Header=Header(p.Sources.Batch.Scope,2),
+                Rows=[Media(movie,"Movie","New server title",[box]),rootRow,seasonRow,boxRow]}).ToArray()};
+        bool PreviousGenerationIntact()=>store.GetState(serverA.Shared)==existingShared&&
+            store.GetState(serverA)==existingA&&store.GetState(serverB)==existingB&&
+            store.ReadProjectionSeal(serverA)?.Revision==existingARev&&store.ReadProjectionSeal(serverB)?.Revision==existingBRev&&
+            Rev(serverA)==existingARev&&Rev(serverB)==existingBRev&&Count(serverA)=="4"&&Count(serverB)=="4"&&
+            Mal(serverA)==existingAMal&&Mal(serverB)==existingBMal&&Due(serverA)==existingADue&&Due(serverB)==existingBDue&&
+            CheckpointCount()==27&&previousCheckpoints==IndexSnapshot("united_source_checkpoint","scope||':'||domain||':'||fingerprint")&&
+            previousFingerprints==IndexSnapshot("united_source_fingerprint","scope||':'||domain||':'||fingerprint")&&
+            previousDeps==IndexSnapshot("united_dependency","scope||':'||kind||':'||source_id||':'||dependent_id");
+        phaseClockReads=0;
+        Check(store.ReconcileFullServer(replacing,()=>{phaseClockReads++;return now;},()=>phaseClockReads<9)==CommitResult.Superseded&&
+            phaseClockReads==9&&PreviousGenerationIntact(),"late observation loss preserves previously published server generation");
+        using(var stop=new CancellationTokenSource())
+        {
+            phaseClockReads=0;bool cancelled=false;
+            try{store.ReconcileFullServer(replacing,()=>{if(++phaseClockReads==4)stop.Cancel();return now;},()=>true,stop.Token);}
+            catch(OperationCanceledException){cancelled=true;}
+            Check(cancelled&&PreviousGenerationIntact(),"cancellation during replacement preserves previously published server generation");
+        }
+        Check(store.ReconcileFullServer(replacing,()=>now,()=>true)==CommitResult.Committed&&
+            CheckpointCount()==27&&Rev(serverA)!=existingARev&&Rev(serverB)!=existingBRev&&
+            store.ReadProjectionSeal(serverA)?.Revision==Rev(serverA)&&store.ReadProjectionSeal(serverB)?.Revision==Rev(serverB)&&
+            previousCheckpoints!=IndexSnapshot("united_source_checkpoint","scope||':'||domain||':'||fingerprint")&&
+            previousFingerprints!=IndexSnapshot("united_source_fingerprint","scope||':'||domain||':'||fingerprint")&&
+            previousDeps!=IndexSnapshot("united_dependency","scope||':'||kind||':'||source_id||':'||dependent_id"),
+            "retry publishes both replacement generations and source indices atomically");
         var beforeNewRegistration=CaptureServer();
         var addedProfile=new Scope(serverA.Server,Guid.NewGuid());
         store.Register(addedProfile);

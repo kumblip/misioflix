@@ -20,6 +20,28 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Wersja SDK
+        run: dotnet --info
+      - name: Testy SQLite
+        run: python3 development/united-engine/test_engine_sql.py
+      - name: Zgodność predykatów z produkcją
+        run: python3 development/united-engine/test_carousel_parity.py
+      - name: Zgodność formatu MAL z produkcją
+        run: python3 development/united-engine/test_mal_header_parity.py
+      - name: Zgodność kodeka i schematu z produkcją
+        run: python3 development/united-engine/test_row_writer_parity.py
+      - name: Zgodność kodowania widoków z produkcją
+        run: python3 development/united-engine/test_view_writer_parity.py
+      - name: Zgodność pełnej projekcji z produkcją
+        run: python3 development/united-engine/test_full_projection_parity.py
+      - name: Kompilacja i testy C# United A.2–D.3b.3d
+        run: dotnet run --project development/united-engine/EngineTests.csproj --configuration Release
+      - name: Kompilacja testów historii i katalogu
+        run: dotnet build tests/watch-rounds/WatchRounds.csproj --configuration Release
+      - name: Kompilacja adaptera zdarzeń Jellyfin 12.4
+        run: dotnet build development/united-jellyfin-adapter/AdapterCompile.csproj --configuration Release
+      - name: Kompilacja całego pluginu z eksperymentalną integracją
+        run: dotnet build src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj --configuration Release -p:UnitedEngineDevelopment=true
       - name: Testy klienta United i IndexedDB F.2c.3f
         run: |
           node --check src/Jellyfin.Plugin.MisioFlix/Web/home.js
@@ -67,25 +89,3 @@ jobs:
           done
       - name: F.4b 12 niezależnych karuzel — 60000 rekordów, CPU 6x
         run: NODE_PATH="$RUNNER_TEMP/mf-browser/node_modules" node --max-old-space-size=4096 development/united-engine/benchmark-screen.cjs --stress 60000
-      - name: Wersja SDK
-        run: dotnet --info
-      - name: Testy SQLite
-        run: python3 development/united-engine/test_engine_sql.py
-      - name: Zgodność predykatów z produkcją
-        run: python3 development/united-engine/test_carousel_parity.py
-      - name: Zgodność formatu MAL z produkcją
-        run: python3 development/united-engine/test_mal_header_parity.py
-      - name: Zgodność kodeka i schematu z produkcją
-        run: python3 development/united-engine/test_row_writer_parity.py
-      - name: Zgodność kodowania widoków z produkcją
-        run: python3 development/united-engine/test_view_writer_parity.py
-      - name: Zgodność pełnej projekcji z produkcją
-        run: python3 development/united-engine/test_full_projection_parity.py
-      - name: Kompilacja i testy C# United A.2–D.3b.3d
-        run: dotnet run --project development/united-engine/EngineTests.csproj --configuration Release
-      - name: Kompilacja testów historii i katalogu
-        run: dotnet build tests/watch-rounds/WatchRounds.csproj --configuration Release
-      - name: Kompilacja adaptera zdarzeń Jellyfin 12.4
-        run: dotnet build development/united-jellyfin-adapter/AdapterCompile.csproj --configuration Release
-      - name: Kompilacja całego pluginu z eksperymentalną integracją
-        run: dotnet build src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj --configuration Release -p:UnitedEngineDevelopment=true

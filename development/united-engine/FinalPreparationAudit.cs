@@ -196,6 +196,22 @@ internal sealed partial class EngineStore
         return true;
     }
 
+    // Host-facing staged path: a matching baseline is NOT source authority.
+    // The independently produced observations and a durable gate permitting
+    // publication are both required. Current preparation manifests deny it.
+    internal CommitResult ReconcilePreparedServer(PreparedPublicationBaseline baseline,FullServerObservation observation,
+        Func<DateTimeOffset> clock,Func<bool> stillCurrent,CancellationToken cancel=default)
+    {
+        ArgumentNullException.ThrowIfNull(clock);ArgumentNullException.ThrowIfNull(stillCurrent);
+        cancel.ThrowIfCancellationRequested();
+        if(baseline is null||observation is null||!ReferenceEquals(baseline.Batch,observation.Batch)||
+           !ReceiptHash(baseline.ManifestFingerprint))return CommitResult.Ineligible;
+        var server=baseline.Batch.Shared.Scope.Server;
+        var profiles=baseline.Batch.Profiles.Select(x=>x.Scope.Profile).ToArray();
+        return ReconcileFullServerCore(observation,clock,stillCurrent,cancel,(db,tx)=>
+            CheckPreparedPublicationGate(baseline,InspectCheckpointPublication(db,tx,server,profiles,cancel)));
+    }
+
     // Capture the exact current preparation manifest and the complete CAS
     // batch in the SAME snapshot. This is diagnostic/baseline data only.
     internal PreparedPublicationInspection CapturePreparedPublication(Guid server,IReadOnlyCollection<Guid> profiles,CancellationToken cancel=default)
