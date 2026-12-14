@@ -517,9 +517,23 @@ public sealed class MisioFlixController : ControllerBase
     [MisioFlixMeasure("recommendationCards")]
     [Authorize]
     public async Task<IActionResult> HomeRecommendationCards([FromQuery] string? ids, CancellationToken cancel,
-        [FromQuery] bool cardSync = false, [FromQuery] string? known = null)
+        [FromQuery] bool cardSync = false, [FromQuery] string? known = null,
+        [FromQuery] string? carouselKey = null, [FromQuery] string mode = "random", [FromQuery] int limit = 10)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
+        if(carouselKey is not null)
+        {
+            Response.Headers.CacheControl="private, no-store";
+            if(cardSync||!string.IsNullOrEmpty(ids)||carouselKey.Length is <1 or >2000||mode is not ("random" or "latest")||limit is <1 or >25)return BadRequest();
+            try
+            {
+                var page=await _catalog.ReadUnitedProposalPageAsync(Request,carouselKey,mode,limit,cancel).ConfigureAwait(false);
+                return page is null?Conflict():Ok(page);
+            }
+            catch(UnauthorizedAccessException){return Unauthorized();}
+            catch(HttpRequestException){return StatusCode(502);}
+            catch(InvalidOperationException){return StatusCode(503);}
+        }
         if (string.IsNullOrWhiteSpace(ids) || ids.Length > 1024 ||
             ids.Split(',', StringSplitOptions.RemoveEmptyEntries).Length > 25)
             return BadRequest(new { error = "Zbyt wiele identyfikatorów kart" });

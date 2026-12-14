@@ -15,12 +15,14 @@ internal static class UnitedCatalogFixtures
         var a=new UnitedCatalogScope(server,Guid.NewGuid());var b=new UnitedCatalogScope(server,Guid.NewGuid());
         var library=Guid.NewGuid();var otherLibrary=Guid.NewGuid();var collections=Guid.NewGuid();var lib=library.ToString("N");var other=otherLibrary.ToString("N");var boxes=collections.ToString("N");
         const int n=2400;
+        var genre=UnitedCarouselText.SingleGenreKey("drama");var custom="custom:"+Guid.NewGuid().ToString("N");
+        var rules=JsonSerializer.SerializeToElement(new{genreOrder=new[]{genre,custom},genres=new[]{"Drama"},genreLanguages=new Dictionary<string,string[]>(),customCarousels=new[]{new{key=custom,name="Own",sort="latest",kinds=new[]{"movie"},status="all",genres=new{and=new[]{"drama"}}}}});
         UnitedCatalogProjection Project(UnitedCatalogScope scope,int rating)
         {
-            var header=JsonSerializer.SerializeToElement(new{schemaVersion=1,server=server.ToString("N"),profile=scope.Profile.ToString("N"),malAccount=0,languageRevision="1",coverage=new[]{"media"},legacyLibraries=Array.Empty<string>(),libraries=new[]{new{id=lib,name="Film",category="movies"},new{id=other,name="Inne",category="movies"},new{id=boxes,name="Kolekcje",category="collections"}}});
+            var header=JsonSerializer.SerializeToElement(new{schemaVersion=1,server=server.ToString("N"),profile=scope.Profile.ToString("N"),malAccount=0,languageRevision="1",coverage=new[]{"media"},legacyLibraries=Array.Empty<string>(),carouselRules=rules,libraries=new[]{new{id=lib,name="Film",category="movies"},new{id=other,name="Inne",category="movies"},new{id=boxes,name="Kolekcje",category="collections"}}});
             var rows=Enumerable.Range(1,n).Select(i=>{
                 var id=new Guid(i,0,0,new byte[8]).ToString("N");var membership=i%2==0?lib:other;
-                return JsonSerializer.SerializeToElement(new{id,type="Movie",nativeType="Movie",anime=false,title="Film "+i,date_added=new DateTime(2020,1,1).AddMinutes(i).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),library_ids=new[]{membership},shelf_ids=new[]{membership},rating,card=new{id,type="Movie",title="Film "+i,anime=false,userRating=rating}});
+                return JsonSerializer.SerializeToElement(new{id,type="Movie",nativeType="Movie",anime=false,title="Film "+i,date_added=new DateTime(2020,1,1).AddMinutes(i).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),library_ids=new[]{membership},shelf_ids=new[]{membership},genres=new[]{"Drama"},rating,facts=new{rating},card=new{id,type="Movie",title="Film "+i,anime=false,userRating=rating}});
             }).ToArray();
             var boxRows=Enumerable.Range(1,12).Select(i=>{
                 var id=new Guid(i+10000,0,0,new byte[8]).ToString("N");
@@ -45,6 +47,12 @@ internal static class UnitedCatalogFixtures
         Check(globalPage is not null&&globalPage.HasMore&&globalPage.Rows.SequenceEqual(globalExpected.Take(11)),"global collections page");
         var physicalPage=store.ReadLatestLibraryPage(a,collections,10,default);
         Check(physicalPage is not null&&!physicalPage.HasMore&&physicalPage.Rows.SequenceEqual(globalExpected.Where(e=>{using var doc=JsonDocument.Parse(e.Json);return doc.RootElement.GetProperty("shelf_ids").EnumerateArray().Any(x=>x.GetString()==boxes);})),"physical collections page");
+        var genrePage=store.ReadProposalPage(a,genre,"random",10,rules,default);
+        var customPage=store.ReadProposalPage(a,custom,"latest",10,rules,default);
+        Check(genrePage is not null&&genrePage.Ids.Length==10&&genrePage.HasMore&&genrePage.Ids.Distinct().Count()==10,"random genre first page");
+        var rankedRoots=full.Changed.Where(e=>{using var doc=JsonDocument.Parse(e.Json);return doc.RootElement.GetProperty("type").GetString()=="Movie";}).OrderByDescending(e=>{using var doc=JsonDocument.Parse(e.Json);return doc.RootElement.GetProperty("date_added").GetString();},StringComparer.Ordinal).ThenBy(e=>e.Id,StringComparer.Ordinal).Take(10).Select(e=>e.Id);
+        Check(customPage is not null&&customPage.Ids.SequenceEqual(rankedRoots)&&customPage.HasMore,"custom latest first page");
+        Check(store.ReadProposalPage(a,custom,"random",10,rules,default) is null&&store.ReadProposalPage(a,genre,"random",10,JsonSerializer.SerializeToElement(new{}),default) is null&&store.ReadProposalPage(new(server,Guid.NewGuid()),genre,"random",10,rules,default) is null,"saved preference and profile guard");
         var privatePage=store.ReadLatestLibraryPage(b,library,10,default);
         Check(privatePage is not null&&privatePage.Rows.All(e=>{using var row=JsonDocument.Parse(e.Json);return row.RootElement.GetProperty("rating").GetInt32()==9;}),"private profile");
         Check(store.ReadLatestLibraryPage(a,Guid.NewGuid(),10,default) is null&&store.ReadLatestLibraryPage(new(server,Guid.NewGuid()),library,10,default) is null&&store.ReadLatestLibraryPage(a,library,26,default) is null,"unknown scope and bounds");

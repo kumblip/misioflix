@@ -38,3 +38,6 @@ Wspólne filtry są obliczane tylko dla członków aktualnie skonfigurowanych ka
 
 ## Historia i Dokończ po ID członków karuzeli
 Zwykła karuzela gatunkowa i przefiltrowana biblioteka odczytują historię tylko swoich członków. Dokończ pobiera fakty wyłącznie dla puli danej karuzeli. Pełny widok historii nadal korzysta z pełnego indeksu; częściowy wynik nigdy nie trafia do jego cache. Zachowano dokładne sortowanie i reguły kwalifikacji. Benchmark Chromium porównuje także odczyty 80 ID na katalogu 12 tys. rekordów.
+
+## Zimny odczyt propozycji – serwer
+Istniejący /home/recommendation-cards przyjmuje opcjonalny carouselKey dla pierwszej strony. Odczytuje tylko jeden zapisany indeks członkostwa (dla bitsetu wyłącznie uporządkowane ID), losuje pierwsze ID lub wybiera najnowsze przez SQLite. Natywny odczyt kart autoryzuje wszystkie wybrane ID, w tym aktualne odznaki kolekcji. Porównanie reguł z bieżącymi preferencjami, bibliotek, polityki i rewizji zabezpiecza przed zmianami w trakcie odczytu. Brak lub niezgodność zwraca 409, bez budowania drugiego katalogu. Początkowo tylko losowe/najnowsze, bez czasowych warunków days i oczekujących zmian MAL; pełne dotychczasowe reguły pozostają dostępne po synchronizacji.

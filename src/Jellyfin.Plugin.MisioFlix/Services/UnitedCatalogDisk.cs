@@ -313,6 +313,77 @@ LIMIT $p3
         }
         catch(Exception ex) when(IsDiskError(ex)){return null;}
     }
+    // The existing materialized membership is an optional first-page hint,
+    // never a permission grant. Decode just this view (IDs only for a bitset).
+    internal sealed record ProposalPage(string Revision,JsonElement Libraries,string LanguageRevision,int MalAccount,string[] Ids,bool HasMore);
+    internal ProposalPage? ReadProposalPage(UnitedCatalogScope scope,string key,string mode,int limit,JsonElement currentRules,CancellationToken cancel)
+    {
+        if(scope.Server==Guid.Empty||scope.Profile==Guid.Empty||key.Length is <1 or >2000||mode is not ("random" or "latest")||limit is <1 or >25)return null;
+        try
+        {
+            cancel.ThrowIfCancellationRequested();if(!File.Exists(DatabasePath))return null;
+            using var db=OpenDatabase(false);using var tx=db.BeginTransaction(deferred:true);
+            var server=scope.Server.ToString("N");var profile=scope.Profile.ToString("N");
+            string revision,core;int count;
+            using(var cmd=Command(db,tx,"SELECT revision,header_json,row_count FROM profiles WHERE server=$p0 AND profile=$p1",server,profile))
+            using(var r=cmd.ExecuteReader()){if(!r.Read())return null;revision=r.GetString(0);core=r.GetString(1);count=r.GetInt32(2);}
+            using var header=JsonDocument.Parse(core);var h=header.RootElement;
+            Require(Hash(revision)&&Field(h,"server")==server&&Field(h,"profile")==profile&&ArrayField(h,"libraries").Length==0&&count is >=0 and <=MaxRows,"Invalid United proposal scope");
+            if(!h.GetProperty("malAccount").TryGetInt32(out int malAccount)||!JsonElement.DeepEquals(CGet(h,"carouselRules"),currentRules))return null;
+            var indexKey=key;
+            if(key.StartsWith("genre:",StringComparison.Ordinal))
+            {
+                var order=CStrings(currentRules,"genreOrder");
+                if(order.Length!=0?!order.Contains(key,StringComparer.Ordinal):!CStrings(currentRules,"genres").Any(g=>UnitedCarouselText.SingleGenreKey(UnitedCarouselText.Normalize(g))==key))return null;
+                // The normal saved language rule uses an already materialized view.
+                if(CStrings(CGet(currentRules,"genreLanguages"),key).Length is >0 and <4)indexKey="genre-lang:"+key;
+            }
+            else if(key.StartsWith("custom:",StringComparison.Ordinal)&&GuidN(key[7..]))
+            {
+                var defs=CGet(currentRules,"customCarousels");if(defs.ValueKind!=JsonValueKind.Array)return null;
+                var def=defs.EnumerateArray().SingleOrDefault(d=>CText(d,"key")==key);
+                if(def.ValueKind!=JsonValueKind.Object||CTrue(def,"hidden")||CText(def,"pending")=="yes"||CTemporal(def))return null;
+                if((CText(def,"sort") is ""?"random":CText(def,"sort"))!=mode)return null;
+            }
+            else return null;
+            if(!HasCarouselTable(db,tx))return null;
+            var value=Scalar(db,tx,"SELECT members_json FROM profile_carousel_views WHERE server=$p0 AND profile=$p1 AND view_key=$p2",server,profile,indexKey) as string;
+            if(value is null||value.Length>MaxCarouselBytes)return null;
+            using var encoded=JsonDocument.Parse(value);
+            string[] orderedIds=Array.Empty<string>();
+            if(encoded.RootElement.ValueKind==JsonValueKind.String)
+            {
+                var all=new List<string>(count);
+                using(var cmd=Command(db,tx,"SELECT item FROM profile_items WHERE server=$p0 AND profile=$p1 ORDER BY item COLLATE BINARY",server,profile))
+                using(var r=cmd.ExecuteReader())while(r.Read()){cancel.ThrowIfCancellationRequested();all.Add(r.GetString(0));}
+                Require(all.Count==count&&all.All(GuidN),"Invalid United proposal bitset scope");orderedIds=all.ToArray();
+            }
+            var members=CarouselMembers(encoded.RootElement,orderedIds);
+            if(members is null||members.Length>count||!members.All(GuidN)||members.Distinct(StringComparer.Ordinal).Count()!=members.Length)return null;
+            var ids=new List<string>(limit+1);
+            if(mode=="random")Random.Shared.Shuffle(members);
+            // Rank only the saved members; random uses a sampled prefix.
+            // No JSON row or related records are reconstructed here.
+            var candidates=mode=="random"?members.Take(limit+1).ToArray():members;
+            var rank=mode=="random"?"CAST(m.key AS INTEGER)":"COALESCE(json_extract(s.json,'$.date_added'),'') COLLATE BINARY DESC,p.item COLLATE BINARY";
+            using(var cmd=Command(db,tx,$"""
+SELECT p.item FROM json_each($p2) m
+JOIN profile_items p ON p.server=$p0 AND p.profile=$p1 AND p.item=m.value
+JOIN shared_items s ON s.server=p.server AND s.item=p.item AND s.content_hash=p.shared_hash
+WHERE json_extract(s.json,'$.type') IN ('Movie','Series')
+ AND json_extract(s.json,'$.nativeType')=json_extract(s.json,'$.type')
+ AND json_type(p.personal_json,'$.card')='object'
+ORDER BY {rank} LIMIT $p3
+""",server,profile,JsonSerializer.Serialize(candidates),limit+1))
+            using(var r=cmd.ExecuteReader())while(r.Read()){cancel.ThrowIfCancellationRequested();ids.Add(r.GetString(0));}
+            if(ids.Count!=Math.Min(members.Length,limit+1))return null;
+            var libraries=new JsonArray();ReadDatabaseLibraries(db,tx,server,profile,libraries,cancel);
+            var result=new ProposalPage(revision,JsonSerializer.SerializeToElement(libraries),Field(h,"languageRevision")??"",malAccount,ids.Take(limit).ToArray(),ids.Count>limit);
+            tx.Commit();return result;
+        }
+        catch(Exception ex) when(IsDiskError(ex)){return null;}
+    }
+
     private Task<Snapshot?> ReadAsync(UnitedCatalogScope scope,CancellationToken cancel,Action<string,double>? observe=null)
     {
         var phase="unitedDiskOpenFailed";

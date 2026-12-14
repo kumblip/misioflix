@@ -53,6 +53,10 @@ function verifyTitles(state,allowed,forbidden=[]){
  const a=views.find(v=>v.Name==='MF Fixture A'),b=views.find(v=>v.Name==='MF Fixture B');assert.ok(a&&b);
  admin.libraries=[compact(a.Id),compact(b.Id)];
 
+ const genre='genre:'+JSON.stringify([['drama'],false,true,[],[]]);
+ const custom='custom:'+'c'.repeat(32);
+ const definition={key:custom,name:'MF Own',kinds:['movie'],status:'all',genres:{and:['drama'],or:[],not:[]},sort:'latest'};
+ await post('/MisioFlix/api/home/preferences',{action:'genre-layout',genres:['Drama'],order:[genre,custom],customCarousels:[definition]},admin.token);
  const initial=await sync(admin,server,null,{fresh:true,label:'ordinary-cache'});
  verifyTitles(initial.state,['A','B']);
  assert.equal(initial.reply.data.diskPersisted,true);
@@ -61,6 +65,21 @@ function verifyTitles(state,allowed,forbidden=[]){
  await u.open();
  const adapter=V.create(u);
  const shelf=(lib,limit)=>'/MisioFlix/api/home/shelf?libraryId='+compact(lib.Id)+'&mode=latest&startIndex=0&limit='+limit+'&unitedPage=true';
+ const proposal=(key,mode='random',limit=10)=>'/MisioFlix/api/home/recommendation-cards?carouselKey='+encodeURIComponent(key)+'&mode='+mode+'&limit='+limit;
+ const genreIds=u.materialized(genre),customIds=u.materialized(custom,definition);
+ assert.ok(genreIds?.length>=10&&customIds?.length>=10,'saved proposal members');
+ const earlyGenre=await req(proposal(genre),{token:admin.token}),earlyCustom=await req(proposal(custom,'latest'),{token:admin.token});
+ assert.equal(earlyGenre.data.items.length,10);assert.equal(new Set(earlyGenre.data.items.map(x=>x.id)).size,10);
+ assert.ok(earlyGenre.data.items.every(x=>genreIds.includes(x.id)));assert.equal(earlyGenre.data.hasMore,genreIds.length>10);
+ const expectedCustom=customIds.map(k=>u.get(k)).sort((a,b)=>String(b.date_added||'').localeCompare(String(a.date_added||''))||(a.id<b.id?-1:a.id>b.id?1:0)).slice(0,10).map(r=>r.id);
+ assert.deepEqual(earlyCustom.data.items.map(x=>x.id),expectedCustom);
+ for(const page of [earlyGenre,earlyCustom])for(const card of page.data.items){
+  const expected=adapter.card(card.id);for(const field of Object.keys(expected))assert.deepEqual(card[field]??null,expected[field]??null,'proposal card '+field);
+ }
+ await req(proposal('custom:'+'d'.repeat(32)),{token:admin.token,accept:[409]});
+ await req(proposal(genre,'random',26),{token:admin.token,accept:[400]});
+ await req(proposal(genre),{accept:[401,403]});
+ console.log('MF_CLEAN_LIVE_PROPOSALS '+JSON.stringify({genre:earlyGenre.seconds,custom:earlyCustom.seconds,rows:earlyGenre.data.items.length,genreBytes:earlyGenre.bytes,customBytes:earlyCustom.bytes}));
  const results=[];
  for(const lib of [a,b]){
   const expected=adapter.read('/home/shelf?libraryId='+compact(lib.Id)+'&mode=latest&startIndex=0&limit=10');
@@ -90,6 +109,7 @@ function verifyTitles(state,allowed,forbidden=[]){
  const denied=await req(shelf(b,10),{token:limited.token,accept:[403,409]});
  assert.ok(!denied.data?.items);
  await req(shelf(a,10),{token:limited.token,accept:[409]});
+ await req(proposal(genre),{token:limited.token,accept:[409]});
  console.log('MF_CLEAN_LIVE_SHELF '+JSON.stringify({results,restrictedDenied:true,fullRows:initial.state.entries.size}));
  // Create collections only after ordinary movie pages were checked: their
  // existing collection badges deliberately require the normal fallback.
