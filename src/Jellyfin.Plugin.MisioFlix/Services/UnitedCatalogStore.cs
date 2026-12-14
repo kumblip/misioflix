@@ -617,8 +617,9 @@ public sealed partial class UnitedCatalogStore
                 new global::MisioFlix.United.Development.Scope(scope.Server,scope.Profile),cancel);
             malBefore=global::MisioFlix.United.Development.EngineStore.ObserveMalArchive(db,tx,
                 new global::MisioFlix.United.Development.Scope(scope.Server,scope.Profile),malLink.Account,cancel);
-            if(ownedBefore is null||malBefore is null||!observation())
-                throw new IOException("United owned or MAL source observation incomplete or superseded");
+            if(!observation())throw new IOException("United experimental observation superseded");
+            if(ownedBefore is null||malBefore is null)
+                throw new IOException("United owned or MAL source observation incomplete");
         }
 #endif
 #if UNITED_ENGINE_DEVELOPMENT
@@ -650,9 +651,13 @@ public sealed partial class UnitedCatalogStore
                 // navigation, background refresh or unchanged sync.
                 if(stageReadIndices)
                 {
-                    if(observation is null||ownedBefore is null||malLink is null||malBefore is null||journal is null||producer is null||
-                       !observation()||observeMalLink?.Invoke()!=malLink||!observation())
-                        throw new IOException("United experimental observation superseded");
+                    if(observation is null||ownedBefore is null||malLink is null||malBefore is null||journal is null||producer is null)
+                        throw new IOException("United experimental observation incomplete");
+                    if(!observation())throw new IOException("United experimental observation superseded");
+                    var currentMalLink=observeMalLink?.Invoke();
+                    if(!observation())throw new IOException("United experimental observation superseded");
+                    if(currentMalLink is null)throw new IOException("United MAL link observation unavailable");
+                    if(currentMalLink!=malLink)throw new IOException("United MAL link observation changed");
                     using(var headerCheck=JsonDocument.Parse(saved.HeaderJson))
                     {
                         if(!malLink.MatchesHeader(headerCheck.RootElement))throw new IOException("United MAL connection differs from projection");

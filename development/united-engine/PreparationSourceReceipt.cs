@@ -1150,8 +1150,14 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         CancellationToken cancel,Func<bool> stillCurrent)
     {
         cancel.ThrowIfCancellationRequested();
-        if(!ValidReceipt(receipt)||!stillCurrent()||!JournalMatches(db,tx,receipt.Journal)||!ReceiptHeadMatches(db,tx,receipt))
-            throw new InvalidDataException("Preparation receipt superseded or invalid");
+        // A malformed proof or mismatched staged head is a hard failure,
+        // never a retryable observation race. Only demonstrated generation
+        // or guard loss may be retried by starting a NEW preparation.
+        if(!ValidReceipt(receipt))throw new InvalidDataException("Preparation receipt invalid");
+        if(!stillCurrent()||!JournalMatches(db,tx,receipt.Journal))
+            throw new InvalidDataException("Preparation receipt superseded");
+        if(!ReceiptHeadMatches(db,tx,receipt))
+            throw new InvalidDataException("Preparation receipt head mismatch");
         Run(db,tx,PreparationReceiptDdl);
         var payload=JsonSerializer.Serialize(receipt);
         Run(db,tx,"INSERT INTO united_preparation_receipt(server,profile,revision,payload,payload_hash) VALUES($s,$p,$r,$json,$hash) ON CONFLICT(server,profile) DO UPDATE SET revision=excluded.revision,payload=excluded.payload,payload_hash=excluded.payload_hash",

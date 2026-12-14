@@ -211,7 +211,18 @@ internal static class PreparationSourceReceiptTests
             "late global guard loss rolls back map replacement");
         Stage(empty,commit:false);
         Check(Scalar("SELECT count(*) FROM united_preparation_family_map")==3,"global map rollback preserves previous generation");
-        Check(Refused(()=>Write(Compose(a,new string('c',64)))),"different catalog revision refused");
+        string ReceiptFailure(Action action)
+        {try{action();return "";}catch(InvalidDataException ex){return ex.Message;}}
+        Check(ReceiptFailure(()=>Write(first with{Sources=[]},()=>false))=="Preparation receipt invalid",
+            "structurally invalid proof remains fatal even when guard is stale");
+        Check(ReceiptFailure(()=>Write(first,()=>false))=="Preparation receipt superseded",
+            "lost source guard has explicit retryable reason");
+        Check(ReceiptFailure(()=>Write(Compose(a,new string('c',64))))=="Preparation receipt head mismatch",
+            "different catalog revision remains a hard failure");
+        int lateCalls=0;
+        Check(ReceiptFailure(()=>Write(first,()=>++lateCalls==1))=="Preparation receipt superseded"&&
+            store.ReadMatchingPreparationReceipt(a)?.Sources.SequenceEqual(first.Sources)==true,
+            "late guard loss has explicit reason and preserves previous receipt");
         int calls=0;
         var replacement=first with{Sources=first.Sources.Select(x=>x with{Fingerprint=new string('d',64)}).ToArray()};
         Check(Refused(()=>Write(replacement,()=>++calls==1))&&store.ReadMatchingPreparationReceipt(a)?.Sources.SequenceEqual(first.Sources)==true,

@@ -166,7 +166,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
    if(v?.complete&&(!requireWatchers||w?.allCovered===true))return r;
    const sharedTransient=typeof v?.sharedFamilyError==='string'&&/:(shared-family-stale-receipt|shared-family-superseded|private-consumption-superseded|private-dependency-superseded|shared-external-superseded|shared-observation-unavailable|shared-observation-changed|shared-external-changed|final-external-changed|final-external-configuration-changed|final-external-language-changed|nfo-recheck-changed|profile-set-changed|native-resume-recheck-superseded|private-source-superseded|final-native-family-changed|final-native-listing-changed|final-access-policy-changed|final-preparation-superseded|native-metadata-superseded)$/.test(v.sharedFamilyError);
    const profileErrors=(v?.results||[]).filter(x=>x.error).map(x=>x.error);
-   const profileTransient=profileErrors.length>0&&profileErrors.every(x=>/:(private-generation|access-generation|source-generation|native-policy|external-observation-changed)$/.test(x));
+   const profileTransient=profileErrors.length>0&&profileErrors.every(x=>/:(private-generation|access-generation|source-generation|native-policy|external-observation-changed|preparation-receipt-superseded|preparation-observation-superseded|preparation-observation-unavailable|preparation-owned-source-changed|preparation-mal-archive-changed|preparation-mal-link-changed)$/.test(x));
    const coveragePending=v?.complete&&requireWatchers&&w?.allCovered!==true;
    assert.ok((sharedTransient&&!profileErrors.length)||profileTransient||coveragePending,JSON.stringify(v));
    assert.ok(Date.now()<deadline,label+' did not stabilize: '+JSON.stringify(v));
