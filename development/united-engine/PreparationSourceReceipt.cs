@@ -1059,8 +1059,8 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
             throw new InvalidDataException("United final resume history replay differs");
         var archive=ObserveMalArchive(db,tx,scope,pending.Account,cancel)
             ??throw new InvalidDataException("United final pending MAL archive unavailable");
-        if(pending.Account>0&&(receipt.Consumption?.MalInputFingerprint!=archive.Content?.Fingerprint||
-            receipt.Consumption.LinkedMalRecords!=archive.Records))
+        if(pending.Account>0&&(receipt.Consumption is not { } consumed||archive.Content is not { } content||
+            consumed.MalInputFingerprint!=content.Fingerprint||consumed.LinkedMalRecords!=archive.Records))
             throw new InvalidDataException("United final pending MAL archive differs from consumed source");
         var candidates=new HashSet<Guid>();
         if(pending.Account>0)

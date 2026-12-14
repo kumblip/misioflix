@@ -380,7 +380,7 @@ public sealed partial class MisioFlixCatalogService
                     // administrator authorization and observation guard.
                     var repeatedResume=new Dictionary<Guid,NativeResumeReplayOutput>();long replayOutputBytes=0;
                     var repeatedResumeHistory=new Dictionary<Guid,ResumeHistoryProof>();long replayHistoryRecords=0;
-                    var repeatedPending=new Dictionary<Guid,PendingMalReplay>();long pendingReplayBytes=0;
+                    var repeatedPending=new Dictionary<Guid,PendingMalReplay>();long pendingReplayBytes=0,pendingReplayRecords=0;
                     var repeatedFamilies=new Dictionary<Guid,NativeFamilyEvidence>();
                     var repeatedListings=new Dictionary<Guid,NativeListingEvidence>();
                     var replayShared=new UnitedSharedInput();
@@ -412,7 +412,9 @@ public sealed partial class MisioFlixCatalogService
                         replayShared.Reuse=true;
                         var pendingReplay=await ReadUnitedPendingReplayAsync(caller,origin,auth,new(server,profile),familyShapes[profile],cancel).ConfigureAwait(false);
                         pendingReplayBytes+=System.Text.Encoding.UTF8.GetByteCount(pendingReplay.Output.GetRawText());
-                        if(pendingReplayBytes>64L*1024*1024)throw new IOException("United final pending MAL replay budget exceeded");
+                        pendingReplayRecords+=(long)pendingReplay.HistoryCandidates.Count+pendingReplay.Candidates.Count+pendingReplay.UnknownByRoot.Count;
+                        if(pendingReplayBytes>64L*1024*1024||pendingReplayRecords>2000000)
+                            throw new IOException("United final pending MAL replay budget exceeded");
                         repeatedPending.Add(profile,pendingReplay);
                         if(!current())throw new IOException("United private source observation superseded");
                     }
