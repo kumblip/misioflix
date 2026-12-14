@@ -55,8 +55,9 @@ public sealed partial class MisioFlixCatalogService
             async Task<bool> Verify(ProjectionStartup candidate,CancellationToken ct)
             {
                 if(!Current()||candidate.Scope!=new Scope(server,profile)||candidate.MalAccount!=account)return false;
-                var header=restricted is null?StartupAccessInput.VerificationHeader(candidate):
-                    StartupAccessInput.RestrictedStartupHeader(candidate,restricted);
+                var header=candidate.PreviewOnly?
+                    (restricted is null&&candidate.ResumeDeferred?StartupAccessInput.PageVerificationHeader(candidate.Scope,candidate.MalAccount,candidate.MetadataJson,[],null,[]):null):
+                    restricted is null?StartupAccessInput.VerificationHeader(candidate):StartupAccessInput.RestrictedStartupHeader(candidate,restricted);
                 if(header is null||!StartupAccessInput.VisibleLibraryReferences(candidate))return false;
                 using var metadata=JsonDocument.Parse(candidate.MetadataJson);
                 async Task<bool> HeaderCurrent()
@@ -82,7 +83,7 @@ public sealed partial class MisioFlixCatalogService
                 var last=await UnitedStartupPolicyAsync(origin,auth,profile,ct).ConfigureAwait(false);
                 return last==policy&&Current();
             }
-            var result=await store.ReadAuthorizedStartupAsync(new StartupAuthorization(new Scope(server,profile),Verify,Current,MetadataOnly:restricted is not null),
+            var result=await store.ReadAuthorizedStartupAsync(new StartupAuthorization(new Scope(server,profile),Verify,Current,MetadataOnly:restricted is not null,AllowStagedPreview:restricted is null),
                 revision,()=>DateTimeOffset.UtcNow,cancel).ConfigureAwait(false);
             cancel.ThrowIfCancellationRequested();
             if(result is null||!Current())return null;
@@ -219,7 +220,7 @@ public sealed partial class MisioFlixCatalogService
             else if(key is not null)
                 result=await store.ReadAuthorizedViewPageAsync(new ViewAuthorization(scope,
                     async(p,ct)=>await Verify(p.Scope,p.MalAccount,p.AccessContext,p.Rows,p.AccessRows,p.Key,p.ReconciliationPending,ct,p.AccessViewRows).ConfigureAwait(false)&&
-                        VerifyMalFrames(p.Rows,p.MalFrames),Current,true,true,RequireWholeView:restricted is not null||wholeView,LatestPreview:latestPreview,RandomSeed:randomSeed,HistoryMode:historyMode,IncludeMalFrames:includeMalFrames),
+                        VerifyMalFrames(p.Rows,p.MalFrames),Current,true,true,RequireWholeView:restricted is not null||wholeView,LatestPreview:latestPreview,RandomSeed:randomSeed,HistoryMode:historyMode,IncludeMalFrames:includeMalFrames,AllowStagedPreview:restricted is null),
                     key,offset,limit,revision,()=>DateTimeOffset.UtcNow,cancel).ConfigureAwait(false);
             else return null;
             cancel.ThrowIfCancellationRequested();

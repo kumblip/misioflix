@@ -10,6 +10,7 @@ internal sealed record ProjectionViewPage(Scope Scope,string Revision,int MalAcc
     IReadOnlyList<ReadProjectionRow> Rows,int? NextOffset,bool ReconciliationPending)
 {
     internal IReadOnlyDictionary<int,string>? MalFrames {get;init;}
+    internal bool PreviewOnly {get;init;}
     // Internal authorization input only; cleared before returning to host.
     [System.Text.Json.Serialization.JsonIgnore]
     internal string? AccessContext {get;init;}
@@ -22,7 +23,7 @@ internal sealed record ProjectionViewPage(Scope Scope,string Revision,int MalAcc
 // every returned row and sensitive reference, and the same request/account/
 // policy through publication. No global or ID-only permission check.
 internal sealed record ViewAuthorization(Scope Scope,
-    Func<ProjectionViewPage,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false,bool RequireAccessRelations=false,bool RequireWholeView=false,bool LatestPreview=false,string? RandomSeed=null,string? HistoryMode=null,bool IncludeMalFrames=false);
+    Func<ProjectionViewPage,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool RequireAccessContext=false,bool RequireAccessRelations=false,bool RequireWholeView=false,bool LatestPreview=false,string? RandomSeed=null,string? HistoryMode=null,bool IncludeMalFrames=false,bool AllowStagedPreview=false);
 
 internal sealed partial class EngineStore
 {
@@ -481,6 +482,10 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
                expectedRevision is null||!(key.StartsWith("library:",StringComparison.Ordinal)||ProposalViewKey(key)))||
            random&&(authorization.LatestPreview||history||!ProposalViewKey(key)||!GuidN(authorization.RandomSeed!))||
            history&&(authorization.LatestPreview||!HistoryModeAllowed(key,authorization.HistoryMode!)))return null;
+        // Only a first page of a real library may use the unsealed cache.
+        // No recommendations, arbitrary IDs, MAL frames or whole views.
+        bool allowPreview=authorization.AllowStagedPreview&&authorization.LatestPreview&&!random&&!history&&
+            !authorization.RequireWholeView&&!authorization.IncludeMalFrames&&key.StartsWith("library:",StringComparison.Ordinal)&&GuidN(key[8..]);
         try
         {
             if(!authorization.StillCurrent())return null;
@@ -488,7 +493,7 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
             using(var db=OpenSliceRead())
             using(var tx=db.BeginTransaction(deferred:true))
             {
-                var captured=ReadSliceStamp(db,tx,scope);
+                var captured=ReadVisibleStamp(db,tx,scope,allowPreview);
                 if(captured is null||expectedRevision is not null&&expectedRevision!=captured.Anchor.Revision)return null;
                 slice=captured;
                 var indexed=ReadViewStamp(db,tx,scope,slice);if(indexed is null)return null;view=indexed;
@@ -497,7 +502,7 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
                 int? next;
                 if(ranked)
                 {
-                    if(SlicePending(slice,at))return null;
+                    if(SlicePending(slice,at)&&!slice.PreviewOnly)return null;
                     rankedIds=random?ReadRandomPreview(db,tx,scope,slice,view,key,limit,authorization.RandomSeed!,cancel):
                         history?ReadHistoryRank(db,tx,scope,view,key,limit,authorization.HistoryMode!):ReadLatestPreview(db,tx,scope,view,key,limit);
                     if(rankedIds is null)return null;
@@ -520,7 +525,7 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
                     next=rows.Count==limit?offset+rows.Count:null;
                 }
                 candidate=new(scope,slice.Anchor.Revision,slice.Anchor.MalAccount,key,offset,rows,next,SlicePending(slice,at))
-                    {AccessViewRows=wholeRows};
+                    {AccessViewRows=wholeRows,PreviewOnly=slice.PreviewOnly};
                 if(authorization.IncludeMalFrames)
                 {
                     if(SlicePending(slice,at)||ReadMalFrames(db,tx,scope,slice,rows) is not { } frames)return null;
@@ -545,7 +550,7 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
             cancel.ThrowIfCancellationRequested();
             using(var db=OpenSliceRead())
             using(var tx=db.BeginTransaction(deferred:true))
-                if(ReadSliceStamp(db,tx,scope)!=slice||ReadViewStamp(db,tx,scope,slice)!=view||
+                if(ReadVisibleStamp(db,tx,scope,allowPreview)!=slice||ReadViewStamp(db,tx,scope,slice)!=view||
                     authorization.RequireAccessContext&&ReadStartupPayload(db,tx,scope,slice.Anchor.Revision)?.Hash!=contextHash||
                     authorization.RequireAccessRelations&&!AccessClosureCurrent(db,tx,scope,candidate.AccessRows,cancel)||
                     authorization.IncludeMalFrames&&(!MalFramesCurrent(db,tx,scope,slice,candidate.Rows,candidate.MalFrames)||
@@ -555,7 +560,7 @@ SELECT p.item,json_extract(s.json,'$.type'),json_type(s.json,'$.date_added'),jso
                         !latestIds.SequenceEqual(rankedIds!)||!AccessClosureCurrent(db,tx,scope,candidate.Rows,cancel))||
                     authorization.RequireWholeView&&(!ReadViewIds(db,tx,scope,slice,view,key,0,SliceRowLimit+1,cancel).SequenceEqual(wholeIds!)||
                     !AccessClosureCurrent(db,tx,scope,candidate.AccessViewRows,cancel)))return null;
-            var latest=clock();if(latest<at||!authorization.StillCurrent()||(ranked||authorization.IncludeMalFrames)&&SlicePending(slice,latest))return null;
+            var latest=clock();if(latest<at||!authorization.StillCurrent()||(ranked||authorization.IncludeMalFrames)&&SlicePending(slice,latest)&&!slice.PreviewOnly)return null;
             cancel.ThrowIfCancellationRequested();
             return candidate with {AccessContext=null,AccessRows=null,AccessViewRows=null,ReconciliationPending=SlicePending(slice,latest)};
         }

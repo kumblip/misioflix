@@ -8,13 +8,13 @@ namespace MisioFlix.United.Development;
 // This is a partial startup response, NEVER a complete United header.
 // Do not insert it into the full-catalog cache as a complete projection.
 internal sealed record ProjectionStartup(Scope Scope,string Revision,int MalAccount,string MetadataJson,
-    IReadOnlyList<ReadProjectionRow> ResumeRows,bool ReconciliationPending,bool ResumeDeferred=false);
+    IReadOnlyList<ReadProjectionRow> ResumeRows,bool ReconciliationPending,bool ResumeDeferred=false,bool PreviewOnly=false);
 // Trusted host must verify current session/policy, every library, rule,
 // private account, every resume entry (including native episode identity,
 // parent and playback rights), and every ACL-sensitive reference in rows.
 // Must also guard publication; this is not a production authorizer.
 internal sealed record StartupAuthorization(Scope Scope,
-    Func<ProjectionStartup,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool MetadataOnly=false);
+    Func<ProjectionStartup,CancellationToken,Task<bool>> VerifyAsync,Func<bool> StillCurrent,bool MetadataOnly=false,bool AllowStagedPreview=false);
 
 internal sealed partial class EngineStore
 {
@@ -236,7 +236,7 @@ CREATE INDEX IF NOT EXISTS united_mal_mapping_lookup ON profile_items(server,pro
             using(var db=OpenSliceRead())
             using(var tx=db.BeginTransaction(deferred:true))
             {
-                var captured=ReadSliceStamp(db,tx,scope);
+                var captured=ReadVisibleStamp(db,tx,scope,authorization.AllowStagedPreview&&!authorization.MetadataOnly);
                 if(captured is null||expectedRevision is not null&&expectedRevision!=captured.Anchor.Revision)return null;
                 stamp=captured;
                 var stored=ReadStartupPayload(db,tx,scope,stamp.Anchor.Revision);
@@ -249,14 +249,14 @@ CREATE INDEX IF NOT EXISTS united_mal_mapping_lookup ON profile_items(server,pro
                     CGet(data,"carouselRules").ValueKind!=JsonValueKind.Object||
                     CGet(data,"resumeHasMore").ValueKind is not (JsonValueKind.True or JsonValueKind.False))
                     return null;
-                if(authorization.MetadataOnly)
+                if(authorization.MetadataOnly||stamp.PreviewOnly)
                 {
                     // Do not load any cached resume row or expose its count,
                     // identity, or existence. Explicitly defer that rail.
                     var safe=JsonNode.Parse(payload)!.AsObject();
                     safe.Remove("resumeItems");safe.Remove("resumeHasMore");
                     candidate=new(scope,stamp.Anchor.Revision,stamp.Anchor.MalAccount,HeaderCanonical(safe),
-                        Array.Empty<ReadProjectionRow>(),SlicePending(stamp,at),true);
+                        Array.Empty<ReadProjectionRow>(),SlicePending(stamp,at),true,stamp.PreviewOnly);
                 }
                 else
                 {
@@ -287,10 +287,10 @@ CREATE INDEX IF NOT EXISTS united_mal_mapping_lookup ON profile_items(server,pro
             using(var db=OpenSliceRead())
             using(var tx=db.BeginTransaction(deferred:true))
             {
-                if(ReadSliceStamp(db,tx,scope)!=stamp)return null;
+                if(ReadVisibleStamp(db,tx,scope,authorization.AllowStagedPreview&&!authorization.MetadataOnly)!=stamp)return null;
                 // Recheck the small fragment, not the full header or archive.
                 if(ReadStartupPayload(db,tx,scope,stamp.Anchor.Revision)?.Hash!=payloadHash)return null;
-                if(!authorization.MetadataOnly&&!AccessClosureCurrent(db,tx,scope,candidate.ResumeRows,cancel))return null;
+                if(!authorization.MetadataOnly&&!stamp.PreviewOnly&&!AccessClosureCurrent(db,tx,scope,candidate.ResumeRows,cancel))return null;
             }
             var latest=clock();if(latest<at||!authorization.StillCurrent())return null;
             cancel.ThrowIfCancellationRequested();

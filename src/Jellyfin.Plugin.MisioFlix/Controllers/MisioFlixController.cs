@@ -757,7 +757,7 @@ public sealed class MisioFlixController : ControllerBase
                 var p=await _catalog.ReadUnitedEngineStartupAsync(Request,input.Revision,cancel,Capture).ConfigureAwait(false);
                 if(p is not null)payload=new{kind="startup",server=p.Scope.Server.ToString("N"),profile=p.Scope.Profile.ToString("N"),
                     revision=p.Revision,malAccount=p.MalAccount,metadataJson=p.MetadataJson,resumeDeferred=p.ResumeDeferred,
-                    reconciliationPending=p.ReconciliationPending,rows=p.ResumeRows.Select(r=>new{id=r.Id.ToString("N"),json=r.Json}).ToArray()};
+                    reconciliationPending=p.ReconciliationPending,previewOnly=p.PreviewOnly,rows=p.ResumeRows.Select(r=>new{id=r.Id.ToString("N"),json=r.Json}).ToArray()};
             }
             else if(input.Kind=="slice"&&input.Key is null&&input.Ids is {Length:>=1 and <=128})
             {
@@ -773,10 +773,10 @@ public sealed class MisioFlixController : ControllerBase
                 int limit=input.Limit??10;
                 var p=await _catalog.ReadUnitedEngineViewAsync(Request,rankKey,0,limit,input.Revision,cancel,Capture,
                     latestPreview:input.Kind=="latest",randomSeed:input.Seed,historyMode:input.Mode,includeMalFrames:input.IncludeMalFrames).ConfigureAwait(false);
-                if(p is not null&&p.NextOffset is null&&!p.ReconciliationPending)
+                if(p is not null&&p.NextOffset is null&&(!p.ReconciliationPending||p.PreviewOnly&&input.Kind=="latest"))
                     payload=new{kind=input.Kind,server=p.Scope.Server.ToString("N"),profile=p.Scope.Profile.ToString("N"),
                         revision=p.Revision,malAccount=p.MalAccount,key=p.Key,offset=0,nextOffset=(int?)null,seed=input.Seed,mode=input.Mode,limit,
-                        reconciliationPending=false,malFrames=p.MalFrames,rows=p.Rows.Select(r=>new{id=r.Id.ToString("N"),json=r.Json}).ToArray()};
+                        reconciliationPending=p.ReconciliationPending,previewOnly=p.PreviewOnly,malFrames=p.MalFrames,rows=p.Rows.Select(r=>new{id=r.Id.ToString("N"),json=r.Json}).ToArray()};
             }
             else if(input.Kind=="view"&&input.Ids is null&&input.Key is {Length:>0 and <=20064} key&&input.Revision is not null)
             {

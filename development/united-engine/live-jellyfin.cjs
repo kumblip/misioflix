@@ -241,14 +241,25 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.deepEqual(prepared.data.checkpointReadiness.privateProjection,{profiles:2,watchlistEntries:0,projectedPlans:0,linkedMalRecords:0,historicalMalProfiles:0});
  assert.deepEqual(prepared.data.checkpointReadiness.historyPreferencesProjection,{profiles:2,historyRecords:0,playbackRoots:0,projectedHistory:0,preferenceRecords:1,supportedCarousels:0,unsupportedCarousels:0});
  const start=await post(partialPath,{kind:'startup'},admin.token,[200,409]);
- let partialReady=false;
+ let partialReady=false,stagedPreviewReady=false;
  if(start.status===200){
-  assert.equal(start.data.profile,admin.id);assert.equal(start.data.reconciliationPending,false);
+  assert.equal(start.data.profile,admin.id);
+  if(start.data.previewOnly){
+   assert.equal(start.data.reconciliationPending,true);assert.equal(start.data.resumeDeferred,true);
+   assert.deepEqual(start.data.rows,[]);assert.ok(!Object.hasOwn(JSON.parse(start.data.metadataJson),'resumeItems'));
+  }else assert.equal(start.data.reconciliationPending,false);
   const latest=await post(partialPath,{kind:'latest',revision:start.data.revision,key:'library:'+compact(a.Id),limit:10},admin.token);
   assert.equal(latest.data.rows.length,10);
   assert.ok(latest.data.rows.every(r=>JSON.parse(r.json).title.startsWith('MF Fixture A ')));
-  partialReady=true;
-  console.log('MF_LIVE_PARTIAL '+JSON.stringify({startup:start.seconds,latest:latest.seconds,count:latest.data.rows.length}));
+  assert.equal(!!latest.data.previewOnly,!!start.data.previewOnly);
+  assert.equal(latest.data.reconciliationPending,start.data.reconciliationPending);
+  partialReady=!start.data.previewOnly;stagedPreviewReady=!!start.data.previewOnly;
+  if(stagedPreviewReady){
+   const afterPreview=stagedAudit();assert.ok(afterPreview.every(x=>x.checkpoints===0));
+   await post(partialPath,{kind:'slice',revision:start.data.revision,ids:[latest.data.rows[0].id]},admin.token,[409]);
+   await post(partialPath,{kind:'latest',revision:start.data.revision,key:'library:'+compact(a.Id),limit:10},limited.token,[409]);
+  }
+  console.log('MF_LIVE_PARTIAL '+JSON.stringify({startup:start.seconds,latest:latest.seconds,count:latest.data.rows.length,stagedPreviewReady,authoritative:partialReady}));
  }else{
   assert.ok(!start.data?.rows&&!start.data?.metadataJson,'409 exposed a private fragment');
   // Do not synthesize checkpoints or write a v2 seal from a v1 snapshot.
@@ -274,6 +285,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
   const fallback=await sync(admin,server,null,{startup:true,acceptGzip:true,label:'safe-full-fallback'});
   verifyTitles(fallback.state,['A','B']);
  }
+ assert.ok(stagedPreviewReady||partialReady,'real prepared catalogue must support bounded live-authorized startup and first library page');
  // Observe the actual durable native ingress, never insert a synthetic event.
  function journal(id){
   return JSON.parse(execFileSync('sudo',['python3','-c',[
@@ -1037,6 +1049,6 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  ].join('\n'),process.env.MF_LIVE_WORK,server,limited.id],{encoding:'utf8'}));
  assert.deepEqual(retiredAudit,{retired:1,state:[0,1],active:1,checkpoints:0});
  console.log('MF_LIVE_NATIVE_REGISTRY '+JSON.stringify({...retiredAudit,manifestCurrent:true,authoritative:false}));
- console.log('MF_LIVE_COMPLETE '+JSON.stringify({partialReady,strictPartial:process.env.MF_REQUIRE_LIVE_PARTIAL==='1'}));
+ console.log('MF_LIVE_COMPLETE '+JSON.stringify({partialReady,stagedPreviewReady,strictPartial:process.env.MF_REQUIRE_LIVE_PARTIAL==='1'}));
  if(!partialReady&&process.env.MF_REQUIRE_LIVE_PARTIAL==='1')throw Error('F.4c release gate: live bounded partial producer not integrated');
 })().then(()=>{scenarioComplete=true;},error=>{console.error(error.stack||error.message);process.exitCode=1;}).finally(()=>clearTimeout(scenarioDeadline));

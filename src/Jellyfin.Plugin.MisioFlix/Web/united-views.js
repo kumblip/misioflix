@@ -111,7 +111,9 @@
   function partialShelf(startup,page,scope,limit=10){
     if(startup?.kind!=='startup'||!['view','latest'].includes(page?.kind)||startup.revision!==page.revision||
       startup.server!==page.server||startup.profile!==page.profile||startup.malAccount!==page.malAccount||
-      startup.reconciliationPending||page.reconciliationPending||page.key!=='library:'+scope||
+      (startup.reconciliationPending||page.reconciliationPending)&&
+        !(startup.previewOnly===true&&page.previewOnly===true&&startup.reconciliationPending&&page.reconciliationPending&&page.kind==='latest')||
+      page.key!=='library:'+scope||
       page.offset!==0||page.nextOffset!==null||!Array.isArray(page.rows)||page.rows.length>128||
       !Number.isInteger(limit)||limit<1||limit>25||!startup.metadata)return undefined;
     const h=startup.metadata,byId=new Map(page.rows.map(r=>[r.id,r]));

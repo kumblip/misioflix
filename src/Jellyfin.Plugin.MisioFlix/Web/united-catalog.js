@@ -956,6 +956,11 @@
           (!expectedRevision||p.revision===expectedRevision)&&Number.isSafeInteger(p.malAccount)&&p.malAccount>=0&&
           typeof p.reconciliationPending==='boolean'&&Array.isArray(p.rows)&&p.rows.length<=PARTIAL_ROWS,
           'Invalid authorized United partial response');
+        const previewOnly=p.previewOnly===true;
+        need((p.previewOnly===undefined||typeof p.previewOnly==='boolean')&&(!previewOnly||
+          p.reconciliationPending&&!includeMalFrames&&(kind==='startup'&&p.resumeDeferred===true||
+            kind==='latest'&&/^library:[0-9a-f]{32}$/.test(viewKey))),
+          'Invalid United provisional preview');
         let metadata=null,expectedIds=ids,bytes=0;
         if(kind==='startup'){
           need(typeof p.metadataJson==='string'&&typeof p.resumeDeferred==='boolean','Invalid United startup metadata');
@@ -977,7 +982,7 @@
           }
         }
         if(['view','latest','random','history'].includes(kind)){
-          need(p.key===viewKey&&p.offset===0&&p.nextOffset===null&&!p.reconciliationPending&&
+          need(p.key===viewKey&&p.offset===0&&p.nextOffset===null&&(!p.reconciliationPending||previewOnly)&&
             (kind==='view'||p.rows.length<=rankLimit&&(p.limit===undefined?rankLimit===10:p.limit===rankLimit))&&
             (kind!=='random'||p.seed===seed)&&(kind!=='history'||p.mode===mode),'Incomplete United partial view');
           expectedIds=p.rows.map(r=>r?.id);
@@ -1015,7 +1020,7 @@
         need(current()&&!controller.signal.aborted,'United partial session superseded');
         // Not a full projection: no ready()/coverage or writes to full cache.
         return frozen({kind,server:scope.server,profile:scope.profile,revision:p.revision,malAccount:p.malAccount,
-          metadata,rows,...(includeMalFrames?{malFrames}:{}),...(['view','latest','random','history'].includes(kind)?{key:viewKey,offset:0,nextOffset:null}:{}),...(['latest','random','history'].includes(kind)?{limit:rankLimit,seed,mode}: {}),resumeDeferred:kind==='startup'?p.resumeDeferred:false,reconciliationPending:p.reconciliationPending});
+          metadata,rows,...(includeMalFrames?{malFrames}:{}),...(['view','latest','random','history'].includes(kind)?{key:viewKey,offset:0,nextOffset:null}:{}),...(['latest','random','history'].includes(kind)?{limit:rankLimit,seed,mode}: {}),resumeDeferred:kind==='startup'?p.resumeDeferred:false,reconciliationPending:p.reconciliationPending,...(previewOnly?{previewOnly:true}:{})});
       }finally{controllers.delete(controller);}
     }
     return Object.freeze({startup:(revision=null)=>read('startup',null,revision),

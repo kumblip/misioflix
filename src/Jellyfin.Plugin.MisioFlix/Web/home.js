@@ -502,7 +502,7 @@
     if(!partialCurrent(state))return null;
     if(!state.partialStart){
       const reader=state.partial;
-      state.partialStart=reader.startup().then(p=>partialCurrent(state)&&state.partial===reader&&!p.reconciliationPending?p:null).catch(error=>{
+      state.partialStart=reader.startup().then(p=>partialCurrent(state)&&state.partial===reader&&(!p.reconciliationPending||p.previewOnly===true)?p:null).catch(error=>{
         if(/^HTTP (401|403)$/.test(error.message))throw error;
         return null;
       });

@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS united_read_anchor(
 """;
     private sealed record ReadAnchor(string Revision,long Generation,long Cursor,long SharedGeneration,int Count,
         int MalAccount,long? NextCheck,string EvidenceHash);
-    private sealed record SliceStamp(State Private,State Shared,ReadAnchor Anchor);
+    private sealed record SliceStamp(State Private,State Shared,ReadAnchor Anchor,bool PreviewOnly=false);
     private static string ReadAnchorHash(Scope scope,ReadAnchor anchor)=>
         ProjectionRowCodec.Hash(scope.S+"\n"+scope.P+"\n"+JsonSerializer.Serialize(anchor));
 
@@ -91,8 +91,34 @@ CREATE TABLE IF NOT EXISTS united_read_anchor(
            ReadAnchorHash(scope,anchor)!=r.GetString(8))return null;
         return new(state,shared,anchor);
     }
+    // A prepared v1 snapshot can support a bounded, live-authorized preview
+    // without proving journal continuity. This descriptor is read-only and
+    // never written as an anchor, seal, checkpoint or prepared state.
+    private static SliceStamp? ReadPreviewStamp(SqliteConnection db,SqliteTransaction tx,Scope scope)
+    {
+        if(scope.IsShared||RetiredScope(db,tx,scope))return null;
+        var state=Read(db,tx,scope);var shared=Read(db,tx,scope.Shared);
+        static bool Staged(State s)=>!s.Prepared&&s.Generation==0&&s.Cursor==0&&s.Gap&&
+            s.GapReason is (int)GapReason.Initial or (int)GapReason.Restart or (int)GapReason.ProjectionReset;
+        if(!Staged(state)||!Staged(shared))return null;
+        using(var table=Command(db,tx,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='united_read_anchor'"))
+            if(table.ExecuteScalar() is not null)
+            {
+                using var anchor=Command(db,tx,"SELECT 1 FROM united_read_anchor WHERE server=$s AND profile=$p",Args(scope));
+                if(anchor.ExecuteScalar() is not null)return null;
+            }
+        using var c=Command(db,tx,"SELECT revision,row_count,json_extract(header_json,'$.malAccount') FROM profiles WHERE server=$s AND profile=$p",Args(scope));
+        using var r=c.ExecuteReader();
+        if(!r.Read()||r.IsDBNull(2))return null;
+        var revision=r.GetString(0);int count=r.GetInt32(1),account=r.GetInt32(2);
+        if(!IsViewHash(revision)||count<0||count>FullProjectionCodec.MaxRows||account<0)return null;
+        return new(state,shared,new(revision,state.Generation,state.Cursor,state.SharedGeneration,count,account,null,""),true);
+    }
+    private static SliceStamp? ReadVisibleStamp(SqliteConnection db,SqliteTransaction tx,Scope scope,bool allowPreview)
+        =>ReadSliceStamp(db,tx,scope)??(allowPreview?ReadPreviewStamp(db,tx,scope):null);
+
     private static bool SlicePending(SliceStamp stamp,DateTimeOffset now)
-        =>stamp.Private.Head!=stamp.Private.Cursor||stamp.Shared.Head!=stamp.Shared.Cursor||
+        =>stamp.PreviewOnly||stamp.Private.Head!=stamp.Private.Cursor||stamp.Shared.Head!=stamp.Shared.Cursor||
           stamp.Private.SharedGeneration!=stamp.Shared.Generation||
           stamp.Anchor.NextCheck is long ms&&ms<=now.ToUnixTimeMilliseconds();
 
