@@ -65,3 +65,6 @@ Jeżeli zweryfikowana poprawka dotyczy tylko planu lub natywnej oceny, nagłówe
 
 ## Odświeżanie tylko zainteresowanych widoków prywatnych
 Przy scaleniach zmian United wykorzystujemy istniejące domeny watchlist/membership. Zwinięta lista Do obejrzenia nie odczytuje całego indeksu po niezwiązanej zmianie oceny/metadanych; jej stan nadal odświeża się po zmianie planu, zakresu, nagłówka albo nieznanym typie zdarzenia. Rozwinięta lista zachowuje dotychczasowe odświeżanie kart. Kontynuuj oglądanie reaguje również na zmianę danych produkcji już obecnej na liście, bez wymogu zmiany nagłówka. Nie zmieniono transportu ani danych użytkownika.
+
+## Etap 6a – usuwanie starej ścieżki listy Do obejrzenia
+Usunięto prywatny cache listy (pięciominutowa retencja, obietnice, stare liczniki) oraz dawną kolejkę łączenia listy z propozycjami. Lista i propozycje korzystają z tej samej autoryzowanej generacji United; odczyt gotowości zwiniętego nagłówka pozostaje niezależny. Usunięto też nieużywaną funkcję fetchCurrentCatalog i nieużywany walidator starego odświeżania MAL. United i jego adapter są wymaganymi zależnościami Home; bez nich nie uruchamiamy drugiego katalogu. Zachowano odpowiedzi 410 dla starych klientów oraz natywne ścieżki potrzebne dla bibliotek i autoryzacji.

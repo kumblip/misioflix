@@ -1,19 +1,25 @@
 'use strict';
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const U=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-catalog.js'),V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js');
 const js=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/home.js','utf8');
-const a=js.indexOf('  let watchlistCache=null'),b=js.indexOf('  async function changeWatchlist',a);
-const id='a'.repeat(32);let token='u1',scope='server1-user1-token1',now=100000,calls=0;
-const ctx={owner:token,epoch:1,currentToken:()=>token,registryIdentity:()=>scope,validId:s=>/^[a-f0-9]{32}$/.test(s),compactId:s=>s,Date:class extends Date{static now(){return now;}},request:async()=>{calls++;return {[id]:'2026-12-01T10:00:00Z'};}};
-vm.createContext(ctx);vm.runInContext(js.slice(a,b)+'\nthis.read=loadWatchlist;this.invalidate=()=>{watchlistCache=null};this.metrics=()=>({...watchlistReadMetrics});',ctx);
+const id=n=>n.toString(16).padStart(32,'0'),server=id(1),profile=id(2),lib=id(3),x=id(4),y=id(5);
+const header={schemaVersion:1,server,profile,malAccount:0,languageRevision:'1',coverage:['media'],libraries:[{id:lib,name:'Movies',category:'movies'}]};
+const rows=[{id:x,type:'Movie',title:'A',library_ids:[lib],plannedAt:'2026-01-01T10:00:00Z'},{id:y,type:'Movie',title:'B',library_ids:[lib],plannedAt:'2026-02-01T10:00:00Z'}];
+const entries=new Map(rows.map(row=>{const json=JSON.stringify(row);return [row.id,{id:row.id,json,hash:U.sha256(json)}];}));
+const headerJson=JSON.stringify(header),revision=U.sha256(U.manifest(U.sha256(headerJson),entries));
+const packet={schemaVersion:1,mode:'full',baseRevision:null,revision,headerJson,count:rows.length,changed:[...entries.values()],removed:[]};
+let calls=0,token='A',scope='server:A',wait;
+const store=U.create({getSession:()=>({server,profile,session:token}),transport:async()=>{calls++;return packet;},requireCoverage:['media']});
+const view=V.create(store);
+const ctx={owner:token,currentToken:()=>token,registryIdentity:()=>scope,validId:s=>/^[a-f0-9]{32}$/.test(s),compactId:s=>s,unitedRead:async(path,method)=>{assert.equal(path,'/home/watchlist');await store.open();if(wait)await wait;return view.read(path,method);}};
+const a=js.indexOf('  let watchlistShelf=null;'),b=js.indexOf('  async function changeWatchlist',a);
+assert(a>0&&b>a);vm.createContext(ctx);vm.runInContext(js.slice(a,b)+'\nthis.read=loadWatchlist;',ctx);
 (async()=>{
- const results=await Promise.all([ctx.read(),ctx.read()]);assert.equal(calls,1);assert.equal(results[0][0],id);assert.equal(results[1][0],id);
- now+=5000;ctx.epoch++;await ctx.read();assert.equal(calls,1);
- now+=20000;await ctx.read();assert.equal(calls,1); // same view keeps prior semantics
- ctx.epoch++;await ctx.read();assert.equal(calls,1); // retained across ordinary navigation
- now+=300001;ctx.epoch++;await ctx.read();assert.equal(calls,2); // freshness expired across views
- await ctx.read(true);assert.equal(calls,3); // explicit refresh
- scope='server2-user1-token1';await ctx.read();assert.equal(calls,4); // same token but different server
- ctx.invalidate();await ctx.read();assert.equal(calls,5);
- assert.equal(ctx.metrics().joined,1);assert.equal(ctx.metrics().hits,3);
- console.log('PASS 259: joined read, 5 min cross-view reuse, expiry, explicit refresh, server scope, invalidation');
+ const lists=await Promise.all(Array.from({length:8},()=>ctx.read()));for(const list of lists)assert.deepEqual(Array.from(list),[y,x]);assert.equal(calls,1);
+ store.patchConfirmed({rows:[{...store.get(y),plannedAt:undefined}],domains:['watchlist']});
+ assert.deepEqual(Array.from(await ctx.read()),[x]);assert.equal(calls,1,'confirmed edit must use same catalog, no legacy cache');
+ let release;wait=new Promise(r=>release=r);const old=ctx.read();await new Promise(r=>setImmediate(r));scope='server:B';release();await assert.rejects(old,/Zmieniono użytkownika/);
+ token='B';await assert.rejects(ctx.read(),/Zmieniono użytkownika/);
+ assert(!js.includes('let watchlistCache')&&!js.includes('beginStartupWatchlist'));
+ console.log('PASS watchlist: one authenticated generation, concurrent consumers, immediate edit, stale scope rejected');
 })().catch(e=>{console.error(e);process.exitCode=1;});

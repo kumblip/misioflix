@@ -868,8 +868,6 @@ public sealed class MisioFlixController : ControllerBase
         return StatusCode(410,new {error="Stary katalog wycofany — użyj United"});
     }
 
-    private static bool ValidStartupMalKnown(Dictionary<int,string>? known) => known is null ||
-        (known.Count <= 20000 && known.All(x => x.Key > 0 && x.Value is not null && x.Value.Length == 64));
     public sealed record StartupMalRefreshRequest(int KnownMalAccount = 0, Dictionary<int,string>? KnownMal = null);
     [HttpGet("api/home/startup-mal")]
     [Authorize]
