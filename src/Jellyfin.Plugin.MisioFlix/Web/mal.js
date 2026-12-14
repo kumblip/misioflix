@@ -101,7 +101,6 @@
     }
     return {account:packet.account,versions,changed:changedIds.size>0,changedIds:[...changedIds]};
   };
-  function loadIndex(uid){return indexState(uid).entries;}
   function storeIndex(uid,entries,full=false){try{const key=indexKey(uid);if(key)localStorage.setItem(key,JSON.stringify({at:Date.now(),entries,full}));}catch{}}
   function loadBindings(uid){try{const key=mappingKey(uid);return key?JSON.parse(localStorage.getItem(key)||'{}')||{}:{};}catch{return {};}}
   function rememberBinding(uid,id,malId){

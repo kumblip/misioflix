@@ -33,10 +33,14 @@ class LanguageFlags126(unittest.TestCase):
         self.assertRegex(self.controller,r'HttpGet\("api/language-flags"\)\]\s*\[Authorize\]')
         self.assertIn('AuthenticatedUserAsync(caller, cancel)', self.service)
         self.assertIn('requestedSet.Contains(id)',self.service)
-        self.assertIn('ParentId={id:N}&Recursive=true&IncludeItemTypes=Episode',self.service)
+        self.assertNotIn('CalculateLanguageFlagsAsync',self.service)
+        native=self.service.split('internal async Task<LanguageFlagIndexStatus> RefreshLanguageFlagsNativeAsync',1)[1].split('private sealed class TrackAvailability',1)[0]
+        for term in ('_library.GetItemList(new InternalItemsQuery','_mediaSources.GetStaticMediaSources(item, false)','ep.SeasonId','ep.SeriesId','Parent(parentId).Merge(flags)','incomplete.Add(parentId.ToString("N"))'):
+            self.assertIn(term,native)
         self.assertIn('LanguageFlagsCache',self.service)
         self.assertIn('verified.RootElement',self.service) # permission check precedes global cached flags
-        self.assertIn('maxEpisodes = 30000',self.service)
+        self.assertIn('Limit = 50001',native)
+        self.assertIn('items.Length > 50000',native)
 
     def test_independent_embedded_assets(self):
         for filename in ('language-flags.js','language-flags.css'):
