@@ -425,7 +425,10 @@
         if(event.kind!=='local')applyUnitedMal(state);
         if(typeof startupWatchlistForCatalog==='function'){const startup=startupWatchlistForCatalog();if(startup)finishStartupWatchlist(startup,state.views.watchlist());}
       }finally{unitedApplying=false;}
+      // A bounded first page is only a displayed page, never a catalogue generation.
+      if(homeRoot?.isConnected&&isCurrent(epoch))for(const row of rows.values())reconcileUnitedFirstPage(row,state);
       if((event.kind==='delta'||state.wasReady)&&(event.changed.length||event.removed.length||event.headerChanged||state.pendingIds?.size||state.pendingHeader))queueUnitedViewUpdate(state,event);
+      else if(!state.wasReady&&ownRegistryCurrent()&&!accessMatchesRegistry({libraries:store.header().libraries},ownRegistryCurrent().rows))void loadLibraries(epoch,true);
       if(!state.wasReady||event.changed.length||event.removed.length||event.headerChanged)window.dispatchEvent(new CustomEvent('misioflix-united-generation',{detail:{changed:event.changed,removed:event.removed,headerChanged:event.headerChanged,kind:event.kind,domains:event.domains}}));state.wasReady=true;
     });
     return state;
@@ -787,7 +790,7 @@
       }
       return data;
     } catch(error) {
-      if(!signal?.aborted&&sameRequestSession())globalThis.window?.MisioFlixDiagnosticSession?.apiError();
+      if(!signal?.aborted&&sameRequestSession()&&!(error.message==='HTTP 409'&&path.includes('&unitedPage=true')))globalThis.window?.MisioFlixDiagnosticSession?.apiError();
       throw error;
     } finally { headerEnd?.();window.clearTimeout(timeout);signal?.removeEventListener('abort',cancel); }
   }
@@ -2263,7 +2266,8 @@
     return row;
   }
   function acceptShelfResponse(row,data,mode,start){
-    if(typeof rememberInitialShelf==='function'&&!row.restoringInitialShelf)rememberInitialShelf(row,data,mode,start);
+    row.unitedPagePending=data?.unitedPage===true;
+    if(typeof rememberInitialShelf==='function'&&!row.restoringInitialShelf&&!row.unitedPagePending)rememberInitialShelf(row,data,mode,start);
     row.loaded=true;if(row.section.style)row.section.style.minHeight="";row.rail?.clear();row.scroll.replaceChildren();
     const list=Array.isArray(data?.items)?data.items:[];
     if(mode==='recent')list.forEach(item=>{const card=historyCard(item);row.rail?.record(card,item,mode);row.scroll.appendChild(card);});
@@ -2276,6 +2280,57 @@
     syncShelfSort(row);if(row.syncScroll!==undefined){row.scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}
     if(!row.scroll.childElementCount)
       row.scroll.appendChild(own('p','mf-home-empty',mode==='recent'?'Brak historii oglądania w tej karuzeli.':mode==='finish'?'Brak rozpoczętych seriali z potwierdzoną liczbą pozostałych odcinków.':'Brak pozycji w tej bibliotece.'));
+  }
+
+  // Only a new, not-yet-restored session can take the bounded read path.
+  // A suspended or dirty generation must use the existing full verification.
+  function unitedFirstPageState(){
+    const u=typeof unitedRuntime==='function'?unitedRuntime():null;
+    return u&&!u.unsupported&&!u.expired&&!u.wasReady&&!u.dirty&&!u.verifyNext&&!u.store.ready()?u:null;
+  }
+  let unitedPageActive=0;
+  const unitedPageQueue=[];
+  function drainUnitedPages(){
+    while(unitedPageActive<3&&unitedPageQueue.length){
+      const task=unitedPageQueue.shift();unitedPageActive++;
+      Promise.resolve().then(task.read).then(task.resolve,task.reject).finally(()=>{unitedPageActive--;drainUnitedPages();});
+    }
+  }
+  function queueUnitedPage(read){
+    return new Promise((resolve,reject)=>{unitedPageQueue.push({read,resolve,reject});drainUnitedPages();});
+  }
+  function unitedLatestEligible(row){
+    return !row.filtered&&validId(row.lib.id)&&['movies','series','mixed','anime'].includes(row.lib.category);
+  }
+  function reconcileUnitedFirstPage(row,state){
+    if(!row.unitedPagePending||row.busy||!row.loaded||row.mode!=='latest'||!row.section.isConnected||!state?.store.ready()||state.dirty)return;
+    const data=state.views.read('/home/shelf?libraryId='+encodeURIComponent(row.lib.id)+'&mode=latest&startIndex=0&limit='+SHELF_LIMIT);
+    if(!data)return;
+    row.syncScroll=row.scroll.scrollLeft;acceptShelfResponse(row,data,'latest',0);
+  }
+  async function readUnitedFirstPage(row,path,serial){
+    const state=unitedFirstPageState();
+    if(!state)return request(path);
+    const mutation=startupSyncMutation,identity=registryIdentity();
+    const current=()=>isCurrent(serial)&&row.section.isConnected&&identity===registryIdentity()&&mutation===startupSyncMutation;
+    return queueUnitedPage(async()=>{
+      if(!current())return;
+      if(unitedFirstPageState()!==state)return request(path);
+      let page;
+      try{page=await requestUnshared(path+'&unitedPage=true');}
+      catch(error){
+        if(!current())return;
+        if(!/^HTTP (400|404|409)$/.test(error.message))throw error;
+        return request(path);
+      }
+      if(!current())return;
+      if(unitedFirstPageState()!==state)return request(path);
+      const items=page?.items;
+      if(compactId(page?.libraryId)!==compactId(row.lib.id)||page?.mode!=='latest'||page.startIndex!==0||
+        !Array.isArray(items)||items.length>SHELF_LIMIT||items.some(x=>!validId(x?.id)||!['Movie','Series'].includes(x.type))||
+        new Set(items.map(x=>compactId(x.id))).size!==items.length||page.nextStartIndex!==items.length||typeof page.hasMore!=='boolean'||page.hasMore&&items.length!==SHELF_LIMIT)return request(path);
+      return {...page,unitedPage:true};
+    });
   }
 
   // Shared authentication and /Views scope for visible first-page carousels.
@@ -2293,6 +2348,12 @@
     const filtered=selected.filter(row=>row.filtered);
     for(const row of filtered)void loadShelf(row,'latest',true);
     selected=selected.filter(row=>!row.filtered);
+    // Do not let a batch wait for full hydration when individual bounded pages
+    // can render independently. The normal warm batch remains unchanged.
+    if(unitedFirstPageState()){
+      for(const row of selected)void loadShelf(row,'latest',true);
+      return;
+    }
     const batched=selected.filter(row=>!row.busy&&row.lib.id!=='collections');
     if(batched.length<2){
       for(const row of selected)void loadShelf(row,'latest',true);
@@ -2350,8 +2411,10 @@
           row.historyRows=entries.filter(entry=>Array.isArray(entry.libraryIds)&&entry.libraryIds.some(id=>compactId(id)===lib));
         }
         data=await historyCardPage(row.historyRows,start,reset?SHELF_LIMIT:SHELF_MORE_LIMIT,()=>isCurrent(serial)&&row.section.isConnected,row.lib.id);
-      }else data=await request(endpoint+
-        `mode=${mode}&startIndex=${start}&limit=${mode==='random'?RANDOM_LIMIT:(reset?SHELF_LIMIT:SHELF_MORE_LIMIT)}`+(mode==='random'&&row.unitedShuffle?'&shuffle=1':''));
+      }else {
+        const path=endpoint+`mode=${mode}&startIndex=${start}&limit=${mode==='random'?RANDOM_LIMIT:(reset?SHELF_LIMIT:SHELF_MORE_LIMIT)}`+(mode==='random'&&row.unitedShuffle?'&shuffle=1':'');
+        data=reset&&start===0&&mode==='latest'&&unitedLatestEligible(row)?await readUnitedFirstPage(row,path,serial):await request(path);
+      }
       return data;
   }
   async function loadShelf(row,mode,reset){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.loadShelf');try{
@@ -2360,13 +2423,22 @@
     if(row.busy||!homeRoot?.isConnected||!row.section.isConnected)return;
     const serial=epoch;
     row.busy=true;row.unitedShuffle=reset&&row.loaded&&mode==='random';
-    const start=reset?0:row.offset;
+    let start=reset?0:row.offset;
     if(reset){
       row.rail?.clear();row.scroll.replaceChildren(own('p','mf-home-empty','Ładowanie…'));
       row.scroll.scrollLeft=0;
     }
     setShelfSortBusy(row,true);
     try{
+      // Before appending anything, rebase a bounded page on the authorized
+      // full generation. A different order cannot cause duplicated/skipped tiles.
+      if(!reset&&row.unitedPagePending){
+        const first=await request('/home/shelf?libraryId='+encodeURIComponent(row.lib.id)+'&mode=latest&startIndex=0&limit='+SHELF_LIMIT);
+        if(!isCurrent(serial)||!row.section.isConnected)return;
+        row.syncScroll=row.scroll.scrollLeft;acceptShelfResponse(row,first,'latest',0);
+        if(!row.hasMore)return;
+        start=row.offset;
+      }
       const data=await fetchShelfData(row,mode,start,reset,serial);if(!data)return;
       if(!isCurrent(serial)||!row.section.isConnected)return;
       const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('carouselRender');
@@ -2394,6 +2466,7 @@
       else row.scroll.appendChild(msg);
     }finally{
       row.busy=false;row.unitedShuffle=false;setShelfSortBusy(row,false);
+      if(isCurrent(serial)&&row.section.isConnected&&row.unitedPagePending)reconcileUnitedFirstPage(row,unitedRuntime());
       if(mode==='recent')globalThis.window?.MisioFlixPaintSearchHistory?.();
     }
   }finally{mfPerfEnd243?.();}}
@@ -5516,7 +5589,10 @@
     if(previous&&u?.store.ready()&&!u.dirty&&accessMatchesRegistry({libraries:u.store.header().libraries},previous.rows))return previous.rows;
     if(registryPending?.identity===identity)return registryPending.promise;
     const pending={identity,promise:null};
-    pending.promise=request('/home/libraries').then(raw=>{
+    // This small native directory is already authorized by Jellyfin. On the
+    // first view it must not wait behind the full catalogue download.
+    const directory=unitedFirstPageState()?requestUnshared('/home/libraries'):request('/home/libraries');
+    pending.promise=directory.then(raw=>{
       const list=libraryRegistryRows(raw);
       if(identity!==registryIdentity()||owner!==currentToken()||registryPending!==pending)throw Error('Zmieniono sesję Jellyfin');
       const old=ownRegistryCurrent(),signature=JSON.stringify(list);
