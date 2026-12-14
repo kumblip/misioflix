@@ -276,6 +276,7 @@ public sealed partial class MisioFlixCatalogService
             NfoWatcherCoverage? watcherCoverage=null;
             SharedNativeMetadataAudit? nativeMetadata=null;
             PreparationCoverageSummary? coverage=null;FinalPreparationAudit? finalAudit=null;CheckpointPublicationGate? publicationGate=null;
+            bool publicationBaselineCaptured=false;
             int recheckedPolicies=0,recheckedFamilies=0,recheckedListings=0;
             int finalExternalFiles=0,finalLanguageRecords=0;bool finalExternalChecked=false;
             int replayFullPages=0,replayLightPages=0,replayTargetedPages=0;
@@ -427,6 +428,7 @@ public sealed partial class MisioFlixCatalogService
                     nfoConsumption=staged.Receipts.Select(r=>r.Projection!.Nfo).ToList();
                     resumeOutputs=staged.Receipts.Select(r=>r.Projection!.ResumeOutput??throw new IOException("United projected resume differs from observed output")).ToList();
                     coverage=staged.Coverage;finalAudit=staged.Audit;publicationGate=staged.PublicationGate;
+                    publicationBaselineCaptured=staged.PublicationBaselineCaptured;
                 }
                 catch(Exception ex) when(ex is not OperationCanceledException){sharedFamilyError=PreparationFailure(ex);complete=false;}
             }
@@ -589,6 +591,10 @@ public sealed partial class MisioFlixCatalogService
                         profiles=resumeOutputs.Count,sourceRows=resumeOutputs.Sum(x=>x.SourceRows),
                         visibleRows=resumeOutputs.Sum(x=>x.VisibleRows),hiddenRows=resumeOutputs.Sum(x=>x.HiddenRows),
                         excludedRows=resumeOutputs.Sum(x=>x.ExcludedRows)
+                    },
+                    publicationBaseline=!complete||publicationGate is null?null:new
+                    {
+                        captured=publicationBaselineCaptured,profiles=publicationGate.Profiles,authoritative=false
                     },
                     publicationGate=!complete||publicationGate is null?null:new
                     {

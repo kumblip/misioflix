@@ -603,6 +603,8 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  console.log('MF_LIVE_NATIVE_FAMILY_RECHECK '+JSON.stringify(readiness.nativeFamilyRecheck));
  assert.deepEqual(readiness.accessPolicyRecheck,{profiles:2,rechecked:true});
  console.log('MF_LIVE_ACCESS_POLICY_RECHECK '+JSON.stringify(readiness.accessPolicyRecheck));
+ assert.deepEqual(readiness.publicationBaseline,{captured:true,profiles:2,authoritative:false});
+ console.log('MF_LIVE_PUBLICATION_BASELINE '+JSON.stringify(readiness.publicationBaseline));
  const publicationGate=readiness.publicationGate;
  assert.deepEqual(publicationGate,{status:'blocked',manifestCurrent:true,publicationAllowed:false,profiles:globalFamily.profiles,
      fingerprint:finalAudit.fingerprint,blockers:readiness.blockers});
@@ -945,6 +947,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  },30000);
  const retiredPrepared=(await prepareStable('retired native profile')).data;
  assert.equal(retiredPrepared.profiles,1);
+ assert.deepEqual(retiredPrepared.checkpointReadiness.publicationBaseline,{captured:true,profiles:1,authoritative:false});
  assert.equal(retiredPrepared.checkpointReadiness.publicationGate.profiles,1);
  assert.equal(retiredPrepared.checkpointReadiness.nativeListingRecheck.profiles,1);
  assert.equal(retiredPrepared.checkpointReadiness.nativeListingRecheck.rechecked,true);

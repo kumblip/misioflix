@@ -16,6 +16,8 @@ internal sealed record FinalPreparationManifest(int Version,Guid Server,State Sh
 internal sealed record FinalPreparationAudit(int Profiles,int FamilyNodes,int MetadataRecords,int ExternalEdges,int FolderChecks,
     long PrivateEdges,int Blockers,string Fingerprint,NfoDeliveryAudit? NfoDelivery=null);
 internal sealed record CheckpointPublicationGate(string Status,bool ManifestCurrent,bool PublicationAllowed,int Profiles,string? Fingerprint,string[] Blockers);
+internal sealed record PreparedPublicationBaseline(string ManifestFingerprint,FullServerBatch Batch);
+internal sealed record PreparedPublicationInspection(CheckpointPublicationGate Gate,PreparedPublicationBaseline? Baseline);
 
 internal sealed partial class EngineStore
 {
@@ -192,6 +194,35 @@ internal sealed partial class EngineStore
            coverage.Rows<0||coverage.SourceDigests!=11L*profiles.Count||!ValidPublicationBlockers(coverage.Blockers))
             return false;
         return true;
+    }
+
+    // Capture the exact current preparation manifest and the complete CAS
+    // batch in the SAME snapshot. This is diagnostic/baseline data only.
+    internal PreparedPublicationInspection CapturePreparedPublication(Guid server,IReadOnlyCollection<Guid> profiles,CancellationToken cancel=default)
+    {
+        cancel.ThrowIfCancellationRequested();
+        using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+        return CapturePreparedPublication(db,tx,server,profiles,cancel);
+    }
+    internal static PreparedPublicationInspection CapturePreparedPublication(SqliteConnection db,SqliteTransaction tx,
+        Guid server,IReadOnlyCollection<Guid> profiles,CancellationToken cancel)
+    {
+        var gate=InspectCheckpointPublication(db,tx,server,profiles,cancel);
+        if(!gate.ManifestCurrent||gate.Fingerprint is not { } fingerprint||!ReceiptHash(fingerprint))
+            return new(gate,null);
+        var batch=CaptureFullServer(db,tx,server,profiles,cancel);
+        if(batch is null)return new(gate,null);
+        return new(gate,new(fingerprint,batch));
+    }
+    // Never interpret current as allowed. The guard is reevaluated in the
+    // actual writer transaction, not trusted from a previous inspection.
+    internal static CommitResult? CheckPreparedPublicationGate(PreparedPublicationBaseline baseline,CheckpointPublicationGate gate)
+    {
+        if(!gate.ManifestCurrent||gate.Fingerprint!=baseline.ManifestFingerprint||gate.Profiles!=baseline.Batch.Profiles.Count)
+            return CommitResult.Superseded;
+        if(!gate.PublicationAllowed||gate.Status!="ready"||gate.Blockers is null||gate.Blockers.Length!=0)
+            return CommitResult.Ineligible;
+        return null;
     }
 
     internal CheckpointPublicationGate InspectCheckpointPublication(Guid server,IReadOnlyCollection<Guid> profiles,CancellationToken cancel=default)

@@ -275,9 +275,16 @@ internal sealed partial class EngineStore
         CancellationToken cancel=default)
     {
         cancel.ThrowIfCancellationRequested();
+        using var db=Open();using var tx=db.BeginTransaction(deferred:true);
+        return CaptureFullServer(db,tx,server,profiles,cancel);
+    }
+
+    private static FullServerBatch? CaptureFullServer(SqliteConnection db,SqliteTransaction tx,Guid server,
+        IReadOnlyCollection<Guid> profiles,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
         if(server==Guid.Empty||profiles.Count is <1 or >FullServerProfileLimit||
            profiles.Any(p=>p==Guid.Empty)||profiles.Distinct().Count()!=profiles.Count)return null;
-        using var db=Open();using var tx=db.BeginTransaction(deferred:true);
         var sharedScope=new Scope(server,Guid.Empty);
         // Unknown scopes are refused rather than registered by this reader.
         bool Registered(Scope scope)
@@ -304,6 +311,27 @@ internal sealed partial class EngineStore
     // become visible together, or none do. Ordinary single-scope APIs remain.
     internal CommitResult ReconcileFullServer(FullServerObservation observation,Func<DateTimeOffset> clock,
         Func<bool> stillCurrent,CancellationToken cancel=default)
+        =>ReconcileFullServerCore(observation,clock,stillCurrent,cancel,null);
+
+    // Host-facing staged path: a matching baseline is NOT source authority.
+    // The independently produced observations and a durable gate permitting
+    // publication are both required. Current preparation manifests deny it.
+    internal CommitResult ReconcilePreparedServer(PreparedPublicationBaseline baseline,FullServerObservation observation,
+        Func<DateTimeOffset> clock,Func<bool> stillCurrent,CancellationToken cancel=default)
+    {
+        ArgumentNullException.ThrowIfNull(clock);ArgumentNullException.ThrowIfNull(stillCurrent);
+        cancel.ThrowIfCancellationRequested();
+        if(baseline is null||observation is null||!ReferenceEquals(baseline.Batch,observation.Batch)||
+           !ReceiptHash(baseline.ManifestFingerprint))return CommitResult.Ineligible;
+        var server=baseline.Batch.Shared.Scope.Server;
+        var profiles=baseline.Batch.Profiles.Select(x=>x.Scope.Profile).ToArray();
+        return ReconcileFullServerCore(observation,clock,stillCurrent,cancel,(db,tx)=>
+            CheckPreparedPublicationGate(baseline,InspectCheckpointPublication(db,tx,server,profiles,cancel)));
+    }
+
+    private CommitResult ReconcileFullServerCore(FullServerObservation observation,Func<DateTimeOffset> clock,
+        Func<bool> stillCurrent,CancellationToken cancel,
+        Func<SqliteConnection,SqliteTransaction,CommitResult?>? publicationPrecondition)
     {
         ArgumentNullException.ThrowIfNull(clock);ArgumentNullException.ThrowIfNull(stillCurrent);
         cancel.ThrowIfCancellationRequested();
@@ -326,7 +354,10 @@ internal sealed partial class EngineStore
             CheckFullObservation(stillCurrent,cancel);
             using(var db=Open())
             using(var tx=db.BeginTransaction(deferred:true))
+            {
                 if(!Matches(db,tx))return CommitResult.Superseded;
+                if(publicationPrecondition?.Invoke(db,tx) is CommitResult refused)return refused;
+            }
             var at=clock();long bytes=0;
             var drafts=new List<(Batch Batch,FullProfileDraft Draft)>();
             foreach(var input in inputs.OrderBy(p=>p.Sources.Batch.Scope.Profile))
@@ -343,6 +374,7 @@ internal sealed partial class EngineStore
             using(var tx=db.BeginTransaction(deferred:false))
             {
                 if(!Matches(db,tx))return CommitResult.Superseded;
+                if(publicationPrecondition?.Invoke(db,tx) is CommitResult refused)return refused;
                 CheckFullObservation(stillCurrent,cancel);
                 var prepared=new Prepared([new(DeltaKind.Reset,shared.Scope.Server)],FullCheckpoints(observation.Shared),
                     observation.Shared.Fingerprints,observation.Shared.Dependencies);

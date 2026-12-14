@@ -149,6 +149,22 @@ internal static class FullReconciliationTests
         }
         long CheckpointCount()=>long.Parse(Scalar("SELECT count(*) FROM united_source_checkpoint WHERE server='"+serverA.S+"'"));
         var captured=CaptureServer();var cBefore=store.GetState(serverA);var dBefore=store.GetState(serverB);var globalBefore=store.GetState(serverA.Shared);
+        var baseline=new PreparedPublicationBaseline(new string('a',64),captured.Batch);
+        var deniedGate=new CheckpointPublicationGate("blocked",true,false,2,baseline.ManifestFingerprint,EngineStore.UnprovenPublicationDomains.ToArray());
+        Check(EngineStore.CheckPreparedPublicationGate(baseline,deniedGate)==CommitResult.Ineligible&&
+            EngineStore.CheckPreparedPublicationGate(baseline,deniedGate with{PublicationAllowed=true})==CommitResult.Ineligible,
+            "current staging cannot authorize publication even with a fabricated allow bit");
+        Check(EngineStore.CheckPreparedPublicationGate(baseline,deniedGate with{Fingerprint=new string('b',64)})==CommitResult.Superseded&&
+            EngineStore.CheckPreparedPublicationGate(baseline,deniedGate with{Profiles=1})==CommitResult.Superseded,
+            "publication baseline binds exact manifest and profile count");
+        Check(store.CapturePreparedPublication(serverA.Server,[serverA.Profile,serverB.Profile]).Baseline is null,
+            "no publication baseline without a durable verified manifest");
+        int preparedClockCalls=0;
+        Check(store.ReconcilePreparedServer(baseline,captured,()=>{preparedClockCalls++;return now;},()=>true)==CommitResult.Superseded&&
+            preparedClockCalls==0&&CheckpointCount()==0&&store.GetState(serverA.Shared)==globalBefore,
+            "staged writer refuses missing manifest before drafting or writing");
+        Check(store.ReconcilePreparedServer(baseline,CaptureServer(),()=>now,()=>true)==CommitResult.Ineligible&&CheckpointCount()==0,
+            "staged writer refuses substituted batch");
         Check(captured.Batch.Shared.Base.Gap&&captured.Batch.Profiles.Count==2&&store.Capture(serverA,true) is null,
             "server capture includes all private states behind shared gap");
         Check(store.CaptureFullServer(serverA.Server,[serverA.Profile,serverA.Profile]) is null&&store.CaptureFullServer(serverA.Server,[Guid.NewGuid()]) is null,

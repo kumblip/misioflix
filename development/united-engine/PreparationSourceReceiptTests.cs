@@ -201,6 +201,9 @@ internal static class PreparationSourceReceiptTests
             "explicit native registry reconciliation retires extra scope");
         Check(!store.InspectCheckpointPublication(a.Server,registry).Blockers.Contains("publication-profile-registry-changed"),
             "retired scope no longer blocks active registry comparison");
+        var staleCapture=store.CapturePreparedPublication(a.Server,registry);
+        Check(staleCapture.Baseline is null&&!staleCapture.Gate.ManifestCurrent&&!staleCapture.Gate.PublicationAllowed,
+            "invalid manifest cannot yield a staged publication baseline");
         Check(Scalar("SELECT count(*) FROM united_source_checkpoint")==0,"publication gate creates no authoritative checkpoint");
         var empty=SharedFamilyInventory.Create(a.Shared,0,[])!;
         int stageCalls=0;
