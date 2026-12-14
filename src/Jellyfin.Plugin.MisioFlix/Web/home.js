@@ -5508,9 +5508,8 @@
       if(!homePreferencesReady)throw Error('Nie udało się odczytać preferencji');
       // Keep canonical synchronization in flight; each visible saved page can
       // complete independently, without being persisted as a complete pool.
-      const pending=getRecommendationCatalog();
       if(typeof startEarlyProposalPages==='function')startEarlyProposalPages(area,alive);
-      const data=await pending;
+      const data=await getRecommendationCatalog();
       if(!alive())return;
       if(recommendationWatchMode!=='all'&&watchIndexFresh())await refreshRecommendationWatchStatuses(true);
       if(!alive())return;
@@ -6519,6 +6518,7 @@
       return;
     }
     if(owner!==token||identityChanged||homeRoot&&homeViewIdentity!==identityNow){
+      if(typeof clearEarlyProposalPages==='function')clearEarlyProposalPages();
       retainUnitedHomeOrder();
       closeLegend();closeGenrePicker();
       owner=token;epoch++;historyIndexCache=null;watchlistCache=null;carouselFactsCache=null;clearFinishFacts();watchlistShelf=null;
@@ -6528,6 +6528,7 @@
       homeRoot?.remove();homeRoot=null;homeHost=null;discoveryRefs=null;collectionsPage=null;collectionsLoad.requestId++;for(const r of rows.values())r.rail?.clear();rows.clear();resumeData={items:[],hidden:[]};librariesCache=[];
     }
     if(homeRoot && homeRoot.isConnected && homeHost===host){syncCollectionsPage();maybeOpenLinkedGenre();return;}
+    if(typeof clearEarlyProposalPages==='function')clearEarlyProposalPages();
     for(const r of rows.values())r.rail?.clear();for(const r of recommendationRows.values())r.rail?.clear();
     homeRoot?.remove();
     window.MisioFlixDiagnosticSession?.homeMounted?.('0.4.143.0');
