@@ -273,6 +273,7 @@ public sealed partial class MisioFlixCatalogService
             SharedNativeMetadataAudit? nativeMetadata=null;
             PreparationCoverageSummary? coverage=null;FinalPreparationAudit? finalAudit=null;CheckpointPublicationGate? publicationGate=null;
             int recheckedPolicies=0,recheckedFamilies=0,recheckedListings=0;
+            int replayFullPages=0,replayLightPages=0,replayTargetedPages=0;
             if(complete)
             {
                 try
@@ -359,6 +360,7 @@ public sealed partial class MisioFlixCatalogService
                     var repeatedResume=new Dictionary<Guid,NativeResumeEvidence>();
                     var repeatedFamilies=new Dictionary<Guid,NativeFamilyEvidence>();
                     var repeatedListings=new Dictionary<Guid,NativeListingEvidence>();
+                    var replayShared=new UnitedSharedInput();
                     foreach(var profile in profiles)
                     {
                         cancel.ThrowIfCancellationRequested();
@@ -377,7 +379,8 @@ public sealed partial class MisioFlixCatalogService
                         repeatedFamilies.Add(profile,await ReadUnitedNativeFamilyAsync(origin,auth,new(server,profile),
                             familyShapes[profile],cancel).ConfigureAwait(false));
                         if(!current())throw new IOException("United private source observation superseded");
-                        repeatedListings.Add(profile,await ReadUnitedNativeListingAsync(origin,auth,new(server,profile),listingShapes[profile],cancel).ConfigureAwait(false));
+                        repeatedListings.Add(profile,await ReadUnitedNativeListingAsync(origin,auth,new(server,profile),listingShapes[profile],replayShared,cancel).ConfigureAwait(false));
+                        replayShared.Reuse=true;
                     }
                     var resumeVisibility=await RecheckUnitedResumeVisibilityAsync(server,profiles,cancel).ConfigureAwait(false);
                     var repeatedMalLinks=new Dictionary<Guid,MalLinkObservation>();
@@ -398,6 +401,7 @@ public sealed partial class MisioFlixCatalogService
                     if(!current())throw new IOException("United private source observation superseded");
                     var staged=await store.StageSharedFamilyAsync(inventory,externalInventory,expected,results.ToDictionary(x=>x.Profile,x=>x.Revision!),current,cancel,nativeFields,repeatedFields,watcherCoverage,resumeVisibility,repeatedResume,repeatedMalLinks,repeatedPolicies,repeatedFamilies,repeatedListings,coreFields).ConfigureAwait(false);
                     recheckedPolicies=repeatedPolicies.Count;recheckedFamilies=repeatedFamilies.Count;recheckedListings=repeatedListings.Count;
+                    replayFullPages=replayShared.FullPages;replayLightPages=replayShared.LightPages;replayTargetedPages=replayShared.TargetedPages;
                     foreach(var receipt in staged.Receipts)
                         privateConsumption.Add(receipt.Consumption??throw new IOException("United private consumption receipt missing or superseded"));
                     sharedFamily=staged.Family;privateDependencies=staged.Private;sharedExternal=staged.External;
@@ -513,7 +517,8 @@ public sealed partial class MisioFlixCatalogService
                     nativeListingRecheck=sharedFamily is null?null:new
                     {
                         profiles=recheckedListings,
-                        rechecked=complete&&recheckedListings==profiles.Length
+                        rechecked=complete&&recheckedListings==profiles.Length,
+                        fullPages=replayFullPages,lightPages=replayLightPages,targetedPages=replayTargetedPages
                     },
                     nativeFamilyRecheck=sharedFamily is null?null:new
                     {

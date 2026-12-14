@@ -590,7 +590,10 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  ].join('\n'),process.env.MF_LIVE_WORK,server],{encoding:'utf8'}));
  assert.deepEqual(finalStored,{fingerprint:finalAudit.fingerprint,profiles:globalFamily.profiles,blockers:readiness.blockers});
  console.log('MF_LIVE_FINAL_PREPARATION '+JSON.stringify(finalAudit));
- assert.deepEqual(readiness.nativeListingRecheck,{profiles:2,rechecked:true});
+ assert.equal(readiness.nativeListingRecheck.profiles,2);
+ assert.equal(readiness.nativeListingRecheck.rechecked,true);
+ assert.ok(readiness.nativeListingRecheck.fullPages>0&&readiness.nativeListingRecheck.lightPages>0,
+   'fresh independent replay must exercise both native transport shapes');
  console.log('MF_LIVE_NATIVE_LISTING_RECHECK '+JSON.stringify(readiness.nativeListingRecheck));
  assert.deepEqual(readiness.nativeFamilyRecheck,{profiles:2,rechecked:true});
  console.log('MF_LIVE_NATIVE_FAMILY_RECHECK '+JSON.stringify(readiness.nativeFamilyRecheck));
@@ -935,7 +938,10 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  const retiredPrepared=(await prepareStable('retired native profile')).data;
  assert.equal(retiredPrepared.profiles,1);
  assert.equal(retiredPrepared.checkpointReadiness.publicationGate.profiles,1);
- assert.deepEqual(retiredPrepared.checkpointReadiness.nativeListingRecheck,{profiles:1,rechecked:true});
+ assert.equal(retiredPrepared.checkpointReadiness.nativeListingRecheck.profiles,1);
+ assert.equal(retiredPrepared.checkpointReadiness.nativeListingRecheck.rechecked,true);
+ assert.ok(retiredPrepared.checkpointReadiness.nativeListingRecheck.fullPages>0);
+ assert.equal(retiredPrepared.checkpointReadiness.nativeListingRecheck.lightPages,0);
  assert.deepEqual(retiredPrepared.checkpointReadiness.nativeFamilyRecheck,{profiles:1,rechecked:true});
  assert.deepEqual(retiredPrepared.checkpointReadiness.accessPolicyRecheck,{profiles:1,rechecked:true});
  assert.equal(retiredPrepared.checkpointReadiness.publicationGate.publicationAllowed,false);
