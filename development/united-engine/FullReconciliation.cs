@@ -398,7 +398,7 @@ internal sealed partial class EngineStore
 
     private CommitResult ReconcileFullServerCore(FullServerObservation observation,Func<DateTimeOffset> clock,
         Func<bool> stillCurrent,CancellationToken cancel,
-        Func<SqliteConnection,SqliteTransaction,CommitResult?>? publicationPrecondition)
+        Func<SqliteConnection,SqliteTransaction,FullServerObservation,CommitResult?>? publicationPrecondition)
     {
         ArgumentNullException.ThrowIfNull(clock);ArgumentNullException.ThrowIfNull(stillCurrent);
         cancel.ThrowIfCancellationRequested();
@@ -418,6 +418,7 @@ internal sealed partial class EngineStore
         inputs=inputs.Select(p=>p with{Sources=FreezeFullSource(p.Sources),
             Rows=p.Rows.ToArray(),PendingUnknowns=p.PendingUnknowns.ToDictionary(x=>x.Key,x=>x.Value)}).ToArray();
         if(!ValidFullSources(sharedSource)||inputs.Any(p=>!ValidFullSources(p.Sources)))return CommitResult.Ineligible;
+        var frozenObservation=new FullServerObservation(new(shared,capturedProfiles),sharedSource,inputs);
         bool RegistryMatches(SqliteConnection db,SqliteTransaction tx)=>FullServerRegistryMatches(db,tx,shared.Scope.Server,
             capturedProfiles.Select(b=>b.Scope.Profile),cancel);
         bool Matches(SqliteConnection db,SqliteTransaction tx)=>RegistryMatches(db,tx)&&SameBatch(db,tx,shared)&&capturedProfiles.All(b=>SameBatch(db,tx,b));
@@ -428,7 +429,7 @@ internal sealed partial class EngineStore
             using(var tx=db.BeginTransaction(deferred:true))
             {
                 if(!Matches(db,tx))return CommitResult.Superseded;
-                if(publicationPrecondition?.Invoke(db,tx) is CommitResult refused)return refused;
+                if(publicationPrecondition?.Invoke(db,tx,frozenObservation) is CommitResult refused)return refused;
             }
             var at=clock();long bytes=0;
             var drafts=new List<(Batch Batch,FullProfileDraft Draft)>();
@@ -446,7 +447,7 @@ internal sealed partial class EngineStore
             using(var tx=db.BeginTransaction(deferred:false))
             {
                 if(!Matches(db,tx))return CommitResult.Superseded;
-                if(publicationPrecondition?.Invoke(db,tx) is CommitResult refused)return refused;
+                if(publicationPrecondition?.Invoke(db,tx,frozenObservation) is CommitResult refused)return refused;
                 CheckFullObservation(stillCurrent,cancel);
                 var prepared=new Prepared([new(DeltaKind.Reset,shared.Scope.Server)],FullCheckpoints(sharedSource),
                     sharedSource.Fingerprints,sharedSource.Dependencies);

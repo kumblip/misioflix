@@ -300,7 +300,7 @@ internal sealed partial class EngineStore
            !ReceiptHash(baseline.ManifestFingerprint))return CommitResult.Ineligible;
         var server=baseline.Batch.Shared.Scope.Server;
         var profiles=baseline.Batch.Profiles.Select(x=>x.Scope.Profile).ToArray();
-        return ReconcileFullServerCore(observation,clock,stillCurrent,cancel,(db,tx)=>
+        return ReconcileFullServerCore(observation,clock,stillCurrent,cancel,(db,tx,frozenObservation)=>
         {
             var refused=CheckPreparedPublicationGate(baseline,InspectCheckpointPublication(db,tx,server,profiles,cancel));
             if(refused is not null)return refused;
@@ -310,7 +310,7 @@ internal sealed partial class EngineStore
                 ("$s",server.ToString("N")),("$h",baseline.ManifestFingerprint));
             if(c.ExecuteScalar() is not string raw||ReceiptDigest(raw)!=baseline.ManifestFingerprint||
                JsonSerializer.Deserialize<FinalPreparationManifest>(raw) is not { } manifest||
-               !VerifyPreparedCandidateReplay(manifest,observation,replay,cancel))return CommitResult.Ineligible;
+               !VerifyPreparedCandidateReplay(manifest,frozenObservation,replay,cancel))return CommitResult.Ineligible;
             return null;
         });
     }

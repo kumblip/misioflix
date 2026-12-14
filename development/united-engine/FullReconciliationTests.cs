@@ -278,19 +278,19 @@ internal static class FullReconciliationTests
         // A successful SQL statement is not proof of correct durable
         // material. Mutate the earlier/shared write from a late trigger
         // without changing counts or the recorded revision.
-        Sql("CREATE TRIGGER corrupt_full_checkpoint AFTER INSERT ON profile_validation WHEN NEW.server='"+serverA.S+
+        Sql("CREATE TRIGGER corrupt_full_checkpoint AFTER UPDATE ON profile_validation WHEN NEW.server='"+serverA.S+
             "' AND NEW.profile='"+replacing.Batch.Profiles[1].Scope.P+"' BEGIN UPDATE united_source_checkpoint SET fingerprint='"+new string('e',64)+
             "' WHERE server=NEW.server AND scope='"+serverA.Shared.P+"' AND domain=1; END;");
         failed=false;try{store.ReconcileFullServer(replacing,()=>now,()=>true);}catch(InvalidDataException){failed=true;}
         Sql("DROP TRIGGER corrupt_full_checkpoint");
         Check(failed&&PreviousGenerationIntact(),"late same-count checkpoint substitution rolls back all scopes");
-        Sql("CREATE TRIGGER corrupt_full_row AFTER INSERT ON profile_validation WHEN NEW.server='"+serverA.S+
+        Sql("CREATE TRIGGER corrupt_full_row AFTER UPDATE ON profile_validation WHEN NEW.server='"+serverA.S+
             "' AND NEW.profile='"+replacing.Batch.Profiles[1].Scope.P+"' BEGIN UPDATE profile_items SET personal_json=json_set(personal_json,'$.card.progress',99) WHERE server=NEW.server AND profile='"+
             replacing.Batch.Profiles[0].Scope.P+"' AND item='"+movie.ToString("N")+"'; END;");
         failed=false;try{store.ReconcileFullServer(replacing,()=>now,()=>true);}catch(InvalidDataException){failed=true;}
         Sql("DROP TRIGGER corrupt_full_row");
         Check(failed&&PreviousGenerationIntact(),"late personal payload substitution with unchanged row hash rolls back all scopes");
-        Sql("CREATE TRIGGER corrupt_full_dependency AFTER INSERT ON profile_validation WHEN NEW.server='"+serverA.S+
+        Sql("CREATE TRIGGER corrupt_full_dependency AFTER UPDATE ON profile_validation WHEN NEW.server='"+serverA.S+
             "' AND NEW.profile='"+replacing.Batch.Profiles[1].Scope.P+"' BEGIN UPDATE united_dependency SET dependent_id='"+root.ToString("N")+
             "' WHERE server=NEW.server AND scope='"+serverA.Shared.P+"'; END;");
         failed=false;try{store.ReconcileFullServer(replacing,()=>now,()=>true);}catch(InvalidDataException){failed=true;}

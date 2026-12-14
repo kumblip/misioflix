@@ -160,7 +160,8 @@ internal static class PreparationSourceReceiptTests
         Check(ProjectionDigest(a)!=withView,"same-count view payload change invalidates projection seal");
         Sql($"DELETE FROM profile_carousel_views WHERE server='{a.S}' AND profile='{a.P}'");
         Check(ProjectionDigest(a)==projectionHash,"removed test view restores projection seal");
-        var index=EngineStore.MergePublicationIndices([new FingerprintEdit(Domain.Metadata,movie,movie,hash)],[],default);
+        var index=EngineStore.MergePublicationIndices([new FingerprintEdit(Domain.Metadata,movie,movie,hash)],
+            [new DependencyEdit(DependencyKind.Family,movie,movie,false)],default);
         var candidate=EngineStore.SealPublicationCandidate(a.Shared,index,new object[]{new{source=hash,present=false}},default);
         var changedCandidate=EngineStore.SealPublicationCandidate(a.Shared,index,new object[]{new{source=hash,present=true}},default);
         Check(candidate.Fingerprint!=changedCandidate.Fingerprint,"candidate seal retains unresolved source material");
@@ -185,7 +186,8 @@ internal static class PreparationSourceReceiptTests
         Check(!EngineStore.VerifyPreparedCandidateReplay(replayManifest,replayObservation,[replays[0],replays[1],replays[1]],default),"duplicate replay cannot replace another profile");
         Check(!EngineStore.VerifyPreparedCandidateReplay(replayManifest,replayObservation,[replays[0] with{SourceKeys=[new{source=hash,present=true}]},replays[1],replays[2]],default),"same-count unresolved key change refuses writer material");
         Check(!EngineStore.VerifyPreparedCandidateReplay(replayManifest,replayObservation with{Shared=Full(replayBatch.Shared,emptyIndex)},replays,default),"writer cannot omit staged fingerprint");
-        var extraIndex=EngineStore.MergePublicationIndices(index.Fingerprints.Append(new(Domain.Language,movie,movie,rev)),[],default);
+        Check(!EngineStore.VerifyPreparedCandidateReplay(replayManifest,replayObservation with{Shared=Full(replayBatch.Shared,index with{Dependencies=[]})},replays,default),"writer cannot omit staged dependency");
+        var extraIndex=EngineStore.MergePublicationIndices(index.Fingerprints.Append(new(Domain.Language,movie,movie,rev)),index.Dependencies,default);
         Check(EngineStore.VerifyPreparedCandidateReplay(replayManifest,replayObservation with{Shared=Full(replayBatch.Shared,extraIndex)},replays,default),"independent complete producer may add extra verified indices");
         Check(EngineStore.ValidPublicationManifest(gateManifest,a.Server,registry),"publication gate validates bounded manifest shape");
         Check(!EngineStore.ValidPublicationManifest(gateManifest with{Version=1},a.Server,registry),"publication gate rejects legacy unbound manifest");
