@@ -171,4 +171,21 @@ function verifyTitles(state,allowed,forbidden=[]){
  const actualPlan=V.create(planStore).read('/home/watchlist');
  assert.deepEqual(Object.keys(actualPlan),[plannedId]);assert.equal(Date.parse(actualPlan[plannedId]),Date.parse(Object.values(readyList.data.items)[0]));
  console.log('MF_CLEAN_LIVE_STARTUP_PRIVATE '+JSON.stringify({resumeSeconds:nativeResume.seconds,resumeRows:nativeResume.data.items.length,readySeconds:readyList.seconds,plannedRows:Object.keys(actualPlan).length,isolated:true}));
+ // Verify actual server deltas after a private change, not just a synthetic packet.
+ const secondBefore=await sync(limited,server,null,{fresh:true,label:'private-before'});
+ const changedId=compact(list[6].Id);
+ const rating=await post('/MisioFlix/api/item/'+changedId+'/rating',{rating:8},admin.token);
+ assert.equal(rating.data.rating,8);
+ const changedPlan=await post('/MisioFlix/api/home/watchlist/'+plannedId,{planned:false},admin.token);
+ assert.equal(changedPlan.data.planned,false);
+ const delta=await sync(admin,server,withPlan.state,{label:'private-delta'});
+ assert.equal(delta.reply.data.mode,'delta');assert.ok(delta.reply.data.changed.length>0&&delta.reply.data.changed.length<delta.state.entries.size);
+ assert.equal(delta.state.entries.get(changedId).row.card.userRating,8);
+ assert.equal(delta.state.entries.get(plannedId).row.plannedAt,undefined);
+ const otherAfter=await sync(limited,server,secondBefore.state,{label:'private-other'});
+ assert.equal(otherAfter.state.revision,secondBefore.state.revision,'private mutation affected another profile');
+ const fresh=await sync(admin,server,null,{fresh:true,label:'private-full-reference'});
+ assert.equal(fresh.state.revision,delta.state.revision,'delta differs from complete projection');
+ console.log('MF_CLEAN_LIVE_DELTA '+JSON.stringify({rows:delta.state.entries.size,changed:delta.reply.data.changed.length,seconds:delta.reply.seconds,bytes:delta.reply.bytes,fullSeconds:fresh.reply.seconds,fullBytes:fresh.reply.bytes,otherUnchanged:true}));
+ await require('./live-home.cjs')({origin,username,password,server,admin});
 })().catch(error=>{console.error(error.stack||error.message);process.exit(1);});

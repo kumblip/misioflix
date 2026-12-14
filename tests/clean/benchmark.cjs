@@ -93,6 +93,24 @@ const server=http.createServer((req,res)=>{
    t=performance.now();const newWatch=newViews.read('/home/recommendation-watch-status?ids='+ids.join(',')),watchAfter=(performance.now()-t)/1000;
    check(JSON.stringify(oldWatch)===JSON.stringify(newWatch),'scoped watch mismatch');
    const scoped={selected:ids.length,facts:{before:factsBefore,after:factsAfter},history:{before:historyBefore,after:historyAfter},watch:{before:watchBefore,after:watchAfter}};
+   // Actual IndexedDB transaction: a one-record private update must not
+   // write the shared technical record or other user's rows.
+   const k=a.changed[0].id,oldRow=JSON.parse(a.changed[0].json),row={...oldRow,rating:6};
+   const json=JSON.stringify(row),replacement={id:k,json,hash:U.sha256(json)};
+   const entries=new Map(a.changed.map(r=>[r.id,r]));entries.set(k,replacement);
+   const rev=U.sha256(U.manifest(U.sha256(a.headerJson),entries));
+   const delta={schemaVersion:1,mode:'delta',baseRevision:a.revision,revision:rev,headerJson:'',count:n,changed:[replacement],removed:[]};
+   const full={...a,revision:rev,changed:[...entries.values()]};
+   const operations=[],put=IDBObjectStore.prototype.put,del=IDBObjectStore.prototype.delete;
+   IDBObjectStore.prototype.put=function(value,...args){operations.push({op:'put',store:this.name});return put.call(this,value,...args);};
+   IDBObjectStore.prototype.delete=function(value){operations.push({op:'delete',store:this.name});return del.call(this,value);};
+   let deltaSeconds;
+   try{t=performance.now();await next.writeDelta(key,a.revision,delta,20000000,()=>full);deltaSeconds=(performance.now()-t)/1000;}
+   finally{IDBObjectStore.prototype.put=put;IDBObjectStore.prototype.delete=del;}
+   check(operations.filter(x=>x.op==='put'&&x.store==='rows').length===1,'private delta rewrote rows');
+   check(!operations.some(x=>x.store==='shared'),'private delta touched shared metadata');
+   const deltaRead=await next.read(key);check(deltaRead.revision===rev&&deltaRead.changed.find(x=>x.id===k).json===json,'disk delta mismatch');
+   const incremental={seconds:deltaSeconds,rows:n,changed:1,operations};
    const privatePacket=await next.read(otherKey),privateData=await U.decode(privatePacket,null,other);
    check(privateData.entries.size===8000&&[...privateData.entries.values()].every(r=>r.row.rating===9),'profile mix');
    let failed=false;try{await U.decode(privatePacket,null,scope)}catch{failed=true}check(failed,'wrong profile accepted');
@@ -100,7 +118,7 @@ const server=http.createServer((req,res)=>{
    const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(name,1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
    await new Promise((resolve,reject)=>{const t=db.transaction(['rows','shared'],'readwrite'),rows=t.objectStore('rows'),shared=t.objectStore('shared'),r=rows.get([key,a.changed[0].id]);r.onsuccess=()=>shared.delete(r.result.sharedKey);t.oncomplete=resolve;t.onerror=()=>reject(t.error);});
    db.close();failed=false;try{await next.read(key)}catch{failed=true}check(failed,'missing shared data accepted');
-   return {rows:n,otherRows:8000,secureContext:isSecureContext,webCrypto:!!crypto.subtle,before:[first,fourth],after:[second,third],reopen:{latency:latency/1000,sequential,parallel},scoped};
+   return {rows:n,otherRows:8000,secureContext:isSecureContext,webCrypto:!!crypto.subtle,before:[first,fourth],after:[second,third],reopen:{latency:latency/1000,sequential,parallel},scoped,incremental};
   });
   assert.equal(result.secureContext,false);
   assert.equal(result.webCrypto,false);

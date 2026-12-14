@@ -50,3 +50,6 @@ Po autoryzacji pełnego katalogu odłączone, poprawnie załadowane plakaty z pi
 
 ## Do obejrzenia – gotowa zwinięta karuzela
 Na zimnym uruchomieniu istniejący /home/watchlist/ready może wcześniej odsłonić nagłówek własnej listy. Nie importuje MAL, nie hydratuje kart i nie zastępuje pełnego autoryzowanego wyniku. Niegotowy lub spóźniony wynik jest ignorowany, zmiana profilu/mutacja anuluje zastosowanie wyniku, a błąd synchronizacji usuwa tymczasowy nagłówek. Po rozwinięciu działa dotychczasowy odczyt kart. Test rzeczywistego Jellyfin sprawdza zapisaną pozycję planu, zgodność z United, izolację drugiego konta i brak dostępu bez autoryzacji.
+
+## Pełna strona i aktualizacje przyrostowe
+CI uruchamia natywną stronę Jellyfin z wstrzykniętymi zasobami w Chromium (390×844, CPU ×4, opóźnienie 0,040 s, 5 Mb/s). Oddzielny świeży kontekst ma sesję logowania, ale nie bazę IndexedDB; mierzymy pierwsze kafelki, rzeczywisty plakat i pełne kontrolki karuzeli. To emulacja, nie fizyczny telefon. Test prywatnej mutacji porównuje odpowiedź delta z pełnym katalogiem i niezmienionym drugim profilem. W rzeczywistym IndexedDB test liczy operacje zapisu pojedynczej prywatnej zmiany. Dekoder łączy ustalanie zmienionych rekordów z istniejącą pętlą budżetu; wszystkie kontrole relacji, skrótów i formatu pozostają.

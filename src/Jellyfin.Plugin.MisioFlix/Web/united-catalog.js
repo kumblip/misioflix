@@ -150,7 +150,10 @@
     }
     recordsEnd();const relationsEnd=phase("decodeRelations");
     need(entries.size===packet.count&&entries.size<=MAX_ROWS,'United count mismatch');
-    let bytes=6*headerJson.length;for(const e of entries.values())bytes+=6*e.json.length+1024;
+    // Account for changes during the existing budget traversal. Keep the
+    // canonical Map order and all relation/manifest validation unchanged.
+    const changed=[],removed=[];let bytes=6*headerJson.length;
+    for(const [id,e] of entries){bytes+=6*e.json.length+1024;if(baseline?.entries.get(id)?.hash!==e.hash)changed.push(id);}
     need(bytes<=MAX_BYTES,'United data budget exceeded');checkRelations(entries,ids);
     if(header.carouselNextCheck!==undefined)need(Number.isSafeInteger(header.carouselNextCheck)&&header.carouselNextCheck>=0,'Invalid United carousel deadline');
     if(header.carouselIndex!==undefined){
@@ -162,7 +165,6 @@
     carouselEnd();const manifestEnd=phase("decodeManifest");
     need(await digest(manifest(headerHash,entries))===packet.revision,'United manifest checksum mismatch');
     manifestEnd();
-    const changed=[],removed=[];for(const [id,e] of entries)if(baseline?.entries.get(id)?.hash!==e.hash)changed.push(id);
     if(baseline)for(const id of baseline.entries.keys())if(!entries.has(id))removed.push(id);
     return {revision:packet.revision,header,headerHash,headerJson,entries,bytes,changed,removed,carouselOrder:null,carouselViews:external.views};
   }
