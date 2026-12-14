@@ -88,6 +88,8 @@ public sealed partial class MisioFlixCatalogService
             "United shared family or NFO candidates changed"=>"shared-observation-changed",
             "United shared external source changed"=>"shared-external-changed",
             "United final external source changed"=>"final-external-changed",
+            "United final external configuration changed"=>"final-external-configuration-changed",
+            "United final external language changed"=>"final-external-language-changed",
             "United final external NFO coverage differs"=>"final-external-changed",
             "United native resume recheck superseded"=>"native-resume-recheck-superseded",
             "United private source observation superseded"=>"private-source-superseded",

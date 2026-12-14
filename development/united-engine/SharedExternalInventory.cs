@@ -28,9 +28,16 @@ internal sealed record SharedExternalInventory(Scope Scope,string FamilyFingerpr
         cancel.ThrowIfCancellationRequested();
         if(observation is null||!Scope.IsShared||Scope.Server==Guid.Empty||observation.Scope!=Scope||
            !Hash(Fingerprint)||observation.InventoryFingerprint!=Fingerprint||
-           !Hash(observation.Configuration)||observation.Configuration!=Configuration||
-           observation.Language!=Language||observation.Files is null||observation.Files.Count>Limit)
+           observation.Files is null||observation.Files.Count>Limit)
             throw new InvalidDataException("United final external source changed");
+        // The native configuration producer uses hexadecimal text; the
+        // shared inventory and private receipts store it in lowercase.
+        // Compare the same 256-bit value, without relaxing hash validation.
+        var configuration=observation.Configuration?.ToLowerInvariant();
+        if(!Hash(configuration)||configuration!=Configuration)
+            throw new InvalidDataException("United final external configuration changed");
+        if(observation.Language!=Language)
+            throw new InvalidDataException("United final external language changed");
         var expected=new Dictionary<string,string?>(StringComparer.Ordinal);
         foreach(var edge in Edges)
         {

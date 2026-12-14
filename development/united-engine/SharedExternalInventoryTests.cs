@@ -23,6 +23,9 @@ internal static class SharedExternalInventoryTests
         var final=new FinalExternalObservation(scope,first.Fingerprint,H('f'),language,finalFiles);
         first.VerifyFinalObservation(final,default);
         first.VerifyFinalObservation(final with{Files=finalFiles.Reverse().ToArray()},default);
+        first.VerifyFinalObservation(final with{Configuration=H('F')},default);
+        Check(Refused(()=>first.VerifyFinalObservation(final with{Configuration=H('G')},default)),
+            "invalid hexadecimal configuration rejected even after normalization");
         Check(true,"final external read matches exact configuration, language and deduplicated NFO coverage");
         Check(Refused(()=>first.VerifyFinalObservation(final with{Configuration=H('a')},default)),"late configuration change rejected");
         Check(Refused(()=>first.VerifyFinalObservation(final with{Language=language with{Fingerprint=H('a')}},default)),"late same-count language change rejected");
