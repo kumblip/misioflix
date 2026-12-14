@@ -228,13 +228,14 @@ public sealed partial class MisioFlixCatalogService
 
 #if UNITED_ENGINE_DEVELOPMENT
     internal sealed record UnitedNativeListingShape(HomeLibrary[] Views,global::MisioFlix.United.Development.NativeListingKey[] Queries);
-    private async Task<global::MisioFlix.United.Development.NativeListingEvidence> ReadUnitedNativeListingAsync(
+    private async Task<(global::MisioFlix.United.Development.NativeListingEvidence Evidence,global::MisioFlix.United.Development.SharedMetadataReplay Metadata)> ReadUnitedNativeListingAsync(
         Uri origin,string auth,global::MisioFlix.United.Development.Scope scope,UnitedNativeListingShape shape,UnitedSharedInput replayShared,CancellationToken ct)
     {
         var views=await GetHomeLibrariesAsync(origin,auth,scope.Profile.ToString("N"),ct).ConfigureAwait(false);
         if(!views.OrderBy(v=>v.id,StringComparer.Ordinal).SequenceEqual(shape.Views.OrderBy(v=>v.id,StringComparer.Ordinal)))
             throw new IOException("United final native listing changed");
         var observation=new global::MisioFlix.United.Development.NativeListingObservation(scope);
+        var metadata=new Dictionary<Guid,string>();
         foreach(var key in shape.Queries)
         {
             int offset=0;
@@ -250,6 +251,8 @@ public sealed partial class MisioFlixCatalogService
                 var items=Get(page.RootElement,"Items");
                 if(!observation.Page(scope.Profile,key,offset,items,Get(page.RootElement,"TotalRecordCount"),ct))
                     throw new IOException("United final native listing changed");
+                if(key.Kind!=global::MisioFlix.United.Development.NativeListingKind.Direct)
+                    global::MisioFlix.United.Development.NativeProjectionConsumption.ObserveListingMetadata(metadata,items,ct);
                 int count=items.GetArrayLength();if(count==0)break;
                 offset=checked(offset+count);
             }
@@ -257,8 +260,9 @@ public sealed partial class MisioFlixCatalogService
         var finalViews=await GetHomeLibrariesAsync(origin,auth,scope.Profile.ToString("N"),ct).ConfigureAwait(false);
         if(!views.OrderBy(v=>v.id,StringComparer.Ordinal).SequenceEqual(finalViews.OrderBy(v=>v.id,StringComparer.Ordinal)))
             throw new IOException("United final native listing changed");
-        return observation.Seal(views.Select(v=>Guid.Parse(v.id)).ToArray())
+        var evidence=observation.Seal(views.Select(v=>Guid.Parse(v.id)).ToArray())
             ??throw new IOException("United final native listing changed");
+        return (evidence,new(scope,new System.Collections.ObjectModel.ReadOnlyDictionary<Guid,string>(metadata)));
     }
     internal sealed record UnitedNativeFamilyShape(IReadOnlyDictionary<Guid,bool> Roots,IReadOnlyDictionary<Guid,Guid> Seasons);
     private async Task<global::MisioFlix.United.Development.NativeFamilyEvidence> ReadUnitedNativeFamilyAsync(

@@ -205,7 +205,7 @@ internal sealed partial class EngineStore
     // coverage and invoke the real CAS writer; never synthesize checkpoints
     // from these receipts or infer source continuity from a digest.
     internal static IReadOnlyList<string> UnprovenPublicationDomains { get; } = Array.AsReadOnly(new[]
-        {"authoritative-publication-not-integrated","nfo-event-delivery","shared-metadata-coverage","source-consumption-proof"});
+        {"authoritative-publication-not-integrated","nfo-event-delivery","source-consumption-proof"});
 
     internal static bool ValidPublicationBlockers(string[]? blockers)
         =>blockers is not null&&!blockers.Any(string.IsNullOrWhiteSpace)&&
@@ -430,7 +430,9 @@ internal sealed partial class EngineStore
                     return Refuse("invalid","publication-native-resume-recheck-coverage",fingerprint);
                 // The staging host separately rechecks the live account
                 // identity; this gate can independently reread SQLite.
-                if(receipt.Projection?.Native.Shared is null)
+                if(receipt.Projection?.Native.Shared is not { } shared||
+                   !manifest.Coverage.Blockers.Contains("shared-metadata-coverage",StringComparer.Ordinal)&&
+                    !ReceiptHash(shared.ListingFingerprint??""))
                     return Refuse("invalid","publication-shared-metadata-consumption-coverage",fingerprint);
                 VerifyCurrentPrivateSources(db,tx,receipt,null,cancel);
                 VerifyPreparationProjectionShape(db,tx,receipt,cancel);

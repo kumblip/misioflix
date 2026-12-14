@@ -220,7 +220,7 @@ internal static class PreparationSourceReceiptTests
             cmd.Parameters.AddWithValue("$s",a.S);cmd.Parameters.AddWithValue("$p",raw);cmd.Parameters.AddWithValue("$h",corrupt?hash:digest);
             cmd.ExecuteNonQuery();
         }
-        Check(gateBlockers.Length==4&&EngineStore.UnprovenPublicationDomains is not string[],
+        Check(gateBlockers.Length==3&&EngineStore.UnprovenPublicationDomains is not string[],
             "publication domain registry is fixed and read-only");
         foreach(var missing in gateBlockers)
         {

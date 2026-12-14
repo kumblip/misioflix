@@ -112,8 +112,8 @@ internal sealed partial class EngineStore
     // The global descriptive map comes from two independent unrestricted
     // family observations. Match each profile's exact authorized DTO subset,
     // never require that a restricted profile sees the whole server.
-    internal static void VerifySharedMetadataConsumption(SqliteConnection db,SqliteTransaction tx,
-        PreparationSourceReceipt receipt,IReadOnlyDictionary<Guid,string> core,CancellationToken cancel)
+    internal static FinalSharedMetadataConsumption VerifySharedMetadataConsumption(SqliteConnection db,SqliteTransaction tx,
+        PreparationSourceReceipt receipt,IReadOnlyDictionary<Guid,string> core,CancellationToken cancel,SharedMetadataReplay listing)
     {
         var proof=receipt.Projection?.Native.Shared??throw new InvalidDataException("United shared metadata consumption missing");
         var authorized=new List<Guid>();var common=new Dictionary<Guid,string>();
@@ -126,7 +126,8 @@ internal sealed partial class EngineStore
                 throw new InvalidDataException("United shared metadata projection identity differs");
             if(!r.IsDBNull(2)&&r.GetString(2) is "Movie" or "Series" or "Season")authorized.Add(id);
         }
-        SharedMetadataConsumption.Verify(receipt.Scope,proof,authorized,core,common);
+        SharedMetadataConsumption.Verify(receipt.Scope,proof,authorized,core,common,listing);
+        return new(receipt.Scope,receipt.Revision,proof);
     }
 
     private const string SharedFamilyStageDdl="""

@@ -109,6 +109,8 @@ internal static class ExternalCatalogObservationTests
                 plot="Description",kind="Film",genres=new[]{"Drama"},date_added="2026-01-01T00:00:00Z",has_image=true,parent_series_id="",
                 season_count=(int?)null,episode_count=(int?)null,community_rating=7.2,duration_minutes=90.0,progress_percent=33.3,rating=8.5,
                 rating_known=true,favorite=true,last_played="2026-01-02T00:00:00Z",remaining=0,watch_status="started",
+                search_titles=Array.Empty<string>(),air_year=(int?)null,air_season="",season_number=(int?)null,mal_id=(int?)null,
+                facts=new{id=id.ToString("N"),type="Movie",title="Native",year="2024",parent_series_id="",community_rating=7.2,duration_minutes=90.0},
                 card=new{id=id.ToString("N"),type="Movie",anime=false,title="Native",year="2024",description="Description",format="",genres=new[]{"Drama"},
                     serverId="server",hasPrimary=true,seasons=(int?)null,episodes=(int?)null,collectionCount=(int?)null,userRating=8.5,
                     positionTicks=TimeSpan.TicksPerMinute*30,watchStatus="started",malId=(int?)null}});
@@ -133,7 +135,10 @@ internal static class ExternalCatalogObservationTests
                 NativeProjectionConsumption.Check([Edit("nativeType","Folder")],native) is null,"missing duplicate or reclassified native identity rejected");
             var metadataScope=new Scope(Guid.NewGuid(),Guid.NewGuid());
             var metadataProof=NativeProjectionConsumption.Check([NativeRow()],native,scope:metadataScope)!.Shared!;
-            var core=SharedMetadataConsumption.Core("Movie","Native","Description",["Drama"],"2024");
+            var core=NativeProjectionConsumption.GlobalCore(dto);
+            string Core(string title="Native",string description="Description",string genre="Drama",string year="2024",
+                string date="2026-01-01T00:00:00Z",long duration=90*TimeSpan.TicksPerMinute,double rating=7.25)
+                =>SharedMetadataConsumption.Core("Movie",title,description,[genre],year,date,duration,rating);
             var common=ProjectionRowCodec.Hash(ProjectionRowCodec.SplitRow(NativeRow().GetRawText()).Technical);
             var allNative=new Dictionary<Guid,string>{{id,core},{Guid.NewGuid(),core}};
             var allCommon=new Dictionary<Guid,string>{{id,common}};
@@ -144,12 +149,40 @@ internal static class ExternalCatalogObservationTests
                 catch(InvalidDataException){return true;}
             }
             Check(!MetadataRefused(metadataProof,[id],allNative,allCommon),"shared metadata matches authorized subset of global family");
+            var listingRows=new Dictionary<Guid,string>();
+            NativeProjectionConsumption.ObserveListingMetadata(listingRows,JsonSerializer.SerializeToElement(new[]{dto}),default);
+            var replay=new SharedMetadataReplay(metadataScope,listingRows);
+            bool ListingRefused(SharedMetadataReplay observed,SharedMetadataConsumptionAudit? audit=null)
+            {
+                try{SharedMetadataConsumption.Verify(metadataScope,audit??metadataProof,[id],allNative,allCommon,observed);return false;}
+                catch(InvalidDataException){return true;}
+            }
+            Check(!ListingRefused(replay),"fresh authorized DTO metadata matches exact consumed input");
+            Check(ListingRefused(replay with{Scope=new(metadataScope.Server,Guid.NewGuid())}),"shared listing cannot cross profile");
+            Check(ListingRefused(replay with{Rows=new Dictionary<Guid,string>()}),"shared listing rejects missing consumed identity");
+            Check(ListingRefused(replay,metadataProof with{ListingFingerprint=null}),"old shared metadata proof cannot discharge new coverage");
+            foreach(var (field,value) in new (string,object)[]{("ImageTags",new{Primary=""}),("ServerId","other"),
+                ("ChildCount",9),("RecursiveItemCount",10),("RunTimeTicks",91*TimeSpan.TicksPerMinute)})
+            {
+                var changed=System.Text.Json.Nodes.JsonNode.Parse(dto.GetRawText())!.AsObject();changed[field]=JsonSerializer.SerializeToNode(value);
+                var other=NativeProjectionConsumption.ListingFingerprint(JsonSerializer.SerializeToElement(changed));
+                Check(ListingRefused(replay with{Rows=new Dictionary<Guid,string>{{id,other}}}),"shared listing rejects changed "+field);
+            }
+            var invalidFact=System.Text.Json.Nodes.JsonNode.Parse(NativeRow().GetRawText())!.AsObject();
+            invalidFact["facts"]!["title"]="Unverified";
+            Check(NativeProjectionConsumption.Check([JsonSerializer.SerializeToElement(invalidFact)],native,scope:metadataScope) is null,
+                "shared carousel facts cannot substitute verified title");
+            Check(NativeProjectionConsumption.Check([Edit("mal_id",42)],native,scope:metadataScope) is null,
+                "native row cannot fabricate NFO identity");
             Check(metadataProof is {NativeRecords:1,CommonRows:1},"shared metadata counts native and common rows separately");
             foreach(var (label,changedCore) in new[]{
-                ("title",SharedMetadataConsumption.Core("Movie","Changed","Description",["Drama"],"2024")),
-                ("description",SharedMetadataConsumption.Core("Movie","Native","Changed",["Drama"],"2024")),
-                ("genres",SharedMetadataConsumption.Core("Movie","Native","Description",["Comedy"],"2024")),
-                ("year",SharedMetadataConsumption.Core("Movie","Native","Description",["Drama"],"2025"))})
+                ("title",Core(title:"Changed")),
+                ("description",Core(description:"Changed")),
+                ("genres",Core(genre:"Comedy")),
+                ("year",Core(year:"2025")),
+                ("date",Core(date:"2026-02-01T00:00:00Z")),
+                ("runtime",Core(duration:91*TimeSpan.TicksPerMinute)),
+                ("rating",Core(rating:8.25))})
                 Check(MetadataRefused(metadataProof,[id],new Dictionary<Guid,string>{{id,changedCore}},allCommon),"shared metadata rejects changed "+label);
             Check(MetadataRefused(metadataProof,[id],allNative,new Dictionary<Guid,string>{{id,ProjectionRowCodec.Hash(ProjectionRowCodec.SplitRow(Edit("title","Changed").GetRawText()).Technical)}}),
                 "shared metadata rejects same-count stored common substitution");

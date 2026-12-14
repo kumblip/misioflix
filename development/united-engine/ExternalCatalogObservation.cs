@@ -357,12 +357,31 @@ internal static class NfoProjectionConsumption
 // The per-profile proof connects the exact authorized DTO inputs to the
 // unrestricted family read, and separately binds every stored common row.
 // It is not proof of image bytes, native collection completeness or events.
-internal sealed record SharedMetadataConsumptionAudit(int NativeRecords,int CommonRows,string NativeFingerprint,string CommonFingerprint);
+internal sealed record SharedMetadataConsumptionAudit(int NativeRecords,int CommonRows,string NativeFingerprint,string CommonFingerprint,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? ListingFingerprint=null);
+internal sealed record SharedMetadataReplay(Scope Scope,IReadOnlyDictionary<Guid,string> Rows);
+internal sealed record FinalSharedMetadataConsumption(Scope Scope,string Revision,SharedMetadataConsumptionAudit Audit);
 internal static class SharedMetadataConsumption
 {
-    internal static string Core(string type,string? name,string? overview,IEnumerable<string>? genres,string? year)
-        =>ProjectionRowCodec.Hash(JsonSerializer.Serialize(new{version="mf-native-descriptive-v1",type,name=name??"",overview=overview??"",
-            genres=(genres??Array.Empty<string>()).Where(x=>!string.IsNullOrEmpty(x)).ToArray(),year=year??""}));
+    // Values common to an unrestricted BaseItem and its native DTO.
+    // Normalize the timestamp to UTC and the native float rating to the
+    // stored precision. Do not mix in user-dependent counts or UserData.
+    internal static string Core(string type,string? name,string? overview,IEnumerable<string>? genres,string? year,
+        string? created=null,long? runtime=null,double? rating=null)
+    {
+        long? utc=null;
+        if(!string.IsNullOrEmpty(created))
+        {
+            if(!DateTimeOffset.TryParse(created,System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal|System.Globalization.DateTimeStyles.AdjustToUniversal,out var stamp))
+                throw new InvalidDataException("United native metadata creation date invalid");
+            if(stamp!=DateTimeOffset.MinValue)utc=stamp.UtcTicks;
+        }
+        return ProjectionRowCodec.Hash(JsonSerializer.Serialize(new{version="mf-native-descriptive-v2",type,name=name??"",overview=overview??"",
+            genres=(genres??Array.Empty<string>()).Where(x=>!string.IsNullOrEmpty(x)).ToArray(),year=year??"",
+            created=utc,runtime=runtime is >0?runtime:null,rating=rating is >0 and <=10?(float?)rating:null}));
+    }
     internal static string Fingerprint(Scope scope,string kind,IReadOnlyDictionary<Guid,string> rows)
     {
         if(scope.Server==Guid.Empty||scope.IsShared||rows.Count>FullProjectionCodec.MaxRows||
@@ -372,7 +391,7 @@ internal static class SharedMetadataConsumption
             rows=rows.OrderBy(x=>x.Key)}));
     }
     internal static void Verify(Scope scope,SharedMetadataConsumptionAudit audit,IReadOnlyCollection<Guid> authorized,
-        IReadOnlyDictionary<Guid,string> global,IReadOnlyDictionary<Guid,string> common)
+        IReadOnlyDictionary<Guid,string> global,IReadOnlyDictionary<Guid,string> common,SharedMetadataReplay? listing=null)
     {
         if(authorized.Count!=audit.NativeRecords||common.Count!=audit.CommonRows||authorized.Distinct().Count()!=authorized.Count||
            authorized.Any(id=>!common.ContainsKey(id)||!global.ContainsKey(id)))
@@ -381,6 +400,14 @@ internal static class SharedMetadataConsumption
         if(Fingerprint(scope,"native",selected)!=audit.NativeFingerprint||
            Fingerprint(scope,"common",common)!=audit.CommonFingerprint)
             throw new InvalidDataException("United shared metadata content differs");
+        if(listing is not null)
+        {
+            if(listing.Scope!=scope||listing.Rows.Count>FullProjectionCodec.MaxRows||
+               audit.ListingFingerprint is null||!SharedExternalInventory.Hash(audit.ListingFingerprint)||
+               common.Keys.Any(id=>!listing.Rows.ContainsKey(id))||
+               Fingerprint(scope,"listing",common.Keys.ToDictionary(id=>id,id=>listing.Rows[id]))!=audit.ListingFingerprint)
+                throw new InvalidDataException("United shared metadata listing differs");
+        }
     }
 }
 internal sealed record NativeProjectionAudit(int Rows,int NativeMedia,int Folders,int Collections,int Cards,int NativeCards,int AnimeCards,
@@ -406,6 +433,45 @@ internal static class NativeProjectionConsumption
             if(!Guid.TryParse(Text(dto,"ParentId"),out id)||id==Guid.Empty)return "";
         return id.ToString("N");
     }
+    // Exact common DTO inputs actually used by search/cards/facts. Child
+    // counts and parent identity may depend on the authorized native query;
+    // compare them to the SAME profile's independent full/targeted replay.
+    // Image availability, not image bytes/tags, is what the projection uses.
+    internal static string ListingFingerprint(JsonElement dto)
+    {
+        var type=Text(dto,"Type");
+        return ProjectionRowCodec.Hash(JsonSerializer.Serialize(new{version="mf-consumed-native-listing-v1",
+            type,title=Text(dto,"Name"),overview=Text(dto,"Overview"),genres=Genres(Field(dto,"Genres")),
+            year=Text(dto,"ProductionYear"),created=Text(dto,"DateCreated"),
+            rating=Rating(Field(dto,"CommunityRating")),runtime=Number(Field(dto,"RunTimeTicks")),
+            primary=!string.IsNullOrWhiteSpace(Text(Field(dto,"ImageTags"),"Primary")),
+            server=Text(dto,"ServerId"),parent=type=="Season"?Parent(dto):"",
+            child=Count(Field(dto,"ChildCount")),recursive=Count(Field(dto,"RecursiveItemCount"))}));
+    }
+    internal static void ObserveListingMetadata(Dictionary<Guid,string> rows,JsonElement items,CancellationToken cancel)
+    {
+        foreach(var dto in items.EnumerateArray())
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(!Guid.TryParse(Text(dto,"Id"),out var id)||id==Guid.Empty)
+                throw new InvalidDataException("United shared metadata listing identity invalid");
+            var hash=ListingFingerprint(dto);
+            if(rows.TryGetValue(id,out var prior))
+            {
+                if(prior!=hash)throw new InvalidDataException("United shared metadata listing differs");
+            }
+            else
+            {
+                if(rows.Count>=FullProjectionCodec.MaxRows)throw new InvalidDataException("United shared metadata listing budget exceeded");
+                rows.Add(id,hash);
+            }
+        }
+    }
+    internal static string GlobalCore(JsonElement dto)
+        =>SharedMetadataConsumption.Core(Text(dto,"Type"),Text(dto,"Name"),Text(dto,"Overview"),Genres(Field(dto,"Genres")),
+            Text(dto,"ProductionYear"),Text(dto,"DateCreated"),
+            Field(dto,"RunTimeTicks").ValueKind==JsonValueKind.Number&&Field(dto,"RunTimeTicks").TryGetInt64(out var ticks)?ticks:null,
+            Number(Field(dto,"CommunityRating")));
     private static string Watch(JsonElement dto)
     {
         var user=Field(dto,"UserData");if(user.ValueKind!=JsonValueKind.Object)return "unknown";
@@ -427,7 +493,7 @@ internal static class NativeProjectionConsumption
         CancellationToken cancel=default,Scope? scope=null)
     {
         int media=0,folders=0,collections=0,cards=0,nativeCards=0,animeCards=0;var seen=new HashSet<Guid>();
-        var nativeFields=new Dictionary<Guid,string>();var commonFields=new Dictionary<Guid,string>();
+        var nativeFields=new Dictionary<Guid,string>();var commonFields=new Dictionary<Guid,string>();var listingFields=new Dictionary<Guid,string>();
         if(rows.Count>FullProjectionCodec.MaxRows||source.Count>FullProjectionCodec.MaxRows)return null;
         foreach(var row in rows)
         {
@@ -484,14 +550,29 @@ internal static class NativeProjectionConsumption
             else if(row.TryGetProperty("card",out _)||row.TryGetProperty("cardVariants",out _))return null;
             if(scope.HasValue)
             {
+                // The technical facts are copied from the verified search row
+                // before private history/MAL transforms. They must not carry
+                // unrelated common metadata with a self-consistent row hash.
                 if(raw is "Movie" or "Series" or "Season")
-                    nativeFields.Add(id,SharedMetadataConsumption.Core(raw,title,plot,genres,year));
+                {
+                    var facts=Field(row,"facts");
+                    if(facts.ValueKind!=JsonValueKind.Object)return null;
+                    foreach(var name in new[]{"id","type","title","year","parent_series_id","community_rating","duration_minutes"})
+                        if(!row.TryGetProperty(name,out var expected)||!facts.TryGetProperty(name,out var actual)||
+                           !JsonElement.DeepEquals(expected,actual))return null;
+                    nativeFields.Add(id,GlobalCore(dto));
+                }
+                else if(row.TryGetProperty("facts",out _))return null;
+                if(!anime.Value&&(!Match(row,"search_titles",Array.Empty<string>())||!Match<int?>(row,"air_year",null)||
+                    !Match(row,"air_season","")||!Match<int?>(row,"season_number",null)||!Match<int?>(row,"mal_id",null)))return null;
+                listingFields.Add(id,ListingFingerprint(dto));
                 commonFields.Add(id,ProjectionRowCodec.Hash(ProjectionRowCodec.SplitRow(row.GetRawText()).Technical));
             }
         }
         SharedMetadataConsumptionAudit? shared=scope is { } owner?new(nativeFields.Count,commonFields.Count,
             SharedMetadataConsumption.Fingerprint(owner,"native",nativeFields),
-            SharedMetadataConsumption.Fingerprint(owner,"common",commonFields)):null;
+            SharedMetadataConsumption.Fingerprint(owner,"common",commonFields),
+            SharedMetadataConsumption.Fingerprint(owner,"listing",listingFields)):null;
         return new(rows.Count,media,folders,collections,cards,nativeCards,animeCards,shared);
     }
 }

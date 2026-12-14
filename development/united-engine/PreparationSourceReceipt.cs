@@ -247,7 +247,8 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
         if(coverage.Native is not { } n||coverage.Language is not { } l||coverage.Nfo is not { } f)return false;
         return (coverage.ResumeOutput is not { } resume||ValidResumeOutput(resume,rows))&&
             (n.Shared is not { } shared||shared.NativeRecords==n.NativeMedia&&shared.CommonRows==rows&&
-                ReceiptHash(shared.NativeFingerprint)&&ReceiptHash(shared.CommonFingerprint))&&
+                ReceiptHash(shared.NativeFingerprint)&&ReceiptHash(shared.CommonFingerprint)&&
+                (shared.ListingFingerprint is null||ReceiptHash(shared.ListingFingerprint)))&&
             n.Rows==rows&&n.NativeMedia>=0&&n.Folders>=0&&n.Collections>=0&&
             (long)n.NativeMedia+n.Folders+n.Collections==rows&&n.Cards>=0&&n.NativeCards>=0&&n.AnimeCards>=0&&
             (long)n.NativeCards+n.AnimeCards==n.Cards&&n.Cards<=3L*rows&&
@@ -358,7 +359,7 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
     internal static PreparationCoverageSummary SummarizePreparationCoverage(Guid server,IReadOnlyDictionary<Guid,string> expected,
         IReadOnlyCollection<PreparationSourceReceipt> receipts,SharedFamilyStageSummary? family,SharedExternalSummary? external,
         SharedNativeMetadataAudit? nativeMetadata,NfoWatcherCoverage? watchers,IReadOnlyCollection<PrivateDependencyStageSummary> dependencies,
-        IReadOnlyCollection<FinalOutputConsumption>? outputSources=null)
+        IReadOnlyCollection<FinalOutputConsumption>? outputSources=null,IReadOnlyCollection<FinalSharedMetadataConsumption>? sharedSources=null)
     {
         var blockers=new SortedSet<string>(StringComparer.Ordinal)
         {
@@ -380,6 +381,15 @@ CREATE TABLE IF NOT EXISTS united_preparation_receipt (
                 blockers.Remove("resume-output-consumption");
             if(outputSources.All(x=>x.Pending==byProfile[x.Scope.Profile].Consumption?.Viewing?.Pending))
                 blockers.Remove("pending-mal-output-consumption");
+        }
+        if(setMatches&&sharedSources is not null&&sharedSources.Count==expected.Count&&
+           sharedSources.Select(x=>x.Scope.Profile).ToHashSet().SetEquals(expected.Keys)&&
+           sharedSources.All(x=>x.Scope.Server==server&&x.Revision==expected[x.Scope.Profile]))
+        {
+            var byProfile=receipts.ToDictionary(x=>x.Scope.Profile);
+            if(sharedSources.All(x=>x.Audit.ListingFingerprint is not null&&
+                ReceiptHash(x.Audit.ListingFingerprint)&&x.Audit==byProfile[x.Scope.Profile].Projection?.Native.Shared))
+                blockers.Remove("shared-metadata-coverage");
         }
         int projections=receipts.Count(r=>r.Projection is not null);
         int privates=receipts.Count(r=>r.Consumption is {HistoryPreferences:not null,Collections:not null,Recommendations:not null,Viewing:not null});

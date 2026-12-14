@@ -528,7 +528,9 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(sharedConsumption.nativeRecords,readiness.nativeProjection.nativeMedia);
  assert.equal(sharedConsumption.commonRows,readiness.nativeProjection.rows);
  assert.equal(sharedConsumption.rechecked,true);
- assert.deepEqual(sharedConsumption.fields,['Name','Overview','Genres','ProductionYear']);
+ assert.deepEqual(sharedConsumption.fields,['Name','Overview','Genres','ProductionYear','DateCreated','RunTimeTicks','CommunityRating']);
+ assert.equal(sharedConsumption.listingProfiles,globalFamily.profiles);
+ assert.ok(sharedConsumption.listingFields.includes('ImageTags.Primary (presence)')&&sharedConsumption.listingFields.includes('ServerId'));
  assert.ok(!readiness.blockers.includes('shared-metadata-consumption-coverage'));
  console.log('MF_LIVE_SHARED_METADATA_CONSUMPTION '+JSON.stringify(sharedConsumption));
  assert.equal(readiness.authoritative,false);assert.equal(readiness.nfoContentRechecked,true);
@@ -539,7 +541,7 @@ process.on('beforeExit',()=>{if(!scenarioComplete){console.error('MF_LIVE scenar
  assert.equal(watches.registrationCurrent,true);assert.equal(watches.candidates,externalMap.nfoCandidates);
  assert.equal(watches.outside,0);assert.equal(watches.covered+watches.uncertainPaths,watches.candidates);
  assert.ok(watches.roots>=4,'native A/B/C libraries plus configured watcher root');
- assert.ok(readiness.blockers.includes('source-consumption-proof')&&readiness.blockers.includes('shared-metadata-coverage'));
+ assert.ok(readiness.blockers.includes('source-consumption-proof')&&!readiness.blockers.includes('shared-metadata-coverage'));
  assert.ok(!readiness.blockers.includes('resume-output-consumption')&&!readiness.blockers.includes('pending-mal-output-consumption'));
  assert.ok(readiness.blockers.includes('nfo-event-delivery')&&readiness.blockers.includes('authoritative-publication-not-integrated'));
  console.log('MF_LIVE_OUTPUT_SOURCE_COVERAGE '+JSON.stringify({profiles:globalFamily.profiles,resume:true,pending:true,remaining:readiness.blockers}));
