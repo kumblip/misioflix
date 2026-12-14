@@ -2201,11 +2201,22 @@
     const row=watchlistShelf;if(!row?.section.isConnected||globalThis.window?.MisioFlixPlayerActive?.())return;
     const serial=epoch,job=++row.job;row.refresh.disabled=true;
     const alive=()=>isCurrent(serial)&&watchlistShelf===row&&row.section.isConnected&&job===row.job&&!globalThis.window?.MisioFlixPlayerActive?.();
+    const state=!force&&!row.expanded&&typeof unitedFirstPageState==='function'?unitedFirstPageState():null;
+    const controller=state?new AbortController():null;
+    const identity=state?registryIdentity():null,mutation=state?startupSyncMutation:null;
+    let settled=false,earlyShown=false;
     try{
+      // Existing private ready-list endpoint does not import MAL or project
+      // cards. It may show the collapsed heading, never an unauthorized tile.
+      if(state)void requestUnshared('/home/watchlist/ready','GET',undefined,5000,controller.signal).then(data=>{
+        if(settled||!alive()||row.expanded||identity!==registryIdentity()||mutation!==startupSyncMutation||
+           unitedFirstPageState()!==state||data?.ready!==true||!data.items||typeof data.items!=='object'||Array.isArray(data.items))return;
+        if(normalizeWatchlistIds(data.items).length){row.section.hidden=false;earlyShown=true;}
+      }).catch(()=>{/* the canonical list owns failure/retry */});
       // Even when collapsed, read only the shared ID index to determine presence.
       // Never hydrate posters until the user expands the shelf.
       const ids=await loadWatchlist(force);
-      if(!alive())return;
+      settled=true;if(!alive())return;
       if(!ids.length){hideEmptyWatchlist(row);return;}
       row.section.hidden=false;
       if(!row.expanded)return;
@@ -2213,8 +2224,8 @@
       if(!alive()||!row.expanded)return;
       if(!page.items.length){hideEmptyWatchlist(row);return;}
       row.scroll.replaceChildren(...page.items.map(makeWatchlistCard));
-    }catch{if(alive()&&row.expanded)row.scroll.replaceChildren(own('p','mf-home-empty','Lista niedostępna – odśwież.'));}
-    finally{if(job===row.job)row.refresh.disabled=false;}
+    }catch{if(alive()){if(row.expanded)row.scroll.replaceChildren(own('p','mf-home-empty','Lista niedostępna – odśwież.'));else if(earlyShown)row.section.hidden=true;}}
+    finally{settled=true;controller?.abort();if(job===row.job)row.refresh.disabled=false;}
   }finally{mfPerfEnd243?.();}}
   function openWatchlist(){
     if(!homeRoot?.isConnected)return;closeSearch();

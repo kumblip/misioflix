@@ -152,4 +152,23 @@ function verifyTitles(state,allowed,forbidden=[]){
  await req('/MisioFlix/api'+boxPath+'&unitedPage=true',{token:limited.token,accept:[409]});
  await req('/MisioFlix/api'+boxPath+'&unitedPage=true',{accept:[401,403]});
  console.log('MF_CLEAN_LIVE_COLLECTIONS '+JSON.stringify({seconds:boxPage.seconds,rows:boxPage.data.items.length,bytes:boxPage.bytes}));
+ // Native resume and the ready list are existing authenticated lightweight
+ // endpoints. The 1-second movie fixture has no resumable playback.
+ const nativeResume=await req('/MisioFlix/api/home/resume',{token:admin.token});
+ assert.deepEqual(nativeResume.data,boxAdapter.read('/home/resume'));
+ assert.match(nativeResume.cache,/no-store/);
+ await req('/MisioFlix/api/home/resume',{accept:[401,403]});
+ const plannedId=compact(list[5].Id);
+ const edit=await post('/MisioFlix/api/home/watchlist/'+plannedId,{planned:true},admin.token);
+ assert.equal(edit.data.planned,true);
+ const readyPath='/MisioFlix/api/home/watchlist/ready';
+ const readyList=await req(readyPath,{token:admin.token});
+ assert.equal(readyList.data.ready,true);assert.deepEqual(Object.keys(readyList.data.items).map(compact),[plannedId]);assert.match(readyList.cache,/no-store/);
+ const otherList=await req(readyPath,{token:limited.token});assert.equal(otherList.data.ready,true);assert.deepEqual(Object.keys(otherList.data.items),[]);
+ await req(readyPath,{accept:[401,403]});
+ const withPlan=await sync(admin,server,null,{fresh:true,label:'planned'});
+ const planStore=U.create({getSession:()=>({server,profile:admin.id,session:'ci-plan'}),transport:async()=>withPlan.reply.data});await planStore.open();
+ const actualPlan=V.create(planStore).read('/home/watchlist');
+ assert.deepEqual(Object.keys(actualPlan),[plannedId]);assert.equal(Date.parse(actualPlan[plannedId]),Date.parse(Object.values(readyList.data.items)[0]));
+ console.log('MF_CLEAN_LIVE_STARTUP_PRIVATE '+JSON.stringify({resumeSeconds:nativeResume.seconds,resumeRows:nativeResume.data.items.length,readySeconds:readyList.seconds,plannedRows:Object.keys(actualPlan).length,isolated:true}));
 })().catch(error=>{console.error(error.stack||error.message);process.exit(1);});
