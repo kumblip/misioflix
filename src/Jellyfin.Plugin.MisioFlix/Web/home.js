@@ -1729,9 +1729,14 @@
   let carouselFactsCache=null;
   function carouselFacts(pending=false){
     const serial=epoch,token=currentToken();
-    if(carouselFactsCache?.serial!==serial||carouselFactsCache?.token!==token||(carouselFactsCache.data&&Date.now()-carouselFactsCache.at>60000)){
+    if(carouselFactsCache?.serial!==serial||carouselFactsCache?.token!==token||(carouselFactsCache.data&&(Date.now()-carouselFactsCache.at>60000||carouselFactsCache.data.current?.()===false))){
       const cache={serial,token,at:Date.now(),data:null,promise:null,pending:null};carouselFactsCache=cache;
       cache.promise=(async()=>{
+        const u=typeof unitedRuntime==='function'?unitedRuntime():null;
+        if(u?.store.ready()&&!u.dirty&&typeof u.views.carouselFacts==='function'){
+          if(!isCurrent(serial)||token!==currentToken()||cache!==carouselFactsCache)throw Error('Zmieniono użytkownika');
+          cache.data=u.views.carouselFacts();cache.at=Date.now();return cache.data;
+        }
         const report=await request('/home/carousel-facts','GET',undefined,120000);
         if(!isCurrent(serial)||token!==currentToken()||cache!==carouselFactsCache)throw Error('Zmieniono użytkownika');
         if(!Array.isArray(report?.items)||!Array.isArray(report?.planned))throw Error('Nieprawidłowe dane karuzel');
@@ -1743,7 +1748,7 @@
     const cache=carouselFactsCache;
     if(!pending)return cache.promise;
     if(!cache.pending){cache.pending=Promise.all([cache.promise,request('/home/pending-mal','GET',undefined,90000)]).then(([facts,report])=>{
-      if(!isCurrent(serial)||cache!==carouselFactsCache)throw Error('Zmieniono użytkownika');
+      if(!isCurrent(serial)||cache!==carouselFactsCache||facts.current?.()===false)throw Error('Zmieniono użytkownika');
       if(!Array.isArray(report?.items))throw Error('Nieprawidłowy stan MAL');
       const ids=new Set();for(const row of report.items)for(const id of [row.id,row.scopeId])if(validId(id)){const key=compactId(id);ids.add(key);const parent=facts.byId.get(key)?.parent_series_id;if(validId(parent))ids.add(compactId(parent));}
       facts.pending=report.connected?ids:null;cache.at=Date.now();return facts;
@@ -4937,6 +4942,8 @@
     if(pool===recommendationCandidates){
       if(indexedCandidatePool!==pool){indexedCandidatePool=pool;indexedCandidateMap=new Map(pool.map((row,index)=>[compactId(row.id),{row,index}]));}
       positions=indexedCandidateMap;
+    }else if(pool.length<=ids.length){
+      const members=new Set(ids);return pool.filter(row=>members.has(compactId(row.id))&&(!residual||residual(row)));
     }else positions=new Map(pool.map((row,index)=>[compactId(row.id),{row,index}]));
     const selected=[];
     for(const id of ids){const entry=positions.get(id);if(entry&&(!residual||residual(entry.row)))selected.push(entry);}
@@ -4953,8 +4960,14 @@
     }
     if(opts.volatile)return pool.filter(predicate);
     const candidates=new Map(pool.map(row=>[compactId(row.id),row]));
-    const ids=u.store.view('carousel:'+window.MisioFlixUnited.sha256(key),{filter:row=>candidates.has(row.id)&&predicate(candidates.get(row.id)),version:signature,persistent:true,rowLocal:!!opts.rowLocal});
+    const ids=u.store.view('carousel:'+window.MisioFlixUnited.sha256(key),{filter:row=>candidates.has(row.id)&&predicate(candidates.get(row.id)),version:signature,persistent:true,rowLocal:!!opts.rowLocal,candidateIds:pool===recommendationCandidates?null:[...candidates.keys()]});
     const accepted=new Set(ids);return pool.filter(row=>accepted.has(compactId(row.id)));
+  }
+  // Evaluate shared controls only for actual members of configured rails.
+  // Cache per paint, not per generation: local MAL frames and filters can change.
+  function memoCarouselEligibility(predicate){
+    const checked=new WeakMap();
+    return item=>{if(!checked.has(item))checked.set(item,predicate(item));return checked.get(item);};
   }
   function paintRecommendationSets(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.paintRecommendationSets');try{
     const area=homeRoot?.querySelector('#mf-home-recommendations');
@@ -4977,19 +4990,19 @@
       }
       area.appendChild(message);return;
     }
-    // Evaluate all personal filters once, not once per configured preset.
+    // The existing saved member lists narrow the work before shared filters.
     const isAnime=item=>globalThis.MisioFlixCatalogRules.isAnime(item,recommendationAnimeIds);
     const globalRules=JSON.stringify([recommendationIncludeAnime,recommendationAudioMode,recommendationSubtitlesMode,recommendationWatchMode]);
-    const eligible=new Set(indexedCarouselMembers('eligible',recommendationCandidates,item=>{
+    const eligible=memoCarouselEligibility(item=>{
       if(!recommendationIncludeAnime&&isAnime(item))return false;
       if(!recommendationHasRequestedAudio(item))return false;
       if(!recommendationHasRequestedSubtitles(item))return false;
       if(!recommendationHasRequestedWatchStatus(item))return false;
       return true;
-    },globalRules,{rowLocal:recommendationWatchMode==='all',volatile:recommendationWatchMode!=='all'}));
+    });
     const customPresets=recommendationPresets.filter(p=>p.definition);
     const needsPending=customPresets.some(p=>p.definition.pending==='yes');
-    const facts=customPresets.length&&carouselFactsCache?.serial===epoch&&carouselFactsCache?.token===currentToken()&&Date.now()-carouselFactsCache.at<=60000?carouselFactsCache.data:null;
+    const facts=customPresets.length&&carouselFactsCache?.serial===epoch&&carouselFactsCache?.token===currentToken()&&Date.now()-carouselFactsCache.at<=60000&&carouselFactsCache.data?.current?.()!==false?carouselFactsCache.data:null;
     if(customPresets.length&&(!facts||needsPending&&facts.pending===null&&!carouselFactsCache?.pendingSettled)){
       const serial=epoch,areaNow=area;
       const loading=carouselFacts(needsPending);const cache=carouselFactsCache;
@@ -5003,7 +5016,7 @@
       const selected=preset.normalizedGenres;
       if(preset.definition){
         if(!facts||preset.definition.pending==='yes'&&facts.pending===null)continue;
-        const definition=preset.definition,id=definition.key,matching=indexedCarouselMembers('custom:'+id,recommendationCandidates,item=>eligible.has(item)&&customDefinitionMatches(definition,item,facts,recommendationGenresById.get(compactId(item.id)),isAnime(item)),JSON.stringify([globalRules,definition,new Date().getTimezoneOffset()]),{volatile:recommendationWatchMode!=='all'||definition.pending==='yes'||Array.isArray(definition.ranges?.days),serverKey:id,definition,residual:item=>eligible.has(item)});
+        const definition=preset.definition,id=definition.key,matching=indexedCarouselMembers('custom:'+id,recommendationCandidates,item=>eligible(item)&&customDefinitionMatches(definition,item,facts,recommendationGenresById.get(compactId(item.id)),isAnime(item)),JSON.stringify([globalRules,definition,new Date().getTimezoneOffset()]),{volatile:recommendationWatchMode!=='all'||definition.pending==='yes'||Array.isArray(definition.ranges?.days),serverKey:id,definition,residual:eligible});
         if(!matching.length)continue;
         let row=recommendationRows.get(id);const signature=JSON.stringify(definition);
         if(row&&row.customSignature!==signature){row.generation++;row.section.remove();row=null;}
@@ -5040,7 +5053,7 @@
       const inherited=useCarouselLanguages&&preset.languageSelection?.length!==4?(preset.languageSelection||[]):[];
       const savedLanguages=activeUnited?.store.ready()?activeUnited.store.header().carouselRules?.genreLanguages?.[genrePinKey(preset)]:null;
       const sameLanguages=inherited.length&&Array.isArray(savedLanguages)&&JSON.stringify([...savedLanguages].sort())===JSON.stringify([...inherited].sort());
-      const matching=indexedCarouselMembers("genre-final:"+genrePinKey(preset),preset.candidatePool,item=>eligible.has(item)&&(!inherited.length||inherited.some(key=>proposalTrackMatches(item,key))),JSON.stringify([globalRules,selected,preset.matchAll,preset.allLibraries,preset.libraryIds,preset.excludedLibraryIds,inherited]),{volatile:recommendationWatchMode!=='all',serverKey:sameLanguages?'genre-lang:'+genrePinKey(preset):!inherited.length?genrePinKey(preset):null,residual:item=>eligible.has(item)});
+      const matching=!inherited.length?preset.candidatePool.filter(eligible):indexedCarouselMembers("genre-final:"+genrePinKey(preset),preset.candidatePool,item=>eligible(item)&&(!inherited.length||inherited.some(key=>proposalTrackMatches(item,key))),JSON.stringify([globalRules,selected,preset.matchAll,preset.allLibraries,preset.libraryIds,preset.excludedLibraryIds,inherited]),{volatile:recommendationWatchMode!=='all',serverKey:sameLanguages?'genre-lang:'+genrePinKey(preset):null,residual:eligible});
       if(!matching.length)continue;
       const heading=preset.genres.join(preset.matchAll?' + ':' / ');
       const id=preset.personalRowId||'proposal-'+index;

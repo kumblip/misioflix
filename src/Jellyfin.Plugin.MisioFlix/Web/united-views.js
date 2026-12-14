@@ -67,6 +67,28 @@
     }
     function watchlist(){return once('watchlist',()=>Object.fromEntries(rows('watchlist',r=>typeof r.plannedAt==='string').map(r=>[r.id,r.plannedAt])));}
     function watch(){return once('watch',()=>Object.fromEntries(rows('watch',r=>!!r.watch).map(r=>[r.id,r.watch])));}
+    // An authorized generation already owns every fact. Do not copy all
+    // facts into another map for each Home mount. Season groups are only
+    // needed for the explicit season-scoped episode condition.
+    function carouselFacts(){
+      const revision=store.viewRevision?.()||store.revision();
+      const current=()=>store.ready()&&(store.viewRevision?.()||store.revision())===revision;
+      const byId={get:key=>{if(!current())return;const fact=store.get(id(key))?.facts;return fact&&guid(id(fact.id))&&id(fact.id)===id(key)?fact:undefined;}};
+      const planned={has:key=>current()&&typeof store.get(id(key))?.plannedAt==='string'};
+      const seasons={get:key=>{
+        if(!current())return;
+        const groups=once('fact-seasons',()=>{
+          const groups=new Map();
+          for(const row of rows('fact-seasons',r=>r.facts?.type==='Season'&&guid(id(r.facts.id))&&guid(id(r.facts.parent_series_id)))){
+            const f=row.facts,parent=id(f.parent_series_id);
+            if(!groups.has(parent))groups.set(parent,[]);groups.get(parent).push(f);
+          }
+          return groups;
+        });
+        return groups.get(id(key));
+      }};
+      return {current,byId,planned,seasons,pending:null};
+    }
     function resume(){const project=e=>{const c=card(e.catalog_id);return c?{item:c,resumeId:e.id,progress:e.progress_percent,season:e.season,episode:e.episode,nextUp:e.next_up,positionTicks:e.position_ticks,resumeType:e.resume_type}:null;};return {items:(header().resume?.items||[]).map(project).filter(Boolean),hidden:(header().resume?.hidden||[]).map(project).filter(Boolean)};}
     function access(payload){if(!payload?.groups||typeof payload.groups!=='object'||Array.isArray(payload.groups))return undefined;const allowed={},cards={};for(const [scope,group] of Object.entries(payload.groups)){
       if(!compatible(scope)){allowed[scope]=false;continue;}
@@ -82,7 +104,7 @@
         case '/home/shelf':case '/home/collections':return shelf(key.endsWith('/collections')?'collections':scope,q.get('mode')||'latest',Number(q.get('startIndex')||0),Number(q.get('limit')||10),q.get('shuffle')==='1');
         case '/home/shelves':{const result=ids.slice(0,12).map(x=>shelf(x));return result.every(Boolean)?result:undefined;}
         case '/local-watch':return ids.slice(0,80).map(x=>store.get(x)?.localWatch).filter(Boolean);
-        case '/home/recommendation-watch-status':{const all=watch();return ids.length?Object.fromEntries(ids.filter(x=>all[x]).map(x=>[x,all[x]])):all;}
+        case '/home/recommendation-watch-status':return ids.length?Object.fromEntries(ids.map(x=>[x,store.get(x)?.watch]).filter(([,value])=>!!value)):watch();
         case '/home/history-index':return once('history-rows',()=>rows('history',r=>!!r.history,(a,b)=>String(b.history.lastPlayed).localeCompare(String(a.history.lastPlayed))||String(a.history.name).localeCompare(String(b.history.name))).map(r=>r.history));
         case '/home/carousel-facts':return {items:rows('facts',r=>!!r.facts).map(r=>r.facts),planned:Object.keys(watchlist())};
         case '/home/finish-facts':return {items:rows('finish',r=>r.nativeType==='Series'&&r.facts?.watch_status==='started'&&r.facts.remaining>0).map(r=>r.facts)};
@@ -101,7 +123,7 @@
     }
     function flags(ids){const items=ids.map(x=>store.get(id(x))?.flags).filter(Boolean);return {items,revision:header().languageRevision};}
     function decorations(ids){return ids.map(x=>store.get(id(x))?.localWatch).filter(Boolean);}
-    return {read,catalog,card,flags,decorations,watchlist,compatible,legacy,legacyRead,store};
+    return {read,catalog,card,flags,decorations,watchlist,carouselFacts,compatible,legacy,legacyRead,store};
   }
   return Object.freeze({create,supports,required});
 });
