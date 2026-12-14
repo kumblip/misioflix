@@ -16,7 +16,7 @@ class Access268(unittest.TestCase):
   b=HOME.split("async function getRecommendationCatalog()",1)[1].split("let catalogInteractionUntil",1)[0]
   self.assertIn("return getCatalogForSearch('proposals')",b)
   self.assertNotIn("/catalog/startup/validate",b)
-  self.assertIn("Promise.allSettled([librariesReadyPromise,proposalsReady])",HOME)
+  self.assertIn("Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady])",HOME)
   self.assertIn("if(signal?.aborted||state.identity!==registryIdentity())",HOME)
  def test_disk_snapshot_requires_current_revision(self):
   self.assertIn("const [raw,statuses]=await Promise.all([readOwnCatalog(lib),statusRead])",HOME)
@@ -32,6 +32,7 @@ class Access268(unittest.TestCase):
    self.assertIn(term,endpoint)
   self.assertIn("row.rail.hydrate(restored,row.mode)",HOME)
   self.assertIn("accessRows?.has(id)",HOME)
-  self.assertIn("scopedSharedCard(id,spec.id)",HOME)
+  self.assertIn("u.views.card(id,spec.id)",HOME)
+  self.assertNotIn("scopedSharedCard(",HOME)
   self.assertIn("restoreHomePositionSoon()",HOME)
 if __name__=="__main__":unittest.main()

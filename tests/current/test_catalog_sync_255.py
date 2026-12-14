@@ -19,7 +19,7 @@ class CatalogSync255(unittest.TestCase):
   self.assertNotIn("function ownCatalogDb(",HOME)
   self.assertIn("statusRead=needsWatch?readWatchIndex",HOME);self.assertIn("request('/home/library-cards?",HOME)
  def test_watch_index_wired_to_surfaces(self):
-  self.assertGreaterEqual(HOME.count("readWatchIndex('/home/recommendation-watch-status')"),5)
+  self.assertGreaterEqual(HOME.count("readWatchIndex('/home/recommendation-watch-status')"),4)
   self.assertNotIn('scheduleWatchWarmup(serial);scheduleCatalogWarmup(serial)',HOME)
   self.assertIn("void Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady])",HOME)
   self.assertIn('clearWatchForChange();',HOME);self.assertNotIn('WATCH_INDEX_TTL',HOME)

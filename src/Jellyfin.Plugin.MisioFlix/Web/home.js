@@ -182,124 +182,6 @@
   let collectionsLoad = {busy:false,loaded:false,offset:0,hasMore:true,requestId:0};
   const isCurrent = serial => homeRoot?.isConnected && epoch === serial && homeRoute() && !ownLibraryRoute() && currentToken() === owner && (!homeViewIdentity || homeViewIdentity===registryIdentity());
   const authHeader = () => ({Authorization: `MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-home", Version="0.4.29", Token="${owner.replace(/["\r\n]/g, '')}"`});
-  const sharedMetadata=new Map(), sharedReads=new Map();
-  let metadataIdentity='',metadataHits=0,metadataMisses=0,readJoins=0,metadataGeneration=0,metadataBytes=0;
-  const METADATA_BYTES=8*1024*1024;
-  function dropMetadata(key){const old=sharedMetadata.get(key);if(old){metadataBytes-=old.bytes;sharedMetadata.delete(key);}}
-  const staticCardFields=['title','year','format','description','type','anime'];
-  // Full tile payloads are reusable only after the current authorized endpoint
-  // confirms an identical fingerprint. A missing ID is never filled from RAM.
-  const sharedCardPayloads=new Map();let sharedCardBytes=0,sharedCardGeneration=0;
-  const cardSyncMetrics={confirmed:0,received:0,omitted:0,reads:0,legacy:0,retries:0};
-  const SHARED_CARD_LIMIT=16000,SHARED_CARD_BYTES=96*1024*1024;
-  const sharedShelfPages=new Map(),SHARED_SHELF_PAGE_LIMIT=256;
-  const validCardHash=hash=>typeof hash==='string'&&/^[0-9a-f]{64}$/.test(hash);
-  const sharedCardVariants=new Map();let sharedVariantBytes=0;
-  function dropVariant(key){const e=sharedCardVariants.get(key);if(e){sharedVariantBytes-=e.bytes;sharedCardVariants.delete(key);}}
-  function dropSharedCard(id){const old=sharedCardPayloads.get(id);if(old){sharedCardBytes-=old.bytes;sharedCardPayloads.delete(id);}for(const key of sharedCardVariants.keys())if(key.endsWith('/'+id))dropVariant(key);}
-  function clearSharedCards(){sharedCardPayloads.clear();sharedCardVariants.clear();sharedShelfPages.clear();sharedCardBytes=0;sharedVariantBytes=0;sharedCardGeneration++;}
-  function trimSharedCards(){while(sharedCardPayloads.size+sharedCardVariants.size>SHARED_CARD_LIMIT||sharedCardBytes+sharedVariantBytes>SHARED_CARD_BYTES){if(sharedCardVariants.size)dropVariant(sharedCardVariants.keys().next().value);else dropSharedCard(sharedCardPayloads.keys().next().value);}}
-  function saveSharedCard(id,hash,json,library=null){
-    const bytes=2*(json.length+id.length+String(hash||'').length)+96,old=sharedCardPayloads.get(id);
-    if(bytes>SHARED_CARD_BYTES)return;
-    if(old){sharedCardBytes-=old.bytes;sharedCardPayloads.delete(id);
-      if(old.library&&old.library!==library&&(old.json!==json||library)){const key=old.library+'/'+id;dropVariant(key);sharedCardVariants.set(key,old);sharedVariantBytes+=old.bytes;}
-      // A byte-identical result preserves the previous explicitly checked scope.
-      if(!library&&old.library&&old.json===json)library=old.library;
-    }
-    if(library)dropVariant(library+'/'+id);
-    sharedCardPayloads.set(id,{hash,json,bytes,at:Date.now(),library});sharedCardBytes+=bytes;trimSharedCards();
-  }
-  function scopedSharedCard(id,library){const e=sharedCardPayloads.get(id);return e?.library===library?e:sharedCardVariants.get(library+'/'+id);}
-  function sharedCardStats(){metadataScope();trimSharedCards();return {...cardSyncMetrics,size:sharedCardPayloads.size+sharedCardVariants.size,estimatedBytes:sharedCardBytes+sharedVariantBytes};}
-  function shelfPageKey(path){
-    const query=new URLSearchParams(path.split('?')[1]||'');
-    const lib=path.startsWith('/home/collections?')?'collections':compactId(query.get('libraryId'));
-    return 'shelf:'+lib+':'+(query.get('mode')||'latest')+':'+(query.get('startIndex')||'0');
-  }
-  function rememberSharedShelfPage(row){
-    if(!row||!Array.isArray(row.items))return;
-    const key='shelf:'+compactId(row.libraryId)+':'+(row.mode||'latest')+':'+(row.startIndex||0);
-    const ids=row.items.map(item=>compactId(item.id)).filter(validId).slice(0,25);
-    sharedShelfPages.delete(key);sharedShelfPages.set(key,ids);
-    while(sharedShelfPages.size>SHARED_SHELF_PAGE_LIMIT)sharedShelfPages.delete(sharedShelfPages.keys().next().value);
-  }
-  async function requestCardPayloads(path,method,payload,timeoutMs,signal,identity){
-    const endpoint=path.split('?')[0],collection=endpoint==='/home/collections',shelf=endpoint==='/home/shelf'||collection,shelves=endpoint==='/home/shelves',rail=shelf||shelves;
-    if(!identity)return requestUnshared(path,method,payload,timeoutMs,signal);
-    const match=path.match(/[?&]ids=([^&]+)/),lib=path.match(/[?&]libraryId=([^&]+)/);
-    const ids=match?[...new Set(decodeURIComponent(match[1]).split(',').filter(validId).map(compactId))]:[];
-    if(shelf?(!collection&&(!lib||!validId(decodeURIComponent(lib[1])))):!ids.length||ids.length>(shelves?12:25))return requestUnshared(path,method,payload,timeoutMs,signal);
-    const generation=sharedCardGeneration,allowed=new Set(ids),known=new Map();trimSharedCards();
-    // For a shelf the exact result IDs are only known to the server. Offer a
-    // bounded set of recently seen cards; never predict or replace its order.
-    const pageKeys=shelves?ids.map(id=>'shelf:'+id+':latest:0'):shelf?[shelfPageKey(path)]:[];
-    const preferred=pageKeys.flatMap(key=>sharedShelfPages.get(key)||[]);
-    const preferredIds=[...new Set(preferred)].filter(id=>sharedCardPayloads.has(id));
-    const batchSync=shelves&&preferredIds.length>25;
-    const candidates=rail?[...new Set([...preferredIds,...[...sharedCardPayloads.keys()].reverse()])].filter(id=>sharedCardPayloads.has(id)).slice(0,batchSync?300:25):ids;
-    const scoped=endpoint==='/home/library-cards'&&lib?compactId(decodeURIComponent(lib[1])):null;
-    for(const id of candidates){const e=scoped?scopedSharedCard(id,scoped)||sharedCardPayloads.get(id):sharedCardPayloads.get(id);if(e&&validCardHash(e.hash))known.set(id,e);}
-    const rememberLegacyCards=data=>{
-      if(scoped&&Array.isArray(data))for(const item of data){const id=compactId(item?.id);if(allowed.has(id))saveSharedCard(id,null,JSON.stringify(item),scoped);}
-      if(rail)for(const row of shelf?[data]:data){const scope=compactId(row?.libraryId);if(!validId(scope)||!(shelf?scope===compactId(decodeURIComponent(lib?.[1]||'')):allowed.has(scope))||!Array.isArray(row.items))continue;for(const item of row.items)if(validId(item?.id)&&['Movie','Series'].includes(item.type))saveSharedCard(compactId(item.id),null,JSON.stringify(item),scope);}
-      return data;
-    };
-    const query=path+'&cardSync=true'+(known.size?'&known='+[...known].map(([id,e])=>id+':'+e.hash).join(','):'');
-    const check=()=>{if(identity!==metadataScope()||owner!==currentToken())throw Error('Zmieniono sesję Jellyfin');if(signal?.aborted)throw Error('Anulowano odczyt kart');};
-    const isLegacy=data=>shelf?Array.isArray(data?.items):Array.isArray(data);
-    // Any invalid/mixed-version protocol response triggers a fresh authorized
-    // legacy read, never an optimistic display of cached private data.
-    const fallback=async()=>{cardSyncMetrics.retries++;const fallbackGeneration=sharedCardGeneration;const fresh=await requestUnshared(path,method,payload,timeoutMs,signal);check();if(fallbackGeneration!==sharedCardGeneration)throw Error('Dane kart zostały odświeżone');if(!isLegacy(fresh))throw Error('Nieprawidłowe karty');return rememberLegacyCards(fresh);};
-    let data;try{
-      data=batchSync?await requestUnshared('/home/shelves/sync','POST',{ids,known:Object.fromEntries([...known].map(([id,e])=>[id,e.hash]))},timeoutMs,signal):await requestUnshared(query,method,payload,timeoutMs,signal);
-    }catch(error){check();if(/^HTTP (400|404|405|413|414|431)$/.test(error.message))return fallback();throw error;}
-    check();if(generation!==sharedCardGeneration)return fallback();
-    if(isLegacy(data)){cardSyncMetrics.legacy++;return rememberLegacyCards(data);}
-    const prepared=[],omitted=[],counts={confirmed:0,received:0};
-    function decode(response,requested,order=null,sourceLibrary=scoped){
-      if(response?.cardSync!==1||!Array.isArray(response.unchanged)||!Array.isArray(response.changed)||response.unchanged.length+response.changed.length>25)return null;
-      const rows=new Map();
-      for(const id of response.unchanged){const e=known.get(id);if(!requested.has(id)||!e||rows.has(id))return null;try{rows.set(id,JSON.parse(e.json));prepared.push([id,e.hash,e.json,sourceLibrary]);}catch{return null;}}
-      for(const entry of response.changed){const id=compactId(entry?.item?.id);if(!requested.has(id)||rows.has(id)||!validCardHash(entry?.hash))return null;const json=JSON.stringify(entry.item);rows.set(id,entry.item);prepared.push([id,entry.hash,json,sourceLibrary]);}
-      if(order&&(rows.size!==order.length||order.some(id=>!rows.has(id))))return null;
-      if(!order)for(const id of requested)if(!rows.has(id))omitted.push(id);
-      counts.confirmed+=response.unchanged.length;counts.received+=response.changed.length;
-      return (order||[...requested]).filter(id=>rows.has(id)).map(id=>rows.get(id));
-    }
-    function decodeShelf(row){
-      if(!row||(collection?row.libraryId!=='collections':!validId(row.libraryId)||(shelf?compactId(row.libraryId)!==compactId(decodeURIComponent(lib[1])):!allowed.has(compactId(row.libraryId)))))return null;
-      if(!Array.isArray(row.order)||row.order.length>25||row.order.some(id=>!validId(id)||compactId(id)!==id)||new Set(row.order).size!==row.order.length)return null;
-      const items=decode(row.cardPayload,new Set(row.order),row.order,validId(row.libraryId)?compactId(row.libraryId):null);if(!items)return null;
-      const {order,cardPayload,...rest}=row;return {...rest,items};
-    }
-    let result;
-    if(shelf){result=decodeShelf(data);if(!result)return fallback();}
-    else if(shelves){if(data?.cardSync!==1||!Array.isArray(data.shelves)||data.shelves.length>ids.length)return fallback();result=data.shelves.map(decodeShelf);if(result.some(row=>!row)||new Set(result.map(row=>compactId(row.libraryId))).size!==result.length)return fallback();}
-    else{result=decode(data,allowed);if(!result)return fallback();}
-    check();if(generation!==sharedCardGeneration)return fallback();
-    for(const id of omitted)dropSharedCard(id);
-    for(const [id,hash,json,sourceLibrary] of prepared)saveSharedCard(id,hash,json,sourceLibrary);
-    if(shelf)rememberSharedShelfPage(result);else if(shelves)for(const row of result)rememberSharedShelfPage(row);
-    trimSharedCards();cardSyncMetrics.reads++;cardSyncMetrics.confirmed+=counts.confirmed;cardSyncMetrics.received+=counts.received;cardSyncMetrics.omitted+=omitted.length;
-    return result;
-  }
-  function clearSharedMetadata(){sharedMetadata.clear();metadataBytes=0;sharedReads.clear();metadataGeneration++;clearSharedCards();}
-  function metadataScope(){const identity=registryIdentity();if(identity!==metadataIdentity){clearSharedMetadata();metadataIdentity=identity;metadataHits=metadataMisses=readJoins=0;}return identity;}
-  function shareCardMetadata(item){
-    if(!item||!validId(item.id)||!metadataScope()||!Array.isArray(item.genres)||!item.genres.every(x=>typeof x==='string'))return item;
-    const key=compactId(item.id)+'|'+String(item.type)+'|'+String(item.anime),now=Date.now();
-    const prev=sharedMetadata.get(key);let common;
-    if(item.genres.length>128||staticCardFields.some(k=>typeof item[k]==='string'&&item[k].length>16384))return item;
-    if(prev&&staticCardFields.every(k=>prev.fields[k]===item[k])&&prev.fields.genres.length===item.genres.length&&prev.fields.genres.every((g,i)=>g===item.genres[i])){
-      common=prev.fields;metadataHits++;
-    }else{common=Object.fromEntries(staticCardFields.map(k=>[k,item[k]]));common.genres=Object.freeze([...item.genres]);metadataMisses++;}
-    const bytes=128+2*(staticCardFields.reduce((n,k)=>n+String(common[k]??'').length,0)+common.genres.reduce((n,g)=>n+g.length+16,0));
-    dropMetadata(key);sharedMetadata.set(key,{at:now,fields:common,bytes});metadataBytes+=bytes;
-    while(sharedMetadata.size>4096||metadataBytes>METADATA_BYTES)dropMetadata(sharedMetadata.keys().next().value);
-    return {...item,...common}; // Never reuse user-specific or authorization fields.
-  }
-  function sharedMetadataStats(){metadataScope();return {size:sharedMetadata.size,estimatedBytes:metadataBytes,hits:metadataHits,misses:metadataMisses,joinedReads:readJoins};}
   let unitedState=null,unitedApplying=false,unitedWasHidden=false;
   function blockUnitedPresentation(blocked){
     // The old DOM is retained solely for its scroll anchors while access is
@@ -327,7 +209,7 @@
       // and the old view adapters; a real user action reopens it with auth.
       state.expired=true;stopUnitedStream(state);clearTimeout(state.timer);clearTimeout(state.mutationTimer);
       if(activeSearch)closeSearch();closeOwnLibraryPage();unmountHome();clearRetainedHome();
-      clearSharedMetadata();clearSharedPosters();resetRecommendationWatchStatuses();
+      clearSharedPosters();resetRecommendationWatchStatuses();
       historyIndexCache=null;carouselFactsCache=null;clearFinishFacts();
       resumeData={items:[],hidden:[]};librariesCache=[];
       state.store.invalidateAccess();state.views=window.MisioFlixUnitedViews.create(state.store);
@@ -546,7 +428,8 @@
     if(revoke){if(activeSearch)closeSearch();if(ownPage)ownPage.deny('Zmieniono uprawnienia. Otwórz bibliotekę ponownie.');if(homeRoot?.isConnected)unmountHome();}
   }
   async function unitedRead(path,method,payload,signal){
-    if(!window.MisioFlixUnitedViews?.supports(path,method))return undefined;
+    if(!window.MisioFlixUnitedViews)throw Error('Brak adaptera United');
+    if(!window.MisioFlixUnitedViews.supports(path,method))return undefined;
     const state=unitedRuntime();if(!state)throw Error('United oczekuje na zweryfikowaną sesję Jellyfin');
     if(!(state.store.ready()&&!state.dirty)&&!await ensureUnited(state))throw Error('United niedostępny');
     if(signal?.aborted||state.identity!==registryIdentity())throw Error('Zmieniono sesję Jellyfin');
@@ -656,27 +539,10 @@
     window.MisioFlixResetUnited=async()=>{if(unitedState){invalidateUnitedAccess();await unitedState.store.flush();}const storage=window.MisioFlixUnited?.indexedDBStorage();if(!storage)throw Error('IndexedDB niedostępna');await storage.clear();return true;};
   }
   async function request(path, method='GET', payload, timeoutMs=18000, signal=null) {
-    const endpoint=path.split('?')[0];
-    if(typeof window!=='undefined'&&window.MisioFlixUnited&&typeof unitedRead==='function'){const unified=await unitedRead(path,method,payload,signal);if(unified!==undefined)return unified;}
-    if(method!=='GET'||!['/home/recommendation-cards','/home/library-cards','/home/shelf','/home/shelves','/home/collections','/home/recommendation-watch-status'].includes(endpoint))return requestUnshared(path,method,payload,timeoutMs,signal);
-    const identity=metadataScope(),generation=metadataGeneration;
-    if(identity&&owner!==currentToken())throw Error('Zmieniono sesję Jellyfin');
-    const join=identity&&method==='GET'&&!payload&&!signal&&path==='/home/recommendation-watch-status';
-    if(join&&sharedReads.has(path)){readJoins++;return sharedReads.get(path);}
-    const cardEndpoint=['/home/recommendation-cards','/home/library-cards','/home/shelf','/home/shelves','/home/collections'].includes(endpoint);
-    const pending=(cardEndpoint?requestCardPayloads(path,method,payload,timeoutMs,signal,identity):requestUnshared(path,method,payload,timeoutMs,signal)).then(data=>{
-      if(!identity)return data;
-      if(identity!==metadataScope())throw Error('Zmieniono sesję Jellyfin');
-      if(generation!==metadataGeneration)return data;
-      const endpoint=path.split('?')[0];
-      if(method==='GET'&&['/home/recommendation-cards','/home/library-cards'].includes(endpoint)&&Array.isArray(data))return data.map(shareCardMetadata);
-      if(method==='GET'&&['/home/shelf','/home/collections'].includes(endpoint)&&Array.isArray(data?.items))return {...data,items:data.items.map(shareCardMetadata)};
-      if(method==='GET'&&endpoint==='/home/shelves'&&Array.isArray(data))return data.map(row=>Array.isArray(row?.items)?{...row,items:row.items.map(shareCardMetadata)}:row);
-      return data;
-    });
-    if(!join)return pending;
-    sharedReads.set(path,pending);
-    try{return await pending;}finally{if(sharedReads.get(path)===pending)sharedReads.delete(path);}
+    // All catalogue reads are owned by the authenticated United adapter.
+    // Other operations go straight to their existing native endpoint.
+    const unified=await unitedRead(path,method,payload,signal);
+    return unified!==undefined?unified:requestUnshared(path,method,payload,timeoutMs,signal);
   }
   // Watch statuses are already in the current United generation. Only the
   // derived filter result is retained; no independent raw-status cache.
@@ -715,7 +581,7 @@
       headerEnd?.();
       if(!sameRequestSession())throw Error('Zmieniono sesję Jellyfin');
       if (!result.ok) {
-        if([401,403].includes(result.status)&&diagOwner===owner&&diagOwner===currentToken()){if(typeof invalidateUnitedAccess==='function')invalidateUnitedAccess(true);resetRecommendationWatchStatuses();clearSharedPosters();clearSharedMetadata();if(typeof clearRetainedHome==='function'){clearRetainedHome();}}
+        if([401,403].includes(result.status)&&diagOwner===owner&&diagOwner===currentToken()){if(typeof invalidateUnitedAccess==='function')invalidateUnitedAccess(true);resetRecommendationWatchStatuses();clearSharedPosters();if(typeof clearRetainedHome==='function'){clearRetainedHome();}}
         throw new Error(`HTTP ${result.status}`);
       }
       const jsonEnd=path==='/catalog/united/sync'?globalThis.window?.MisioFlixDiagnosticSession?.start('united.responseJson'):null;
@@ -5081,9 +4947,7 @@
     retainedOrder={identity:job.identity,scope:job.scope,at:Date.now(),orders};
   }
   function invalidateHomeCards(ids=null){
-    sharedCardGeneration++;
-    if(!ids){clearSharedCards();retainedShelves.clear();retainedShelfBytes=0;return;}
-    for(const id of ids)dropSharedCard(id);
+    if(!ids){retainedShelves.clear();retainedShelfBytes=0;return;}
     for(const [lib,entry] of retainedShelves)if(entry.data.items.some(item=>ids.has(compactId(item.id))))dropRetainedShelf(lib);
   }
   function shelfRetentionKey(row,mode=row.mode){return row.lib.id+'|'+mode+'|'+JSON.stringify(row.filtered||null);}
@@ -5564,7 +5428,7 @@
       const revision=/:audio:(\d+)$/.exec(String(list[0]?.catalogRevision||''))?.[1];
       if(revision!==undefined&&typeof setLanguageIndexRevision==='function')setLanguageIndexRevision(revision);
       if(old?.signature!==signature){
-        if(old){const united=typeof unitedRuntime==='function'?unitedRuntime():null;if(united?.store.ready()&&!accessMatchesRegistry({libraries:united.store.header().libraries},list))invalidateUnitedAccess(true);clearRetainedHome();clearWatchForChange();clearSharedMetadata();clearSharedPosters();libraryFilterIndex=null;clearFinishFacts();}
+        if(old){const united=typeof unitedRuntime==='function'?unitedRuntime():null;if(united?.store.ready()&&!accessMatchesRegistry({libraries:united.store.header().libraries},list))invalidateUnitedAccess(true);clearRetainedHome();clearWatchForChange();clearSharedPosters();libraryFilterIndex=null;clearFinishFacts();}
         if(ownPage?.identity===identity){
           const lib=byId.get(ownPage.spec.id);
           if(!lib||!ownLibraryKinds.has(lib.category))ownPage.deny('Biblioteka została usunięta lub nie jest już dostępna.');
@@ -6148,9 +6012,7 @@
     const virtual=ownLibraryWindow(grid,more,status,alive,(ids,signal)=>request('/home/library-cards?libraryId='+encodeURIComponent(spec.id)+'&ids='+encodeURIComponent(ids.join(',')),'GET',undefined,18000,signal),()=>deny('Biblioteka nie istnieje lub nie masz do niej dostępu.'),{readRetained:(id,row)=>{
       if(!accessRows?.has(id)||identity!==registryIdentity())return null;
       const u=typeof unitedRuntime==='function'?unitedRuntime():null;if(u?.store.ready()&&!u.dirty){const dto=u.views.card(id,spec.id);return dto&&dto.type===row.type?{dto,at:Date.now(),authorized:true}:null;}
-      if(metadataIdentity!==identity)return null;
-      const e=scopedSharedCard(id,spec.id);if(!e)return null;
-      try{const dto=JSON.parse(e.json);return compactId(dto.id)===id&&dto.type===row.type?{dto,at:e.at,authorized:true}:null;}catch{return null;}
+      return null; // No DTO from a prior generation may authorize a card.
     }});
     function current(job){return alive()&&job===generation;}
     function refreshLinks(){
@@ -6227,7 +6089,7 @@
       }catch(error){if(current(job)){if(/^HTTP (401|403)$/.test(error.message)){deny('Biblioteka nie istnieje lub nie masz do niej dostępu.');return;}virtual.reset([]);status.textContent='Nie udało się otworzyć biblioteki. Odśwież lub użyj trybu Jellyfin.';refresh.hidden=false;}}
       finally{if(alive())refresh.disabled=false;}
     }
-    refresh.addEventListener('click',()=>{resetRecommendationWatchStatuses();clearSharedMetadata();clearSharedPosters();pendingPosition=virtual.remember();void load(true);});
+    refresh.addEventListener('click',()=>{resetRecommendationWatchStatuses();clearSharedPosters();pendingPosition=virtual.remember();void load(true);});
     compatibility.addEventListener('click',()=>{
       if(!alive()||!page.library)return;
       const href=page.library.href;
@@ -6319,7 +6181,7 @@
   function reconcile(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.reconcile');try{
     const token=currentToken();
     const identityNow=registryIdentity(),identityChanged=homeCacheIdentity!==identityNow;
-    if(identityChanged){if(typeof invalidateUnitedAccess==='function')invalidateUnitedAccess();homeCacheIdentity=identityNow;clearRetainedHome();clearSharedMetadata();clearSharedPosters();resetRecommendationWatchStatuses();}
+    if(identityChanged){if(typeof invalidateUnitedAccess==='function')invalidateUnitedAccess();homeCacheIdentity=identityNow;clearRetainedHome();clearSharedPosters();resetRecommendationWatchStatuses();}
     if(globalThis.window?.MisioFlixPlayerActive?.()||unitedState?.identity===identityNow&&unitedState.expired)return;
     const visible=homeRoute() && Boolean(token);
     const host=visible ? (document.querySelector('#indexPage') || document.querySelector('.homePage') || document.querySelector('main')) : null;
@@ -6511,12 +6373,7 @@
     window.MisioFlixCheckHomeLanguageRevision=checkHomeLanguageRevision;
     window.MisioFlixSharedPosterStats=sharedPosterStats;
     window.MisioFlixAdaptiveStats=adaptiveStats;startAdaptiveObserver();
-    window.MisioFlixSharedMetadataStats=sharedMetadataStats;
-    window.MisioFlixSharedCardStats=sharedCardStats;
-    for(const name of ['misioflix-language-index-revision','misioflix-mal-cache-changed'])window.addEventListener(name,clearSharedMetadata);
     // Watch/rating updates invalidate only in-flight dynamic snapshots, not static descriptions.
-    for(const name of ['misioflix-local-watch-changed','misioflix-personal-rating-changed'])window.addEventListener(name,()=>{sharedReads.clear();sharedCardGeneration++;});
-    document.addEventListener('visibilitychange',clearSharedMetadata);
     for(const name of ['misioflix-language-index-revision','misioflix-language-index-observed','misioflix-mal-cache-changed'])window.addEventListener(name,event=>{if(event.detail?.unitedCommitted===true)return;clearSharedPosters();});
     document.addEventListener('visibilitychange',clearSharedPosters);
     window.addEventListener('misioflix-language-index-observed',event=>{const u=typeof unitedRuntime==='function'?unitedRuntime():null;if(u?.store.ready()&&event.detail?.revision!==u.store.header().languageRevision){markUnitedDirty();return;}void checkHomeLanguageRevision(true);});
@@ -6537,7 +6394,7 @@
     });
     window.addEventListener('click',interceptLibraryNavigation,true);
     // Registry heartbeat is independent of DOM mutations and user navigation.
-    window.setInterval?.(()=>{metadataScope();trimSharedCards();trimRetainedHome();if(!unitedState?.expired)syncOwnRegistry();if(ownLibrariesEnabled()||menuOriginals.size)scheduleOwnMenu();
+    window.setInterval?.(()=>{trimRetainedHome();if(!unitedState?.expired)syncOwnRegistry();if(ownLibrariesEnabled()||menuOriginals.size)scheduleOwnMenu();
       if(!document.hidden&&homeRoute()&&!unitedState?.expired){let retry=!homeRoot?.isConnected&&!ownPage?.root?.isConnected;try{retry=retry||owner!==currentToken()||homeCacheIdentity!==registryIdentity();}catch{retry=true;}if(retry)schedule();}
     },1000);
     syncOwnRegistry();

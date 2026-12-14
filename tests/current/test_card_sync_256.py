@@ -18,9 +18,11 @@ class CardSync256(unittest.TestCase):
   self.assertIn('unchanged.Add(tile.id)',body)
   self.assertIn('changed.Add(new { hash, item = tile })',body)
  def test_no_optimistic_display(self):
-  self.assertIn('return (order||[...requested]).filter(id=>rows.has(id)).map(id=>rows.get(id))',H)
-  self.assertIn('SHARED_CARD_LIMIT=16000,SHARED_CARD_BYTES=96*1024*1024',H)
-  self.assertIn('if(generation!==sharedCardGeneration)return fallback()',H)
+  self.assertNotIn('SHARED_CARD_LIMIT',H)
+  self.assertNotIn('sharedCardGeneration',H)
+  self.assertNotIn('requestCardPayloads(',H)
+  self.assertIn('const unified=await unitedRead(path,method,payload,signal)',H)
+  self.assertIn('if(value===undefined)throw Error',H)
   for method,reader in [('HomeShelf','ReadHomeShelfAsync'),('HomeShelves','ReadHomeShelvesAsync')]:
    b=C.split('public async Task<IActionResult> '+method+'(',1)[1].split('catch (UnauthorizedAccessException)',1)[0]
    self.assertLess(b.index(reader),b.index('ShelfCardSyncResponse('))
