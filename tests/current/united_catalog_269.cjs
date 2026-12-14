@@ -1243,12 +1243,17 @@ test('F.3b.6d view switches cancel only proposal attempts, including late startu
  const a=src.indexOf('  function clearPartialProposalNodes('),b=src.indexOf('  function canKeepPartialProposals(',a);
  const c=src.indexOf('  async function previewRecommendations('),d=src.indexOf('  function unitedRuntime(',c);
  let release,reads=0,plans=0;const startup=new Promise(r=>release=r),state={partial:{},partialQueue:{},store:{ready:()=>false}},area={hidden:false};
- const deps={partialCurrent:s=>s===state,partialStartup:()=>{reads++;return startup;},recommendationIncludeAnime:true,recommendationAudioMode:'all',recommendationSubtitlesMode:'all',recommendationWatchMode:'all',homePreferences:{},homeViewSaved:()=>null,window:{MisioFlixUnitedViews:{partialProposalPlans(){plans++;return [];}}}};
- const api=new Function(...Object.keys(deps),src.slice(a,b)+src.slice(c,d)+';return {clearPartialProposalNodes,previewRecommendations};')(...Object.values(deps));
+ const deps={partialCurrent:s=>s===state,partialStartup:()=>{reads++;return startup;},recommendationCatalogGeneration:1,homePreferencesReady:true,recommendationIncludeAnime:true,recommendationAudioMode:'all',recommendationSubtitlesMode:'all',recommendationWatchMode:'all',homePreferences:{},homeViewSaved:()=>null,window:{MisioFlixUnitedViews:{partialProposalPlans(){plans++;return [];}}}};
+ const api=new Function(...Object.keys(deps),src.slice(a,b)+src.slice(c,d)+';return {clearPartialProposalNodes,previewRecommendations,nextGeneration:()=>++recommendationCatalogGeneration};')(...Object.values(deps));
  const first=api.previewRecommendations(state,area,()=>true);await api.previewRecommendations(state,area,()=>true);assert.equal(reads,1);
  const reader=state.partial,queue=state.partialQueue;area.hidden=true;api.clearPartialProposalNodes(state);
  assert.equal(state.partial,reader);assert.equal(state.partialQueue,queue);
- area.hidden=false;const second=api.previewRecommendations(state,area,()=>true);assert.equal(reads,2);release({revision:'r'});await Promise.all([first,second]);assert.equal(plans,1);
+ area.hidden=false;const second=api.previewRecommendations(state,area,()=>true);assert.equal(reads,2);
+ // A new recommendation generation supersedes a pending attempt without
+ // replacing the shared reader or queue. Late results must not plan twice.
+ api.nextGeneration();const third=api.previewRecommendations(state,area,()=>true);assert.equal(reads,3);
+ assert.equal(state.partial,reader);assert.equal(state.partialQueue,queue);
+ release({revision:'r'});await Promise.all([first,second,third]);assert.equal(plans,1);
 });
 test('F.3b.6d proposals dispatch before unrelated library registry completion',async()=>{
  const src=require('node:fs').readFileSync(require('node:path').join(__dirname,'../../src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');

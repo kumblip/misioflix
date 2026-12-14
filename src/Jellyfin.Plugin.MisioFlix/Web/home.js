@@ -6424,10 +6424,10 @@
       if(homePreferencesPromise)await homePreferencesPromise;
       if(!alive())return;
       if(!homePreferencesReady)throw Error('Nie udało się odczytać preferencji');
-      if(unitedPartialEnabled()&&unitedState)unitedState.partialProposalTrace={stage:'initialize',active:partialCurrent(unitedState)};
       // Startup metadata already binds proposal plans to authorized libraries.
       // Do not wait for unrelated registry UI work before dispatching previews.
       const partial=unitedRuntime();
+      if(partial?.partial)partial.partialProposalTrace={stage:'initialize',active:partialCurrent(partial)};
       if(partialCurrent(partial))void previewRecommendations(partial,area,alive).catch(()=>{});
       if(librariesReadyPromise)await librariesReadyPromise;
       if(!alive())return;
