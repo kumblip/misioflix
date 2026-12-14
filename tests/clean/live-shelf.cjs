@@ -1,0 +1,94 @@
+"use strict";
+// This integration test uses a running Jellyfin, not a mock API. The only
+// media and users belong to the temporary CI container. No real credentials.
+const assert=require('node:assert/strict'),crypto=require('node:crypto');
+const U=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-catalog.js');
+const origin=process.env.MF_LIVE_ORIGIN;
+assert.equal(origin,'http://127.0.0.1:18096','test must use the dedicated loopback container');
+const password=crypto.randomBytes(18).toString('hex'),username='mf-live-admin',limitedName='mf-live-limited';
+const compact=s=>String(s).replace(/-/g,'').toLowerCase(),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const auth=token=>'MediaBrowser Client="MF CI", Device="CI", DeviceId="mf-live-test", Version="1.0"'+(token?', Token="'+token+'"':'');
+async function req(route,{method='GET',body,token,accept=[200,204],headers={}}={}){
+ const at=performance.now();
+ const response=await fetch(origin+route,{method,headers:{Authorization:auth(token),...(body===undefined?{}:{'Content-Type':'application/json'}),...headers},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(120000)});
+ const text=await response.text();
+ if(!accept.includes(response.status))throw Error(method+' '+route.split('?')[0]+' HTTP '+response.status+' '+text.slice(0,200));
+ let data=null;if(text&&response.headers.get('content-type')?.includes('json'))data=JSON.parse(text);
+ return {status:response.status,data,seconds:(performance.now()-at)/1000,bytes:Buffer.byteLength(text),encoding:response.headers.get('content-encoding'),cache:response.headers.get('cache-control')};
+}
+async function wait(label,fn,ms=120000){const end=Date.now()+ms;let last;while(Date.now()<end){try{const v=await fn();if(v)return v;}catch(e){last=e.message;}await sleep(1000);}throw Error(label+' timeout '+(last||''));}
+const post=(route,body,token,accept)=>req(route,{method:'POST',body,token,accept});
+async function login(name){const {data}=await post('/Users/AuthenticateByName',{Username:name,Pw:password});assert.ok(data.AccessToken&&data.User.Id);return {token:data.AccessToken,id:compact(data.User.Id)};}
+const syncPath='/MisioFlix/api/catalog/united/sync';
+async function sync(user,server,baseline=null,extra={}){
+ const reply=await req(syncPath,{method:'POST',token:user.token,body:{schemaVersion:1,revision:baseline?.revision??null,...extra},headers:{'Accept-Encoding':'gzip'}});
+ const state=await U.decode(reply.data,baseline,{server,profile:user.id});
+ assert.match(reply.cache,/no-store/);
+ console.log('MF_LIVE_SYNC '+JSON.stringify({label:extra.label||'sync',mode:reply.data.mode,count:state.entries.size,changed:reply.data.changed.length,seconds:reply.seconds,bytes:reply.bytes,encoding:reply.encoding}));
+ return {state,reply};
+}
+function rows(state){return [...state.entries.values()].map(e=>e.row);}
+function verifyTitles(state,allowed,forbidden=[]){
+ const titles=rows(state).filter(r=>r.type==='Movie').map(r=>r.title);
+ for(const prefix of allowed)assert.equal(titles.filter(t=>t.startsWith('MF Fixture '+prefix+' ')).length,12);
+ for(const prefix of forbidden)assert.ok(!titles.some(t=>t.startsWith('MF Fixture '+prefix+' ')),'restricted title leaked');
+}
+(async()=>{
+ const info=await wait('Jellyfin startup',async()=>{const r=await req('/System/Info/Public');return r.data?.Id?r.data:null;});
+ assert.match(info.Version,/^12\.4\.0(?:\.|$)/);const server=compact(info.Id);
+ await post('/Startup/Configuration',{UICulture:'en-US',MetadataCountryCode:'US',PreferredMetadataLanguage:'en'});
+ await req('/Startup/User');await post('/Startup/User',{Name:username,Password:password});
+ await post('/Startup/RemoteAccess',{EnableRemoteAccess:false,EnableAutomaticPortMapping:false});
+ await post('/Startup/Complete',undefined);
+ const admin={...await login(username),server};
+ const health=await wait('MisioFlix loaded',async()=>{const r=await req('/MisioFlix/api/health',{token:admin.token});return r.data?.enabled?r.data:null;});
+ console.log('MF_LIVE_SERVER '+JSON.stringify({version:info.Version,plugin:health.version}));
+ for(const name of ['A','B']){
+  const q=new URLSearchParams({name:'MF Fixture '+name,collectionType:'movies',paths:'/media/'+name,refreshLibrary:'false'});
+  await post('/Library/VirtualFolders?'+q,{LibraryOptions:{EnableRealtimeMonitor:false,EnableInternetProviders:false,MetadataFetchers:[],ImageFetchers:[],SaveLocalMetadata:false}},admin.token);
+ }
+ await post('/Library/Refresh',undefined,admin.token);
+ const list=await wait('24 scanned movies',async()=>{const r=await req('/Items?Recursive=true&IncludeItemTypes=Movie&UserId='+admin.id,{token:admin.token});return r.data?.Items?.length===24?r.data.Items:null;},180000);
+ const views=(await req('/Users/'+admin.id+'/Views',{token:admin.token})).data.Items;
+ const a=views.find(v=>v.Name==='MF Fixture A'),b=views.find(v=>v.Name==='MF Fixture B');assert.ok(a&&b);
+ admin.libraries=[compact(a.Id),compact(b.Id)];
+
+ const initial=await sync(admin,server,null,{fresh:true,label:'ordinary-cache'});
+ verifyTitles(initial.state,['A','B']);
+ assert.equal(initial.reply.data.diskPersisted,true);
+ const V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js');
+ const u=U.create({getSession:()=>({server,profile:admin.id,session:'ci'}),transport:async()=>initial.reply.data});
+ await u.open();
+ const adapter=V.create(u);
+ const shelf=(lib,limit)=>'/MisioFlix/api/home/shelf?libraryId='+compact(lib.Id)+'&mode=latest&startIndex=0&limit='+limit+'&unitedPage=true';
+ const results=[];
+ for(const lib of [a,b]){
+  const expected=adapter.shelf(compact(lib.Id),'latest',0,10);
+  const expanded=adapter.shelf(compact(lib.Id),'latest',0,25);
+  assert.equal(expected.items.length,10);assert.equal(expanded.items.length,12);
+  const first=await req(shelf(lib,10),{token:admin.token}),more=await req(shelf(lib,25),{token:admin.token});
+  assert.deepEqual(first.data.items.map(x=>x.id),expected.items.map(x=>x.id));
+  assert.deepEqual(more.data.items.map(x=>x.id),expanded.items.map(x=>x.id));
+  for(let i=0;i<expected.items.length;i++){
+   for(const k of Object.keys(expected.items[i]))assert.deepEqual(first.data.items[i][k]??null,expected.items[i][k]??null,'card field '+k);
+  }
+  assert.equal(first.data.hasMore,true);assert.equal(more.data.hasMore,false);
+  assert.equal(first.data.nextStartIndex,10);assert.equal(more.data.nextStartIndex,12);
+  assert.match(first.cache,/no-store/);
+  results.push({first:first.seconds,expanded:more.seconds,bytes:first.bytes,rows:first.data.items.length});
+ }
+ await req(shelf({Id:'1'.repeat(32)},10),{token:admin.token,accept:[403,409]});
+ await req(shelf(a,26),{token:admin.token,accept:[400]});
+ await req(shelf(a,10),{accept:[401,403]});
+ const other=(await post('/Users/New',{Name:limitedName,Password:password},admin.token)).data;
+ const otherId=compact(other.Id);
+ const current=(await req('/Users/'+otherId,{token:admin.token})).data;
+ await post('/Users/'+otherId+'/Policy',{...current.Policy,EnableAllFolders:false,EnabledFolders:[a.Id],IsAdministrator:false},admin.token);
+ const limited=await login(limitedName);
+ const limitedState=await sync(limited,server,null,{fresh:true,label:'restricted'});
+ verifyTitles(limitedState.state,['A'],['B']);
+ const denied=await req(shelf(b,10),{token:limited.token,accept:[403,409]});
+ assert.ok(!denied.data?.items);
+ await req(shelf(a,10),{token:limited.token,accept:[409]});
+ console.log('MF_CLEAN_LIVE_SHELF '+JSON.stringify({results,restrictedDenied:true,fullRows:initial.state.entries.size}));
+})().catch(error=>{console.error(error.stack||error.message);process.exit(1);});

@@ -22,6 +22,14 @@ jobs:
           dotnet run --project tests/watch-rounds/WatchRounds.csproj --configuration Release
       - name: Kompilacja bez publikacji
         run: dotnet build src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj --configuration Release
+      - name: Selektywny odczyt na rzeczywistym Jellyfin
+        run: bash tests/clean/live-shelf.sh
+      - name: Log serwera po niepowodzeniu
+        if: failure()
+        run: docker logs --tail 120 mf-clean-live 2>&1 || true
+      - name: Usunięcie izolowanego serwera
+        if: always()
+        run: docker rm -f mf-clean-live || true
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
