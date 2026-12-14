@@ -784,7 +784,7 @@ public sealed partial class UnitedCatalogStore
             var coverage=global::MisioFlix.United.Development.EngineStore.SummarizePreparationCoverage(inventory.Scope.Server,profiles,receipts,
                 result,sharedExternal,metadata,watchers,privateMaps);
             var audit=global::MisioFlix.United.Development.EngineStore.SealFinalPreparation(db,tx,inventory,external,expected,profiles,nativeFields,
-                metadata,receipts,privateMaps,watchers,coverage,cancel,stillCurrent);
+                metadata,receipts,privateMaps,watchers,coverage,materials.Candidates,cancel,stillCurrent);
             cancel.ThrowIfCancellationRequested();
             if(!stillCurrent())throw new IOException("United final preparation superseded");
             var inspection=global::MisioFlix.United.Development.EngineStore.CapturePreparedPublication(db,tx,inventory.Scope.Server,profiles.Keys.ToArray(),cancel);

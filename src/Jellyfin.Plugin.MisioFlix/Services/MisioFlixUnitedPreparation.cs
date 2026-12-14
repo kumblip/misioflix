@@ -669,7 +669,8 @@ public sealed partial class MisioFlixCatalogService
                     {
                         authoritative=false,profiles=finalAudit.Profiles,familyNodes=finalAudit.FamilyNodes,metadataRecords=finalAudit.MetadataRecords,
                         externalEdges=finalAudit.ExternalEdges,folderChecks=finalAudit.FolderChecks,privateEdges=finalAudit.PrivateEdges,
-                        blockers=finalAudit.Blockers,fingerprint=finalAudit.Fingerprint
+                        blockers=finalAudit.Blockers,fingerprint=finalAudit.Fingerprint,
+                        projectionSeals=finalAudit.ProjectionSeals,candidateSeals=finalAudit.CandidateSeals
                     },
                     coverage=!complete||coverage is null?null:new
                     {

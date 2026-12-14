@@ -7,14 +7,14 @@ namespace MisioFlix.United.Development;
 
 // This seal binds a single verified staging transaction. It is not a
 // FullSourceObservation, checkpoint, access lease or permission to serve v2.
-internal sealed record FinalPreparationProfile(Guid Profile,string Revision,State Journal,string ReceiptHash,string DependencyHash);
+internal sealed record FinalPreparationProfile(Guid Profile,string Revision,State Journal,string ReceiptHash,string DependencyHash,string? ProjectionHash=null);
 internal sealed record FinalPreparationManifest(int Version,Guid Server,State Shared,FinalPreparationProfile[] Profiles,
     string FamilyHash,string NativeMetadataHash,string ExternalHash,int FamilyNodes,int ExternalEdges,int FolderChecks,
     long PrivateEdges,NfoWatcherCoverage Watchers,PreparationCoverageSummary Coverage,bool Authoritative,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    string? StagedContentHash=null);
+    string? StagedContentHash=null,PublicationCandidateSeal[]? Candidates=null);
 internal sealed record FinalPreparationAudit(int Profiles,int FamilyNodes,int MetadataRecords,int ExternalEdges,int FolderChecks,
-    long PrivateEdges,int Blockers,string Fingerprint,NfoDeliveryAudit? NfoDelivery=null);
+    long PrivateEdges,int Blockers,string Fingerprint,NfoDeliveryAudit? NfoDelivery=null,int ProjectionSeals=0,int CandidateSeals=0);
 internal sealed record CheckpointPublicationGate(string Status,bool ManifestCurrent,bool PublicationAllowed,int Profiles,string? Fingerprint,string[] Blockers);
 internal sealed record PreparedPublicationBaseline(string ManifestFingerprint,FullServerBatch Batch);
 internal sealed record PreparedPublicationInspection(CheckpointPublicationGate Gate,PreparedPublicationBaseline? Baseline);
@@ -161,6 +161,57 @@ internal sealed partial class EngineStore
         return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
     }
 
+    // Bind actual normalized projection payloads, not just row counts or
+    // revision labels. The reader's derived indices are included as well.
+    // Administrative only; stream one row at a time, never copy a catalogue.
+    internal static string PreparationProjectionHash(SqliteConnection db,SqliteTransaction tx,Scope scope,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(scope.IsShared||scope.Server==Guid.Empty)throw new InvalidDataException("United final projection scope invalid");
+        using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        long rows=0,bytes=0;
+        void Add(object value)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var raw=JsonSerializer.SerializeToUtf8Bytes(value);bytes+=raw.Length+1;
+            if(bytes>512L*1024*1024)throw new InvalidDataException("United final projection audit byte budget exceeded");
+            hash.AppendData(raw);hash.AppendData(new byte[]{10});
+        }
+        Add(new{version="mf-final-projection-v1",server=scope.S,profile=scope.P});
+        int ReadTable(string label,string sql)
+        {
+            Add(label);int count=0;
+            using var c=Command(db,tx,sql,Args(scope));using var r=c.ExecuteReader();
+            while(r.Read())
+            {
+                cancel.ThrowIfCancellationRequested();
+                if(++rows>4000000)throw new InvalidDataException("United final projection audit row budget exceeded");
+                var values=new object?[r.FieldCount];
+                for(int i=0;i<values.Length;i++)values[i]=r.IsDBNull(i)?null:r.GetValue(i);
+                Add(values);count++;
+            }
+            return count;
+        }
+        if(ReadTable("profile","SELECT revision,header_json,row_count FROM profiles WHERE server=$s AND profile=$p")!=1||
+           ReadTable("view-state","SELECT revision,manifest,universe,stamp_hash FROM united_view_read_state WHERE server=$s AND profile=$p")!=1)
+            throw new InvalidDataException("United final projection head missing");
+        ReadTable("items","SELECT p.item,p.row_hash,p.shared_hash,s.json,p.personal_json FROM profile_items p LEFT JOIN shared_items s ON s.server=p.server AND s.item=p.item AND s.content_hash=p.shared_hash WHERE p.server=$s AND p.profile=$p ORDER BY p.item COLLATE BINARY");
+        ReadTable("relations","SELECT item,kind,ordinal,target FROM profile_relations WHERE server=$s AND profile=$p ORDER BY item COLLATE BINARY,kind COLLATE BINARY,ordinal");
+        ReadTable("libraries","SELECT p.library,p.ordinal,p.shared_hash,s.json,p.personal_json FROM profile_libraries p LEFT JOIN shared_libraries s ON s.server=p.server AND s.library=p.library AND s.content_hash=p.shared_hash WHERE p.server=$s AND p.profile=$p ORDER BY p.library COLLATE BINARY");
+        ReadTable("mal","SELECT mal_id,entry_json,version_json FROM profile_mal_entries WHERE server=$s AND profile=$p ORDER BY mal_id COLLATE BINARY");
+        ReadTable("views","SELECT view_key,members_json FROM profile_carousel_views WHERE server=$s AND profile=$p ORDER BY view_key COLLATE BINARY");
+        ReadTable("view-hashes","SELECT view_key,receipt FROM united_view_read_hash WHERE server=$s AND profile=$p ORDER BY view_key COLLATE BINARY");
+        ReadTable("latest","SELECT view_key,revision,ids,receipt FROM united_view_latest WHERE server=$s AND profile=$p ORDER BY view_key COLLATE BINARY");
+        ReadTable("history","SELECT view_key,mode,revision,ids,receipt FROM united_view_history_rank WHERE server=$s AND profile=$p ORDER BY view_key COLLATE BINARY,mode COLLATE BINARY");
+        ReadTable("id-blocks","SELECT block_no,ids,block_hash FROM united_view_id_block WHERE server=$s AND profile=$p ORDER BY block_no");
+        return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+    }
+
+    internal static bool ValidCandidateSeals(PublicationCandidateSeal[]? candidates,Guid server,IReadOnlyCollection<Guid> profiles)
+        =>candidates is not null&&candidates.Length==profiles.Count+1&&
+          candidates.All(x=>x is not null&&x.Scope.Server==server&&x.Fingerprints>=0&&x.Dependencies>=0&&ReceiptHash(x.Fingerprint))&&
+          candidates.Select(x=>x.Scope.Profile).ToHashSet().SetEquals(profiles.Append(Guid.Empty));
+
     // Staging is not an authoritative observation. Even if a caller edits
     // the manifest to claim no blockers, no checkpoint can be published here.
     // A future authoritative producer must establish independent domain
@@ -177,13 +228,14 @@ internal sealed partial class EngineStore
 
     internal static bool ValidPublicationManifest(FinalPreparationManifest? manifest,Guid server,IReadOnlyCollection<Guid> profiles)
     {
-        if(manifest is null||manifest.Version!=2||manifest.Server!=server||server==Guid.Empty||manifest.Authoritative||
+        if(manifest is null||manifest.Version!=3||manifest.Server!=server||server==Guid.Empty||manifest.Authoritative||
            manifest.Shared is not {Prepared:false,Gap:true}||profiles.Count is <1 or >4096||
            profiles.Any(p=>p==Guid.Empty)||profiles.Distinct().Count()!=profiles.Count||
            manifest.Profiles is null||manifest.Profiles.Length!=profiles.Count||
            manifest.Profiles.Any(p=>p is null||p.Profile==Guid.Empty||p.Journal is not {Prepared:false,Gap:true}||
-                !ReceiptHash(p.Revision)||!ReceiptHash(p.ReceiptHash)||!ReceiptHash(p.DependencyHash))||
+                !ReceiptHash(p.Revision)||!ReceiptHash(p.ReceiptHash)||!ReceiptHash(p.DependencyHash)||!ReceiptHash(p.ProjectionHash??""))||
            !manifest.Profiles.Select(p=>p.Profile).ToHashSet().SetEquals(profiles)||
+           !ValidCandidateSeals(manifest.Candidates,server,profiles)||
            !ReceiptHash(manifest.FamilyHash)||!ReceiptHash(manifest.NativeMetadataHash)||!ReceiptHash(manifest.ExternalHash)||
            !ReceiptHash(manifest.StagedContentHash??"")||manifest.FamilyNodes is <0 or >SharedFamilyInventory.Limit||
            manifest.ExternalEdges is <0 or >SharedExternalInventory.Limit||manifest.FolderChecks is <0 or >SharedExternalInventory.Limit||
@@ -295,6 +347,10 @@ internal sealed partial class EngineStore
                     return Refuse("invalid","publication-shared-metadata-consumption-coverage",fingerprint);
                 VerifyCurrentPrivateSources(db,tx,receipt,null,cancel);
                 VerifyPreparationProjectionShape(db,tx,receipt,cancel);
+                if(receipt.Consumption?.Viewing?.Pending is not {Coverage:not null,UnknownFingerprint:not null})
+                    return Refuse("invalid","publication-pending-mal-recheck-coverage",fingerprint);
+                if(PreparationProjectionHash(db,tx,owner,cancel)!=p.ProjectionHash)
+                    return Refuse("invalid","publication-projection-content-integrity",fingerprint);
             }
             if(PreparationContentHash(db,tx,scope,profiles,cancel)!=manifest.StagedContentHash)
                 return Refuse("invalid","publication-staged-content-integrity",fingerprint);
@@ -302,6 +358,9 @@ internal sealed partial class EngineStore
             // permission to silently omit profiles to fit the limit.
             var blockers=manifest.Coverage.Blockers.ToHashSet(StringComparer.Ordinal);
             if(profiles.Count>FullServerProfileLimit)blockers.Add("publication-profile-budget");
+            if(manifest.Candidates!.Any(x=>x.Fingerprints>(x.Scope.IsShared?SharedFullPublicationIndexLimit:PublicationIndexLimit)||
+                 x.Dependencies>(x.Scope.IsShared?SharedFullPublicationIndexLimit:PublicationIndexLimit)))
+                blockers.Add("publication-index-budget");
             return new("blocked",true,false,profiles.Count,fingerprint,blockers.Order(StringComparer.Ordinal).ToArray());
         }
         catch(Exception ex) when(ex is JsonException or InvalidDataException or InvalidOperationException or SqliteException or ArgumentException or OverflowException)
@@ -312,7 +371,7 @@ internal sealed partial class EngineStore
         SharedExternalInventory external,State expected,IReadOnlyDictionary<Guid,string> profiles,
         IReadOnlyDictionary<Guid,string> nativeFields,SharedNativeMetadataAudit metadata,
         IReadOnlyCollection<PreparationSourceReceipt> receipts,IReadOnlyCollection<PrivateDependencyStageSummary> dependencies,
-        NfoWatcherCoverage watchers,PreparationCoverageSummary coverage,CancellationToken cancel,Func<bool> stillCurrent)
+        NfoWatcherCoverage watchers,PreparationCoverageSummary coverage,PublicationCandidateSeal[] candidates,CancellationToken cancel,Func<bool> stillCurrent)
     {
         cancel.ThrowIfCancellationRequested();
         var scope=family.Scope;
@@ -321,7 +380,7 @@ internal sealed partial class EngineStore
            profiles.Count is <1 or >4096||receipts.Count!=profiles.Count||dependencies.Count!=profiles.Count||
            !receipts.Select(r=>r.Scope.Profile).ToHashSet().SetEquals(profiles.Keys)||
            !dependencies.Select(d=>d.Profile).ToHashSet().SetEquals(profiles.Keys)||
-           !coverage.CrossChecked||coverage.Profiles!=profiles.Count||
+           !coverage.CrossChecked||coverage.Profiles!=profiles.Count||!ValidCandidateSeals(candidates,scope.Server,profiles.Keys.ToArray())||
            !ValidPublicationBlockers(coverage.Blockers))
             throw new InvalidDataException("United final preparation coverage incomplete");
         if(!FullServerRegistryMatches(db,tx,scope.Server,profiles.Keys,cancel))
@@ -339,21 +398,21 @@ internal sealed partial class EngineStore
             var durable=ReadMatchingPreparationReceipt(db,tx,receipt.Scope);
             if(receipt.Scope.Server!=scope.Server||receipt.Journal.Shared!=expected||receipt.Revision!=profiles[profile]||
                durable is null||receipt.Projection?.ResumeOutput is null||receipt.Consumption?.ResumeHistory is null||
-               receipt.Consumption.Viewing?.Pending?.Coverage is null||receipt.Consumption.ResumeVisibility is null||receipt.Consumption.NativeResume is null||receipt.Projection.Native.Shared is null)
+               receipt.Consumption.Viewing?.Pending is not {Coverage:not null,UnknownFingerprint:not null}||receipt.Consumption.ResumeVisibility is null||receipt.Consumption.NativeResume is null||receipt.Projection.Native.Shared is null)
                 throw new InvalidDataException("United final preparation profile coverage incomplete");
             var hash=ReceiptDigest(JsonSerializer.Serialize(receipt));
             if(hash!=ReceiptDigest(JsonSerializer.Serialize(durable)))throw new InvalidDataException("United final preparation receipt differs");
             hashes.Add(profile,hash);
             var d=byProfile[profile];
             VerifyFinalPrivate(db,tx,durable,d,cancel);
-            stamps.Add(new(profile,receipt.Revision,receipt.Journal.Private,hash,d.Fingerprint));
+            stamps.Add(new(profile,receipt.Revision,receipt.Journal.Private,hash,d.Fingerprint,PreparationProjectionHash(db,tx,receipt.Scope,cancel)));
             privateEdges+= (long)d.History+d.Watchlist+d.Mal+d.Collections;
         }
         VerifyFinalExternal(db,tx,external,expected,hashes,cancel);
         if(!stillCurrent()||Read(db,tx,scope)!=expected)throw new InvalidDataException("United final preparation superseded");
         var contentHash=PreparationContentHash(db,tx,scope,profiles.Keys.ToArray(),cancel);
-        var manifest=new FinalPreparationManifest(2,scope.Server,expected,stamps.ToArray(),family.Fingerprint,metadata.Fingerprint,
-            external.Fingerprint,family.Nodes.Length,external.Edges.Length,external.Summary.FolderChecks,privateEdges,watchers,coverage,false,contentHash);
+        var manifest=new FinalPreparationManifest(3,scope.Server,expected,stamps.ToArray(),family.Fingerprint,metadata.Fingerprint,
+            external.Fingerprint,family.Nodes.Length,external.Edges.Length,external.Summary.FolderChecks,privateEdges,watchers,coverage,false,contentHash,candidates);
         if(!ValidPublicationManifest(manifest,scope.Server,profiles.Keys.ToArray()))
             throw new InvalidDataException("United final preparation manifest coverage invalid");
         var payload=JsonSerializer.Serialize(manifest);var fingerprint=ReceiptDigest(payload);
@@ -364,6 +423,6 @@ internal sealed partial class EngineStore
             r=>(r.GetString(0),r.GetString(1)),cancel,("$s",scope.S));
         if(!stillCurrent()||Read(db,tx,scope)!=expected)throw new InvalidDataException("United final preparation superseded");
         return new(profiles.Count,family.Nodes.Length,metadata.Records,external.Edges.Length,external.Summary.FolderChecks,privateEdges,coverage.Blockers.Length,fingerprint,
-            ReadNfoDeliveryAudit(db,tx,scope));
+            ReadNfoDeliveryAudit(db,tx,scope),stamps.Count,candidates.Length);
     }
 }

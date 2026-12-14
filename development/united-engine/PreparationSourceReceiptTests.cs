@@ -15,9 +15,9 @@ internal static class PreparationSourceReceiptTests
         void Check(bool yes,string label){if(!yes)throw new Exception("Preparation receipt: "+label);Console.WriteLine("PASS preparation receipt: "+label);}
         store.Initialize();store.Register(a);store.Register(b);
         Sql(ProductionRowFixture.DatabaseDdl);
-        Sql("CREATE TABLE IF NOT EXISTS united_view_read_state(server TEXT NOT NULL,profile TEXT NOT NULL,revision TEXT NOT NULL,PRIMARY KEY(server,profile));");
+        Sql(EngineStore.ViewReadDdl);
         foreach(var s in new[]{a,b})
-            Sql($"INSERT INTO profiles(server,profile,revision,header_json,row_count) VALUES('{s.S}','{s.P}','{rev}','{{}}',0); INSERT INTO united_view_read_state(server,profile,revision) VALUES('{s.S}','{s.P}','{rev}');");
+            Sql($"INSERT INTO profiles(server,profile,revision,header_json,row_count) VALUES('{s.S}','{s.P}','{rev}','{{}}',0); INSERT INTO united_view_read_state(server,profile,revision,manifest,universe,stamp_hash) VALUES('{s.S}','{s.P}','{rev}','{{}}','{hash}','{hash}');");
         PreparationJournalState Journal(Scope s){using var db=Open();using var tx=db.BeginTransaction(deferred:true);return EngineStore.CapturePreparationJournal(db,tx,s);}
         PreparationSourceReceipt Compose(Scope s,string revision= "",Scope? sourceScope=null)
         {
@@ -147,11 +147,34 @@ internal static class PreparationSourceReceiptTests
             "publication gate refuses absent manifest");
         var gateBlockers=EngineStore.UnprovenPublicationDomains.ToArray();
         var gateCoverage=new PreparationCoverageSummary(2,2,2,2,0,22,true,gateBlockers);
-        var gateManifest=new FinalPreparationManifest(2,a.Server,first.Journal.Shared,
-            [new(a.Profile,rev,first.Journal.Private,hash,hash),new(b.Profile,rev,second.Journal.Private,hash,hash)],
-            inventory.Fingerprint,metadataStaged.Fingerprint,hash,3,0,0,0,new(true,0,0,0,0,0,0,0),gateCoverage,false,hash);
+        string ProjectionDigest(Scope owner){using var db=Open();using var tx=db.BeginTransaction(deferred:true);return EngineStore.PreparationProjectionHash(db,tx,owner,default);}
+        var projectionHash=ProjectionDigest(a);var otherHash=ProjectionDigest(b);
+        Check(projectionHash!=otherHash,"projection seals are profile bound");
+        Sql($"UPDATE profiles SET header_json='{{\"changed\":true}}' WHERE server='{a.S}' AND profile='{a.P}'");
+        Check(ProjectionDigest(a)!=projectionHash&&ProjectionDigest(b)==otherHash,"same-revision header change invalidates only its profile");
+        Sql($"UPDATE profiles SET header_json='{{}}' WHERE server='{a.S}' AND profile='{a.P}'");
+        Check(ProjectionDigest(a)==projectionHash,"restored header restores exact projection seal");
+        Sql($"INSERT INTO profile_carousel_views VALUES('{a.S}','{a.P}','test','[]')");
+        var withView=ProjectionDigest(a);
+        Sql($"UPDATE profile_carousel_views SET members_json='[\"test\"]' WHERE server='{a.S}' AND profile='{a.P}'");
+        Check(ProjectionDigest(a)!=withView,"same-count view payload change invalidates projection seal");
+        Sql($"DELETE FROM profile_carousel_views WHERE server='{a.S}' AND profile='{a.P}'");
+        Check(ProjectionDigest(a)==projectionHash,"removed test view restores projection seal");
+        var index=EngineStore.MergePublicationIndices([new FingerprintEdit(Domain.Metadata,movie,movie,hash)],[],default);
+        var candidate=EngineStore.SealPublicationCandidate(a.Shared,index,new object[]{new{source=hash,present=false}},default);
+        var changedCandidate=EngineStore.SealPublicationCandidate(a.Shared,index,new object[]{new{source=hash,present=true}},default);
+        Check(candidate.Fingerprint!=changedCandidate.Fingerprint,"candidate seal retains unresolved source material");
+        Check(candidate.Fingerprint!=EngineStore.SealPublicationCandidate(a,index,new object[]{new{source=hash,present=false}},default).Fingerprint,"candidate seal binds scope");
+        var candidates=new[]{candidate,new PublicationCandidateSeal(a,0,0,hash),new PublicationCandidateSeal(b,0,0,hash)};
+        var gateManifest=new FinalPreparationManifest(3,a.Server,first.Journal.Shared,
+            [new(a.Profile,rev,first.Journal.Private,hash,hash,projectionHash),new(b.Profile,rev,second.Journal.Private,hash,hash,otherHash)],
+            inventory.Fingerprint,metadataStaged.Fingerprint,hash,3,0,0,0,new(true,0,0,0,0,0,0,0),gateCoverage,false,hash,candidates);
         Check(EngineStore.ValidPublicationManifest(gateManifest,a.Server,registry),"publication gate validates bounded manifest shape");
         Check(!EngineStore.ValidPublicationManifest(gateManifest with{Version=1},a.Server,registry),"publication gate rejects legacy unbound manifest");
+        Check(!EngineStore.ValidPublicationManifest(gateManifest with{Version=2},a.Server,registry),"publication gate rejects manifest without v3 contract");
+        Check(!EngineStore.ValidPublicationManifest(gateManifest with{Candidates=null},a.Server,registry),"publication gate rejects missing candidate evidence");
+        Check(!EngineStore.ValidPublicationManifest(gateManifest with{Candidates=[candidate,candidates[1],candidates[1]]},a.Server,registry),"publication gate rejects duplicate and omitted scope");
+        Check(!EngineStore.ValidPublicationManifest(gateManifest with{Profiles=[gateManifest.Profiles[0] with{ProjectionHash=null},gateManifest.Profiles[1]]},a.Server,registry),"publication gate rejects unsealed projection");
         Check(!EngineStore.ValidPublicationManifest(gateManifest with{Authoritative=true},a.Server,registry),"publication gate rejects self-declared authority");
         Check(!EngineStore.ValidPublicationManifest(gateManifest with{Coverage=gateCoverage with{Blockers=[]}},a.Server,registry),
             "publication gate refuses fabricated blocker clearance");

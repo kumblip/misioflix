@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace MisioFlix.United.Development;
@@ -32,7 +33,9 @@ internal sealed record PublicationIndexCandidate(IReadOnlyList<FingerprintEdit> 
 internal sealed record CombinedPublicationSummary(int Profiles,int WriterIndexLimit,int SharedWriterIndexLimit,int SharedFingerprints,int SharedDependencies,
     long PrivateFingerprints,long PrivateDependencies,int MaxPrivateFingerprints,int MaxPrivateDependencies,
     int OverBudgetScopes,bool WithinWriterBudget);
-internal sealed record PublicationMaterialAudit(OwnedPublicationSummary Owned,NativeMalPublicationSummary NativeMal,CombinedPublicationSummary Combined,ExternalPublicationSummary External);
+internal sealed record PublicationCandidateSeal(Scope Scope,int Fingerprints,int Dependencies,string Fingerprint);
+internal sealed record PublicationMaterialAudit(OwnedPublicationSummary Owned,NativeMalPublicationSummary NativeMal,CombinedPublicationSummary Combined,ExternalPublicationSummary External,
+    PublicationCandidateSeal[] Candidates);
 
 internal sealed partial class EngineStore
 {
@@ -188,6 +191,35 @@ internal sealed partial class EngineStore
         return targets.OrderBy(x=>x.Entry).ThenBy(x=>x.Root).ToArray();
     }
 
+    // Exact, ordered candidate evidence, not a checkpoint or a claim that
+    // the producer covers all source semantics. Include unresolved keys and
+    // observed absence before they could be lost in writer-shaped indices.
+    internal static PublicationCandidateSeal SealPublicationCandidate(Scope scope,PublicationIndexCandidate candidate,
+        IEnumerable<object> unresolvedAndSourceKeys,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        if(scope.Server==Guid.Empty)throw new InvalidDataException("United publication candidate scope invalid");
+        using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        long bytes=0,records=0;
+        void Add(object value)
+        {
+            cancel.ThrowIfCancellationRequested();
+            var raw=JsonSerializer.SerializeToUtf8Bytes(value);
+            bytes+=raw.Length+1;
+            if(++records>4000000||bytes>512L*1024*1024)
+                throw new InvalidDataException("United publication candidate seal budget exceeded");
+            hash.AppendData(raw);hash.AppendData(new byte[]{10});
+        }
+        Add(new{version="mf-publication-candidate-v1",server=scope.S,profile=scope.P});
+        Add("fingerprints");
+        foreach(var value in candidate.Fingerprints.OrderBy(x=>x.Domain).ThenBy(x=>x.Source))Add(value);
+        Add("dependencies");
+        foreach(var value in candidate.Dependencies.OrderBy(x=>x.Kind).ThenBy(x=>x.Source).ThenBy(x=>x.Dependent))Add(value);
+        Add("source-keys");
+        foreach(var value in unresolvedAndSourceKeys)Add(value);
+        return new(scope,candidate.Fingerprints.Count,candidate.Dependencies.Count,Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant());
+    }
+
     internal static PublicationMaterialAudit ObservePublicationMaterials(SqliteConnection db,SqliteTransaction tx,
         SharedFamilyInventory family,IReadOnlyDictionary<Guid,string> first,IReadOnlyDictionary<Guid,string> repeated,
         IReadOnlyCollection<PreparationSourceReceipt> receipts,IReadOnlyDictionary<Guid,MalLinkObservation> links,
@@ -200,6 +232,10 @@ internal sealed partial class EngineStore
             throw new InvalidDataException("MAL publication input coverage differs");
         var roots=new OwnedPublicationRoots(family,cancel);
         var shared=MergePublicationIndices(native.Fingerprints.Concat(external.Fingerprints),native.Dependencies.Concat(external.Dependencies),cancel);
+        var candidateSeals=new List<PublicationCandidateSeal>{
+            SealPublicationCandidate(family.Scope,shared,
+                external.Nfo.OrderBy(x=>x.Source,StringComparer.Ordinal).Cast<object>()
+                    .Concat(external.LanguageKeys.OrderBy(x=>x.Source).Cast<object>()),cancel)};
         int connected=0;long records=0,keys=0,missing=0,unmapped=0,fingerprints=0,deps=0;
         long history=0,watchlist=0,prefs=0,ownedFingerprints=0,ownedDeps=0,unresolved=0;
         long privateFingerprints=0,privateDeps=0;
@@ -221,6 +257,9 @@ internal sealed partial class EngineStore
                 ??throw new InvalidDataException("Owned publication input incomplete");
             VerifyOwnedPublicationMaterial(receipt,owned);
             var combined=MergePrivatePublicationMaterial(owned,material,cancel);
+            candidateSeals.Add(SealPublicationCandidate(receipt.Scope,combined,
+                owned.Keys.OrderBy(x=>x.Domain).ThenBy(x=>x.Source).Cast<object>()
+                    .Concat(material.Keys.OrderBy(x=>x.Source).Cast<object>()),cancel));
             history+=owned.HistoryKeys;watchlist+=owned.WatchlistKeys;
             prefs+=owned.Observed.Domains.Single(x=>x.Domain==Domain.Preferences).Records;
             ownedFingerprints+=owned.Fingerprints.Count;ownedDeps+=owned.Dependencies.Count;unresolved+=owned.Unresolved;
@@ -241,6 +280,7 @@ internal sealed partial class EngineStore
                 privateFingerprints,privateDeps,maxFingerprints,maxDeps,overBudget,overBudget==0),
             new(external.Nfo.Count,external.Nfo.Count(x=>x.Content is not null),external.Nfo.Count(x=>x.Unresolved),external.Nfo.Sum(x=>x.Roots.Count),
                 external.LanguageKeys.Count,external.LanguageKeys.Count(x=>x.Content is not null),external.LanguageKeys.Count(x=>x.Content is null),
-                external.LanguageKeys.Count(x=>x.Root==Guid.Empty),external.Fingerprints.Count,external.Dependencies.Count));
+                external.LanguageKeys.Count(x=>x.Root==Guid.Empty),external.Fingerprints.Count,external.Dependencies.Count),
+            candidateSeals.OrderBy(x=>x.Scope.Profile).ToArray());
     }
 }
