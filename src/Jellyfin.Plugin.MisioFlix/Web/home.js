@@ -566,7 +566,7 @@
     const sameRequestSession=()=>requestToken===currentToken()&&diagOwner===owner&&requestIdentity===registryIdentity();
     if(diagOwner!==requestToken)throw Error('Zmieniono sesję Jellyfin');
     const adaptiveStarted=performance.now();
-    const diagEnd = (['/catalog','/catalog/sync'].includes(path.split('?')[0])||path==='/catalog/startup'||path==='/catalog/startup/validate'||path==='/catalog/united/sync') ? globalThis.window?.MisioFlixDiagnosticSession?.start('catalog','unknown') : null;
+    const diagEnd = (path.split('?')[0]==='/catalog/united/sync') ? globalThis.window?.MisioFlixDiagnosticSession?.start('catalog','unknown') : null;
     const control = new AbortController();
     const timeout = window.setTimeout(() => control.abort(), timeoutMs);
     const cancel=()=>control.abort();
@@ -588,7 +588,7 @@
       let data;try{data=await result.json();}finally{jsonEnd?.();}
       if(!sameRequestSession())throw Error('Zmieniono sesję Jellyfin');
       if(diagOwner===owner && diagOwner===currentToken()){
-        if(['/home/library-cards','/home/recommendation-cards','/home/shelf','/home/shelves','/home/shelves/sync','/home/collections','/home/recommendation-watch-status','/catalog','/catalog/sync'].includes(path.split('?')[0]))adaptiveNoteRead(performance.now()-adaptiveStarted);
+        if(['/home/library-cards','/home/recommendation-cards','/home/shelf','/home/shelves','/home/collections','/home/recommendation-watch-status','/catalog/united/sync'].includes(path.split('?')[0]))adaptiveNoteRead(performance.now()-adaptiveStarted);
         diagEnd?.();
       }
       return data;
