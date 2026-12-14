@@ -114,22 +114,36 @@ function verifyTitles(state,allowed,forbidden=[]){
  // Create collections only after ordinary movie pages were checked: their
  // existing collection badges deliberately require the normal fallback.
  const movieIds=list.slice(0,4).map(x=>x.Id);
+ // Native collection creation triggers a scan. Do not write a second
+ // collection while the first scan can still reconcile its directory.
+ async function waitForCollectionScan(label){
+  let idleObservations=0;
+  await wait(label,async()=>{
+   const tasks=(await req('/ScheduledTasks',{token:admin.token})).data;
+   assert.ok(Array.isArray(tasks));
+   const scan=tasks.find(t=>t.Key==='RefreshLibrary'||t.Name==='Scan Media Library');
+   assert.ok(scan,'native library scan task missing');
+   idleObservations=scan.State==='Idle'?idleObservations+1:0;
+   return idleObservations>=3;
+  },30000);
+ }
+ async function waitForCollections(count){
+  await wait('native collections '+count,async()=>{
+   const r=await req('/Items?Recursive=true&IncludeItemTypes=BoxSet&UserId='+admin.id,{token:admin.token});
+   const names=r.data?.Items?.map(x=>x.Name).sort()||[];
+   const expected=Array.from({length:count},(_,i)=>'MF Collection '+i);
+   assert.deepEqual(names,expected,'native fixture collection names');
+   return true;
+  });
+ }
+ await waitForCollectionScan('initial library scan idle');
  for(let i=0;i<2;i++){
   const q=new URLSearchParams({Name:'MF Collection '+i,Ids:movieIds.slice(i*2,i*2+2).join(',')});
   await post('/Collections?'+q,undefined,admin.token);
+  await waitForCollections(i+1);
+  await waitForCollectionScan('collection '+i+' scan idle');
+  await waitForCollections(i+1);
  }
- await wait('two collections',async()=>{const r=await req('/Items?Recursive=true&IncludeItemTypes=BoxSet&UserId='+admin.id,{token:admin.token});return r.data?.Items?.length===2;});
- // Creating collections starts a native asynchronous scan. A successful
- // list of BoxSets alone does not mean that the source has stopped changing.
- let idleObservations=0;
- await wait('collection scan idle',async()=>{
-  const tasks=(await req('/ScheduledTasks',{token:admin.token})).data;
-  assert.ok(Array.isArray(tasks));
-  const scan=tasks.find(t=>t.Key==='RefreshLibrary'||t.Name==='Scan Media Library');
-  assert.ok(scan,'native library scan task missing');
-  idleObservations=scan.State==='Idle'?idleObservations+1:0;
-  return idleObservations>=3;
- },30000);
  let withBoxes;
  for(let attempt=0;attempt<4;attempt++){
   try{withBoxes=await sync(admin,server,null,{fresh:true,label:'collections'});break;}

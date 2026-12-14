@@ -40,7 +40,10 @@ class MalView0433(unittest.TestCase):
         self.assertIn('seasonnumber',CAT)
         self.assertIn('malId:item.malId??item.mal_id??null',HOME)
         self.assertRegex(MAL,r'misioflix-mal-index-v[0-9]+:')
-        self.assertIn('loadIndex(uid)',MAL)
+        self.assertNotIn('function loadIndex(',MAL)
+        self.assertIn('function indexState(uid){return currentHomeArchive(uid)||storedIndexState(uid);}',MAL)
+        self.assertIn('const snapshot=indexState(uid),bindings=loadBindings(uid)',MAL)
+        self.assertIn('compact(uid)===compact(userId())',MAL)
         self.assertIn('data-mf-mal-id',CLIENT)
     def test_no_mal_network_call_during_home_mount(self):
         home=MAL.split('function mountHomeButton()',1)[1].split('function closeDialog()',1)[0]
