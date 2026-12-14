@@ -604,7 +604,13 @@ public sealed partial class MisioFlixCatalogService
                         visibleRows=resumeOutputs.Sum(x=>x.VisibleRows),hiddenRows=resumeOutputs.Sum(x=>x.HiddenRows),
                         excludedRows=resumeOutputs.Sum(x=>x.ExcludedRows)
                     },
-                    ownedPublication=!complete?null:ownedPublication,
+                    ownedPublication=!complete||ownedPublication is null?null:new
+                    {
+                        profiles=ownedPublication.Profiles,domains=ownedPublication.Domains,
+                        historyKeys=ownedPublication.HistoryKeys,watchlistKeys=ownedPublication.WatchlistKeys,
+                        preferenceRecords=ownedPublication.PreferenceRecords,fingerprints=ownedPublication.Fingerprints,
+                        dependencies=ownedPublication.Dependencies,unresolved=ownedPublication.Unresolved,authoritative=false
+                    },
                     publicationBaseline=!complete||publicationGate is null?null:new
                     {
                         captured=publicationBaselineCaptured,profiles=publicationGate.Profiles,authoritative=false
