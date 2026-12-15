@@ -145,9 +145,8 @@
     if(mixed)page.setAttribute('data-mf-mal-frame','mixed');
     else page.removeAttribute('data-mf-mal-frame');
   }
-  function malInactive(){return document.hidden||!!window.MisioFlixPlayerActive?.();}
   async function refreshMalResume(){
-    if(malInactive())return;
+    if(window.MisioFlixPlayerActive?.())return;
     const uid=currentUser,ownerToken=token();
     if(ownerToken!==malResumeOwnerToken){
       malResumeOwnerToken=ownerToken;malResumeRevision++;malResumeReadAt=0;malResumePromise=null;
@@ -189,7 +188,7 @@
         const same=sameSet(malResumeCatalogs,catalogs)&&sameSet(malResumeEpisodes,episodes)&&malResumeSeasons.size===seasons.size&&[...seasons].every(([id,set])=>malResumeSeasons.has(id)&&sameSet(malResumeSeasons.get(id),set));
         malResumeCatalogs=catalogs;malResumeSeasons=seasons;malResumeEpisodes=episodes;
         if(same){malPaintStats.unchangedResume++;return;}
-        if(malInactive())return;
+        if(window.MisioFlixPlayerActive?.())return;
         decorateMalCards();
         decorateMalEpisodeFrames();
         updateVisibleDetailMalFrame();
@@ -426,17 +425,15 @@
         'timesRewatched','TimesRewatched','numRewatches','NumRewatches')
     };
   }
-  let currentUser='',currentConnectionScope='',connectionEpoch=0,connection=null,connectionPromise=null,dialog=null,homeButton=null;
-  function connectionScope(){const api=apiClient(),server=typeof api?.serverId==='function'?api.serverId():api?.serverId;return JSON.stringify([compact(server),compact(userId()),token()]);}
+  let currentUser='',connection=null,connectionPromise=null,dialog=null,homeButton=null;
   let currentDetail='',currentDetailKey='',detailGeneration=0,detailPanel=null,observing=false,timer=0;
   // In-flight and resolved detail checks survive React remounts of the same page.
   // One failed lookup never triggers a background retry loop.
   const detailSessions=new Map();
   const sessionValidated=new Set();
   function onUserSwitch(){
-    const uid=compact(userId()),scope=connectionScope();
-    if(uid===currentUser&&scope===currentConnectionScope)return;
-    currentConnectionScope=scope;connectionEpoch++;
+    const uid=compact(userId());
+    if(uid===currentUser)return;
     resetHomeArchive();
     document.querySelectorAll('[data-mf-mal-pause]').forEach(n=>n.removeAttribute('data-mf-mal-pause'));
     currentUser=uid;connection=null;connectionPromise=null;homeButton=null;
@@ -451,11 +448,11 @@
     onUserSwitch();if(!valid(currentUser)||!token())return {connected:false};
     if(connection&&!force)return connection;
     if(connectionPromise&&!force)return connectionPromise;
-    const scope=currentConnectionScope,epoch=connectionEpoch;
+    const user=currentUser;
     const work=request(homeRoute()&&!force?'/connection/local':'/connection').then(data=>{
-      if(connectionPromise!==work||epoch!==connectionEpoch||scope!==connectionScope())throw Error('Zmieniono sesję Jellyfin');
-      connection=data;syncHomeButton();return data;
-    }).finally(()=>{if(connectionPromise===work)connectionPromise=null;});
+      if(user===currentUser){connection=data;syncHomeButton();}
+      return data;
+    }).finally(()=>{if(user===currentUser)connectionPromise=null;});
     connectionPromise=work;return work;
   }
   function syncHomeButton(){
@@ -475,7 +472,7 @@
       b.addEventListener('click',openDialog);container.appendChild(b);
     }
     homeButton=b;syncHomeButton();
-    if(!connection&&!connectionPromise){const scope=connectionScope(),epoch=connectionEpoch;void connectionStatus().catch(()=>{if(b.isConnected&&homeButton===b&&epoch===connectionEpoch&&scope===connectionScope()&&!connection&&!connectionPromise){b.textContent='MAL — ustawienia';b.title='Nie można sprawdzić połączenia MAL';}});}
+    if(!connection&&!connectionPromise)void connectionStatus().catch(()=>{if(b.isConnected){b.textContent='MAL — ustawienia';b.title='Nie można sprawdzić połączenia MAL';}});
   }
   // Archive is download-only. Never expose an importer or a writer for backup JSON.
   let lastArchivePulse=0,archivePulseUser='';
@@ -491,7 +488,6 @@
     window.setTimeout(()=>URL.revokeObjectURL(url),30000);
   }
   async function archivePulse(){
-    if(malInactive())return;
     if(homeRoute()&&typeof window.MisioFlixHomeUsesStartupMal==='function'&&window.MisioFlixHomeUsesStartupMal()!==false)return; // Home schedules refresh after initial rendering.
     const uid=userId();if(!valid(uid)||!token())return;
     if(archivePulseUser===uid&&Date.now()-lastArchivePulse<90000)return;
@@ -548,20 +544,16 @@
   }finally{mfPerfEnd243?.();}}
   function closeDialog(){dialog?.remove();dialog=null;}
   async function openDialog(){
-    onUserSwitch();if(dialog||!valid(currentUser)||!token())return;
-    const uid=currentUser,scope=currentConnectionScope,epoch=connectionEpoch;
-    const sameSession=()=>epoch===connectionEpoch&&scope===connectionScope();
+    if(dialog)return;
     const overlay=el('div','mf-mal-modal-overlay');
     const panel=el('section','mf-mal-modal');panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-label','Konto MyAnimeList');
     const top=el('div','mf-mal-modal-head');const title=el('h2','','MyAnimeList');const close=el('button','','×');close.type='button';close.setAttribute('aria-label','Zamknij');close.onclick=closeDialog;top.append(title,close);
     const body=el('div','mf-mal-modal-body');const msg=el('p','mf-mal-message','Sprawdzanie połączenia…');
     panel.append(top,body);overlay.appendChild(panel);document.body.appendChild(overlay);dialog=overlay;
     overlay.addEventListener('click',e=>{if(e.target===overlay)closeDialog();});
-    const alive=()=>dialog===overlay&&sameSession();
-    const note=(txt)=>{if(alive())msg.textContent=txt;};
-    const action=(txt,fn)=>{const b=el('button','mf-mal-action',txt);b.type='button';b.addEventListener('click',()=>{if(alive()&&!b.disabled)return fn();});return b;};
+    const note=(txt)=>{msg.textContent=txt;};
+    const action=(txt,fn)=>{const b=el('button','mf-mal-action',txt);b.type='button';b.addEventListener('click',fn);return b;};
     function draw(c){
-      if(!alive())return;
       body.replaceChildren(msg);
       if(c?.connected){
         note(`Połączono jako ${c.username||'użytkownik MAL'}. Połączenie dotyczy tylko tego użytkownika Jellyfin.`);
@@ -570,7 +562,7 @@
         void renderArchive(body);
         body.append(action('Rozłącz MAL',async()=>{
           if(!window.confirm('Odłączyć MAL od tego konta Jellyfin? Dane na MAL pozostaną nienaruszone.'))return;
-          try{await request('/disconnect','POST');if(!sameSession())return;clearCache(uid);sessionValidated.clear();connectionPromise=null;connection={connected:false};syncHomeButton();draw(connection);window.dispatchEvent(new Event('misioflix-mal-updated'));}
+          try{await request('/disconnect','POST');clearCache(currentUser);sessionValidated.clear();connection={connected:false};syncHomeButton();draw(connection);window.dispatchEvent(new Event('misioflix-mal-updated'));}
           catch(e){note(e.message);}
         }));
         return;
@@ -580,7 +572,6 @@
         start.disabled=true;
         try{
           const result=await request('/connect');
-          if(!alive())return;
           if(!result.url)throw new Error('MAL nie zwrócił adresu logowania');
           window.open(result.url,'_blank','noopener,noreferrer');
           note('Zaloguj się w nowej karcie. Jeżeli przekierowanie localhost:8765/callback pokaże błąd połączenia, skopiuj PEŁNY adres z paska przeglądarki (z code i state) i wklej poniżej. Kod jest jednorazowy.');
@@ -596,8 +587,8 @@
         if(!callbackValid){note('Wklej pełny adres przekierowania z MAL, łącznie z parametrami code i state.');return;}
         finish.disabled=true;
         try{
-          await request('/complete','POST',{redirectUrl:input.value.trim()});input.value='';if(!sameSession())return;clearCache(uid);sessionValidated.clear();
-          connection=null;connectionPromise=null;const next=await connectionStatus(true);if(!sameSession())return;draw(next);window.dispatchEvent(new Event('misioflix-mal-updated'));
+          await request('/complete','POST',{redirectUrl:input.value.trim()});input.value='';clearCache(currentUser);sessionValidated.clear();
+          connection=null;draw(await connectionStatus(true));window.dispatchEvent(new Event('misioflix-mal-updated'));
         }catch(e){note(e.message);}finally{finish.disabled=false;}
       });
       label.appendChild(input);manual.append(label,finish);body.append(start,manual);
@@ -688,7 +679,7 @@
   async function loadLocalMalView(panel,view,ctx){
     const job=localMalViews.get(panel);if(!job||job.view!==view)return;
     const run=++job.run,capturedToken=token();
-    const alive=()=>!malInactive()&&panel.isConnected&&view.isConnected&&localMalViews.get(panel)===job&&job.run===run&&compact(userId())===ctx.userId&&token()===capturedToken&&(ctx.popupCurrent?ctx.popupCurrent():ctx.generation===detailGeneration&&detailId()===ctx.pageId);
+    const alive=()=>panel.isConnected&&view.isConnected&&localMalViews.get(panel)===job&&job.run===run&&compact(userId())===ctx.userId&&token()===capturedToken&&(ctx.popupCurrent?ctx.popupCurrent():ctx.generation===detailGeneration&&detailId()===ctx.pageId);
     if(!alive())return;
     const id=ctx.seasonId||ctx.catalogId;
     try{
@@ -705,10 +696,8 @@
   }
   let localMalTimer=0;
   function refreshLocalMalViews(){
-    window.clearTimeout(localMalTimer);localMalTimer=0;
-    if(malInactive())return;
-    localMalTimer=window.setTimeout(()=>{
-      localMalTimer=0;if(malInactive())return;
+    window.clearTimeout(localMalTimer);localMalTimer=window.setTimeout(()=>{
+      if(window.MisioFlixPlayerActive?.())return;
       for(const [panel,job] of localMalViews){if(!panel.isConnected||!job.view.isConnected)localMalViews.delete(panel);else void loadLocalMalView(panel,job.view,job.ctx);}
     },350);
   }
@@ -1066,9 +1055,9 @@
   const malPaintStats={partial:0,full:0,candidates:0,ignoredOwnedUi:0,unchangedResume:0,ignoredDecoration:0,ignoredUnrelated:0};
   window.MisioFlixMalPaintStats=()=>({...malPaintStats});
   function tick(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('mal.tick');try{
-    timer=0;const previousUser=currentUser,previousScope=currentConnectionScope;onUserSwitch();
-    if(malInactive()){fullMalTick=true;dirtyMalCards.clear();return;}
-    const partial=!fullMalTick&&previousUser===currentUser&&previousScope===currentConnectionScope;
+    timer=0;const previousUser=currentUser;onUserSwitch();
+    if(window.MisioFlixPlayerActive?.()){fullMalTick=true;dirtyMalCards.clear();return;}
+    const partial=!fullMalTick&&previousUser===currentUser;
     const candidates=[...dirtyMalCards];dirtyMalCards.clear();fullMalTick=false;
     if(partial){malPaintStats.partial++;malPaintStats.candidates+=candidates.length;decorateMalCards(candidates);void refreshMalResume();void archivePulse();return;}
     malPaintStats.full++;
@@ -1079,14 +1068,10 @@
     void refreshMalResume(); // Display-only Jellyfin read; does not touch MAL.
     void archivePulse();
   }finally{mfPerfEnd243?.();}}
-  function schedule(partial=false){
-    if(malInactive()){onUserSwitch();fullMalTick=true;dirtyMalCards.clear();if(timer){window.clearTimeout(timer);timer=0;}return;}
-    if(partial!==true)fullMalTick=true;if(timer)return;timer=window.setTimeout(tick,180);
-  }
+  function schedule(partial=false){if(partial!==true)fullMalTick=true;if(timer)return;timer=window.setTimeout(tick,180);}
   function init(){
     if(observing)return;observing=true;
     const mo=new (window.MisioFlixBodyObserver||MutationObserver)(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('mal.MutationObserver.1',changes);try{
-      if(malInactive()){schedule();return;}
       // Own modal/form updates are not Jellyfin navigation.
       const relevant=changes.filter(c=>c.type==='childList' &&
         !(c.target?.nodeType===1 && c.target.closest('.mf-mal-detail-panel, .mf-mal-modal-overlay')));
@@ -1125,7 +1110,7 @@
     ['hashchange','popstate'].forEach(e=>window.addEventListener(e,malResumeNavigation));
     window.addEventListener('pageshow',invalidateMalResume);
     window.addEventListener('misioflix-player-returned',()=>{invalidateMalResume();refreshLocalMalViews();});
-    document.addEventListener('visibilitychange',()=>{if(!document.hidden)invalidateMalResume();else schedule();});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)invalidateMalResume();});
     window.addEventListener('misioflix-local-watch-changed',invalidateMalResume);
     window.addEventListener('misioflix-resume-changed',invalidateMalResume);
     document.addEventListener('ended',event=>{if(event.target?.tagName==='VIDEO')invalidateMalResume();},true);
@@ -1149,11 +1134,11 @@
     },true);
     window.addEventListener('misioflix-local-watch-changed',refreshLocalMalViews);
     window.addEventListener('pageshow',refreshLocalMalViews);
-    document.addEventListener('visibilitychange',refreshLocalMalViews);
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshLocalMalViews();});
     window.addEventListener('misioflix-mal-cache-changed',schedule);
     window.addEventListener('misioflix-mal-binding-ready',schedule);
     window.addEventListener('misioflix-mal-updated',()=>{
-      connection=null;connectionPromise=null;detailSessions.clear();detailGeneration++;indexRequestedUser='';detailPanel?.remove();
+      connection=null;detailSessions.clear();detailGeneration++;indexRequestedUser='';detailPanel?.remove();
       detailPanel=null;currentDetail='';currentDetailKey='';schedule();
     });
     schedule();

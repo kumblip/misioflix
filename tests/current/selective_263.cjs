@@ -22,15 +22,11 @@ test('all Home requests reject a delayed response across Jellyfin profile/server
 test('local-watch coalesces dirty notifications during active request and catches up after it',()=>{
  const timers=[],calls=[];let identity='a',clears=0;
  const ctx={owner:'a',identity:()=>identity,same:(a,b)=>a===b,checkOwner:()=>{ctx.owner=identity;clears++;},busy:true,timer:0,fullPending:false,dirtyScope:{id:1},dirtyPosters:new Set([{}]),window:{setTimeout(fn,delay){timers.push({fn,delay});return timers.length;}},refresh:x=>calls.push(x)};
- ctx.document={hidden:false};ctx.location={hash:'#/home'};
- vm.createContext(ctx);vm.runInContext(section(local,'  const inactive=()=>','  // Our library, rail'),ctx);
+ vm.createContext(ctx);vm.runInContext(section(local,'  function schedule(delay=500,partial=false)','  // Our library, rail'),ctx);
  for(let i=0;i<100;i++)ctx.schedule(200);assert.equal(timers.length,0);assert.equal(ctx.fullPending,true);
  identity='b';ctx.schedule(0);assert.equal(clears,1);assert.equal(ctx.owner,'b');assert.equal(timers.length,0);
  ctx.busy=false;ctx.schedule(400);assert.equal(timers.length,1);
  for(let i=0;i<100;i++)ctx.schedule(200);assert.equal(timers.length,1);timers.shift().fn();assert.equal(calls.length,1);assert.equal(calls[0],null);
- ctx.document.hidden=true;ctx.schedule(200);assert.equal(timers.length,0);
- ctx.document.hidden=false;ctx.location.hash='#/video?id=example';ctx.schedule(200);assert.equal(timers.length,0);
- ctx.location.hash='#/home';ctx.schedule(200);assert.equal(timers.length,1);
 });
 
 test('startup keeps foreground first; 267 prepares the shared watch index after initial foreground work',()=>{

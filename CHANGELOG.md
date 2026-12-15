@@ -1,5 +1,11 @@
 # MisioFlix — zmiany
 
+## 0.4.283.0 — izolacja regresji startu
+
+- Przywrócono kod wykonawczy i odpowiadające mu testy do stanu `66885d04`, po zakończeniu czyszczenia, przed dodatkowymi optymalizacjami. Cofnięto zmiany cyklu życia paginacji, personalizacji, flag językowych, statusów lokalnych oraz MAL, w tym późniejsze zabezpieczenie wyścigu sesji MAL.
+- Zachowano wszystkie usunięcia nieaktualnych funkcji, plików i testów, aktywny zestaw CI, format danych, ABI oraz historię wydania 0.4.282.0. Nie przywrócono ocen społeczności ani martwych edytorów.
+- Wydanie porównawcze: rzeczywisty czas startu wymaga ponownego pomiaru na instalacji użytkownika.
+
 ## 0.4.282.0 — uporządkowanie i optymalizacja
 
 - Włączono automatyczny build gałęzi `4.168-ulepszanie` i testy C#.

@@ -8,13 +8,7 @@ class LibraryNavRetry088(unittest.TestCase):
         self.assertIn('if(s.verifyAttempts>=20)', S)
         self.assertIn('Oczekiwanie na stabilną siatkę React', S)
         self.assertIn('fallbackQueryParams(r)', S)
-        self.assertIn("window.addEventListener('hashchange',()=>{reset();updateActivity();})", S)
-        activity=S.split('function updateActivity(){',1)[1].split('function startup(){',1)[0]
-        self.assertIn('if(!r||document.hidden)',activity)
-        self.assertIn('observer.disconnect()',activity)
-        self.assertIn('observer.observe(document.body',activity)
-        self.assertIn('recoveryTimer=setInterval(schedule,1600)',activity)
-        self.assertIn('schedule();',activity)
+        self.assertIn("window.addEventListener('hashchange',()=>{reset();schedule();})", S)
     def test_no_search_change_and_dedupe(self):
         self.assertIn('data-mf-library-infinite-card', S)
         self.assertIn('pageParams(s.query,s.next,PAGE_SIZE)', S)

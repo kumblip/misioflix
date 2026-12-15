@@ -14,7 +14,6 @@
   let state = null;
   let scanTimer = 0;
   let observer = null;
-  let recoveryTimer = 0;
   let scrollDebounce = 0;
   const pageCache=new Map(), PAGE_CACHE_TTL=15000, PAGE_CACHE_LIMIT=24;
   let cacheOwner=null, lastInteraction=0;
@@ -442,7 +441,6 @@
   }finally{mfPerfEnd243?.();}}
   function reconcile(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('library-scroll.reconcile');try{
     scanTimer=0;
-    if(document.hidden)return;
     const r=route();
     const container=findContainer(r);
     if(!r || !container){reset();return;}
@@ -452,29 +450,12 @@
        (!state.query && firstSignature(container)!==state.nativeSignature)))reset();
     if(!state)configure(r,container);
   }finally{mfPerfEnd243?.();}}
-  function schedule(){if(!document.hidden&&route()&&!scanTimer)scanTimer=setTimeout(reconcile,190);}
-  // Subscribe only while the native library is actually in use. Home, own
-  // libraries, popups on Home and playback do not need native paging probes.
-  function updateActivity(){
-    const r=route();
-    if(!r||document.hidden){
-      if(recoveryTimer){clearInterval(recoveryTimer);recoveryTimer=0;observer.disconnect();}
-      clearTimeout(scanTimer);scanTimer=0;
-      clearTimeout(scrollDebounce);scrollDebounce=0;
-      if(!r)reset();
-      return;
-    }
-    if(!recoveryTimer){
-      observer.observe(document.body,{subtree:true,childList:true});
-      recoveryTimer=setInterval(schedule,1600);
-    }
-    schedule();
-  }
+  function schedule(){if(!scanTimer)scanTimer=setTimeout(reconcile,190);}
   function startup(){
-    window.addEventListener('hashchange',()=>{reset();updateActivity();});
-    document.addEventListener('viewshow',updateActivity);
-    window.addEventListener('pageshow',updateActivity);
-    document.addEventListener('visibilitychange',updateActivity);
+    schedule();
+    window.addEventListener('hashchange',()=>{reset();schedule();});
+    document.addEventListener('viewshow',schedule);
+    window.addEventListener('pageshow',schedule);
     // Filters, sorting, letter picker and native paging are React-controlled.
     // Never append the previous query's results after the user changes one.
     document.addEventListener('click',event=>{
@@ -482,21 +463,20 @@
       const button=event.target?.closest?.('header.MuiAppBar-root button,.libraryPage .paging button,.alphaPickerButton,.alphaPicker-fixed-right button');
       if(button){reset();setTimeout(schedule,450);}
     },true);
-    document.addEventListener('pointerdown',()=>{if(recoveryTimer)lastInteraction=Date.now();},{capture:true,passive:true});
-    const onScroll=()=>{
-      if(!recoveryTimer)return;
+    document.addEventListener('pointerdown',()=>{lastInteraction=Date.now();},{capture:true,passive:true});
+    document.addEventListener('scroll',()=>{
       lastInteraction=Date.now();
-      if(state&&!state.complete&&!state.loading&&!scrollDebounce)scrollDebounce=setTimeout(()=>{scrollDebounce=0;if(state&&!state.complete&&!state.loading&&nearBottom())loadMore(state);},120);
-    };
-    document.addEventListener('scroll',onScroll,{capture:true,passive:true});
-    window.addEventListener('scroll',onScroll,{passive:true});
+      if(!scrollDebounce)scrollDebounce=setTimeout(()=>{scrollDebounce=0;if(state && !state.complete && !state.loading && nearBottom())loadMore(state);},120);
+    },{capture:true,passive:true});
+    window.addEventListener('scroll',()=>{lastInteraction=Date.now();if(!scrollDebounce)scrollDebounce=setTimeout(()=>{scrollDebounce=0;if(state&&!state.complete&&!state.loading&&nearBottom())loadMore(state);},120);},{passive:true});
     for(const event of ['misioflix-local-watch-changed','misioflix-mal-cache-changed','misioflix-mal-updated','misioflix-language-index-revision'])window.addEventListener(event,()=>pageCache.clear());
     observer=new (window.MisioFlixBodyObserver||MutationObserver)(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('library-scroll.MutationObserver.1',changes);try{
       // React-managed library cards change via childList on navigation/paging.
       if(changes.some(x=>x.addedNodes.length||x.removedNodes.length))schedule();
     }finally{mfPerfEnd243?.();}});
-    // Keep recovery for late React mounts, but only on the active library route.
-    updateActivity();
+    observer.observe(document.body,{subtree:true,childList:true});
+    // The native React page can mount after MisioFlix's deferred scripts.
+    setInterval(()=>{if(route())schedule();else if(state)reset();},1600);
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',startup,{once:true});
   else startup();
