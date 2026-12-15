@@ -30,13 +30,13 @@
  }
  const endpoints=['catalog/united/sync','home/preferences','home/libraries','home/resume','home/watchlist','home/shelf','home/collections','home/library-cards','home/recommendation-cards','overlays','local-watch','language-flags','mal/status','mal/archive/status'];
  function resourceName(e){try{const u=new URL(e.name,location.href);if(u.origin!==location.origin)return 'external';const p=u.pathname.toLowerCase(),a=assetName(e.name);if(a)return 'mf:asset:'+a;
-  const m=p.match(/\\/misioflix\\/api\\/(.+)$/);if(m)return 'mf:'+(endpoints.find(x=>m[1]===x)||'other');
-  if(/\\/items\\/[^/]+\\/images\\//.test(p))return 'jf:image';
-  if(/\\/users\\/me$/.test(p))return 'jf:identity';
-  if(/\\/system\\/info(?:\\/public)?$/.test(p))return 'jf:server-info';
-  if(/\\/users\\/[^/]+\\/views$/.test(p))return 'jf:views';
-  if(/\\/items(?:\\/|$)/.test(p))return 'jf:items';
-  if(/\\/sessions(?:\\/|$)/.test(p))return 'jf:sessions';
+  const m=p.match(/\/misioflix\/api\/(.+)$/);if(m)return 'mf:'+(endpoints.find(x=>m[1]===x)||'other');
+  if(/\/items\/[^/]+\/images\//.test(p))return 'jf:image';
+  if(/\/users\/me$/.test(p))return 'jf:identity';
+  if(/\/system\/info(?:\/public)?$/.test(p))return 'jf:server-info';
+  if(/\/users\/[^/]+\/views$/.test(p))return 'jf:views';
+  if(/\/items(?:\/|$)/.test(p))return 'jf:items';
+  if(/\/sessions(?:\/|$)/.test(p))return 'jf:sessions';
   return ['script','link','css','font'].includes(e.initiatorType)?'web:asset':e.initiatorType==='img'?'image:other':'other';
  }catch{return 'other';}}
  function timings(e){const out={};for(const k of ['startTime','fetchStart','domainLookupStart','domainLookupEnd','connectStart','connectEnd','secureConnectionStart','requestStart','responseStart','responseEnd','duration','transferSize','encodedBodySize','decodedBodySize','responseStatus'])if(finite(e[k]))out[k]=round(e[k]);
