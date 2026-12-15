@@ -5237,11 +5237,15 @@
         recommendationSeasonGenres.set(id,values);
       }
       recommendationCandidates=all.filter(x=>validId(x?.id)&&(x.type==='Movie'||x.type==='Series'));
+      // Normalize each distinct label only once during this index build.
+      // No cross-generation cache or additional catalogue is retained.
+      const genreKeys=new Map();
+      const genreKey=name=>{if(!genreKeys.has(name))genreKeys.set(name,normalized(name));return genreKeys.get(name);};
       recommendationGenresById=new Map(recommendationCandidates.map(item=>{
         const anime=recommendationIsAnime(item);
         const inherited=anime&&item.type==='Series'
           ?(recommendationSeasonGenres.get(compactId(item.id))||[]):[];
-        const genres=new Set([...(Array.isArray(item.genres)?item.genres:[]),...inherited].map(normalized));
+        const genres=new Set([...(Array.isArray(item.genres)?item.genres:[]),...inherited].map(genreKey));
         return [compactId(item.id),genres];
       }));
       // Construct every available single-genre rail in one pass over the
@@ -5252,7 +5256,7 @@
         const names=[...(Array.isArray(item.genres)?item.genres:[]),...(recommendationSeasonGenres.get(compactId(item.id))||[])];
         for(const name of names){
           if(typeof name!=='string'||!name.trim())continue;
-          const key=normalized(name);if(!key)continue;
+          const key=genreKey(name);if(!key)continue;
           if(!recommendationGenreOptions.has(key))recommendationGenreOptions.set(key,name.trim());
         }
         for(const key of recommendationGenresById.get(compactId(item.id))||[]){
