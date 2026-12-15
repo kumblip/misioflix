@@ -16,6 +16,14 @@ class PersonalHome198(unittest.TestCase):
   self.assertIn('all.GetValueOrDefault(user)',store)
   self.assertIn('all[user] = state',store)
   self.assertNotIn('_library.',store)
+ def test_retired_community_rules_are_only_migrated(self):
+  store=C.split('public async Task<HomePreferences> HomePreferencesAsync',1)[1].split('public async Task<CatalogResponse>',1)[0]
+  self.assertIn('if (edit is null) return state with { CustomCarousels = CustomCarouselCompatibility.Normalize(state.CustomCarousels) };',store)
+  self.assertLess(store.index('CustomCarouselCompatibility.Normalize(edit.CustomCarousels ?? state.CustomCarousels)'),store.index('ValidateCustomCarousels(custom)'))
+  custom=(ROOT/'Services/MisioFlixCustomCarousels.cs').read_text()
+  self.assertNotIn('community_rating',C+custom+H)
+  self.assertNotIn('CommunityRating',C)
+  self.assertIn('PersonalRating(json)',C)
  def test_atomic_storage_and_backup(self):
   self.assertIn('"misioflix", "home-preferences.json"',C)
   self.assertIn('static readonly SemaphoreSlim HomePreferencesGate',C)

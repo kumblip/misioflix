@@ -99,7 +99,7 @@ public sealed partial class MisioFlixCatalogService
         {
             var all = await ReadHomePreferencesFileAsync(cancel).ConfigureAwait(false);
             var state = all.GetValueOrDefault(user) ?? new HomePreferences(Array.Empty<string>(), Array.Empty<string>(), null, Array.Empty<string>());
-            if (edit is null) return state;
+            if (edit is null) return state with { CustomCarousels = CustomCarouselCompatibility.Normalize(state.CustomCarousels) };
             switch (edit.Action)
             {
                 case "pin":
@@ -124,7 +124,7 @@ public sealed partial class MisioFlixCatalogService
                         Pins = state.Pins.Where(x => !x.StartsWith("library:", StringComparison.Ordinal)).ToArray() };
                     break;
                 case "genre-layout":
-                    var custom = edit.CustomCarousels ?? state.CustomCarousels ?? Array.Empty<JsonElement>();
+                    var custom = CustomCarouselCompatibility.Normalize(edit.CustomCarousels ?? state.CustomCarousels) ?? Array.Empty<JsonElement>();
                     var customKeys = ValidateCustomCarousels(custom);
                     if (edit.Genres is not null && (edit.Genres.Length > 4096 || edit.Genres.Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 1024)))
                         throw new ArgumentException("Nieprawidłowa lista gatunków (limit bezpieczeństwa 4096)");
@@ -166,7 +166,7 @@ public sealed partial class MisioFlixCatalogService
                 File.Move(temporary, _homePreferencesPath, overwrite: true);
             }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
-            return state;
+            return state with { CustomCarousels = CustomCarouselCompatibility.Normalize(state.CustomCarousels) };
         }
         finally { HomePreferencesGate.Release(); }
     }
@@ -475,7 +475,6 @@ public sealed partial class MisioFlixCatalogService
                             ?? (itemType == "Season" ? PositiveInt(Get(json, "ChildCount")) : null),
                         rating = PersonalRating(json),
                         rating_known = Get(json, "UserData").ValueKind == JsonValueKind.Object,
-                        community_rating = PositiveRating(Get(json, "CommunityRating")),
                         duration_minutes = Number(Get(json, "RunTimeTicks")) > 0 ? Number(Get(json, "RunTimeTicks")) / TimeSpan.TicksPerMinute : null,
                         favorite = Get(Get(json, "UserData"), "IsFavorite").ValueKind is JsonValueKind.True or JsonValueKind.False ? Get(Get(json, "UserData"), "IsFavorite").GetBoolean() : null,
                         last_played = Text(Get(Get(json, "UserData"), "LastPlayedDate")),
@@ -512,7 +511,6 @@ public sealed partial class MisioFlixCatalogService
                         episode_count = type == "Series" ? PositiveInt(Get(json, "RecursiveItemCount")) : type == "Season" ? PositiveInt(Get(json, "ChildCount")) ?? PositiveInt(Get(json, "RecursiveItemCount")) : null,
                         rating = PersonalRating(json),
                         rating_known = Get(json, "UserData").ValueKind == JsonValueKind.Object,
-                        community_rating = PositiveRating(Get(json, "CommunityRating")),
                         duration_minutes = Number(Get(json, "RunTimeTicks")) > 0 ? Number(Get(json, "RunTimeTicks")) / TimeSpan.TicksPerMinute : null,
                         favorite = Get(Get(json, "UserData"), "IsFavorite").ValueKind is JsonValueKind.True or JsonValueKind.False ? Get(Get(json, "UserData"), "IsFavorite").GetBoolean() : null,
                         last_played = Text(Get(Get(json, "UserData"), "LastPlayedDate")),
@@ -3492,7 +3490,6 @@ public sealed class CatalogItem
     public int? episode_count { get; set; }
     public double? rating { get; set; }
     public bool rating_known { get; set; }
-    public double? community_rating { get; set; }
     public double? duration_minutes { get; set; }
     public bool? favorite { get; set; }
     public string last_played { get; set; } = string.Empty;

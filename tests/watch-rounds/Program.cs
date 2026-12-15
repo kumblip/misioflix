@@ -24,6 +24,29 @@ try {
  CombinedCatalogFixtures.Verify();
  TechnicalIndexFixtures.Verify(dir);
  StartupCatalogFixtures.Verify(dir);
+ using (var oldCarousels=System.Text.Json.JsonDocument.Parse("""
+ [{"key":"custom:0123456789abcdef0123456789abcdef","name":"Old","sort":"community","hidden":true,"ranges":{"community_rating":[7,10],"rating":[8,10],"year":[2020,null]},"genres":{"and":["fantasy"]}},{"name":"New","sort":"rating-high","ranges":{"rating":[5,9]}}]
+ """))
+ {
+     var original=oldCarousels.RootElement.EnumerateArray().ToArray();
+     var migrated=CustomCarouselCompatibility.Normalize(original) ?? throw new Exception("Missing custom carousels");
+     var row=migrated[0];var ranges=row.GetProperty("ranges");
+     Eq(migrated.Length,2,"preserve carousels");
+     Eq(row.GetProperty("key").GetString(),original[0].GetProperty("key").GetString(),"preserve custom key");
+     Eq(row.GetProperty("name").GetString(),"Old","preserve name");
+     Eq(row.GetProperty("hidden").GetBoolean(),true,"preserve hidden");
+     Eq(row.GetProperty("sort").GetString(),"latest","retired sort fallback");
+     Eq(ranges.TryGetProperty("community_rating",out _),false,"retired range removed");
+     Eq(ranges.GetProperty("rating").GetRawText(),"[8,10]","personal rating preserved");
+     Eq(ranges.GetProperty("year").GetRawText(),"[2020,null]","other range preserved");
+     Eq(row.GetProperty("genres").GetRawText(),original[0].GetProperty("genres").GetRawText(),"genre rules preserved");
+     Eq(migrated[1].GetRawText(),original[1].GetRawText(),"unrelated carousel unchanged");
+     Eq(original[0].GetProperty("sort").GetString(),"community","source not mutated");
+     Eq(original[0].GetProperty("ranges").TryGetProperty("community_rating",out _),true,"old data untouched on read");
+     Eq(ReferenceEquals(migrated,CustomCarouselCompatibility.Normalize(migrated)),true,"idempotent migration");
+     Eq(CustomCarouselCompatibility.Normalize(null),null,"null definitions unchanged");
+     Console.WriteLine("PASS custom carousel compatibility: remove retired community rules, preserve personal data and other rules");
+ }
  void Eq<T>(T actual,T expected,string label){if(!EqualityComparer<T>.Default.Equals(actual,expected))throw new Exception($"{label}: {actual} != {expected}");}
  void State(BaseItem item,string state,int count,int round){var x=service.Read(user.Id,item)??throw new Exception("Missing state");Eq(x.State,state,"state");Eq(x.Count,count,"count");Eq(x.Round,round,"round");
    if(item is Movie or Series){

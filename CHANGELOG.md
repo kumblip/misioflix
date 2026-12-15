@@ -5,7 +5,8 @@
 - Włączono automatyczny build gałęzi `4.168-ulepszanie` i testy C#.
 - Usunięto identyczny duplikat testu menu 209/210.
 - Usunięto historyczne instrukcje, nieaktualne skrypty jednorazowe i potwierdzone duplikaty testów. Przywrócono do aktywnego CI cztery regresje manifestu wydawniczego.
-- Brak zmian w kodzie produkcyjnym i numeracji wydania.
+- Usunięto filtr, sortowanie i przesyłanie ocen społeczności. Stare definicje karuzel są odczytywane bez wycofanego zakresu; sortowanie społeczności zastąpiono „Ostatnio dodane”. Pozostałe warunki, własne oceny i MAL pozostają. Zmiana zapisuje się przy edycji układu, nie przy samym odczycie.
+- Numeracja wydania pozostaje bez zmian.
 
 ## 0.4.281.0 — punkt wyjścia
 

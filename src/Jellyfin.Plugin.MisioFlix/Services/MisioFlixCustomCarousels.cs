@@ -48,7 +48,7 @@ public sealed partial class MisioFlixCatalogService
             EnumValue("audio","all","pl","other","both");EnumValue("subtitles","all","pl","other","both");
             EnumValue("planned","all","yes","no");EnumValue("favorite","all","yes","no");EnumValue("pending","all","yes");
             EnumValue("episodeScope","series","season");
-            EnumValue("sort","random","latest","recent","oldest-played","finish","rating-high","rating-low","community","shortest","rewatches","year-new","year-old","alpha");
+            EnumValue("sort","random","latest","recent","oldest-played","finish","rating-high","rating-low","shortest","rewatches","year-new","year-old","alpha");
             foreach(var field in new[]{"dateFrom","dateTo"})if(d.TryGetProperty(field,out var date)&&(date.ValueKind!=JsonValueKind.String||(!string.IsNullOrEmpty(date.GetString())&&!DateOnly.TryParseExact(date.GetString(),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out _))))Invalid();
             foreach(var field in new[]{"hidden","unrated"})if(d.TryGetProperty(field,out var v)&&v.ValueKind is not (JsonValueKind.True or JsonValueKind.False))Invalid();
             if(d.TryGetProperty("libraries",out var libs))StringArray(libs,256,true);
@@ -59,8 +59,8 @@ public sealed partial class MisioFlixCatalogService
             if(d.TryGetProperty("ranges",out var ranges)){
                 if(ranges.ValueKind!=JsonValueKind.Object)Invalid();
                 foreach(var range in ranges.EnumerateObject()){
-                    if(range.Name is not ("year" or "episode_count" or "season_count" or "duration_minutes" or "rating" or "community_rating" or "completed_count" or "rewatches" or "days")||range.Value.ValueKind!=JsonValueKind.Array||range.Value.GetArrayLength()!=2)Invalid();
-                    double? Bound(JsonElement value){if(value.ValueKind==JsonValueKind.Null)return null;if(value.ValueKind!=JsonValueKind.Number||!value.TryGetDouble(out var x)||!double.IsFinite(x)||x<0||x>10000000||(range.Name is "rating" or "community_rating")&&x>10)throw new ArgumentException("Nieprawidłowy zakres");return x;}
+                    if(range.Name is not ("year" or "episode_count" or "season_count" or "duration_minutes" or "rating" or "completed_count" or "rewatches" or "days")||range.Value.ValueKind!=JsonValueKind.Array||range.Value.GetArrayLength()!=2)Invalid();
+                    double? Bound(JsonElement value){if(value.ValueKind==JsonValueKind.Null)return null;if(value.ValueKind!=JsonValueKind.Number||!value.TryGetDouble(out var x)||!double.IsFinite(x)||x<0||x>10000000||(range.Name is "rating")&&x>10)throw new ArgumentException("Nieprawidłowy zakres");return x;}
                     var a=Bound(range.Value[0]);var b=Bound(range.Value[1]);if(a.HasValue&&b.HasValue&&a.Value>b.Value)Invalid();
                 }
             }
@@ -162,6 +162,6 @@ public sealed partial class MisioFlixCatalogService
         // Do not send search plots, paths or unrelated catalog fields in the facts response.
         if(_mal.LinkedMalAccountId(uid)!=linked)throw new InvalidOperationException("MAL account changed");
         var allowedIds=catalog.items.Select(x=>Guid.TryParse(x.id,out var id)?id:Guid.Empty).ToHashSet();
-        return new { items=catalog.items.Select(x=>new { x.id,x.type,x.title,x.year,x.parent_series_id,x.episode_count,x.season_count,x.rating,x.rating_known,x.community_rating,x.duration_minutes,x.favorite,x.last_played,x.remaining,x.completed_count,x.cycle,x.watch_status }), planned=_history.ReadWatchlist(user).Keys.Where(allowedIds.Contains).Select(x=>x.ToString("N")).ToArray() };
+        return new { items=catalog.items.Select(x=>new { x.id,x.type,x.title,x.year,x.parent_series_id,x.episode_count,x.season_count,x.rating,x.rating_known,x.duration_minutes,x.favorite,x.last_played,x.remaining,x.completed_count,x.cycle,x.watch_status }), planned=_history.ReadWatchlist(user).Keys.Where(allowedIds.Contains).Select(x=>x.ToString("N")).ToArray() };
     }
 }
