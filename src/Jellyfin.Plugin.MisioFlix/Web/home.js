@@ -6213,7 +6213,15 @@
       recommendationGenresById.clear();recommendationAnimeIds.clear();
       homeRoot?.remove();homeRoot=null;homeHost=null;discoveryRefs=null;collectionsPage=null;collectionsLoad.requestId++;for(const r of rows.values())r.rail?.clear();rows.clear();resumeData={items:[],hidden:[]};librariesCache=[];
     }
-    if(homeRoot && homeRoot.isConnected && homeHost===host){syncCollectionsPage();maybeOpenLinkedGenre();return;}
+    // Native startup may promote the temporary main host to the real Home
+    // container. Move the still-connected, same-session subtree rather than
+    // discarding its authorized in-flight reads and rebuilding every rail.
+    if(homeRoot?.isConnected&&identityNow&&homeViewIdentity===identityNow&&owner===token){
+      if(homeHost!==host&&!homeRoot.contains(host)){
+        host.prepend(homeRoot);homeHost=host;
+      }
+      if(homeHost===host){syncCollectionsPage();maybeOpenLinkedGenre();return;}
+    }
     if(typeof clearEarlyProposalPages==='function')clearEarlyProposalPages();
     for(const r of rows.values())r.rail?.clear();for(const r of recommendationRows.values())r.rail?.clear();
     homeRoot?.remove();

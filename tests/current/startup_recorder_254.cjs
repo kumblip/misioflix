@@ -41,3 +41,27 @@ checkSchedule({}, {MisioFlixPlayerActive:()=>true},{},180);
 checkSchedule({}, {},{hidden:true},180);
 checkSchedule({}, {},{querySelector:()=>null},180);
 console.log('PASS cold mount scheduling: ready home without maintenance debounce, coalescing and existing retry guards');
+
+const reconcileStart=home.indexOf('  function reconcile(){'),reconcileEnd=home.indexOf('  // Bound retries',reconcileStart);
+assert.ok(reconcileStart>=0&&reconcileEnd>reconcileStart);
+const reconcileSource=home.slice(reconcileStart,reconcileEnd);
+for(const scenario of ['same','promote','detached','changed-session']){
+ const root={isConnected:scenario!=='detached',contains:()=>false,remove(){this.isConnected=false;}};
+ const oldHost={};let moved=0,mounted=0,collections=0,linked=0,cleared=0;
+ const host=scenario==='same'?oldHost:{prepend(node){assert.equal(node,root);moved++;}};
+ const identity=scenario==='changed-session'?'B':'A';
+ const c={window:{},document:{querySelector:()=>host},homeRoot:root,homeHost:oldHost,
+  owner:'token',homeCacheIdentity:'A',homeViewIdentity:'A',unitedState:null,epoch:1,
+  currentToken:()=> 'token',registryIdentity:()=>identity,homeRoute:()=>true,ownLibraryRoute:()=>null,
+  closeOwnLibraryPage(){},closeLegend(){},closeGenrePicker(){},closeSearch(){},clearEarlyProposalPages(){},retainUnitedHomeOrder(){},clearRetainedHome(){cleared++;},clearSharedPosters(){},resetRecommendationWatchStatuses(){},clearFinishFacts(){},
+  recommendationObserver:null,recommendationRows:new Map(),recommendationInitialized:true,recommendationCandidates:[],indexedCandidatePool:null,indexedCandidateMap:null,recommendationPresets:[],recommendationSeasonGenres:new Map(),recommendationGenresById:new Map(),recommendationAnimeIds:new Set(),
+  rows:new Map(),collectionsLoad:{requestId:0},historyIndexCache:null,carouselFactsCache:null,watchlistShelf:null,discoveryRefs:null,collectionsPage:null,resumeData:{},librariesCache:[],
+  syncCollectionsPage(){collections++;},maybeOpenLinkedGenre(){linked++;},mount(h){assert.equal(h,host);mounted++;}};
+ vm.createContext(c);vm.runInContext(reconcileSource,c);c.reconcile();
+ if(scenario==='same'||scenario==='promote'){
+  assert.equal(mounted,0);assert.equal(moved,scenario==='promote'?1:0);assert.equal(c.homeHost,host);
+  assert.equal(c.homeRoot,root);assert.equal(collections,1);assert.equal(linked,1);assert.equal(c.epoch,1);
+ }else{assert.equal(mounted,1);assert.equal(moved,0);}
+ if(scenario==='changed-session')assert.equal(cleared,1);
+}
+console.log('PASS home host promotion: preserve connected same-session view; rebuild detached or changed-session view');
