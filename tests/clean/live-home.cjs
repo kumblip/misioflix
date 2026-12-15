@@ -52,6 +52,32 @@ module.exports=async({origin,username,password,server,admin})=>{
     page.on('request',r=>{const u=new URL(r.url());if(u.pathname.endsWith('/catalog/united/sync'))sync++;if(u.searchParams.has('carouselKey'))fast++;if(u.pathname.includes('/Images/Primary'))images++;});
     await page.addInitScript(()=>{
      const metrics=window.__mfFullHome={api:null,mount:null,tile:null,poster:null,full:null,initialCards:null};
+     // Record only timing markers, never database keys, credentials or payloads.
+     const phases=metrics.startupPhases={};
+     const mark=name=>{if(phases[name]===undefined)phases[name]=performance.now()/1000;};
+     const originalOpen=IDBFactory.prototype.open;
+     IDBFactory.prototype.open=function(name,...args){
+      const request=originalOpen.call(this,name,...args);
+      if(name==='mf-united-database-v1'){
+       mark('idbOpen');request.addEventListener('success',()=>mark('idbOpenDone'),{once:true});
+      }
+      return request;
+     };
+     const originalTransaction=IDBDatabase.prototype.transaction;
+     IDBDatabase.prototype.transaction=function(names,mode,...args){
+      const tx=originalTransaction.call(this,names,mode,...args);
+      if(this.name==='mf-united-database-v1'&&(!mode||mode==='readonly')&&phases.revisionTransaction===undefined){
+       mark('revisionTransaction');phases.revisionStores=Array.from(tx.objectStoreNames).length;
+       if(phases.revisionTransactionDone===undefined)tx.addEventListener('complete',()=>mark('revisionTransactionDone'),{once:true});
+      }
+      return tx;
+     };
+     const originalFetch=window.fetch;
+     window.fetch=function(input,...args){
+      const url=typeof input==='string'?input:input?.url;
+      if(url&&url.split('?')[0].endsWith('/catalog/united/sync'))mark('syncFetch');
+      return originalFetch.call(this,input,...args);
+     };
      function watch(){
       const now=performance.now()/1000;
       if(metrics.api===null){try{const a=window.ApiClient||window.ConnectionManager?.getApiClient?.();if(a?.getCurrentUserId?.()&&(typeof a.accessToken==='function'?a.accessToken():a.accessToken))metrics.api=now;}catch{}}
@@ -86,7 +112,7 @@ module.exports=async({origin,username,password,server,admin})=>{
       const requests=performance.getEntriesByType('resource').flatMap(entry=>{
         const url=new URL(entry.name),path=url.pathname;
         const key=path.endsWith('/catalog/united/sync')?'sync':path.endsWith('/home/preferences')?'preferences':path.endsWith('/home/libraries')?'libraries':url.searchParams.has('carouselKey')?'earlyPage':null;
-        return key?[{key,start:entry.startTime/1000,end:entry.responseEnd/1000,duration:entry.duration/1000}]:[];
+        return key?[{key,start:entry.startTime/1000,fetch:entry.fetchStart/1000,sent:entry.requestStart/1000,headers:entry.responseStart/1000,end:entry.responseEnd/1000,duration:entry.duration/1000}]:[];
       });
       return {...window.__mfFullHome,visibleCards:document.querySelectorAll('#mf-home-recommendations .mf-home-card').length,requests};
     });
