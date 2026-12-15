@@ -4606,10 +4606,11 @@
         const pageStart=row.offset;
         row.offset+=batch.length;tries++;
         let list;
+        const earlyCards=globalThis.window?.MisioFlixStartup?.span?.('home.railCards');
         try{list=await recommendationCards(batch,alive);}
-        catch(error){if(alive())row.offset=pageStart;throw error;}
+        catch(error){if(alive())row.offset=pageStart;throw error;}finally{earlyCards?.();}
         if(!alive())return;
-        const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('carouselRender');
+        const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('carouselRender'),earlyRender=globalThis.window?.MisioFlixStartup?.span?.('home.carouselRender');
         const nodes=[],nextCards=new Map();
         for(const item of (Array.isArray(list)?list:[])){
           const id=compactId(item.id);
@@ -4637,7 +4638,7 @@
         }else{
           for(const [id,entry] of nextCards){row.scroll.appendChild(entry.node);row.renderedCards.set(id,entry);}
         }
-        row.rail?.sync();if(row.syncScroll!==undefined){row.scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}diagEnd?.();globalThis.window?.MisioFlixStartup?.cards?.(homeRoot?.querySelector('#mf-home-recommendations'));
+        row.rail?.sync();if(row.syncScroll!==undefined){row.scroll.scrollLeft=row.syncScroll;delete row.syncScroll;}diagEnd?.();earlyRender?.();globalThis.window?.MisioFlixStartup?.cards?.(homeRoot?.querySelector('#mf-home-recommendations'));
       }
       if(row.section.style)row.section.style.minHeight="";row.hasMore=row.offset<row.ordered.length;
       if(reset){row.scroll.replaceChildren();row.renderedCards.clear();}
