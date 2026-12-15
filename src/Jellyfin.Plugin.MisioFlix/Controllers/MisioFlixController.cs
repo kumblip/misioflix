@@ -268,23 +268,6 @@ public sealed class MisioFlixController : ControllerBase
         catch (HttpRequestException) { return StatusCode(502, new { error="Biblioteki Jellyfin są niedostępne" }); }
     }
 
-    // Safe layout only: no credentials or private admin configuration are exposed.
-    [HttpGet("api/home/carousel-layout")]
-    [Authorize]
-    [MisioFlixMeasure("carouselLayout")]
-    public IActionResult HomeCarouselLayout()
-    {
-        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
-        var config = Plugin.Instance.Configuration;
-        static bool Allowed(string? id) => id == "collections" || Guid.TryParse(id, out _);
-        Response.Headers.CacheControl = "private, no-store";
-        return Ok(new
-        {
-            order = (config.HomeCarouselOrder ?? new List<string>()).Where(Allowed).Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToArray(),
-            hidden = (config.HiddenHomeCarousels ?? new List<string>()).Where(Allowed).Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToArray()
-        });
-    }
-
     [HttpGet("api/home/preferences")]
     [Authorize]
     [MisioFlixMeasure("preferences")]
@@ -437,60 +420,6 @@ public sealed class MisioFlixController : ControllerBase
         catch (UnauthorizedAccessException) { return Forbid(); }
         catch (HttpRequestException) { return StatusCode(502, new { error="Nie udało się odczytać bibliotek" }); }
         catch (InvalidOperationException) { return StatusCode(503, new { error="Niedostępne dane bibliotek" }); }
-    }
-
-    // Public to authenticated Home users: genre labels and boolean match mode,
-    // NEVER any admin credentials or private MAL configuration.
-    [HttpGet("api/home/recommendation-genres")]
-    [MisioFlixMeasure("recommendationGenres")]
-    [Authorize]
-    public IActionResult HomeRecommendationGenres()
-    {
-        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
-        Response.Headers.CacheControl = "private, no-store";
-        var config = Plugin.Instance.Configuration;
-        var sets = (config.RecommendationSets ?? new List<Jellyfin.Plugin.MisioFlix.Configuration.MisioFlixRecommendationSet>())
-            .Take(48)
-            .Select(x => new {
-                genres = (x?.Genres ?? new List<string>()).Where(g => !string.IsNullOrWhiteSpace(g) && g.Length <= 100)
-                    .Distinct(StringComparer.OrdinalIgnoreCase).Take(52).ToArray(),
-                matchAll = x?.MatchAll == true,
-                allLibraries = x?.AllLibraries != false,
-                libraryIds = (x?.LibraryIds ?? new List<string>()).Where(id => Guid.TryParse(id, out _))
-                    .Select(id => Guid.Parse(id).ToString("N")).Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToArray(),
-                excludedLibraryIds = (x?.ExcludedLibraryIds ?? new List<string>()).Where(id => Guid.TryParse(id, out _))
-                    .Select(id => Guid.Parse(id).ToString("N")).Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToArray()
-            })
-            .Where(x => x.genres.Length != 0).ToArray();
-        // Existing installations keep their selected rails until the administrator saves
-        // the first multi-genre preset. No data migration/writes on Home read.
-        if (sets.Length == 0 && (config.RecommendationSets?.Count ?? 0) == 0)
-        {
-            sets = (config.RecommendationGenres ?? new List<string>())
-                .Where(x => !string.IsNullOrWhiteSpace(x) && x.Length <= 100)
-                .Distinct(StringComparer.OrdinalIgnoreCase).Take(48)
-                .Select(x => new { genres = new[] { x }, matchAll = false, allLibraries = true, libraryIds = Array.Empty<string>(), excludedLibraryIds = Array.Empty<string>() }).ToArray();
-        }
-        return Ok(new { proposals = sets });
-    }
-
-    // Only used when the administrator opens the plugin settings page.
-    // The costly full NFO scan is deliberately NOT run by Home recommendation rows.
-    [HttpGet("api/home/recommendation-options")]
-    [Authorize]
-    [MisioFlixMeasure("recommendationOptions")]
-    public async Task<IActionResult> HomeRecommendationOptions(CancellationToken cancel)
-    {
-        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
-        Response.Headers.CacheControl = "private, no-store";
-        try
-        {
-            var catalog = await _catalog.ReadForAuthenticatedUserAsync(Request, cancel).ConfigureAwait(false);
-            return Ok(catalog.genres);
-        }
-        catch (UnauthorizedAccessException) { return Unauthorized(); }
-        catch (HttpRequestException) { return StatusCode(502, new { error = "Nie można odczytać gatunków Jellyfina" }); }
-        catch (InvalidOperationException) { return StatusCode(503, new { error = "Niedostępny katalog" }); }
     }
 
     // Turn small catalog-ID pages into EXACT home tiles with MAL isolation,

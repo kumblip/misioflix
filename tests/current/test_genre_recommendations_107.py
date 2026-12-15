@@ -16,31 +16,29 @@ class GenreRecommendations107(unittest.TestCase):
     def test_version(self):
         self.assertRegex(json.loads((ROOT/'meta.json').read_text(encoding='utf-8'))['version'],r'^0\.4\.[0-9]+\.0$')
 
-    def test_real_admin_config_list_and_save(self):
-        self.assertIn('List<string> RecommendationGenres',CONFIG)
-        for field in ['mf-recommendation-config','mf-recommendation-list','mf-recommendation-add',
-                      'mf-recommendation-save','mf-recommendation-status']:
-            self.assertIn(field, ADMIN)
-        self.assertIn('ApiClient.updatePluginConfiguration(pluginId,cfg)',ADMIN)
-        self.assertIn('cfg.RecommendationSets=',ADMIN)
-        self.assertIn('recommendations.activate()',ADMIN)
-        self.assertIn("recommendation-options", ADMIN)
-        self.assertIn('Array.isArray(data?.anime)',ADMIN)
-        self.assertIn('Array.isArray(data?.media)',ADMIN)
+    def test_personal_genre_settings_replace_retired_admin_editor(self):
+        self.assertIn('List<string> RecommendationGenres',CONFIG) # preserve old serialized config
+        self.assertNotIn('mf-recommendation-config',ADMIN)
+        self.assertNotIn('cfg.RecommendationSets=',ADMIN)
+        self.assertNotIn('recommendations.activate()',ADMIN)
+        self.assertIn('function openGenrePicker(',HOME)
+        self.assertIn("action:'genre-layout'",HOME)
+        self.assertIn("request('/home/preferences','POST',edit)",HOME)
 
     def test_scoped_backend(self):
         self.assertIn('[Authorize]',CONTROLLER)
-        for name in ['api/home/recommendation-genres', 'api/home/recommendation-options',
-                     'api/home/recommendation-cards']:
+        for name in ['api/home/preferences', 'api/home/recommendation-cards']:
             self.assertIn(name,CONTROLLER)
-        self.assertIn('ReadForAuthenticatedUserAsync(Request, cancel)',CONTROLLER)
+        self.assertNotIn('api/home/recommendation-genres',CONTROLLER)
+        self.assertNotIn('api/home/recommendation-options',CONTROLLER)
         self.assertIn('ReadHomeRecommendationCardsAsync',SERVICE)
         self.assertIn('AuthenticatedUserAsync(caller, cancel)',SERVICE)
         self.assertIn('IncludeItemTypes=Movie,Series',SERVICE)
         self.assertIn('allowed.Contains(id)',SERVICE)
         self.assertIn('MakeHomeTile(item, category, media, libraryIds)',SERVICE)
         self.assertIn('AnimeSourceForLibraryMembership(libraryIds, media.Path)',SERVICE)
-        self.assertNotIn('MalClientSecret',CONTROLLER.split('HomeRecommendationGenres()',1)[1].split('HomeRecommendationOptions(',1)[0])
+        public=CONTROLLER.split('[HttpGet("api/home/preferences")]',1)[1].split('[HttpGet("api/home/watchlist")]',1)[0]
+        self.assertNotIn('MalClientSecret',public)
 
     def test_home_both_switches_and_existing_modes(self):
         mount=HOME.split('  function mount(host){',1)[1].split('  function unmountHome(){',1)[0]

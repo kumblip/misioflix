@@ -61,13 +61,10 @@ class ProposalSets108(unittest.TestCase):
                       'List<string> RecommendationGenres', 'public bool MatchAll',
                       'public List<string> Genres']:
             self.assertIn(token,CONFIG)
-        self.assertIn('config.RecommendationGenres',API)
-        self.assertIn('config.RecommendationSets',API)
-        self.assertIn('return Ok(new { proposals = sets })',API)
-        public=API.split('HomeRecommendationGenres()',1)[1].split('HomeRecommendationOptions(',1)[0]
-        self.assertNotIn('MalClientSecret',public)
-        self.assertNotIn('SimklClientId',public)
-        self.assertIn('[Authorize]',API)
+        self.assertNotIn('api/home/recommendation-genres',API)
+        self.assertNotIn('api/home/recommendation-options',API)
+        self.assertNotIn('cfg.RecommendationSets=',ADMIN)
+        self.assertIn('HomePreferencesAsync',API)
 
     def test_all_major_config_groups_are_independently_collapsible(self):
         document = _ConfigCollapseParser()
@@ -80,14 +77,8 @@ class ProposalSets108(unittest.TestCase):
                  'mf-native-cover-panel', 'mf-updates-panel', 'mf-backup-status', 'mf-health-status', 'mf-diag-status', 'mf-compatibility-form']
         for index, name in enumerate(names):
             self.assertEqual(document.parent_group_by_id.get(name), index, name)
-        self.assertIn('mf-proposal-genre-toggle',ADMIN)
-        self.assertIn('mf-proposal',ADMIN)
-        self.assertIn('Propozycja ',ADMIN)
-        self.assertIn('Co najmniej jeden z wybranych gatunków',ADMIN)
-        self.assertIn('Wszystkie wybrane gatunki',ADMIN)
         self.assertNotIn('id="mf-carousel-layout-panel"',ADMIN)
         self.assertNotIn('id="mf-recommendation-config"',ADMIN)
-        self.assertIn('cfg.RecommendationSets=',ADMIN)
 
     def test_home_three_switches_in_one_row_and_random_by_default(self):
         mount=HOME.split('  function mount(host){',1)[1].split('  function unmountHome(){',1)[0]

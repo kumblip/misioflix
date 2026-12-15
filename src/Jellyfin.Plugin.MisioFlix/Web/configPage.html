@@ -12,21 +12,6 @@
  #misioflixConfigPage .mf-config-collapse>summary:focus-visible{outline:2px solid #ffb7d9;outline-offset:2px}
  #misioflixConfigPage .mf-config-collapse[open]>summary{border-bottom:1px solid rgba(255,190,222,.2)}
  #misioflixConfigPage .mf-config-collapse> :not(summary){margin-left:14px;margin-right:14px}
- #misioflixConfigPage .mf-proposal{border:1px solid rgba(255,190,222,.25);border-radius:10px;margin:12px 0;padding:0 10px 12px}
- #misioflixConfigPage .mf-proposal>summary{padding:12px 4px;font-weight:650;cursor:pointer}
- #misioflixConfigPage .mf-proposal-genre-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:6px 10px;max-height:310px;overflow:auto;padding:10px;border:1px solid #77526c;border-radius:9px}
- #misioflixConfigPage .mf-proposal-genre-list label{display:flex;gap:8px;align-items:center;min-width:0;padding:4px;cursor:pointer}
- #misioflixConfigPage .mf-proposal-genre-list span{overflow-wrap:anywhere}
- #misioflixConfigPage .mf-proposal-genre-toggle{margin:10px 0}
- #misioflixConfigPage .mf-proposal-genre-toggle summary{cursor:pointer;font-weight:550;padding:8px 0}
- #misioflixConfigPage .mf-proposal-mode{display:flex;gap:16px;flex-wrap:wrap;margin:12px 0}
- /* v0.4.110: reorderable admin proposals, without touching MAL sections. */
- #misioflixConfigPage .mf-proposal>summary{display:list-item;user-select:none}
- #misioflixConfigPage .mf-proposal-drag-handle{display:inline-flex;align-items:center;justify-content:center;margin-right:9px;min-width:27px;min-height:28px;border:1px solid rgba(245,167,207,.4);border-radius:7px;background:rgba(255,255,255,.07);cursor:grab;touch-action:none;vertical-align:middle;color:#ffe6f4;font-size:17px}
- #misioflixConfigPage .mf-proposal-drag-handle:active{cursor:grabbing}
- #misioflixConfigPage .mf-proposal-drag-handle:focus-visible{outline:2px solid #f4a5ce;outline-offset:2px}
- #misioflixConfigPage .mf-proposal.mf-proposal-being-dragged{opacity:.48}
- #misioflixConfigPage .mf-proposal.mf-proposal-drop-target{border-color:#f4a5ce;box-shadow:0 0 0 2px rgba(244,165,206,.35)}
 
 #misioflixConfigPage .mf-lib-entry{border:1px solid rgba(255,190,222,.24);border-radius:10px;padding:12px;margin:12px 0}
 #misioflixConfigPage .mf-lib-entry h3{font-size:16px;margin:0 0 6px}
@@ -35,12 +20,6 @@
 #misioflixConfigPage .mf-lib-entry select,#misioflixConfigPage .mf-lib-entry textarea{width:100%;max-width:100%;box-sizing:border-box}
 #misioflixConfigPage .mf-lib-entry textarea{min-height:60px;resize:vertical;font-family:monospace}
 #misioflixConfigPage .mf-lib-path-label{display:block;margin:8px 0}
-#misioflixConfigPage .mf-carousel-entry{display:flex;gap:10px;align-items:center;border:1px solid rgba(255,190,222,.23);border-radius:9px;padding:9px;margin:7px 0;flex-wrap:wrap}
-#misioflixConfigPage .mf-carousel-entry .mf-carousel-main{flex:1;min-width:190px}
-#misioflixConfigPage .mf-carousel-entry .mf-carousel-main strong{display:block}
-#misioflixConfigPage .mf-carousel-entry .mf-carousel-main small{display:block;opacity:.8;overflow-wrap:anywhere}
-#misioflixConfigPage .mf-carousel-entry .mf-carousel-actions{display:flex;gap:6px}
-#misioflixConfigPage .mf-carousel-entry .mf-carousel-actions button{min-width:34px;min-height:34px}
 
 @media(max-width:620px){#misioflixConfigPage .mf-lib-fields{grid-template-columns:1fr}}
 
@@ -56,13 +35,6 @@
  #misioflixConfigPage .mf-config-help{border:1px solid rgba(255,190,222,.18);border-radius:7px;margin:3px 0 7px;padding:0 8px}
  #misioflixConfigPage .mf-config-help>summary{cursor:pointer;color:#f2cde1;font-size:13px;padding:6px 0}
  #misioflixConfigPage .mf-config-help>p{font-size:13px}
- #misioflixConfigPage .mf-carousel-entry{display:grid;grid-template-columns:20px minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:5px 8px;margin:4px 0;min-height:39px;border-radius:7px}
- #misioflixConfigPage .mf-carousel-entry .mf-carousel-main{min-width:0}
- #misioflixConfigPage .mf-carousel-entry .mf-carousel-main strong{font-size:14px;line-height:1.25}
- #misioflixConfigPage .mf-carousel-entry .mf-carousel-main small{font-size:11px;opacity:.72;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- #misioflixConfigPage .mf-carousel-entry button{padding:5px 9px;min-height:32px;margin:0;line-height:1.25;font-size:12px}
- #misioflixConfigPage .mf-carousel-entry .mf-carousel-actions{gap:3px;white-space:nowrap}
- #misioflixConfigPage .mf-carousel-entry .mf-carousel-actions button{min-width:32px;min-height:32px;padding:4px 8px}
  #misioflixConfigPage .mf-lib-entry{padding:0 9px;margin:5px 0;border-radius:8px}
  #misioflixConfigPage .mf-lib-entry>summary{cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:42px;padding:5px 2px;font-size:14px;font-weight:600}
  #misioflixConfigPage .mf-lib-entry>summary::marker{color:#f5b9d8}
@@ -75,12 +47,9 @@
  #misioflixConfigPage .mf-lib-entry textarea{min-height:42px;max-height:125px;padding:8px;resize:vertical;font-size:12px}
  #misioflixConfigPage .mf-lib-entry .mf-lib-path-label{margin:4px 0}
  #misioflixConfigPage .mf-lib-entry button{min-height:32px;padding:5px 10px;margin:4px 0 8px;font-size:12px}
- #misioflixConfigPage .mf-carousel-entry:focus-within,#misioflixConfigPage .mf-lib-entry:focus-within{border-color:#f5b9d8}
+ #misioflixConfigPage .mf-lib-entry:focus-within{border-color:#f5b9d8}
  @media(max-width:740px){
   #misioflixConfigPage [data-role="content"]{padding:6px 8px 18px}
-  #misioflixConfigPage .mf-carousel-entry{grid-template-columns:20px minmax(0,1fr) auto;gap:5px}
-  #misioflixConfigPage .mf-carousel-entry .mf-carousel-edit{grid-column:2;justify-self:start}
-  #misioflixConfigPage .mf-carousel-entry .mf-carousel-actions{grid-column:3;grid-row:1/3}
   #misioflixConfigPage .mf-lib-entry .mf-lib-fields{grid-template-columns:1fr}
   #misioflixConfigPage .mf-lib-entry>summary .mf-lib-summary-right{max-width:50%}
  }
@@ -103,10 +72,7 @@
  #misioflixConfigPage .mf-config-help{margin:3px 0 4px;padding:0 6px}
  #misioflixConfigPage .mf-config-help>summary{font-size:12px;padding:4px 0}
  #misioflixConfigPage .mf-maintenance-toggle{display:inline-flex;align-items:center;gap:6px;margin:3px 10px 3px 0}
- #misioflixConfigPage .mf-proposal{margin:4px 0;padding:0 7px 5px}
- #misioflixConfigPage .mf-proposal>summary{padding:5px 3px;font-size:13px}
  #misioflixConfigPage .mf-lib-entry>summary{min-height:32px;font-size:13px}
- #misioflixConfigPage .mf-carousel-entry{min-height:32px;padding:3px 6px}
  #misioflixConfigPage .mf-plugin-overview-return{margin:7px 0;padding:6px 9px;font-size:12px}
  @media(min-width:950px){
   #misioflixConfigPage [data-role="content"]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 8px;align-items:start}
@@ -1082,250 +1048,6 @@
    return {activate(){/* No automatic write or background operation. */}};
   })();
 
-  // v0.4.108: independent, collapsible admin genre proposals (AND / OR).
-  const recommendations=(()=>{
-   const panel=view.querySelector('#mf-recommendation-config');
-   if(!panel||typeof panel.querySelector!=='function')return {activate(){}};
-   const list=panel.querySelector('#mf-recommendation-list');
-   const status=panel.querySelector('#mf-recommendation-status');
-   const save=panel.querySelector('#mf-recommendation-save');
-   const add=panel.querySelector('#mf-recommendation-add');
-   const clean=x=>String(x||'').trim().slice(0,100);
-   const key=x=>clean(x).toLocaleLowerCase('pl');
-   let names=[];
-   let libraries=[];
-   let proposals=[];
-   let busy=false;
-   const el=(tag,cls,caption)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(caption!==undefined)node.textContent=caption;return node;};
-   function moveProposal(from,to){
-    if(!Number.isInteger(from)||!Number.isInteger(to)||from<0||to<0||from>=proposals.length||to>=proposals.length||from===to)return false;
-    // Preserve the open/closed state of each exact preset, not its old index.
-    const opened=new Set([...list.querySelectorAll('.mf-proposal[open]')].map(node=>node._mfProposal));
-    const moved=proposals.splice(from,1)[0];proposals.splice(to,0,moved);
-    render(opened);
-    status.textContent='Zmieniono kolejność propozycji. Kliknij „Zapisz propozycje”, aby ją zachować.';
-    return true;
-   }
-   function render(opened=null){
-    list._mfDragSource=null;
-    list.replaceChildren();
-    if(!proposals.length)list.append(el('p','','Brak zestawów. Kliknij „+ Dodaj propozycję”.'));
-    proposals.forEach((preset,index)=>{
-     const outer=el('details','mf-proposal'); // Each proposal starts collapsed.
-     outer._mfProposal=preset;
-     if(opened?.has(preset))outer.open=true;
-     const summary=el('summary');
-     const grip=el('span','mf-proposal-drag-handle','⠿');
-     grip.tabIndex=0;grip.draggable=true;grip.setAttribute('role','button');
-     grip.setAttribute('aria-label','Przeciągnij propozycję '+(index+1)+' w nowe miejsce; strzałki góra/dół przenoszą klawiaturą');
-     grip.title='Przeciągnij, aby zmienić kolejność; ↑ / ↓ na klawiaturze';
-     const summaryLabel=el('span','mf-proposal-name','Propozycja '+(index+1)+' — '+(preset.genres.length?preset.genres.join(' / '):'wybierz gatunki'));
-     summary.append(grip,summaryLabel);
-     grip.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();});
-     grip.addEventListener('keydown',e=>{
-      if(e.key!=='ArrowUp'&&e.key!=='ArrowDown')return;
-      e.preventDefault();e.stopPropagation();
-      const old=proposals.indexOf(preset),target=old+(e.key==='ArrowUp'?-1:1);
-      if(moveProposal(old,target))list.querySelectorAll('.mf-proposal-drag-handle')[target]?.focus();
-     });
-     grip.addEventListener('dragstart',e=>{
-      const from=proposals.indexOf(preset);if(from<0)return;
-      e.stopPropagation();
-      list._mfDragSource=from;outer.classList.add('mf-proposal-being-dragged');
-      if(e.dataTransfer){e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain','misioflix-proposal-'+from);}
-     });
-     outer.addEventListener('dragover',e=>{
-      if(!Number.isInteger(list._mfDragSource))return;
-      e.preventDefault();if(e.dataTransfer)e.dataTransfer.dropEffect='move';
-      list.querySelectorAll('.mf-proposal-drop-target').forEach(node=>node.classList.remove('mf-proposal-drop-target'));
-      outer.classList.add('mf-proposal-drop-target');
-     });
-     outer.addEventListener('drop',e=>{
-      if(!Number.isInteger(list._mfDragSource))return;
-      e.preventDefault();e.stopPropagation();
-      const from=list._mfDragSource;list._mfDragSource=null;
-      moveProposal(from,proposals.indexOf(preset));
-     });
-     grip.addEventListener('dragend',()=>{
-      list._mfDragSource=null;
-      list.querySelectorAll('.mf-proposal').forEach(node=>node.classList.remove('mf-proposal-being-dragged','mf-proposal-drop-target'));
-     });
-     // Pointer-based drop targets for touch/pen: native HTML draggable isn't
-     // reliable in Jellyfin mobile/WebViews. Only the grip starts reordering.
-     let pointer=null;
-     grip.addEventListener('pointerdown',e=>{
-      if(e.pointerType==='mouse'||!e.isPrimary)return;
-      e.preventDefault();e.stopPropagation();
-      pointer={id:e.pointerId,startY:e.clientY,to:proposals.indexOf(preset),moved:false};
-      try{grip.setPointerCapture(e.pointerId);}catch(_){ }
-     });
-     grip.addEventListener('pointermove',e=>{
-      if(!pointer||pointer.id!==e.pointerId)return;
-      if(!pointer.moved&&Math.abs(e.clientY-pointer.startY)<8)return;
-      pointer.moved=true;e.preventDefault();
-      outer.classList.add('mf-proposal-being-dragged');
-      const hovered=document.elementFromPoint(e.clientX,e.clientY)?.closest?.('.mf-proposal');
-      const target=hovered?proposals.indexOf(hovered._mfProposal):-1;
-      list.querySelectorAll('.mf-proposal-drop-target').forEach(node=>node.classList.remove('mf-proposal-drop-target'));
-      if(target>=0){pointer.to=target;hovered.classList.add('mf-proposal-drop-target');}
-     },{passive:false});
-     function finishPointer(e){
-      if(!pointer||pointer.id!==e.pointerId)return;
-      const to=pointer.to,moved=pointer.moved;pointer=null;
-      try{if(grip.hasPointerCapture(e.pointerId))grip.releasePointerCapture(e.pointerId);}catch(_){ }
-      outer.classList.remove('mf-proposal-being-dragged');
-      list.querySelectorAll('.mf-proposal-drop-target').forEach(node=>node.classList.remove('mf-proposal-drop-target'));
-      if(moved)moveProposal(proposals.indexOf(preset),to);
-     }
-     grip.addEventListener('pointerup',finishPointer);
-     grip.addEventListener('pointercancel',()=>{pointer=null;outer.classList.remove('mf-proposal-being-dragged');});
-     const info=el('p','','Wybrano '+preset.genres.length+' gatunków.');
-     const modes=el('div','mf-proposal-mode');
-     for(const [value,label] of [['any','Co najmniej jeden z wybranych gatunków'],['all','Wszystkie wybrane gatunki']]){
-      const wrapper=el('label');const radio=el('input');radio.type='radio';radio.name='mf-proposal-mode-'+index;
-      radio.value=value;radio.checked=(preset.matchAll?'all':'any')===value;
-      radio.addEventListener('change',()=>{if(radio.checked)preset.matchAll=value==='all';});
-      wrapper.append(radio,document.createTextNode(' '+label));modes.append(wrapper);
-     }
-     // Opt-out selector: unchecked library IDs are stored, new IDs default to ON.
-     const libraryPanel=el('details','mf-proposal-genre-toggle');
-     const excludedList=()=>new Set((preset.excludedLibraryIds||[]).map(x=>String(x).replace(/-/g,'').toLowerCase()));
-     const librarySummary=el('summary','','Biblioteki: wszystkie');
-     const libraryGrid=el('div','mf-proposal-genre-list');
-     libraryGrid.setAttribute('aria-label','Biblioteki propozycji '+(index+1));
-     const allLabel=el('label'),allInput=el('input');allInput.type='checkbox';
-     const allName=el('span','','Zaznacz wszystkie obecne biblioteki');
-     allLabel.append(allInput,allName);
-     const hint=el('p','','Nowe biblioteki zawsze otrzymują TAK. Zapamiętywane są tylko ręczne wykluczenia (NIE).');
-     const entries=el('div','mf-proposal-genre-list');
-     function paintLibraries(){
-       const excluded=excludedList();
-       allInput.checked=excluded.size===0;
-       librarySummary.textContent='Biblioteki: '+(excluded.size?'wyłączone ('+excluded.size+')':'wszystkie (także przyszłe)');
-       entries.replaceChildren();
-       if(!libraries.length){entries.append(el('p','','Nie wczytano listy bibliotek — zapisane wykluczenia pozostają bez zmian.'));return;}
-       for(const library of libraries){
-         const label=el('label'),check=el('input');check.type='checkbox';
-         check.checked=!excluded.has(library.id);
-         check.addEventListener('change',()=>{
-           const next=excludedList();
-           if(check.checked)next.delete(library.id);else next.add(library.id);
-           preset.excludedLibraryIds=[...next];paintLibraries();
-         });
-         label.append(check,el('span','',library.name));entries.append(label);
-       }
-     }
-     allInput.addEventListener('change',()=>{
-       if(allInput.checked)preset.excludedLibraryIds=[];
-       else preset.excludedLibraryIds=[...new Set([...(preset.excludedLibraryIds||[]),...libraries.map(x=>x.id)])];
-       paintLibraries();
-     });
-     libraryGrid.append(allLabel,hint);libraryPanel.append(librarySummary,libraryGrid,entries);
-     libraryPanel.addEventListener('toggle',()=>{if(libraryPanel.open)paintLibraries();});
-     const choices=el('details','mf-proposal-genre-toggle');
-     const toggle=el('summary','','Pokaż gatunki');
-     const search=el('input','emby-input');search.type='search';search.placeholder='Znajdź gatunek…';
-     search.setAttribute('aria-label','Filtr gatunków propozycji '+(index+1));
-     search.style.cssText='width:100%;max-width:520px;margin:10px 0';
-     const grid=el('div','mf-proposal-genre-list');grid.setAttribute('role','group');
-     grid.setAttribute('aria-label','Gatunki propozycji '+(index+1));
-     const selection=new Map(preset.genres.map(g=>[key(g),g]));
-     function updateName(){
-      preset.genres=[...selection.values()];
-      info.textContent='Wybrano '+preset.genres.length+' gatunków.';
-      summaryLabel.textContent='Propozycja '+(proposals.indexOf(preset)+1)+' — '+(preset.genres.length?preset.genres.join(' / '):'wybierz gatunki');
-     }
-     function paint(){
-      grid.replaceChildren();const q=key(search.value);
-      const all=new Map([...names,...selection.values()].filter(Boolean).map(g=>[key(g),g]));
-      const visible=[...all.values()].sort((a,b)=>a.localeCompare(b,'pl')).filter(g=>key(g).includes(q));
-      if(!visible.length)grid.append(el('p','','Brak gatunków pasujących do wyszukiwania.'));
-      for(const name of visible){
-       const label=el('label');const input=el('input');input.type='checkbox';input.checked=selection.has(key(name));
-       input.addEventListener('change',()=>{
-        if(input.checked)selection.set(key(name),name);else selection.delete(key(name));
-        updateName();
-       });
-       label.append(input,el('span','',name));grid.append(label);
-      }
-     }
-     search.addEventListener('input',paint);
-     choices.addEventListener('toggle',()=>{toggle.textContent=choices.open?'Ukryj gatunki':'Pokaż gatunki';if(choices.open)paint();});
-     choices.append(toggle,search,grid);
-     const remove=el('button','emby-button','Usuń propozycję');remove.type='button';
-     remove.addEventListener('click',()=>{proposals.splice(index,1);render();status.textContent='Zmiana oczekuje na zapis.';});
-     outer.append(summary,info,modes,choices,libraryPanel,remove);list.append(outer);
-    });
-   }
-   async function activate(){
-    try{
-     status.textContent='';
-     const cfg=await ApiClient.getPluginConfiguration(pluginId);
-     const stored=Array.isArray(cfg.RecommendationSets)?cfg.RecommendationSets:[];
-     if(stored.length){
-      proposals=stored.slice(0,48).map(x=>({genres:(Array.isArray(x.Genres)?x.Genres:[]).map(clean).filter(Boolean).slice(0,52),matchAll:x.MatchAll===true,
-       excludedLibraryIds:(Array.isArray(x.ExcludedLibraryIds)?x.ExcludedLibraryIds:[]).map(id=>String(id).replace(/-/g,'').toLowerCase()).filter(id=>/^[a-f0-9]{32}$/.test(id)),
-       legacyLibraryIds:x.AllLibraries===false?(Array.isArray(x.LibraryIds)?x.LibraryIds:[]).map(id=>String(id).replace(/-/g,'').toLowerCase()).filter(id=>/^[a-f0-9]{32}$/.test(id)):null}));
-     }else if(Array.isArray(cfg.RecommendationGenres)&&cfg.RecommendationGenres.length){
-      proposals=cfg.RecommendationGenres.slice(0,48).map(g=>({genres:[clean(g)].filter(Boolean),matchAll:false,excludedLibraryIds:[]}));
-     }else proposals=[{genres:[],matchAll:false,excludedLibraryIds:[]},{genres:[],matchAll:false,excludedLibraryIds:[]}];
-     names=[...new Set(proposals.flatMap(x=>x.genres))];
-     try {
-       const raw=typeof ApiClient?.accessToken==='function'?ApiClient.accessToken():ApiClient?.accessToken;
-       const url=typeof ApiClient?.getUrl==='function'?ApiClient.getUrl('Library/VirtualFolders'):'/Library/VirtualFolders';
-       const response=await fetch(url,{cache:'no-store',headers:{Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-proposals-libraries", Version="1", Token="'+String(raw||'').replace(/["\r\n]/g,'')+'"'}});
-       if(!response.ok)throw Error('HTTP '+response.status);
-       const rows=await response.json();if(!Array.isArray(rows))throw Error('Niepoprawna lista');
-       libraries=rows.map(x=>({id:String(x.ItemId||'').replace(/-/g,'').toLowerCase(),name:String(x.Name||x.ItemId||'')}))
-         .filter(x=>/^[a-f0-9]{32}$/.test(x.id)).sort((a,b)=>a.name.localeCompare(b.name,'pl'));
-     }catch(_){libraries=[];} // Never discard stored library IDs on a temporary API error.
-     // Convert old allowlists into a blacklist of currently known libraries.
-     // Future IDs are absent from this blacklist and thus automatically enabled.
-     for(const preset of proposals){
-       if(!Array.isArray(preset.legacyLibraryIds))continue;
-       if(!libraries.length)continue; // A failed discovery must not erase legacy choices.
-       const allowed=new Set(preset.legacyLibraryIds);
-       preset.excludedLibraryIds=[...new Set([...(preset.excludedLibraryIds||[]),...libraries.filter(x=>!allowed.has(x.id)).map(x=>x.id)])];
-       preset.legacyLibraryIds=null;
-     }
-     render();
-     const token=typeof ApiClient?.accessToken==='function'?ApiClient.accessToken():ApiClient?.accessToken;
-     if(typeof token!=='string'||!token)throw Error('Brak autoryzacji Jellyfin.');
-     const path=typeof ApiClient.getUrl==='function'?ApiClient.getUrl('MisioFlix/api/home/recommendation-options'):'/MisioFlix/api/home/recommendation-options';
-     const response=await fetch(path,{cache:'no-store',headers:{Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-config-proposals", Version="0.4.108", Token="'+token.replace(/["\r\n]/g,'')+'"'}});
-     if(!response.ok)throw Error('HTTP '+response.status);
-     const data=await response.json();
-     const all=new Map();
-     for(const g of [...names,...(Array.isArray(data?.anime)?data.anime:[]),...(Array.isArray(data?.media)?data.media:[])]){
-      const value=clean(g);if(value&&!all.has(key(value)))all.set(key(value),value);
-     }
-     names=[...all.values()].sort((a,b)=>a.localeCompare(b,'pl'));
-     // Do not discard unsaved selections if fetching the options ends late.
-     for(const detail of list.querySelectorAll('.mf-proposal-genre-toggle[open]'))detail.dispatchEvent(new Event('toggle'));
-    }catch(e){status.textContent='Nie można wczytać wszystkich gatunków: '+e.message+'. Zachowane gatunki pozostają dostępne.';}
-   }
-   add.addEventListener('click',()=>{
-    if(proposals.length>=48){status.textContent='Maksymalnie 48 zestawów propozycji.';return;}
-    proposals.push({genres:[],matchAll:false,excludedLibraryIds:[]});render();
-    const newPanel=list.lastElementChild;if(newPanel?.tagName==='DETAILS')newPanel.open=true;
-    status.textContent='Nowa propozycja oczekuje na zapis.';
-   });
-   save.addEventListener('click',async()=>{
-    if(busy)return;busy=true;save.disabled=true;
-    try{
-     const cfg=await ApiClient.getPluginConfiguration(pluginId);
-     if(proposals.some(p=>Array.isArray(p.legacyLibraryIds)))throw Error('Odśwież listę bibliotek przed zapisaniem — nie można bezpiecznie przenieść starszych wyborów.');
-     cfg.RecommendationSets=proposals.map(p=>({Genres:[...new Map(p.genres.filter(Boolean).map(g=>[key(g),clean(g)])).values()].slice(0,52),MatchAll:!!p.matchAll,
-      AllLibraries:true,LibraryIds:[],ExcludedLibraryIds:[...new Set((p.excludedLibraryIds||[]).filter(x=>/^[a-f0-9]{32}$/.test(x)))]}));
-     cfg.RecommendationGenres=[]; // No duplicate legacy rails after saving.
-     await ApiClient.updatePluginConfiguration(pluginId,cfg);
-     status.textContent='Zapisano '+proposals.filter(p=>p.genres.length).length+' aktywnych propozycji.';
-    }catch(e){status.textContent='Błąd zapisywania propozycji: '+e.message;}
-    finally{busy=false;save.disabled=false;}
-   });
-   return {activate};
-  })();
-
   const languageIndex=(()=>{
    const panel=view.querySelector('#mf-language-index-panel');
    const button=view.querySelector('#mf-language-index-refresh');
@@ -1365,118 +1087,7 @@
   })();
 
   
-  // Jellyfin admin page: physical paths are discovered from /Library/VirtualFolders.
-  // We only save MisioFlix classification; NEVER POST changes to Jellyfin libraries.
-  // One carousel = one verified Jellyfin library ID (or global Collections).
-  // No media/NFO scans and no server-side filesystem edits occur here.
-  const homeCarousels=(()=>{
-   const panel=view.querySelector('#mf-carousel-layout-panel');
-   if(!panel || typeof panel.querySelector!=='function')return {activate(){}};
-   const list=panel.querySelector('#mf-carousel-list');
-   const status=panel.querySelector('#mf-carousel-status');
-   const reload=panel.querySelector('#mf-carousel-reload');
-   const save=panel.querySelector('#mf-carousel-save');
-   const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
-   const normalizedId=v=>String(v||'').trim().replace(/-/g,'').toLowerCase();
-   const auth=()=>{
-     const raw=typeof ApiClient?.accessToken==='function'?ApiClient.accessToken():ApiClient?.accessToken;
-     if(!raw)throw Error('Brak autoryzacji Jellyfina.');
-     return {Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-carousel-admin", Version="1", Token="'+String(raw).replace(/["\r\n]/g,'')+'"'};
-   };
-   let rows=[],busy=false,loaded=false;
-   function render(){
-     list.replaceChildren();
-     rows.forEach((row,index)=>{
-       const item=el('div');item.className='mf-carousel-entry';
-       const enabled=el('input');enabled.type='checkbox';enabled.checked=row.visible;
-       enabled.setAttribute('aria-label','Pokaż karuzelę '+row.name);
-       enabled.addEventListener('change',()=>{row.visible=enabled.checked;});
-       item.append(enabled);
-       const main=el('div');main.className='mf-carousel-main';
-       const displayName=row.id==='collections'?'Kolekcje — globalne':
-         (row.kind==='boxsets'||row.name.toLocaleLowerCase('pl-PL')==='kolekcje')?row.name+' — biblioteka Jellyfina':row.name;
-       main.append(el('strong',(index+1)+'. '+displayName));
-       main.append(el('small','ID: '+row.id+' | Ścieżki: '+(row.paths.length?row.paths.join(' | '):'kolekcje globalne / brak ścieżki')));
-       item.append(main);
-       if(row.id!=='collections'){
-         const edit=el('button','Edytuj ścieżki');edit.type='button';edit.className='raised emby-button mf-carousel-edit';
-         edit.setAttribute('aria-label','Przejdź do ścieżek biblioteki '+row.name);
-         edit.addEventListener('click',()=>{
-           const sourcePanel=view.querySelector('#mf-library-paths-panel');
-           if(!sourcePanel)return;
-           sourcePanel.open=true;
-           const source=sourcePanel.querySelector?.('[data-mf-library-id="'+row.id+'"]');
-           if(source){source.open=true;source.scrollIntoView?.({block:'center',behavior:'smooth'});source.querySelector?.('textarea')?.focus?.();}
-           else sourcePanel.scrollIntoView?.({block:'start',behavior:'smooth'});
-         });
-         item.append(edit);
-       }
-       const actions=el('div');actions.className='mf-carousel-actions';
-       for(const [caption,delta] of [['↑',-1],['↓',1]]){
-         const button=el('button',caption);button.type='button';button.className='raised emby-button';
-         button.disabled=index+delta<0||index+delta>=rows.length;
-         button.setAttribute('aria-label',(delta<0?'Przesuń w górę: ':'Przesuń w dół: ')+row.name);
-         button.addEventListener('click',()=>{
-           const other=index+delta;[rows[index],rows[other]]=[rows[other],rows[index]];render();
-         });
-         actions.append(button);
-       }
-       item.append(actions);list.append(item);
-     });
-   }
-   async function load(){
-     if(busy)return;busy=true;reload.disabled=true;save.disabled=true;
-     status.textContent='Pobieranie bibliotek Jellyfina i układu karuzel…';
-     try{
-       const url=typeof ApiClient?.getUrl==='function'?ApiClient.getUrl('Library/VirtualFolders'):'/Library/VirtualFolders';
-       const [response,config]=await Promise.all([fetch(url,{headers:auth(),cache:'no-store'}),ApiClient.getPluginConfiguration(pluginId)]);
-       if(!response.ok)throw Error('Nie można odczytać bibliotek: HTTP '+response.status);
-       const libraries=await response.json();if(!Array.isArray(libraries))throw Error('Nieprawidłowa lista bibliotek.');
-       const mapping=new Map((config.LibraryPaths||[]).map(x=>[normalizedId(x.LibraryId),x]));
-       // Jellyfin /Library/VirtualFolders is allowed to omit CollectionType
-       // for a mixed/untyped media library. The path configuration panel has
-       // always treated that omission as 'mixed'; this carousel panel must do
-       // exactly the same, or Anime PL/ENG disappear from administration.
-       // Explicitly configured anime roles are also accepted even if Jellyfin
-       // reports an unexpected collection type after a rename or rescan.
-       // Every valid Jellyfin library belongs in the carousel settings,
-       // including mixed/untyped and any future media library. Role only
-       // controls metadata/integrations, never shelf eligibility.
-       const classified=libraries.filter(x=>normalizedId(x.ItemId)).map(x=>{
-         const id=normalizedId(x.ItemId),entry=mapping.get(id);
-         const paths=Array.isArray(entry?.Paths)&&entry.Paths.length?entry.Paths:Array.isArray(x.Locations)?x.Locations:[];
-         return {id,name:String(x.Name||id),kind:String(x.CollectionType||'').toLowerCase(),paths:paths.map(String),role:String(entry?.Role||''),visible:true};
-       });
-       const anime=classified.filter(x=>x.role.startsWith('anime_')||(!config.LibraryPathsConfigured&&x.name.toLowerCase().includes('anime')));
-       const others=classified.filter(x=>!anime.includes(x));
-       const fresh=[...anime,{id:'collections',name:'Kolekcje',kind:'virtual',paths:[],visible:true},...others];
-       const savedOrder=(config.HomeCarouselOrder||[]).map(normalizedId);
-       const hidden=new Set((config.HiddenHomeCarousels||[]).map(normalizedId));
-       const rank=new Map(savedOrder.map((id,index)=>[id,index]));
-       // Place old, recognized choices first; newly added libraries always appear.
-       rows=fresh.map((r,index)=>({...r,visible:!hidden.has(r.id),defaultIndex:index}));
-       if(savedOrder.length)rows.sort((a,b)=>(rank.get(a.id)??(savedOrder.length+a.defaultIndex))-(rank.get(b.id)??(savedOrder.length+b.defaultIndex)));
-       loaded=true;render();status.textContent='Wczytano '+rows.length+' karuzel. Zmiany działają po zapisaniu i odświeżeniu strony głównej.';
-     }catch(e){loaded=false;list.replaceChildren();status.textContent='Błąd: '+e.message;}
-     finally{busy=false;reload.disabled=false;save.disabled=!loaded;}
-   }
-   async function store(){
-     if(!loaded||busy)return;busy=true;reload.disabled=true;save.disabled=true;
-     status.textContent='Zapisywanie układu karuzel…';
-     try{
-       const config=await ApiClient.getPluginConfiguration(pluginId);
-       config.HomeCarouselOrder=rows.map(row=>row.id);
-       config.HiddenHomeCarousels=rows.filter(row=>!row.visible).map(row=>row.id);
-       await ApiClient.updatePluginConfiguration(pluginId,config);
-       status.textContent='Zapisano kolejność i widoczność. Odśwież stronę główną MisioFlixa.';
-     }catch(e){status.textContent='Błąd zapisu: '+e.message;}
-     finally{busy=false;reload.disabled=false;save.disabled=false;}
-   }
-   reload.addEventListener('click',()=>{void load();});
-   save.addEventListener('click',()=>{void store();});
-   return {activate(){void load();}};
-  })();
-
+  // Jellyfin admin page: physical paths and roles only; no library mutations.
   const libraryPaths=(()=>{
    const panel=view.querySelector('#mf-library-paths-panel');
    if(!panel||typeof panel.querySelector!=='function')return {activate(){}};
@@ -1683,8 +1294,6 @@
    diagnostics.activate();
    compatibility.activate();
    void languageIndex.activate();
-   void recommendations.activate();
-   void homeCarousels.activate();
    void nfoCollections.activate();
    try{const config=await ApiClient.getPluginConfiguration(pluginId);
     view.querySelector('#mf-mal-client').value=config.MalClientId||'';

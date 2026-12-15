@@ -13,23 +13,22 @@ class CarouselLibrarySettings(unittest.TestCase):
   def test_layout_saved_server_side_not_browser_only(self):
     self.assertIn('public List<string> HomeCarouselOrder',CONFIG)
     self.assertIn('public List<string> HiddenHomeCarousels',CONFIG)
-    self.assertIn('api/home/carousel-layout',CONTROLLER)
-    public=CONTROLLER.split('public IActionResult HomeCarouselLayout()',1)[1].split('[HttpGet("api/home/shelf")]',1)[0]
+    self.assertNotIn('api/home/carousel-layout',CONTROLLER)
+    public=CONTROLLER.split('[HttpGet("api/home/preferences")]',1)[1].split('[HttpGet("api/home/watchlist")]',1)[0]
+    self.assertEqual(public.count('[Authorize]'),2)
     self.assertIn('Response.Headers.CacheControl = "private, no-store"',public)
     self.assertNotIn('MalClientSecret',public)
-    self.assertNotIn('SimklClientId',public)
-    self.assertIn('config.HomeCarouselOrder=rows.map(row=>row.id)',ADMIN)
-    self.assertIn('config.HiddenHomeCarousels=rows.filter(row=>!row.visible)',ADMIN)
+    self.assertIn("_catalog.HomePreferencesAsync(Request, edit, cancel)",public)
+    self.assertIn("request('/home/preferences','POST',edit)",WEB)
+    self.assertNotIn('config.HomeCarouselOrder=',ADMIN)
+    self.assertNotIn('config.HiddenHomeCarousels=',ADMIN)
   def test_live_library_list_does_not_read_global_order_or_hidden(self):
     self.assertIn("request('/home/libraries')",WEB)
     self.assertNotIn("request('/home/carousel-layout')",WEB)
     self.assertIn('const defaultOrder=[...animeViews,collectionsShelf,...otherViews]',WEB)
     self.assertIn('libraryChoices=defaultOrder',WEB)
     self.assertIn('homePreferences.libraries??entries.map(x=>x.key)',WEB)
-    self.assertIn('mf-carousel-reload',ADMIN)
-    self.assertIn('mf-carousel-list',ADMIN)
-    self.assertIn('Ścieżki:',ADMIN)
-    self.assertIn("delta<0?'Przesuń w górę",ADMIN)
+    self.assertIn('layoutOrderList(entries,value=>{order=value;},selected)',WEB)
   def test_common_library_scoped_shelf_and_folder_safety(self):
     home=SERVICE.split('public async Task<HomeShelfResponse> ReadHomeShelfAsync(',1)[1].split('private HomeTile? MakeHomeTile',1)[0]
     self.assertIn('GetHomeLibrariesAsync(origin, auth, userId, cancel)',home)

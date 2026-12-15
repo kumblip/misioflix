@@ -15,18 +15,14 @@ class ProposalOrderAndNavigation110(unittest.TestCase):
         self.assertRegex(version,r'^\d+\.\d+\.\d+\.\d+$')
         self.assertIn(f'<AssemblyVersion>{version}</AssemblyVersion>',csproj)
 
-    def test_drag_reorders_exact_saved_proposal_array(self):
-        self.assertIn('function moveProposal(from,to)',ADMIN)
-        self.assertIn('const moved=proposals.splice(from,1)[0];proposals.splice(to,0,moved)',ADMIN)
-        self.assertIn('render(opened)',ADMIN)
-        self.assertIn("grip.addEventListener('dragstart'",ADMIN)
-        self.assertIn("outer.addEventListener('dragover'",ADMIN)
-        self.assertIn("outer.addEventListener('drop'",ADMIN)
-        self.assertIn("grip.addEventListener('pointerdown'",ADMIN)
-        self.assertIn("grip.addEventListener('pointermove'",ADMIN)
-        self.assertIn("grip.addEventListener('keydown'",ADMIN)
-        self.assertIn('cfg.RecommendationSets=proposals.map(',ADMIN)
-        self.assertIn('Zapisz propozycje',ADMIN)
+    def test_drag_reorders_personal_layout(self):
+        layout=HOME.split('function layoutOrderList(',1)[1].split('function openGenrePicker(',1)[0]
+        self.assertIn('const [entry]=order.splice(from,1);order.splice(to,0,entry)',layout)
+        self.assertIn('list.setPointerCapture(pointer)',layout)
+        self.assertIn('onChange(order.map(x=>x.key))',layout)
+        self.assertIn("action:'genre-layout'",HOME)
+        self.assertIn("request('/home/preferences','POST',edit)",HOME)
+        self.assertNotIn('function moveProposal(',ADMIN)
 
     def test_only_admin_navigation_uses_current_web_origin(self):
         self.assertIn('id="mf-plugin-overview-return"',ADMIN)

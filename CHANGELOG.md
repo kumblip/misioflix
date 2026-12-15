@@ -12,6 +12,7 @@
 - Usunięto cztery zastąpione skrypty Chromium (249 → 250, diagnostyka 256 → 260, start 253 → 254, synchronizacja 255 → status delta 256) i sześć powtórzonych testów metadanych wydania; zachowano wspólny kontrakt wersji oraz wszystkie scenariusze funkcjonalne w aktualnych odpowiednikach.
 - Zastąpiono zamrożoną sumę SHA256 całego serwisu MAL kontrolami jedynej autoryzowanej ścieżki zapisu, metod HTTP i rzeczywistych zdarzeń formularza. Zachowano regresję odzyskiwania Home oraz istniejące testy odczytu, OAuth, archiwum i liczników MAL.
 - Usunięto martwy skaner języków przez HTTP (`CalculateLanguageFlagsAsync`) oraz jego nieużywany stan `SawStreamInfo`. Aktywny natywny indeks, odczyt autoryzowany i harmonogram pozostały bez zmian. Test sprawdza aktualny indeks zamiast starej pętli pobierania odcinków.
+- Usunięto dwa martwe edytory globalnych karuzel z panelu administratora, ich style, trzy nieużywane endpointy oraz dwa testy wycofanych edytorów. Zachowano działające preferencje per użytkownik, własne karuzele i role/ścieżki bibliotek. Stare właściwości konfiguracji pozostają wyłącznie do bezstratnego odczytu i zapisu dawnych konfiguracji/kopii.
 - Numeracja wydania pozostaje bez zmian.
 
 ## 0.4.281.0 — punkt wyjścia

@@ -23,11 +23,10 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     public bool AutoCheckUpdates { get; set; } = true;
     // Synchronize native Jellyfin BoxSets bidirectionally from <set> tags; prune only tracked links.
     public bool AutoSyncNfoCollections { get; set; } = true;
-    // Admin-selected home recommendation rows. Empty list means no rows.
-    // Only genre names: never tokens, private per-user watch state or credentials.
+    // Retired global recommendation settings: retained solely to deserialize and
+    // round-trip existing plugin configurations/backups. Home uses per-user preferences.
     public List<string> RecommendationGenres { get; set; } = new();
-    // v0.4.108: independent admin-created recommendation rows (AND / OR).
-    // Legacy RecommendationGenres is retained only for old installation migrations.
+    // Retired global multi-genre presets, not consumed by Home.
     public List<MisioFlixRecommendationSet> RecommendationSets { get; set; } = new();
     // Register this callback URL in the MAL API application. Never commit credentials.
     public string MalClientId { get; set; } = string.Empty;
@@ -49,9 +48,8 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     public string LibraryPathsRevision { get; set; } = string.Empty;
     public List<MisioFlixLibraryPath> LibraryPaths { get; set; } = new();
 
-    // Home carousel order is independent of Jellyfin's library order and folder names.
-    // IDs are Jellyfin library GUIDs, plus the virtual ID "collections".
-    // Absent/new libraries are appended automatically; no folder paths are trusted here.
+    // Retired global layout, retained for configuration/backup compatibility only.
+    // Actual layout is authenticated and stored in home-preferences.json.
     public List<string> HomeCarouselOrder { get; set; } = new();
     public List<string> HiddenHomeCarousels { get; set; } = new();
 

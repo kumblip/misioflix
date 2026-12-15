@@ -12,9 +12,12 @@ class UnifiedCarousels(unittest.TestCase):
         self.assertIn('_ => "mixed"',method)
         self.assertNotIn('if (string.IsNullOrEmpty(category)) continue;',method)
     def test_every_virtual_folder_can_be_ordered(self):
-        self.assertIn('libraries.filter(x=>normalizedId(x.ItemId)).map(x=>{',A)
-        self.assertIn('config.HomeCarouselOrder=rows.map(row=>row.id)',A)
-        self.assertIn('config.HiddenHomeCarousels=rows.filter(row=>!row.visible)',A)
+        self.assertIn('libraryChoices=defaultOrder',H)
+        self.assertIn('libraryChoices.map(lib=>({key:libraryPinKey(lib),name:libraryShelfTitle(lib)}))',H)
+        self.assertIn('order.filter(key=>selected.has(key))',H)
+        self.assertIn("action:'library-layout'",H)
+        self.assertNotIn('config.HomeCarouselOrder=',A)
+        self.assertNotIn('config.HiddenHomeCarousels=',A)
     def test_shelf_scoped_to_authenticated_parent_for_all_roles(self):
         block=S.split('public async Task<HomeShelfResponse> ReadHomeShelfAsync(',1)[1].split('public async Task<HomeShelfResponse> ReadHomeCollectionsAsync(',1)[0]
         self.assertIn('if (view is null) throw new UnauthorizedAccessException',block)
@@ -30,7 +33,7 @@ class UnifiedCarousels(unittest.TestCase):
         self.assertIn('if (local is not null) nfo = ReadNfo(local.Path, type);',block)
         self.assertNotIn('if (local is null || AnimeSource(local.Path).Length == 0) return null;',block)
         self.assertIn('nfo?.Genres',block)
-    def test_flags_and_simkl_still_separate_from_shelf(self):
+    def test_flags_and_local_watch_still_separate_from_shelf(self):
         self.assertIn('ReadLanguageFlagsForAuthenticatedUserAsync',S)
         self.assertIn('ReadLocalWatchStatusesAsync(',S)
         self.assertIn('const collectionsShelf=',H)
