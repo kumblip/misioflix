@@ -1232,37 +1232,27 @@ public sealed partial class MisioFlixCatalogService
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(x => Guid.TryParse(x, out _)).Select(Guid.Parse).Distinct().Take(25).ToArray();
         if (requested.Length == 0) return new List<HomeTile>();
-        var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
-        var path = $"Items?UserId={Uri.EscapeDataString(userId)}" +
-            $"&Ids={Uri.EscapeDataString(string.Join(",", requested.Select(x => x.ToString("N"))))}" +
-            "&IncludeItemTypes=Movie,Series&Recursive=true&CollapseBoxSetItems=false" +
-            "&EnableUserData=true&EnableTotalRecordCount=false&Fields=Genres,Overview,Tags,ChildCount,RecursiveItemCount" +
-            $"&Limit={requested.Length}";
-        using var doc = await GetJsonAsync(origin, path, auth, cancel).ConfigureAwait(false);
-        var rows = Get(doc.RootElement, "Items");
-        if (rows.ValueKind != JsonValueKind.Array) return new List<HomeTile>();
-        var allowed = requested.ToHashSet();
-        var found = new Dictionary<Guid, HomeTile>();
-        foreach (var item in rows.EnumerateArray())
+        // Native Items?Ids alone can return titles outside the caller's
+        // permitted libraries. Use the existing authenticated United generation,
+        // exactly like the browser adapter: only native Movie/Series cards.
+        var packet = await ReadUnitedCatalogAsync(caller,UnitedCatalogStore.Schema,null,cancel).ConfigureAwait(false);
+        if(packet.Mode!="full"||packet.Changed.Length!=packet.Count)
+            throw new InvalidOperationException("United snapshot incomplete");
+        var allowed=requested.ToHashSet();
+        var found=new Dictionary<Guid,HomeTile>();
+        foreach(var entry in packet.Changed)
         {
-            if (!Guid.TryParse(Text(Get(item, "Id")), out var id) || !allowed.Contains(id) || found.ContainsKey(id)) continue;
-            var media = _library.GetItemById(id);
-            if (media is null) continue;
             cancel.ThrowIfCancellationRequested();
-            var libraryIds = CollectionLibraryIds(_library, media).ToArray();
-            var category = AnimeSourceForLibraryMembership(libraryIds, media.Path).Length != 0 ? "anime" : "movies";
-            var tile = MakeHomeTile(item, category, media, libraryIds);
-            if (tile is not null) found[id] = tile;
+            if(!Guid.TryParse(entry.Id,out var id)||!allowed.Contains(id))continue;
+            using var doc=JsonDocument.Parse(entry.Json);
+            var row=doc.RootElement;
+            var type=Text(Get(row,"type"));
+            if(type is not ("Movie" or "Series")||Text(Get(row,"nativeType"))!=type)continue;
+            var card=Get(row,"card");
+            if(card.ValueKind!=JsonValueKind.Object||card.Deserialize<HomeTile>() is not { } tile)continue;
+            if(tile.id==entry.Id&&tile.type==type)found[id]=tile;
         }
-        if (found.Count != 0)
-        {
-            var membership = await ReadCollectionMembershipAsync(origin, auth, userId, found.Keys, cancel)
-                .ConfigureAwait(false);
-            foreach (var (id, info) in membership)
-                if (found.TryGetValue(id, out var tile))
-                { tile.memberCollectionCount = info.Count; tile.memberCollectionName = info.Name; }
-        }
-        return requested.Where(found.ContainsKey).Select(id => found[id]).ToList();
+        return requested.Where(found.ContainsKey).Select(id=>found[id]).ToList();
     }
 
     // Independent library pages: hydrate only IDs from the current authorized
