@@ -141,7 +141,7 @@ async function checkReader(type, anime, entry, overlaysError=false) {
     throw Error('Unexpected request: '+url);
   };
   const makeDialog=new Function('document','window','el','fetch','headers','API','connectionStatus','renderArchive','clearCache','syncHomeButton','sessionValidated','currentUser',
-    'let dialog=null,connection=null;\n'+part('  async function request(', '  function value(')+'\\n'+part('  function closeDialog()', '  const statuses=')+'\nreturn {openDialog,closeDialog};');
+    'let dialog=null,connection=null;\n'+part('  async function request(', '  function value(')+'\n'+part('  function closeDialog()', '  const statuses=')+'\nreturn {openDialog,closeDialog};');
   const dialogTest=makeDialog(doc,win,element,fetchMock,()=>({Authorization:'test-only'}),'/MisioFlix/api/mal',async()=>({connected,username}),async()=>{},()=>{},()=>{},new Set(),uid);
   await dialogTest.openDialog();
   const overlay=doc.body.children[0];
