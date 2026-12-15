@@ -107,6 +107,11 @@ public sealed partial class MisioFlixCatalogService
             return await ReadUnitedCatalogCoreAsync(caller,schemaVersion,revision,cancel,fresh,fullCheck,compactHeader,headerDelta,startup,requestTiming).ConfigureAwait(false);
         }
     }
+    // Factory isolates the deferred write from the caller's closure: only
+    // immutable generation values and a profile GUID cross the request boundary.
+    private static Func<bool> UnitedInitialSaveGuard(Guid profile,UnitedSourceClock.Stamp clock,UnitedSourceClock.Notification ticket)
+        =>()=>Plugin.Instance?.Configuration.Enabled==true&&UnitedSourceClock.Current(profile)==clock&&UnitedSourceClock.Ticket(profile)==ticket;
+
     private async Task<UnitedCatalogPacket> ReadUnitedCatalogCoreAsync(HttpRequest caller,int schemaVersion,string? revision,CancellationToken cancel,bool fresh,bool fullCheck,bool compactHeader,bool headerDelta,bool startup,Action<string,double>? requestTiming)
     {
         var diagnostic=MisioFlixDiagnostics.Begin("unitedSync");
@@ -180,7 +185,8 @@ public sealed partial class MisioFlixCatalogService
                 publishedTicket=ticket;return true;
             },headerDelta:headerDelta,
             recoverColdProof:fullCheck?null:(evidence,ct)=>RecoverUnitedColdProofAsync(caller,origin,auth,uid,scope,input,evidence,ct),observe:Observe,
-            patchColdRows:fullCheck?null:(evidence,baseline,ct)=>TryUnitedColdMetadataPatchAsync(caller,origin,auth,uid,scope,input,evidence,baseline,ct)).ConfigureAwait(false);
+            patchColdRows:fullCheck?null:(evidence,baseline,ct)=>TryUnitedColdMetadataPatchAsync(caller,origin,auth,uid,scope,input,evidence,baseline,ct),
+            deferInitialSaveGuard:startup&&revision is null&&!fresh&&!fullCheck&&accessClock.Active?UnitedInitialSaveGuard(user,accessClock,initialTicket):null).ConfigureAwait(false);
         // A joined or queued response is not a permission lease: a policy or
         // library change during this request invalidates publication even if
         // another worker prepared the packet before that change.
@@ -188,7 +194,9 @@ public sealed partial class MisioFlixCatalogService
         if(accessClock.Active&&(!endClock.Active||accessClock.Shared!=endClock.Shared||accessClock.Native!=endClock.Native||accessClock.ManualWatchlist!=endClock.ManualWatchlist))throw new InvalidOperationException("United access generation changed during exchange");
         // All normal United reads use the durable MAL database. The hosted
         // seven-day scheduler and explicit refresh are the only pull triggers.
-        var durable=UnitedStore().IsDurable(scope,packet.Revision);
+        // Do not reopen SQLite while the first derived transaction is running.
+        // A later ordinary exchange confirms the actual durable head.
+        var durable=!packet.SaveDeferred&&UnitedStore().IsDurable(scope,packet.Revision);
         if(durable)UnitedBackgroundState.Mark(scope,backgroundTicket);
         Observe("unitedSync",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         Observe(packet.Mode=="full"?"unitedResponseFull":packet.Mode=="delta"?"unitedResponseDelta":"unitedResponseUnchanged",0);

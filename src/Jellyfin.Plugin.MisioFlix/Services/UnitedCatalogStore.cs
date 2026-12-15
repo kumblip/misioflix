@@ -46,6 +46,8 @@ public sealed record UnitedCatalogPacket(int SchemaVersion, string Mode, string?
     public string? SourceRevision {get;init;}
     public string? AccessRevision {get;init;}
     public bool DiskPersisted {get;init;}
+    // Internal response state only; no protocol/schema change.
+    internal bool SaveDeferred {get;init;}
     public bool ReconciliationPending {get;init;}
     public UnitedHeaderEdit[]? HeaderEdits {get;init;}
     public UnitedCarouselView[]? CarouselViews {get;init;}
@@ -67,7 +69,11 @@ public sealed partial class UnitedCatalogStore
     private static readonly SemaphoreSlim DiskGate = new(1,1);
     private readonly string _directory;
 
-    private sealed record Snapshot(string Revision, string HeaderJson, SortedDictionary<string,UnitedCatalogEntry> Entries, IUnitedCatalogProof? Proof = null,long WireBytes=0,IReadOnlyDictionary<string,string>? CarouselViews=null,string? ColdEvidence=null);
+    private sealed record Snapshot(string Revision, string HeaderJson, SortedDictionary<string,UnitedCatalogEntry> Entries, IUnitedCatalogProof? Proof = null,long WireBytes=0,IReadOnlyDictionary<string,string>? CarouselViews=null,string? ColdEvidence=null)
+    {
+        // Only on a returned copy, never retained as a RAM/disk baseline.
+        internal bool SaveDeferred {get;init;}
+    }
 
     public UnitedCatalogStore(string directory) => _directory = Path.GetFullPath(directory);
 
@@ -438,7 +444,7 @@ public sealed partial class UnitedCatalogStore
         }
     }
     private UnitedCatalogPacket Reply(UnitedCatalogScope scope,Snapshot current,Snapshot? previous,string? revision,bool compactHeader,bool headerDelta) =>
-        Difference(current,previous?.Revision==revision?previous:revision is null?null:ReadBaseline(scope,revision),revision,compactHeader,headerDelta);
+        Difference(current,previous?.Revision==revision?previous:revision is null?null:ReadBaseline(scope,revision),revision,compactHeader,headerDelta) with {SaveDeferred=current.SaveDeferred};
     internal void ClearBaselines()
     {
         lock(BaselineGate)foreach(var key in Baselines.Keys.Where(k=>k.StartsWith(_directory+":",StringComparison.Ordinal)).ToArray())
@@ -492,18 +498,64 @@ public sealed partial class UnitedCatalogStore
     private static readonly object FlightsGate = new();
     private static readonly Dictionary<string,Task<(Snapshot Current, Snapshot? Previous)>> Flights = new(StringComparer.Ordinal);
 
+    // At most one deferred derived write in the process. Do not retain a
+    // request, HttpContext, credential, service scope or a second catalogue.
+    // The existing scope gate is transferred until the SQLite transaction
+    // finishes, so reset, newer projections and upgrade cannot overtake it.
+    private static int DeferredSaveActive;
+    private bool TryDeferInitialSave(UnitedCatalogScope scope,Snapshot snapshot,SemaphoreSlim gate,Func<bool> current,Action<string,double>? observe)
+    {
+        if(snapshot.Proof is null||!current()||Interlocked.CompareExchange(ref DeferredSaveActive,1,0)!=0)return false;
+        try
+        {
+            RememberBaseline(scope,snapshot);
+            var generation=MisioFlixDiagnostics.Begin("unitedSaveDeferred");
+            void Report(string name,double ms){if(generation is long gen)MisioFlixDiagnostics.Complete(name,gen,ms,false);}
+            async Task Persist()
+            {
+                var started=System.Diagnostics.Stopwatch.GetTimestamp();
+                try
+                {
+                    if(!current()){Report("unitedSaveDeferredSuperseded",0);return;}
+                    var saved=await SaveAsync(scope,snapshot,CancellationToken.None,stillCurrent:current,observe:Report).ConfigureAwait(false);
+                    Report(saved?"unitedSaveDeferredCompleted":"unitedSaveDeferredRejected",0);
+                    if(!saved)Report("unitedSaveFailed",0);
+                }
+                catch(Exception){Report("unitedSaveDeferredRejected",0);Report("unitedSaveFailed",0);}
+                finally
+                {
+                    Report("unitedSave",System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+                    Interlocked.Exchange(ref DeferredSaveActive,0);
+                    gate.Release();
+                }
+            }
+            // Suppress inherited request AsyncLocals (including source traces).
+            // A shutdown may lose this derived snapshot, not committed user data.
+            if(ExecutionContext.IsFlowSuppressed())_ = Task.Run(Persist);
+            else {using(ExecutionContext.SuppressFlow())_ = Task.Run(Persist);}
+        }
+        catch
+        {
+            Interlocked.Exchange(ref DeferredSaveActive,0);
+            throw;
+        }
+        observe?.Invoke("unitedSaveDeferred",0);
+        return true;
+    }
+
     private async Task<(Snapshot Current, Snapshot? Previous)> ProjectAsync(UnitedCatalogScope scope,
         Func<CancellationToken,Task<UnitedCatalogProjection>> readCurrentAuthorizedProjection,CancellationToken cancel,
         Func<IUnitedCatalogProof,CancellationToken,Task<bool>>? verifyUnchanged,
         Func<IUnitedCatalogProof,CancellationToken,Task<UnitedWatchlistPatch?>>? patchWatchlist,
         Func<IUnitedCatalogProof,UnitedPatchBaseline,CancellationToken,Task<UnitedWatchlistPatch?>>? patchPrivateRows,Func<bool>? stillCurrent=null,
         Func<string,CancellationToken,Task<IUnitedCatalogProof?>>? recoverColdProof=null,Action<string,double>? observe=null,
-        Func<string,UnitedPatchBaseline,CancellationToken,Task<UnitedWatchlistPatch?>>? patchColdRows=null)
+        Func<string,UnitedPatchBaseline,CancellationToken,Task<UnitedWatchlistPatch?>>? patchColdRows=null,Func<bool>? deferInitialSaveGuard=null)
     {
         var gate=ScopeGates[(int)((uint)scope.GetHashCode()% (uint)ScopeGates.Length)];
         var waitStarted=System.Diagnostics.Stopwatch.GetTimestamp();
         await gate.WaitAsync(cancel).ConfigureAwait(false);
         observe?.Invoke("unitedScopeWait",System.Diagnostics.Stopwatch.GetElapsedTime(waitStarted).TotalMilliseconds);
+        var transferred=false;
         try
         {
             if(stillCurrent is not null&&!stillCurrent())throw new InvalidOperationException("United background generation changed");
@@ -567,6 +619,15 @@ public sealed partial class UnitedCatalogStore
                 observe?.Invoke(current.ColdEvidence is null?"unitedEvidenceMissing":"unitedEvidenceCreated",0);
             }
             if(stillCurrent is not null&&!stillCurrent())throw new InvalidOperationException("United background generation changed");
+            cancel.ThrowIfCancellationRequested();
+            // Only a genuinely missing baseline and an explicitly negotiated
+            // initial startup may skip waiting. Updates, private patches,
+            // manual syncs and preparation still complete their durable writes.
+            if(previous is null&&stillCurrent is null&&deferInitialSaveGuard is not null&&TryDeferInitialSave(scope,current,gate,deferInitialSaveGuard,observe))
+            {
+                transferred=true;
+                return (current with {SaveDeferred=true},null);
+            }
             if(previous?.Revision!=current.Revision||!DiskHeadMatches(scope,current.Revision))
             {
                 var started=System.Diagnostics.Stopwatch.GetTimestamp();
@@ -586,7 +647,7 @@ public sealed partial class UnitedCatalogStore
             }
             cancel.ThrowIfCancellationRequested();return (current,previous);
         }
-        finally{gate.Release();}
+        finally{if(!transferred)gate.Release();}
     }
 
     internal async Task<(string Revision,int Count,int IncompatibleLibraries)> PrepareDurableAsync(UnitedCatalogScope scope,Func<CancellationToken,Task<UnitedCatalogProjection>> build,CancellationToken cancel,Func<bool>? stillCurrent=null)
@@ -617,7 +678,7 @@ public sealed partial class UnitedCatalogStore
         Func<IUnitedCatalogProof,UnitedPatchBaseline,CancellationToken,Task<UnitedWatchlistPatch?>>? patchPrivateRows = null,
         Func<IUnitedCatalogProof?,bool>? verifyPublication = null,bool headerDelta=false,
         Func<string,CancellationToken,Task<IUnitedCatalogProof?>>? recoverColdProof=null,Action<string,double>? observe=null,
-        Func<string,UnitedPatchBaseline,CancellationToken,Task<UnitedWatchlistPatch?>>? patchColdRows=null)
+        Func<string,UnitedPatchBaseline,CancellationToken,Task<UnitedWatchlistPatch?>>? patchColdRows=null,Func<bool>? deferInitialSaveGuard=null)
     {
         if(schemaVersion!=Schema||revision is not null&&!Hash(revision))throw new ArgumentException("Invalid United request");
         if(authenticatedScope.Server==Guid.Empty||authenticatedScope.Profile==Guid.Empty)throw new UnauthorizedAccessException("Missing authenticated scope");
@@ -625,7 +686,7 @@ public sealed partial class UnitedCatalogStore
         if(fresh||credentialFingerprint is null||!Hash(credentialFingerprint)||verifyJoinedAccess is null)
         {
             if(fresh && credentialFingerprint is not null)lock(FlightsGate){Flights.Remove(_directory+":"+authenticatedScope.Key+":"+credentialFingerprint);}
-            var own=await ProjectAsync(authenticatedScope,readCurrentAuthorizedProjection,cancel,verifyUnchanged,patchWatchlist,patchPrivateRows,recoverColdProof:recoverColdProof,observe:observe,patchColdRows:patchColdRows).ConfigureAwait(false);
+            var own=await ProjectAsync(authenticatedScope,readCurrentAuthorizedProjection,cancel,verifyUnchanged,patchWatchlist,patchPrivateRows,recoverColdProof:recoverColdProof,observe:observe,patchColdRows:patchColdRows,deferInitialSaveGuard:revision is null?deferInitialSaveGuard:null).ConfigureAwait(false);
             if(verifyPublication is not null&&!verifyPublication(own.Current.Proof))throw new InvalidOperationException("United generation changed before publication");
             return Reply(authenticatedScope,own.Current,own.Previous,revision,compactHeader,headerDelta);
         }
@@ -643,13 +704,13 @@ public sealed partial class UnitedCatalogStore
         }
         if(flight is null)
         {
-            var own=await ProjectAsync(authenticatedScope,readCurrentAuthorizedProjection,cancel,verifyUnchanged,patchWatchlist,patchPrivateRows,recoverColdProof:recoverColdProof,observe:observe,patchColdRows:patchColdRows).ConfigureAwait(false);
+            var own=await ProjectAsync(authenticatedScope,readCurrentAuthorizedProjection,cancel,verifyUnchanged,patchWatchlist,patchPrivateRows,recoverColdProof:recoverColdProof,observe:observe,patchColdRows:patchColdRows,deferInitialSaveGuard:revision is null?deferInitialSaveGuard:null).ConfigureAwait(false);
             if(verifyPublication is not null&&!verifyPublication(own.Current.Proof))throw new InvalidOperationException("United generation changed before publication");
             return Reply(authenticatedScope,own.Current,own.Previous,revision,compactHeader,headerDelta);
         }
         if(producer is not null)
         {
-            try{producer.TrySetResult(await ProjectAsync(authenticatedScope,readCurrentAuthorizedProjection,cancel,verifyUnchanged,patchWatchlist,patchPrivateRows,recoverColdProof:recoverColdProof,observe:observe,patchColdRows:patchColdRows).ConfigureAwait(false));}
+            try{producer.TrySetResult(await ProjectAsync(authenticatedScope,readCurrentAuthorizedProjection,cancel,verifyUnchanged,patchWatchlist,patchPrivateRows,recoverColdProof:recoverColdProof,observe:observe,patchColdRows:patchColdRows,deferInitialSaveGuard:revision is null?deferInitialSaveGuard:null).ConfigureAwait(false));}
             catch(OperationCanceledException ex){producer.TrySetCanceled(ex.CancellationToken);}
             catch(Exception ex){producer.TrySetException(ex);}
             finally{lock(FlightsGate){if(Flights.TryGetValue(key,out var current)&&ReferenceEquals(current,flight))Flights.Remove(key);}}

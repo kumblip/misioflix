@@ -211,6 +211,63 @@ internal static class UnitedCatalogFixtures
         await VerifyPrivateCarouselReuse(directory);
         await VerifyBackgroundPublication(directory);
         await VerifyColdStart(directory);
+        await VerifyDeferredInitialSave(directory);
+    }
+    private static async Task VerifyDeferredInitialSave(string directory)
+    {
+        void Check(bool success,string error){if(!success)throw new Exception("United deferred startup: "+error);}
+        var folder=Path.Combine(directory,"united-deferred-fixtures");var store=new UnitedCatalogStore(folder);
+        var scope=new UnitedCatalogScope(Guid.NewGuid(),Guid.NewGuid());var lib=Guid.NewGuid().ToString("N");var id=Guid.NewGuid().ToString("N");
+        UnitedCatalogProjection Project()=>new(scope,JsonSerializer.SerializeToElement(new{schemaVersion=1,server=scope.Server.ToString("N"),profile=scope.Profile.ToString("N"),malAccount=0,languageRevision="1",coverage=new[]{"media"},libraries=new[]{new{id=lib,name="Films",category="movies"}}}),new[]{JsonSerializer.SerializeToElement(new{id,type="Movie",title="Film",library_ids=new[]{lib}})},new Probe());
+        // Retain genuine user-source data across the deferred cache reset.
+        store.ImportSource("fixture-deferred",()=>new[]{UnitedCatalogStore.Source(scope.Profile,"history",new{rounds=3})});
+        var calls=0;var entered=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool Guard()
+        {
+            if(Interlocked.Increment(ref calls)>1){entered.TrySetResult(true);release.Task.GetAwaiter().GetResult();}
+            return true;
+        }
+        UnitedCatalogPacket packet;
+        Task? reset=null;
+        try
+        {
+            packet=await store.ExchangeAsync(scope,1,null,_=>Task.FromResult(Project()),default,deferInitialSaveGuard:Guard).WaitAsync(TimeSpan.FromSeconds(10));
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Check(packet.SaveDeferred&&!packet.DiskPersisted&&packet.Mode=="full"&&packet.Changed.Length==1,"authorized full response does not wait for disk");
+            Check(!JsonSerializer.Serialize(packet,UnitedCatalogPacket.WireJson).Contains("saveDeferred",StringComparison.OrdinalIgnoreCase),"internal flag not on wire");
+            Check(!store.IsDurable(scope,packet.Revision),"durability must not be claimed before commit");
+            reset=store.ClearAsync(default);
+            Check(!reset.IsCompleted,"reset must wait for the pending scope transaction");
+        }
+        finally{release.TrySetResult(true);}
+        await reset!.WaitAsync(TimeSpan.FromSeconds(10));
+        Check(!store.IsDurable(scope,packet.Revision)&&store.ReadSourceRecord("fixture-deferred",scope.Profile.ToString("N"),"history")!.Json.Contains("3"),"reset cannot resurrect a queued catalogue and preserves user sources");
+
+        // A superseded job must not persist; the next authorized ordinary read
+        // rebuilds or saves using the existing path, without an extra engine.
+        calls=0;entered=new(TaskCreationOptions.RunContinuationsAsynchronously);release=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool Superseded()
+        {
+            if(Interlocked.Increment(ref calls)==1)return true;
+            entered.TrySetResult(true);release.Task.GetAwaiter().GetResult();return false;
+        }
+        Task<UnitedCatalogPacket>? next=null;
+        try
+        {
+            var pending=await store.ExchangeAsync(scope,1,null,_=>Task.FromResult(Project()),default,deferInitialSaveGuard:Superseded).WaitAsync(TimeSpan.FromSeconds(10));
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Check(pending.SaveDeferred,"second cold response deferred");
+            next=store.ExchangeAsync(scope,1,pending.Revision,_=>Task.FromResult(Project()),default,verifyUnchanged:(_,_)=>Task.FromResult(true));
+            Check(!next.IsCompleted,"ordinary sync cannot overtake pending transaction");
+        }
+        finally{release.TrySetResult(true);}
+        var durable=await next!.WaitAsync(TimeSpan.FromSeconds(10));
+        Check(!durable.SaveDeferred&&durable.Mode=="unchanged"&&store.IsDurable(scope,durable.Revision),"ordinary exchange recovers missing durable snapshot");
+        store.ClearBaselines();
+        var replay=await store.ExchangeAsync(scope,1,durable.Revision,_=>Task.FromResult(Project()),default);
+        Check(replay.Mode=="unchanged"&&replay.Revision==durable.Revision,"exact durable revision after RAM loss");
+        Console.WriteLine("MF_CLEAN_DEFERRED_SAVE "+JsonSerializer.Serialize(new{responseBeforeCommit=true,resetWaits=true,supersededRejected=true,durableRetry=true,sourcePreserved=true}));
     }
     private static async Task VerifyColdStart(string directory)
     {
