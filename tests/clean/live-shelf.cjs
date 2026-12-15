@@ -57,6 +57,13 @@ function verifyTitles(state,allowed,forbidden=[]){
  const custom='custom:'+'c'.repeat(32);
  const definition={key:custom,name:'MF Own',kinds:['movie'],status:'all',genres:{and:['drama'],or:[],not:[]},sort:'latest'};
  await post('/MisioFlix/api/home/preferences',{action:'genre-layout',genres:['Drama'],order:[genre,custom],customCarousels:[definition]},admin.token);
+ const preferencesPath='/MisioFlix/api/home/preferences';
+ const savedPreferences=await req(preferencesPath,{token:admin.token});
+ assert.match(savedPreferences.cache,/no-store/);
+ assert.deepEqual(savedPreferences.data.genreOrder,[genre,custom]);
+ assert.deepEqual(savedPreferences.data.genres,['Drama']);
+ assert.deepEqual(savedPreferences.data.customCarousels,[definition]);
+ await req(preferencesPath,{accept:[401,403]});
  const initial=await sync(admin,server,null,{fresh:true,label:'ordinary-cache'});
  verifyTitles(initial.state,['A','B']);
  assert.equal(initial.reply.data.diskPersisted,true);
@@ -106,6 +113,38 @@ function verifyTitles(state,allowed,forbidden=[]){
  const limited=await login(limitedName);
  const limitedState=await sync(limited,server,null,{fresh:true,label:'restricted'});
  verifyTitles(limitedState.state,['A'],['B']);
+ // Check the actual preferences endpoint, not just the snapshot projection.
+ const limitedPreferences=await req(preferencesPath,{token:limited.token});
+ assert.match(limitedPreferences.cache,/no-store/);
+ assert.ok(!(limitedPreferences.data.customCarousels||[]).some(x=>x.key===custom),'private custom carousel leaked');
+ const pin='library:'+compact(a.Id);
+ const pinned=await post(preferencesPath,{action:'pin',key:pin,pinned:true},limited.token);
+ assert.ok(pinned.data.pins.includes(pin));
+ assert.ok((await req(preferencesPath,{token:limited.token})).data.pins.includes(pin));
+ assert.deepEqual((await req(preferencesPath,{token:admin.token})).data,savedPreferences.data,'private preferences changed another profile');
+ await post(preferencesPath,{action:'pin',key:pin,pinned:false},limited.token);
+ assert.deepEqual((await req(preferencesPath,{token:limited.token})).data.pins,limitedPreferences.data.pins);
+ // Real scoped snapshots must be the same source for search, listing and cards.
+ const limitedStore=U.create({getSession:()=>({server,profile:limited.id,session:'ci-limited-views'}),transport:async()=>limitedState.reply.data});
+ await limitedStore.open();
+ const limitedAdapter=V.create(limitedStore),aId=compact(a.Id),bId=compact(b.Id);
+ const allSearch=adapter.catalog('search').items.filter(x=>x.type==='Movie');
+ const privateSearch=limitedAdapter.catalog('search').items.filter(x=>x.type==='Movie');
+ assert.equal(allSearch.length,24);assert.equal(privateSearch.length,12);
+ assert.ok(privateSearch.every(x=>x.title.startsWith('MF Fixture A ')));
+ assert.equal(limitedAdapter.catalog('search',bId).items.length,0);
+ assert.equal(limitedAdapter.catalog('own',aId).items.length,12);
+ assert.equal(limitedAdapter.catalog('own',bId).items.length,0);
+ const permitted=privateSearch[0].id,forbidden=allSearch.find(x=>x.title.startsWith('MF Fixture B ')).id;
+ assert.ok(limitedAdapter.card(permitted,aId));assert.equal(limitedAdapter.card(forbidden,aId),null);
+ const cardPath=(scope,ids)=>'/MisioFlix/api/home/library-cards?libraryId='+scope+'&ids='+ids.join(',');
+ const cards=await req(cardPath(aId,[permitted,forbidden]),{token:limited.token});
+ assert.match(cards.cache,/no-store/);
+ assert.deepEqual(cards.data.map(x=>compact(x.id)),[permitted]);
+ await req(cardPath(bId,[forbidden]),{token:limited.token,accept:[403]});
+ await req(cardPath(aId,[permitted]),{accept:[401,403]});
+ console.log('MF_CLEAN_LIVE_FUNCTIONAL '+JSON.stringify({preferencesPersisted:true,preferencesIsolated:true,adminSearch:allSearch.length,restrictedSearch:privateSearch.length,scopedCards:true}));
+
  const denied=await req(shelf(b,10),{token:limited.token,accept:[403,409]});
  assert.ok(!denied.data?.items);
  await req(shelf(a,10),{token:limited.token,accept:[409]});
