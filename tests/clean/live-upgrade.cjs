@@ -8,7 +8,8 @@ module.exports=async({origin,username,password,server,admin,a,b,list,genre,custo
  const legacy={...definition,sort:'community',ranges:{community_rating:[0,10]}};
  await post(prefs,{action:'genre-layout',genres:['Drama'],order:[genre,custom],customCarousels:[legacy]},admin.token);
  const saved=(await req(prefs,{token:admin.token})).data;
- assert.deepEqual(saved.customCarousels,[legacy]);
+ // 0.4.280 already normalizes legacy community rules on save.
+ assert.deepEqual(saved.customCarousels,[definition]);
  const other=(await post('/Users/New',{Name:limitedName,Password:password},admin.token)).data;
  const otherId=compact(other.Id),policy=(await req('/Users/'+otherId,{token:admin.token})).data.Policy;
  await post('/Users/'+otherId+'/Policy',{...policy,EnableAllFolders:false,EnabledFolders:[a.Id],IsAdministrator:false},admin.token);
@@ -43,7 +44,7 @@ module.exports=async({origin,username,password,server,admin,a,b,list,genre,custo
   assert.equal(compact((await req('/Users/Me',{token:admin.token})).data.Id),admin.id);
   assert.equal(compact((await req('/Users/Me',{token:limited.token})).data.Id),limited.id);
   const updated=(await req(prefs,{token:admin.token})).data;
-  assert.deepEqual(updated,{...saved,customCarousels:[definition]});
+  assert.deepEqual(updated,saved);
   assert.deepEqual((await req(prefs,{token:limited.token})).data,privatePrefs);
   assert.deepEqual((await req(watch,{token:admin.token})).data,plans);
   assert.deepEqual((await req(watch,{token:limited.token})).data,privatePlans);
