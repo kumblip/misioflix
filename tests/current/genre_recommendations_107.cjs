@@ -101,7 +101,7 @@ console.log('PASS v0.4.107: admin genre config, default-ON switch, full-pool ran
  const actualPools=new Map(Array.from(c.defaultRecommendationPresets,p=>[p.normalizedGenres[0],Array.from(p.candidatePool,x=>x.id)]));
  for(const [key,pool] of expectedPools)assert.deepEqual(actualPools.get(key),pool);
  assert.equal(actualPools.size,expectedPools.size);assert.equal(c.recommendationCandidates.length,12000);
- assert.equal(normalizations,7);assert.ok(originalCalls>70000);
+ assert.equal(normalizations,new Set(candidates.flatMap(item=>[...item.genres,...(seasons.get(item.id)||[])])).size);assert.equal(normalizations,6);assert.ok(originalCalls>70000);
  console.log('MF_CLEAN_GENRE_NORMALIZATION '+JSON.stringify({rows:12000,before:originalCalls,after:normalizations}));
  const firstCalls=normalizations;c.applyRecommendationCatalog({items:[{...items[0],genres:['Nowy gatunek']}]});
  assert.equal(normalizations,firstCalls+1);assert.equal(c.recommendationGenreOptions.size,1);assert.equal(c.recommendationGenreOptions.get('nowy gatunek'),'Nowy gatunek');
