@@ -1,7 +1,5 @@
 """Doładowane karty must use original MisioFlix styling without moving native React DOM."""
-from version_contract import CURRENT_RELEASE
 from pathlib import Path
-import json
 import unittest
 ROOT=Path(__file__).resolve().parents[2]
 WEB=ROOT/'src/Jellyfin.Plugin.MisioFlix/Web'
@@ -24,8 +22,4 @@ class LibraryCovers084(unittest.TestCase):
         self.assertIn("queueMetadata(card);",src)
         self.assertIn("card.hasAttribute('data-mf-library-infinite-card')",src)
         self.assertIn('mixedActiveList?.contains(card)',src)
-    def test_version(self):
-        self.assertEqual(json.loads((ROOT/'meta.json').read_text())['version'],CURRENT_RELEASE)
-        self.assertIn(f'<AssemblyVersion>{CURRENT_RELEASE}</AssemblyVersion>',(ROOT/'src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj').read_text())
-
 if __name__=='__main__':unittest.main()

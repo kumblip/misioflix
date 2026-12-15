@@ -12,6 +12,7 @@ class ReleaseContract093(unittest.TestCase):
         self.assertEqual(meta['version'], CURRENT_RELEASE)
         self.assertRegex(CURRENT_RELEASE, r'^\d+\.\d+\.\d+\.\d+$')
         self.assertGreaterEqual(tuple(map(int,CURRENT_RELEASE.split('.'))),(0,4,93,0))
+        self.assertIn(f'<Version>{CURRENT_RELEASE.removesuffix(".0")}</Version>',csproj)
         self.assertIn(f'<AssemblyVersion>{CURRENT_RELEASE}</AssemblyVersion>',csproj)
         self.assertIn(f'<FileVersion>{CURRENT_RELEASE}</FileVersion>',csproj)
         self.assertEqual(meta['targetAbi'],'12.4.0.0')

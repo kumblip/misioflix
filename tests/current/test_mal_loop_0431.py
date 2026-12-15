@@ -1,5 +1,4 @@
 """MAL v0.4.31: regression guards for detail remount/request loops, no credentials/network."""
-import json
 import re
 import subprocess
 import unittest
@@ -11,13 +10,6 @@ WEB = (SRC / 'Web/mal.js').read_text(encoding='utf8')
 
 
 class MALLoop0431(unittest.TestCase):
-    def test_version_tracks_meta_not_frozen(self):
-        version = json.loads((ROOT / 'meta.json').read_text(encoding='utf8'))['version']
-        self.assertGreaterEqual(tuple(map(int, version.split('.'))), (0, 4, 31, 0))
-        project = (SRC / 'Jellyfin.Plugin.MisioFlix.csproj').read_text(encoding='utf8')
-        self.assertIn(f'<AssemblyVersion>{version}</AssemblyVersion>', project)
-        self.assertIn(f'<FileVersion>{version}</FileVersion>', project)
-
     def test_parses_with_node(self):
         subprocess.run(['node', '--check', str(SRC / 'Web/mal.js')], check=True, capture_output=True)
 

@@ -1,5 +1,4 @@
 """Targeted MAL ID lookup regression suite: Jellyfin user scoped, NFO only."""
-import json
 import re
 import subprocess
 import unittest
@@ -13,13 +12,6 @@ CTRL = (SRC/'Controllers/MisioFlixController.cs').read_text(encoding='utf-8')
 WEB = (SRC/'Web/mal.js').read_text(encoding='utf-8')
 
 class MalNfo0432(unittest.TestCase):
-    def test_current_version(self):
-        v=json.loads((ROOT/'meta.json').read_text())['version']
-        self.assertGreaterEqual(tuple(map(int,v.split('.'))),(0,4,32,0))
-        csproj=(SRC/'Jellyfin.Plugin.MisioFlix.csproj').read_text()
-        self.assertIn(f'<AssemblyVersion>{v}</AssemblyVersion>',csproj)
-        self.assertIn(f'<FileVersion>{v}</FileVersion>',csproj)
-
     def test_guid_form_is_normalized(self):
         self.assertIn('Guid.TryParse(value, out var parsed) && parsed == id',SERVICE)
         self.assertIn('Guid.TryParse(x.id, out var foundId) && foundId == id', CTRL)

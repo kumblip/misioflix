@@ -1,5 +1,4 @@
 """Guardrails for the deliberately read-only MAL archive (independent of Simkl)."""
-from version_contract import CURRENT_RELEASE
 import json
 import pathlib
 import re
@@ -14,8 +13,6 @@ CLIENT = (SRC / 'Web' / 'mal.js').read_text('utf-8')
 REGISTRATOR = (SRC / 'Services' / 'ScriptInjection.cs').read_text('utf-8')
 
 class ReadOnlyArchive060(unittest.TestCase):
-    def test_version(self):
-        self.assertEqual(json.loads((ROOT/'meta.json').read_text())['version'], CURRENT_RELEASE)
     def test_complete_unfiltered_paginated_list(self):
         self.assertIn('FetchFullArchiveAsync', MAL)
         self.assertIn('users/@me/animelist?fields={fields}', MAL)

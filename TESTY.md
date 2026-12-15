@@ -17,6 +17,17 @@ Wymagania: Python 3, Node.js, .NET SDK 10. Runner uruchamia testy `test_*.py` i 
 
 Testy pod `tools/*_browser.py` korzystają z Playwright/Chromium i symulowanych API. Nie są automatycznie uruchamiane przez powyższy runner. Uruchamiaj odpowiednie scenariusze w środowisku wyposażonym w Chromium i Playwright; zachowaj zależności między ich fixture'ami. Historyczne testy wersji 0.4.1–0.4.19 przeniesiono do historii Git; aktualne regresje zachowują testy działających funkcji i kontrakty bezpieczeństwa MAL.
 
+### Utrzymywane następcy testów Chromium
+
+| Scenariusz | Aktualny skrypt |
+|---|---|
+| Biblioteka, dostęp do końca listy, wirtualizacja i izolacja kont | `tools/test_own_library_250_browser.py` |
+| Diagnostyka, chwilowy brak tokenu, przeładowanie i prywatność | `tools/test_diagnostics_260_browser.py` |
+| Start Home, opóźnione zależności i awaryjny powrót do Jellyfin | `tools/test_startup_254_browser.py` |
+| Synchronizacja katalogu, odmowa dostępu i częściowa aktualizacja statusu | `tools/test_status_delta_256_browser.py` |
+
+Starsze kopie powyższych scenariuszy są w historii Git. Wersję wydania, ABI i nazwy plików sprawdza wspólny kontrakt `tests/current/test_release_contract_093.py`; testy funkcjonalne nie muszą powtarzać tych samych asercji.
+
 ## Przed wydaniem
 
 Sprawdź na rzeczywistym Jellyfinie aktualizację z wersji produkcyjnej, zachowanie danych i konfiguracji, ograniczone biblioteki, izolację kont, karuzele, wyszukiwanie, szczegóły, listę do obejrzenia, historię, kopie, MAL (brak automatycznego zapisu listy), odtwarzanie i powrót. Zmierz zimny/ciepły start oraz powrót z odtwarzacza w porównywalnych warunkach. Nie uznawaj testów syntetycznych za pomiar LAN.

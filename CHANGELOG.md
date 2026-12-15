@@ -9,6 +9,7 @@
 - Usunięto nieużywany eksperymentalny kompozytor kart, Worker, statyczną warstwę plakatu, osobny cache i testy laboratorium. Zachowano produkcyjną personalizację HTML/CSS i testy rzeczywistych reguł wyglądu; test okna weryfikuje aktywny CSS zamiast adaptera eksperymentu.
 - Usunięto 10 historycznych kopii testów zastąpionych przez aktualne odpowiedniki w `tests/current/`. Jawna kontrola braku lokalnej pozycji przed rozpoznawaniem MAL zachowuje odmowę dostępu i eliminuje ostrzeżenie CS8602.
 - Usunięto pozostałe 27 historycznych plików testowych starego portalu i wcześniejszej nakładki. Zachowano potrzebne kontrakty OAuth (jednorazowy state, powiązanie konta, prywatny zapis, odświeżanie tokenów) i regresję dialogu produkcyjnego oraz lokalnych zasobów w aktywnym CI.
+- Usunięto cztery zastąpione skrypty Chromium (249 → 250, diagnostyka 256 → 260, start 253 → 254, synchronizacja 255 → status delta 256) i sześć powtórzonych testów metadanych wydania; zachowano wspólny kontrakt wersji oraz wszystkie scenariusze funkcjonalne w aktualnych odpowiednikach.
 - Numeracja wydania pozostaje bez zmian.
 
 ## 0.4.281.0 — punkt wyjścia
