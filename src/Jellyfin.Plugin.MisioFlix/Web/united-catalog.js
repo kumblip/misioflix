@@ -266,10 +266,10 @@
         r.onerror=()=>fail(r.error);r.onblocked=()=>fail(Error('IndexedDB blocked'));
       });const tracked=attempt.catch(e=>{if(promise===tracked)promise=null;throw e;});promise=tracked;
     }return promise;}
-    async function tx(mode,fn){const db=await open();return new Promise((resolve,reject)=>{
-      const t=db.transaction(stores,mode);let value,error;const safe=cb=>event=>{try{cb(event);}catch(e){error=e;try{t.abort();}catch{};}};
+    async function tx(mode,fn,names=stores){const db=await open();return new Promise((resolve,reject)=>{
+      const t=db.transaction(names,mode);let value,error;const safe=cb=>event=>{try{cb(event);}catch(e){error=e;try{t.abort();}catch{};}};
       t.oncomplete=()=>resolve(value);t.onerror=()=>reject(error||t.error);t.onabort=()=>reject(error||t.error||Error('IndexedDB aborted'));
-      try{fn(Object.fromEntries(stores.map(name=>[name,t.objectStore(name)])),x=>value=x,safe);}catch(e){error=e;try{t.abort();}catch{}reject(e);}
+      try{fn(Object.fromEntries(names.map(name=>[name,t.objectStore(name)])),x=>value=x,safe);}catch(e){error=e;try{t.abort();}catch{}reject(e);}
     });}
     const range=key=>IDBKeyRange.bound([key,''],[key,'\uffff']);
     const readReq=(r,safe,fn)=>{r.onsuccess=safe(()=>fn(r.result));};
@@ -406,7 +406,8 @@
     return {
       // The revision is a transport hint, never a permission grant or a
       // substitute for decoding the durable records.
-      readRevision:key=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>done(value?.format===3&&hash(value.packet?.revision)?value.packet.revision:null))),
+      // A revision hint needs only the snapshot store, not every data store.
+      readRevision:key=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>done(value?.format===3&&hash(value.packet?.revision)?value.packet.revision:null)),['snapshots']),
       read:key=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{
         if(!value){done(null);return;}need(value.format===3,'Invalid United disk format');
         let changed=null,mal=null;
