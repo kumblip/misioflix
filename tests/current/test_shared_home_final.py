@@ -1,0 +1,26 @@
+from pathlib import Path
+import unittest
+ROOT=Path(__file__).resolve().parents[2]/'src/Jellyfin.Plugin.MisioFlix'
+C=(ROOT/'Services/MisioFlixCatalogService.cs').read_text()
+W=(ROOT/'Services/MisioFlixCatalogWarmupHostedService.cs').read_text()
+D=(ROOT/'Services/MisioFlixDiagnostics.cs').read_text()
+class SharedHomeFinal(unittest.TestCase):
+ def test_ready_rows_still_authorized_and_current_nfo(self):
+  b=C.split('public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(',1)[1].split('// An unknown/incomplete index',1)[0]
+  self.assertLess(b.index('"Users/Me"'),b.index('_sharedHomeCatalog.ReadShared'))
+  self.assertLess(b.index('GetJsonAsync(origin, path, auth, cancel)'),b.index('cachedHome.MatchesAuthorized'))
+  self.assertIn('ReadCompactNfo(guid, currentItem!.Path, currentType, technicalGeneration)',b)
+  self.assertLess(b.index('changes.ReadyRevision != sharedTicket'),b.index('await ImportMalWatchlistAsync'))
+  self.assertIn('allowSharedHome: false',b)
+ def test_restart_hints_not_consumed_as_authoritative_nfo(self):
+  self.assertIn('previousRows?.TryGetValue',W)
+  self.assertIn('_library.GetCollectionFolders(item)',W)
+  self.assertIn('mal_id = freshNfo?.MalId',C)
+  self.assertIn('rememberParsed: false',C.split('private LocalNfo? ReadCompactNfo',1)[1].split('private static LocalNfo? ReadNfo',1)[0])
+ def test_disk_preflight_backoff_and_measurement(self):
+  self.assertIn('!_sharedHomeCatalog.CanWriteShared()',W)
+  self.assertIn('Math.Min(900, 60 *',W)
+  self.assertIn('PauseAfterDiagnosticReset()',C)
+  self.assertIn('ResetPause || _sessions.Sessions',W)
+  for key in ('sharedHomeDiskRead','sharedHomePrepare','sharedHomeUpdate','sharedHomePublished','sharedHomeDeferredOrFailed'):
+   self.assertIn(key,D)

@@ -56,6 +56,7 @@ internal sealed class StartupCatalogStore
     internal sealed record Snapshot(int Schema, string Scope, string Views, string LanguageRevision,
         DateTimeOffset Started, StartupCatalogRow[] Rows);
     internal long Begin() { lock (Gate) return _generation; }
+    internal bool CanWriteShared() => CatalogCacheLocation.CanWrite(_folder);
     private string PathFor(string scope) => Path.Combine(_folder, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scope))) + ".json");
     private Snapshot? ReadCore(string scope)
     {

@@ -32,7 +32,7 @@ public sealed partial class MisioFlixCatalogService
     }
 
     internal static string SharedHomeLanguageRevision => _languageIndex.Revision;
-    private StartupCatalogRow? ProjectSharedHomeRow(BaseItem item, LanguageIndexSnapshot languageSnapshot, long generation)
+    private StartupCatalogRow? ProjectSharedHomeRow(BaseItem item, LanguageIndexSnapshot languageSnapshot, long generation, StartupCatalogRow? previous = null)
     {
         var type = item switch { Movie => "Movie", Series => "Series", Season => "Season", _ => "" };
         if (type.Length == 0) return null;
@@ -42,16 +42,21 @@ public sealed partial class MisioFlixCatalogService
             (Plugin.Instance?.Configuration?.LibraryPathsConfigured != true && folders.Any(folder => folder.Name.Contains("anime", StringComparison.OrdinalIgnoreCase)));
         // Keep ordinary seasons as skip markers; the Home wire contract still
         // excludes them. This avoids a native membership lookup for each one.
-        var local = anime ? ReadNfo(item.Path, type, copyGenres: false, technicalIndex: _technicalNfoIndex,
+        // The disk projection's NFO values are only hints: HTTP never consumes
+        // them without a current path/file check. On restart avoid re-reading
+        // unchanged rows merely to reproduce those hints.
+        var reuseHint = anime && previous is { anime: true } && previous.type == type &&
+            previous.library_ids.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(membership);
+        var local = anime && !reuseHint ? ReadNfo(item.Path, type, copyGenres: false, technicalIndex: _technicalNfoIndex,
             technicalGeneration: generation, technicalItem: item.Id, rememberParsed: false) : null;
         var id = item.Id.ToString("N");
         return new StartupCatalogRow(id, membership, anime, type,
             item is Season season ? season.SeriesId.ToString("N") : string.Empty,
-            anime ? local?.Genres.ToArray() ?? Array.Empty<string>() : item.Genres?.ToArray() ?? Array.Empty<string>(),
+            anime ? (reuseHint ? previous!.genres : local?.Genres.ToArray() ?? Array.Empty<string>()) : item.Genres?.ToArray() ?? Array.Empty<string>(),
             item.DateCreated.ToString("O", CultureInfo.InvariantCulture),
             KnownPolishAudio(id, languageSnapshot), KnownSubtitles(id, "pl", languageSnapshot),
             KnownSubtitles(id, "en", languageSnapshot), KnownOtherLanguage(id, false, languageSnapshot),
-            KnownOtherLanguage(id, true, languageSnapshot), local?.MalId);
+            KnownOtherLanguage(id, true, languageSnapshot), reuseHint ? previous!.mal_id : local?.MalId);
     }
 
     // One technical projection shared by all profiles, with no user tokens, grants,
@@ -66,7 +71,9 @@ public sealed partial class MisioFlixCatalogService
         await EnsureLanguageIndexAsync(cancel).ConfigureAwait(false);
         var languageSnapshot = _languageIndex;
         var stamp = SharedHomeStamp();
-        if (busy()) return (0, 0, false);
+        if (busy() || !_sharedHomeCatalog.CanWriteShared()) return (0, 0, false);
+        var previousRows = _sharedHomeCatalog.ReadShared(stamp, languageSnapshot.Revision)?.Rows
+            .ToDictionary(row => Guid.Parse(row.id));
         var items = _library.GetItemList(new InternalItemsQuery
         {
             Recursive = true,
@@ -86,7 +93,9 @@ public sealed partial class MisioFlixCatalogService
             if (Plugin.Instance?.Configuration is not { Enabled: true, WebHomeEnabled: true }) return (rows.Count, warmed, false);
             if (busy()) return (rows.Count, warmed, false);
             if (!seen.Add(item.Id)) continue;
-            var row = ProjectSharedHomeRow(item, languageSnapshot, generation);
+            StartupCatalogRow? previous = null;
+            previousRows?.TryGetValue(item.Id, out previous);
+            var row = ProjectSharedHomeRow(item, languageSnapshot, generation, previous);
             if (row is null) continue;
             if (row.anime) warmed++;
             rows.Add(row);
@@ -103,7 +112,7 @@ public sealed partial class MisioFlixCatalogService
     }
     internal async Task<bool> UpdateSharedHomeCatalogAsync(Guid[] ids, CancellationToken cancel, Func<bool> busy)
     {
-        if (busy()) return false;
+        if (busy() || !_sharedHomeCatalog.CanWriteShared()) return false;
         await EnsureLanguageIndexAsync(cancel).ConfigureAwait(false);
         var language = _languageIndex;
         var stamp = SharedHomeStamp();
@@ -163,6 +172,13 @@ public sealed partial class MisioFlixCatalogService
 public sealed class MisioFlixCatalogWarmupHostedService : BackgroundService
 {
     internal static readonly SharedHomeChanges Changes = new();
+    private static long _pauseUntil;
+    internal static void PauseAfterDiagnosticReset()
+    {
+        Interlocked.Exchange(ref _pauseUntil, DateTime.UtcNow.AddMinutes(2).Ticks);
+        Changes.RequestFull();
+    }
+    private static bool ResetPause => DateTime.UtcNow.Ticks < Interlocked.Read(ref _pauseUntil);
     private readonly IServiceScopeFactory _scopes;
     private readonly ILibraryManager _library;
     private readonly ISessionManager _sessions;
@@ -171,7 +187,7 @@ public sealed class MisioFlixCatalogWarmupHostedService : BackgroundService
         ISessionManager sessions, ILogger<MisioFlixCatalogWarmupHostedService> logger)
     { _scopes = scopes; _library = library; _sessions = sessions; _logger = logger; }
 
-    private bool Busy() => _sessions.Sessions.Any(session => session.NowPlayingItem is not null);
+    private bool Busy() => ResetPause || _sessions.Sessions.Any(session => session.NowPlayingItem is not null);
     private void OnChanged(object? sender, ItemChangeEventArgs args)
     {
         // Only enqueue identifiers; no filesystem or database work in the
@@ -192,6 +208,7 @@ public sealed class MisioFlixCatalogWarmupHostedService : BackgroundService
             await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken).ConfigureAwait(false);
             string? lastStamp = null, lastLanguage = null;
             var retryAfter = DateTimeOffset.MinValue;
+            var failureCount = 0;
             while (!stoppingToken.IsCancellationRequested)
             {
                 if (Plugin.Instance?.Configuration is { Enabled: true, WebHomeEnabled: true })
@@ -202,6 +219,9 @@ public sealed class MisioFlixCatalogWarmupHostedService : BackgroundService
                     if (DateTimeOffset.UtcNow >= retryAfter && !Busy() && Changes.Take() is { } batch)
                     {
                         var success = false;
+                        var operation = batch.Full ? "sharedHomePrepare" : "sharedHomeUpdate";
+                        var measure = MisioFlixDiagnostics.Begin(operation);
+                        var workStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                         try
                         {
                             using var scope = _scopes.CreateScope();
@@ -225,7 +245,14 @@ public sealed class MisioFlixCatalogWarmupHostedService : BackgroundService
                         finally
                         {
                             Changes.Finish(batch, success);
-                            retryAfter = success ? DateTimeOffset.MinValue : DateTimeOffset.UtcNow.AddSeconds(60);
+                            failureCount = success ? 0 : Math.Min(failureCount + 1, 5);
+                            retryAfter = success ? DateTimeOffset.MinValue : DateTimeOffset.UtcNow.AddSeconds(Math.Min(900, 60 * (1 << (failureCount - 1))));
+                            if (measure is long gen)
+                            {
+                                MisioFlixDiagnostics.Complete(operation, gen, System.Diagnostics.Stopwatch.GetElapsedTime(workStarted).TotalMilliseconds, !success);
+                                MisioFlixDiagnostics.CountWork(gen, ("sharedHomePublished", success ? 1 : 0),
+                                    ("sharedHomeDeferredOrFailed", success ? 0 : 1));
+                            }
                         }
                     }
                 }

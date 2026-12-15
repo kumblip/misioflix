@@ -1,34 +1,28 @@
-# Katalog techniczny na dysku (etap 1)
+# Gotowy katalog Home na dysku — 0.4.284.0
 
-Jellyfin nadal jest jedynym autorytatywnym źródłem uprawnień, danych użytkownika oraz biblioteki.
-Po starcie serwera MisioFlix jednorazowo przygotowuje istniejący kompaktowy indeks techniczny NFO (maks. 8192 obiektów na przebieg, 4 MiB szacowanego indeksu). Nie przechowuje pełnych XML w pamięci na potrzeby rozgrzewki. Odczyty użytkownika nadal sprawdzają uprawnienia oraz odciski plików. Nie zastępuje to jeszcze pełnego przygotowania katalogu Home.
+Jellyfin pozostaje jedynym autorytatywnym źródłem biblioteki i uprawnień. MisioFlix zapisuje jeden wspólny pochodny katalog (maks. 8 MiB), bez danych osobistych, oraz istniejący kompaktowy indeks NFO (szacunkowy limit 4 MiB). Nie utrzymuje całego snapshotu w RAM, nie używa SWAP ani mmap. Przy odczycie kompaktowym nie gromadzi dodatkowo pełnych wyników parsera NFO.
 
-## Opcjonalny NVMe
-
-Administrator montuje osobny zapisywalny katalog na SSD NVMe **wewnątrz kontenera Jellyfin**, np. `/cache/misioflix-nvme`, i ustawia zmienną środowiskową:
-
+## NVMe
+Zamontuj osobny zapisywalny katalog na SSD wewnątrz kontenera Jellyfin, np. `/cache/misioflix-nvme`, i ustaw:
 ```
 MISIOFLIX_CATALOG_CACHE_DIR=/cache/misioflix-nvme
 ```
+Katalog musi istnieć, mieć co najmniej 512 MiB wolnego miejsca i przejść próbę zapisu. W przeciwnym razie używany jest standardowy katalog danych Jellyfin. Wybrana lokalizacja nie zmienia się do restartu; poniżej 64 MiB zapisy są pomijane. Nie rozpoznajemy fizycznego typu dysku za montowaniem kontenera; każdy serwer musi mieć własny katalog. Nie migrujemy istniejących plików ani bazy Jellyfin.
 
-Ścieżka musi istnieć, być bezwzględna, mieć co najmniej 512 MiB wolnego miejsca i przejść próbę zapisu. Brak któregokolwiek warunku oznacza użycie dotychczasowego katalogu danych Jellyfin. Wtyczka nie rozpoznaje automatycznie fizycznego typu nośnika za montowaniem kontenera. Używaj osobnego katalogu dla każdej instancji Jellyfin.
+## Zachowanie
+- Po starcie serwera (15 s) następuje natywna weryfikacja biblioteki. Poprzedni snapshot pozwala pominąć powtórne przygotowanie wskazówek NFO dla zgodnych wierszy; aktualne członkostwo i klasyfikacja są nadal przeliczane. Nie uznajemy pliku za gotowy bez tego sprawdzenia.
+- Zdarzenia ItemAdded/ItemUpdated/ItemRemoved scalają identyfikatory (maks. 2048). Zmiana serialu obejmuje jego sezony; folder, zmiana konfiguracji, rewizji językowej lub przepełnienie kolejki wymagają pełnej projekcji.
+- Aktywne odtwarzanie odracza pracę, także w trakcie skanowania. Nie jest to ogólny pomiar obciążenia NAS. Nieudana próba ma rosnący odstęp 60–900 s. Kontrola miejsca przed skanowaniem.
+- Home nadal wykonuje Users/Me, Views i autoryzowane Items, a każdy ponownie użyty wiersz wymaga zgodności typu, widocznych bibliotek, klasyfikacji oraz rodzica sezonu. Anime zawsze sprawdza aktualny NFO; zapis Watchlist nie korzysta ze starych wskazówek MAL. Zmiana generacji w trakcie odczytu powoduje najwyżej jedno powtórzenie zwykłej ścieżki.
+- Pełny reset diagnostyczny usuwa pochodne pliki i odracza rozgrzewkę o 2 minuty, aby nie fałszować wymuszonego zimnego pomiaru. Nie usuwa historii, preferencji ani danych Jellyfin.
 
-Wybrana lokalizacja jest stała do restartu procesu; przy spadku wolnego miejsca poniżej 64 MiB zapisy pochodnych są pomijane, bez kasowania innych danych. Nie przenosimy bazy Jellyfin, historii, preferencji ani plików mediów. Istniejące pliki cache nie są migrowane. Nie ma SWAP ani mmap. Przy braku indeksu działa dotychczasowy odczyt na żądanie.
+## Testy na NAS
+Porównuj 283 i 284 przy tej samej bibliotece, urządzeniu i sieci. W każdym scenariuszu wykonaj co najmniej 3 próby; podaj medianę i najgorszy czas od rozpoczęcia nawigacji do pierwszych widocznych karuzel.
+1. Zrestartuj Jellyfin, poczekaj na log udanego przygotowania, wyczyść dane przeglądarki i otwórz Home. To zimny klient z gotowym katalogiem serwera.
+2. Powtórz bez czyszczenia (ciepły start), potem odtwórz film i wróć na Home.
+3. Osobno zmierz start natychmiast po restarcie, zanim rozgrzewka się zakończy.
+4. Osobno wykonaj pełny reset diagnostyczny (celowo brak gotowego katalogu), po czym uruchom Home w ciągu 2 minut.
+5. Podczas odtwarzania dodaj/zmień materiał; sprawdź log aktualizacji po zakończeniu odtwarzania. Sprawdź konto z ograniczonym dostępem i zmianę uprawnień.
+6. Sprawdź obecność pliku w montowaniu NVMe i porównaj zużycie RAM, CPU, czasy katalogu oraz liczby trafień. Nie zapełniaj produkcyjnego dysku; test niskiej przestrzeni jest jednostkowy.
 
-## Etap 2: wspólna projekcja Home
-
-Jedna rozgrzewka pobiera natywny katalog filmów, seriali i sezonów, uzupełnia kompaktowy indeks NFO i zapisuje wspólny snapshot Home w `shared-home-v1` (maks. 8 MiB na plik). Zawiera identyfikatory, przynależność do bibliotek, gatunki, datę dodania, typ, powiązania sezonów, flagi językowe i identyfikator MAL z NFO. Nie zawiera danych użytkownika, tokenów ani zapamiętanych decyzji autoryzacji. Nie trzyma gotowej projekcji stale w RAM. Reset pełny usuwa również ten snapshot. Po zmianie konfiguracji lub rewizji językowej snapshot nie jest ważny.
-
-Na tym etapie snapshot jest przygotowywany i zapisywany, lecz jeszcze nie jest używany do odpowiedzi HTTP. Potrzebne są aktualizacje po zmianach biblioteki i odczyt przecinający dane z bieżącym autoryzowanym katalogiem użytkownika. Log serwera wskazuje liczbę wierszy i faktyczne powodzenie zapisu.
-
-## Etap 3: aktualizacje i ochrona odtwarzania
-
-Zdarzenia Jellyfin ItemAdded/ItemUpdated/ItemRemoved dodają wyłącznie identyfikatory do kolejki (maks. 2048, duplikaty scalane). Zmiany filmu/sezonu/serialu przeliczają odpowiednie wiersze, serialu również jego aktualne i poprzednie sezony. Zdarzenia folderu i przepełnienie kolejki wymagają pełnego przygotowania. Zmiana konfiguracji lub indeksu językowego również unieważnia projekcję. Plik jest zapisywany atomowo po partii zmian; nie jest to zapis pojedynczych bajtów w pliku.
-
-Przy aktywnej sesji odtwarzania Jellyfin (NowPlayingItem) ciężka praca jest odraczana, również w trakcie przygotowania. Dotyczy także Direct Play. Kontrola co 5 sekund nie skanuje biblioteki, ponowna próba po błędzie najwcześniej za 60 sekund. Nie jest to pomiar obciążenia CPU ani wykrywanie wszystkich procesów transkodowania poza sesjami Jellyfin. Snapshot nie jest jeszcze używany w HTTP.
-
-## Etap 4: wykorzystanie w aktywnym Home
-
-Istniejący endpoint `/api/catalog?light=true` używa gotowych wierszy wspólnej projekcji tylko po aktualnym Users/Me, Views i stronicowanym Items użytkownika. Nie używa pliku jako decyzji o dostępie. Każdy wiersz wymaga zgodności typu, widocznych bibliotek, klasyfikacji anime i (dla sezonu anime) bieżącego rodzica. Brak lub niejednoznaczność powoduje zwykłą projekcję konkretnego wiersza. Zmiana generacji podczas odczytu powoduje najwyżej jedno powtórzenie standardową ścieżką. Pełne wyszukiwanie i prywatne endpointy nie zmieniają zachowania.
-
-Oszczędność dotyczy przede wszystkim ponownych odczytów członkostwa bibliotecznego i projekcji technicznej, w tym zwykłych sezonów pomijanych przez Home. Gatunki i daty zwykłych filmów/seriali pozostają bieżące z Items. Anime zachowuje aktualny odczyt kompaktowego NFO (nie wolno używać niezweryfikowanego mapowania MAL do zapisu Watchlist). Autoryzowany odczyt Items nadal trwa; nie jest to gwarancja startu w 2 s. Diagnostyka workCounts: sharedHomeReadyReads, sharedHomeUnavailableReads, sharedHomeRowsReused, sharedHomeRowsFallback, sharedHomeNfoChecks, sharedHomeRaceFallback.
+Diagnostyka: sharedHomeDiskRead, sharedHomePrepare, sharedHomeUpdate, sharedHomeReadyReads, sharedHomeUnavailableReads, sharedHomeRowsReused, sharedHomeRowsFallback, sharedHomeNfoChecks, sharedHomeRaceFallback, sharedHomePublished, sharedHomeDeferredOrFailed. CPU i RAM w raporcie dotyczą procesu Jellyfin w całej sesji, nie tylko rozgrzewki. Żaden wynik CI nie potwierdza limitu 2 s na rzeczywistym NAS.

@@ -1,5 +1,12 @@
 # MisioFlix — zmiany
 
+## 0.4.284.0 — gotowy katalog Home na dysku
+
+- Opcjonalna lokalizacja NVMe z kontrolą wolnego miejsca; wspólna pochodna projekcja katalogu i istniejący kompaktowy indeks NFO.
+- Przygotowanie po starcie, aktualizacje ze zdarzeń Jellyfin, odraczanie podczas odtwarzania i narastający odstęp po błędzie.
+- Aktywne Home wykorzystuje gotowe wiersze po bieżącej autoryzacji Jellyfin; zachowuje aktualne NFO i awaryjny zwykły odczyt. Brak zmian w bazie Jellyfin i prywatnych danych.
+- Rozszerzona diagnostyka i procedura pomiarowa w docs/catalog-cache.md. Cel 2 s wymaga pomiaru na serwerze użytkownika.
+
 ## 0.4.283.0 — izolacja regresji startu
 
 - Przywrócono kod wykonawczy i odpowiadające mu testy do stanu `66885d04`, po zakończeniu czyszczenia, przed dodatkowymi optymalizacjami. Cofnięto zmiany cyklu życia paginacji, personalizacji, flag językowych, statusów lokalnych oraz MAL, w tym późniejsze zabezpieczenie wyścigu sesji MAL.

@@ -19,7 +19,7 @@ public static class MisioFlixDiagnostics
     private static readonly Dictionary<string, double> TotalMs = new();
     private static readonly Dictionary<string, long> WorkCounts = new();
     private static readonly HashSet<string> AllowedWork = new(StringComparer.Ordinal)
-    { "watchlistPlans", "watchlistNoPlanImports", "watchlistReconcileRoots", "watchlistMapScans", "watchlistMappedRoots", "watchlistCandidates", "watchlistEmptyCandidates", "watchlistSeasonRows", "watchlistSkippedSeasons", "watchlistSharedCatalog", "watchlistTargetedRoots", "sharedHomeReadyReads", "sharedHomeUnavailableReads", "sharedHomeRowsReused", "sharedHomeRowsFallback", "sharedHomeNfoChecks", "sharedHomeRaceFallback" };
+    { "watchlistPlans", "watchlistNoPlanImports", "watchlistReconcileRoots", "watchlistMapScans", "watchlistMappedRoots", "watchlistCandidates", "watchlistEmptyCandidates", "watchlistSeasonRows", "watchlistSkippedSeasons", "watchlistSharedCatalog", "watchlistTargetedRoots", "sharedHomeReadyReads", "sharedHomeUnavailableReads", "sharedHomeRowsReused", "sharedHomeRowsFallback", "sharedHomeNfoChecks", "sharedHomeRaceFallback", "sharedHomePublished", "sharedHomeDeferredOrFailed" };
     private static bool _enabled;
     private static long _generation, _errors;
     private static long _started;
@@ -31,7 +31,7 @@ public static class MisioFlixDiagnostics
     private static double _cpuStartMs;
     private static int[] _gcStart = new int[3];
     private static readonly HashSet<string> Allowed = new(StringComparer.Ordinal)
-        { "catalog", "catalogAuthorization", "catalogViews", "catalogQuery", "catalogProjection", "catalogFingerprint", "shelf", "shelves", "recommendationCards", "libraryCards", "resume", "libraries", "collections", "viewingHistory", "pendingMal", "carouselFacts", "finishFacts", "viewingStatistics", "localWatch", "overlays", "languageFlags", "languageRevision", "preferences", "watchlist", "watchlistArchive", "watchlistMapping", "watchlistMappingQuery", "watchlistMappingMembership", "watchlistMappingNfo", "watchlistIndexReuse", "watchlistIndexBuild", "watchlistIndexDelta", "ratingOffers", "historyIndex", "recommendationWatchStatus", "recommendationWatchResume", "recommendationWatchQuery", "recommendationWatchProjection", "nativeResume", "actualResume", "itemRating", "malStatus", "malResolve", "malItem", "itemDetails" };
+        { "catalog", "catalogAuthorization", "catalogViews", "catalogQuery", "catalogProjection", "catalogFingerprint", "sharedHomeDiskRead", "sharedHomePrepare", "sharedHomeUpdate", "shelf", "shelves", "recommendationCards", "libraryCards", "resume", "libraries", "collections", "viewingHistory", "pendingMal", "carouselFacts", "finishFacts", "viewingStatistics", "localWatch", "overlays", "languageFlags", "languageRevision", "preferences", "watchlist", "watchlistArchive", "watchlistMapping", "watchlistMappingQuery", "watchlistMappingMembership", "watchlistMappingNfo", "watchlistIndexReuse", "watchlistIndexBuild", "watchlistIndexDelta", "ratingOffers", "historyIndex", "recommendationWatchStatus", "recommendationWatchResume", "recommendationWatchQuery", "recommendationWatchProjection", "nativeResume", "actualResume", "itemRating", "malStatus", "malResolve", "malItem", "itemDetails" };
 
     public static void SetEnabled(bool enabled)
     {

@@ -42,7 +42,8 @@ internal sealed class TechnicalNfoIndex
         {
             var info = new FileInfo(_path);
             if (!info.Exists || info.Length > MaxFileBytes) return;
-            var doc = JsonSerializer.Deserialize<Document>(File.ReadAllText(_path));
+            using var input = File.OpenRead(_path);
+            var doc = JsonSerializer.Deserialize<Document>(input);
             if (doc?.Schema != 1 || doc.Entries is null || doc.Entries.Count > MaxEntries) return;
             foreach (var (key, value) in doc.Entries)
                 if (key.Length == 97 && key[32] == ':' && Guid.TryParseExact(key[..32], "N", out _) && value is not null && value.Length is >= 0 and <= 3_000_000 &&

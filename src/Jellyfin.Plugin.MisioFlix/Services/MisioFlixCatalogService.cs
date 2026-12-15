@@ -265,11 +265,14 @@ public sealed partial class MisioFlixCatalogService
         var changes = MisioFlixCatalogWarmupHostedService.Changes;
         var sharedTicket = sharedEligible ? changes.ReadyRevision : null;
         var sharedStamp = sharedTicket.HasValue ? SharedHomeStamp() : null;
+        var sharedReadStarted = sharedTicket.HasValue && catalogDiagnostic.HasValue ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         var shared = sharedTicket.HasValue ? _sharedHomeCatalog.ReadShared(sharedStamp!, languageSnapshot.Revision) : null;
         if (sharedTicket != changes.ReadyRevision) shared = null;
         var sharedRows = shared?.Rows.ToDictionary(row => Guid.Parse(row.id));
-        var visibleViews = allowed.Select(view => Guid.Parse(view.id)).ToHashSet();
-        var visibleAnimeViews = animeLibraryIds.Select(Guid.Parse).ToHashSet();
+        if (sharedReadStarted != 0 && catalogDiagnostic is long sharedReadGen)
+            MisioFlixDiagnostics.Complete("sharedHomeDiskRead", sharedReadGen, System.Diagnostics.Stopwatch.GetElapsedTime(sharedReadStarted).TotalMilliseconds, false);
+        var visibleViews = sharedRows is null ? null : allowed.Select(view => Guid.Parse(view.id)).ToHashSet();
+        var visibleAnimeViews = sharedRows is null ? null : animeLibraryIds.Select(Guid.Parse).ToHashSet();
         var sharedHits = 0L;
         var sharedMisses = 0L;
         var sharedNfoChecks = 0L;
@@ -344,7 +347,7 @@ public sealed partial class MisioFlixCatalogService
                     var currentParent = currentType == "Season"
                         ? NormalizeCatalogGuid(Get(json, "SeriesId"), Get(json, "ParentId")) : string.Empty;
                     if (sharedRows.TryGetValue(guid, out var cachedHome) &&
-                        cachedHome.MatchesAuthorized(currentType, currentParent, visibleViews, visibleAnimeViews))
+                        cachedHome.MatchesAuthorized(currentType, currentParent, visibleViews!, visibleAnimeViews!))
                     {
                         if (!cachedHome.anime && currentType == "Season") { sharedHits++; continue; }
                         LocalNfo? freshNfo = null;
@@ -2996,7 +2999,7 @@ public sealed partial class MisioFlixCatalogService
     // Compact reads share the canonical parser and its exact candidate order.
     // Never use compact records for details, playback, ratings or release dates.
     private LocalNfo? ReadCompactNfo(Guid item, string? path, string type, long generation, bool copyGenres = true)
-        => ReadNfo(path, type, copyGenres: copyGenres, technicalIndex: _technicalNfoIndex, technicalGeneration: generation, technicalItem: item);
+        => ReadNfo(path, type, copyGenres: copyGenres, technicalIndex: _technicalNfoIndex, technicalGeneration: generation, technicalItem: item, rememberParsed: false);
 
     private static LocalNfo? ReadNfo(string? itemPath, string type, bool requireMalId = false, bool copyGenres = true,
         TechnicalNfoIndex? technicalIndex = null, long technicalGeneration = -1, Guid technicalItem = default, bool rememberParsed = true)
@@ -3155,7 +3158,7 @@ public sealed partial class MisioFlixCatalogService
         {
             // Derived caches only. Do not delete the language index, MAL archive,
             // playback history, preferences, watchlist, credentials or media files.
-            if (full) { MisioFlixCatalogWarmupHostedService.Changes.RequestFull(); _technicalNfoIndex.Clear(); _startupCatalog.Clear(); _sharedHomeCatalog.Clear(); }
+            if (full) { MisioFlixCatalogWarmupHostedService.PauseAfterDiagnosticReset(); _technicalNfoIndex.Clear(); _startupCatalog.Clear(); _sharedHomeCatalog.Clear(); }
             else _technicalNfoIndex.DropMemory();
             ParsedNfoCache.Clear();
             SeasonProbes.Clear();
