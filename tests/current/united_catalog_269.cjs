@@ -221,3 +221,19 @@ test('Warm restore uses view indexes from the same snapshot read, without an ext
  release(packet(s,s));await job;assert.equal(reads,1);assert.equal(extra,0);
  const got=u.view('retained',{version,random:true,filter:()=>{throw Error('saved order was recomputed');}});assert.deepEqual(got,ids);
 });
+
+test('Combined startup read dispatches before disk reconstruction and never publishes early',async()=>{
+ const s=snapshot(header(),rows(3));let releaseDisk,releaseReply;const calls=[];
+ const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),storage:{readStartup:async(key,hint)=>{hint(s.revision);return new Promise(r=>releaseDisk=r);},read:async()=>{throw Error('duplicate read');},readRevision:async()=>{throw Error('duplicate revision read');},write:async()=>{}},transport:req=>{calls.push(req);return new Promise(r=>releaseReply=r);}});
+ const job=u.open();while(!releaseReply||!releaseDisk)await new Promise(r=>setImmediate(r));assert.equal(calls.length,1);assert.equal(calls[0].revision,s.revision);assert.equal(u.ready(),false);
+ releaseReply(packet(s,s));await new Promise(r=>setImmediate(r));assert.equal(u.ready(),false);
+ releaseDisk(packet(s));await job;assert.equal(u.ready(),true);assert.equal(calls.length,1);
+});
+test('Combined startup read recovers from corrupt or missing snapshot and rejects denied access',async()=>{
+ const s=snapshot(header(),rows(3));
+ for(const mode of ['corrupt','missing','denied','failed']){
+  const calls=[],u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),storage:{readStartup:async(key,hint)=>{if(mode==='failed')throw Error('IDB failed');hint(mode==='missing'?null:s.revision);if(mode==='corrupt')throw Error('corrupt local records');return mode==='missing'?null:packet(s);},write:async()=>{}},transport:async req=>{calls.push(req);if(mode==='denied')throw Error('HTTP 403');return packet(s,req.revision?s:null);}});
+  if(mode==='denied'){await assert.rejects(u.open(),/403/);assert.equal(u.ready(),false);assert.equal(calls.length,1);continue;}
+  await u.open();assert.equal(u.ready(),true);assert.equal(calls.length,mode==='corrupt'?2:1);assert.equal(calls.at(-1).revision,null);
+ }
+});

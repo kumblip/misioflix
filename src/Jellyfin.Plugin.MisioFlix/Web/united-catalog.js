@@ -403,20 +403,9 @@
       }finally{transactionEnd();}
       if(result?.conflict){need(typeof full==='function','United disk base changed');return save(key,null,full(),bytes,null);}return result;
     }
-    return {
-      prepare:()=>open().then(()=>undefined),
-      // The revision is a transport hint, never a permission grant or a
-      // substitute for decoding the durable records.
-      // A revision hint needs only the snapshot store, not every data store.
-      async readRevision(key){
-        await open();
-        // This connection just created an empty database. A null transport
-        // hint is safe even if another tab writes meanwhile: the server must
-        // send a full authorized generation, not an unverified local delta.
-        if(createdEmpty){createdEmpty=false;return null;}
-        return tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>done(value?.format===3&&hash(value.packet?.revision)?value.packet.revision:null)),['snapshots']);
-      },
-      read:(key,includeViews=false)=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{
+    const readSnapshot=(key,includeViews=false,onRevision=null)=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{
+        // Start authenticated transport from the same snapshot used for reconstruction.
+        onRevision?.(value?.format===3&&hash(value.packet?.revision)?value.packet.revision:null);
         if(!value){done(null);return;}need(value.format===3,'Invalid United disk format');
         let changed=null,mal=null;
         function finish(){
@@ -430,7 +419,26 @@
         // before waiting for the shared row reconstruction.
         readReq(s.rows.getAll(range(key)),safe,rows=>readSharedRows(s,key,rows,safe,result=>{changed=result;finish();}));
         readReq(s.malEntries.getAll(range(key)),safe,result=>{mal=result;finish();});
-      })),
+      }));
+    return {
+      prepare:()=>open().then(()=>undefined),
+      // The revision is a transport hint, never a permission grant or a
+      // substitute for decoding the durable records.
+      // A revision hint needs only the snapshot store, not every data store.
+      async readRevision(key){
+        await open();
+        // This connection just created an empty database. A null transport
+        // hint is safe even if another tab writes meanwhile: the server must
+        // send a full authorized generation, not an unverified local delta.
+        if(createdEmpty){createdEmpty=false;return null;}
+        return tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>done(value?.format===3&&hash(value.packet?.revision)?value.packet.revision:null)),['snapshots']);
+      },
+      read:(key,includeViews=false)=>readSnapshot(key,includeViews),
+      async readStartup(key,onRevision){
+        await open();
+        if(createdEmpty){createdEmpty=false;onRevision(null);return null;}
+        return readSnapshot(key,true,onRevision);
+      },
       readViews:(key,revision)=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>done(value?.packet?.revision===revision?value.viewIndexes||[]:[])),['snapshots']),
       writeViews:(key,revision,indexes)=>tx('readwrite',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{if(value?.packet?.revision!==revision){done(false);return;}s.snapshots.put({...value,viewIndexes:indexes});done(true);}),['snapshots']),
       write:(key,packet,bytes)=>save(key,null,packet,bytes,null),
@@ -461,7 +469,7 @@
       if(current(key,gen)){persistedRevision=s.revision;persistenceError=null;}
       }finally{end();}
     }).catch(error=>{if(current(key,gen)){persistedRevision=null;persistenceError=String(error?.message||error);}onError(error);});}
-    async function loadDisk(expected,key,gen){if(!storage)return null;try{const end=phase("diskRead");let raw;try{raw=await storage.read(diskKey(expected),!active);}finally{end();}if(!current(key,gen))return null;if(!raw){persistedRevision=null;return null;}const decodeEnd=phase("diskDecode");let decoded;try{decoded=await decode(raw,null,expected);}finally{decodeEnd();}if(!current(key,gen))return null;persistedRevision=decoded.revision;
+    async function loadDisk(expected,key,gen,onRevision=null){if(!storage)return null;try{const end=phase("diskRead");let raw;try{raw=onRevision?await storage.readStartup(diskKey(expected),onRevision):await storage.read(diskKey(expected),!active);}finally{end();}if(!current(key,gen))return null;if(!raw){persistedRevision=null;return null;}const decodeEnd=phase("diskDecode");let decoded;try{decoded=await decode(raw,null,expected);}finally{decodeEnd();}if(!current(key,gen))return null;persistedRevision=decoded.revision;
       if(!active){try{const list=Object.prototype.hasOwnProperty.call(raw,'localViewIndexes')?raw.localViewIndexes:await storage.readViews?.(diskKey(expected),decoded.revision);if(current(key,gen)&&!active)restoreViews(list,decoded);}catch(e){onError(e);}}
       return decoded;}catch(e){if(current(key,gen)){persistedRevision=null;persistenceError=String(e?.message||e);}onError(e);return null;}}
     function saveViews(){
@@ -526,7 +534,19 @@
           finally{transportEnd();}
         }
         let baseline=active||candidate,packet;
-        if(!baseline&&typeof storage?.readRevision==='function'){
+        if(!baseline&&typeof storage?.readStartup==='function'){
+          // One consistent read transaction: dispatch as soon as the snapshot
+          // metadata arrives, then reconstruct and verify records in parallel.
+          // A hint is never authority; an invalid baseline requires a full reply.
+          let hint=null,reply=null;
+          const start=value=>{if(reply)return;hint=hash(value)?value:null;reply=send(hint).then(value=>({value}),error=>({error}));};
+          baseline=await loadDisk(expected,key,gen,start);need(current(key,gen),'United session superseded');
+          if(baseline)candidate=baseline;
+          if(!reply)start(baseline?.revision||null);
+          const result=await reply;if('error' in result)throw result.error;packet=result.value;
+          if(hint!==(baseline?.revision||null)&&['delta','unchanged'].includes(packet?.mode))
+            packet=await send(baseline?.revision||null,baseline?.entries.size||0);
+        }else if(!baseline&&typeof storage?.readRevision==='function'){
           // One small metadata read starts the existing authenticated exchange
           // while IndexedDB reconstructs the local baseline. Neither result
           // can publish on its own. A concurrent write or corrupt local data

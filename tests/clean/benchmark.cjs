@@ -69,10 +69,10 @@ const server=http.createServer((req,res)=>{
    const cold=U.indexedDBStorage({dbName:'mf-clean-new-db'}),originalTransaction=IDBDatabase.prototype.transaction;
    let coldReads=0;IDBDatabase.prototype.transaction=function(names,mode,...args){if(this.name==='mf-clean-new-db'&&mode==='readonly')coldReads++;return originalTransaction.call(this,names,mode,...args);};
    try{
-    await cold.prepare();check(await cold.readRevision(key)===null&&coldReads===0,'new database executed redundant revision read');
+    await cold.prepare();let hint='unset';check(await cold.readStartup(key,value=>hint=value)===null&&hint===null&&coldReads===0,'new database executed redundant revision read');
     const small=packet(scope,7,0,3);await cold.write(key,small,100000);
     check(await cold.readRevision(key)===small.revision&&coldReads===1,'existing snapshot hint lost');
-    const reopened=U.indexedDBStorage({dbName:'mf-clean-new-db'});check(await reopened.readRevision(key)===small.revision&&coldReads===2,'reopen must read revision');
+    const reopened=U.indexedDBStorage({dbName:'mf-clean-new-db'});let warmHint=null;const raw=await reopened.readStartup(key,value=>warmHint=value);check(warmHint===small.revision&&raw.revision===small.revision&&coldReads===2,'reopen must use one transaction');
    }finally{IDBDatabase.prototype.transaction=originalTransaction;}
    const name='mf-clean-comparison',storage=B.indexedDBStorage({dbName:name});
    await storage.write(key,a,20000000);
@@ -101,7 +101,7 @@ const server=http.createServer((req,res)=>{
     check(u.ready()&&u.get(a.changed[0].id).rating===7&&requests===1,'reopen mismatch');
     return {sentAt,total:(performance.now()-at)/1000,requests};
    }
-   const serialStorage={...next};delete serialStorage.readRevision;
+   const serialStorage={...next};delete serialStorage.readRevision;delete serialStorage.readStartup;
    const sequential=await reopen(U,serialStorage),parallel=await reopen(U,next);
    // Snapshot and optional local order indexes come from one consistent transaction.
    const savedIndex=[{key:'fixture',version:'1',ids:a.changed.slice(0,20).map(x=>x.id),random:true}];
@@ -131,7 +131,7 @@ const server=http.createServer((req,res)=>{
      for(const [label,api,store] of (i%2?[['after',U,next],['before',W,warmOld]]:[['before',W,warmOld],['after',U,next]])){
       capture=[];const m=await reopen(api,store);
       warmComparison[label].push({...m,transactions:capture.filter(x=>x.mode==='readonly').length});
-      check(capture.filter(x=>x.mode==='readonly').length===(label==='before'?3:2),'unexpected startup read transaction count');
+      check(capture.filter(x=>x.mode==='readonly').length===(label==='before'?3:1),'unexpected startup read transaction count');
      }
     }
    }finally{IDBDatabase.prototype.transaction=originalTx;}
