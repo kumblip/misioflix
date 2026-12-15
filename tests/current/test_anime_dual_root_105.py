@@ -16,7 +16,10 @@ class DualAnimeSource105(unittest.TestCase):
         self.assertIn('IsBelowRoot(mediaPath, Path.GetFullPath(config.AnimeOriginalRoot))) return "original"',service)
         self.assertIn('AnimeSourceForLibraryMembership(libraryIds, mediaPath)',service)
         self.assertIn('anime_source = animeSource',service)
-        self.assertIn('var animeSource = local is null ? string.Empty : AnimeSourceForItem(_library, local)',service)
+        resolve=service.split('public async Task<int> AuthorizedMalIdAsync(',1)[1].split('/// <summary>Update per-user',1)[0]
+        self.assertIn('var animeSource = AnimeSourceForItem(_library, local)',resolve)
+        self.assertLess(resolve.index('if (local is null)'),resolve.index('var animeSource = AnimeSourceForItem(_library, local)'))
+        self.assertIn('throw new UnauthorizedAccessException',resolve.split('if (local is null)',1)[1].split('var animeSource',1)[0])
         self.assertIn('AnimeSourceForItem(_library, firstLocal).Length != 0',service)
         self.assertIn('var anime=AnimeSourceForItem(_library, local).Length != 0;',service)
         self.assertIn('var anime = AnimeSourceForItem(_library, libItem).Length > 0;',service)
