@@ -60,7 +60,9 @@
   }
   window.MisioFlixLegendLanguageFlag=(language,mode)=>globalThis.MisioFlixMarks.flagSvg(document,language,mode);
   const queuedPaints=new Map();let paintJob=null;
+  const inactive=()=>document.hidden||window.MisioFlixPlayerActive?.();
   function queuePaint(element,info,itemId){
+    if(inactive()){observing.delete(element);return;}
     const frame=window.MisioFlixFrameBatch;
     if(!frame){paint(element,info,itemId);return;}
     queuedPaints.set(element,{info,itemId,serial,owner});
@@ -68,7 +70,7 @@
     paintJob=frame.request(()=>{const player=window.MisioFlixPlayerActive?.();return ()=>{
       paintJob=null;const jobs=[...queuedPaints];queuedPaints.clear();
       if(owner!==token())return;
-      if(player||document.hidden){for(const [target,job] of jobs)if(job.serial===serial&&job.owner===owner)observing.delete(target);return;}
+      if(player||inactive()){for(const [target,job] of jobs)if(job.serial===serial&&job.owner===owner)observing.delete(target);return;}
       for(const [target,job] of jobs)if(job.serial===serial&&job.owner===owner)paint(target,job.info,job.itemId);
     };});
   }
@@ -108,9 +110,10 @@
     pending.get(id).add(target);
     scheduleFlush(20);
   }
-  function scheduleFlush(delay=0){if(flushTimer||busy||!pending.size)return;flushTimer=setTimeout(()=>{flushTimer=0;void flush();},delay);}
+  function scheduleFlush(delay=0){if(flushTimer||busy||!pending.size||inactive())return;flushTimer=setTimeout(()=>{flushTimer=0;void flush();},delay);}
   async function flush() {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('language-flags.flush');try{
-    if (busy || !owner || !pending.size || window.MisioFlixPlayerActive?.()) return;
+    if (busy || !owner || !pending.size || inactive()) return;
+    if(token()!==owner){schedule();return;}
     // A virtual row may have left the viewport before its flag job starts.
     for(const [id,targets] of pending){for(const node of targets)if(!node.isConnected)targets.delete(node);if(!targets.size)pending.delete(id);}
     if(!pending.size)return;
@@ -148,7 +151,7 @@
         const info=cache.get(id);
         // Absence is valid (permissions or media metadata missing); don't invent flags.
         if (!info) continue;
-        if(!window.MisioFlixPlayerActive?.())for (const target of targets) queuePaint(target,info,id);
+        for (const target of targets) queuePaint(target,info,id);
       }
     } catch (_) {
       // Read-only decoration: network failure does not affect playback or navigation.
@@ -163,6 +166,7 @@
     scheduled = false;
     tokenGuard();
     if (!owner) return;
+    if(document.hidden){fullScan=true;dirtyCards.clear();return;}
     if(window.MisioFlixPlayerActive?.()){fullScan=true;dirtyCards.clear();scanStats.playerDeferred++;return;}
     if (!io && 'IntersectionObserver' in window) {
       io = new IntersectionObserver((entries,observer) => {const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('language-flags.IntersectionObserver.1',entries);try{
@@ -200,6 +204,7 @@
   }finally{mfPerfEnd243?.();}}
   function schedule(partial=false) {
     if(partial!==true)fullScan=true;
+    if(document.hidden){fullScan=true;dirtyCards.clear();return;}
     if (scheduled) return;
     scheduled=true;
     (window.requestAnimationFrame || (fn=>setTimeout(fn,40)))(scan);

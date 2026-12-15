@@ -185,8 +185,13 @@
     paint(rows,source);
   }finally{mfPerfEnd243?.();}}
   window.MisioFlixPaintSearchHistory=()=>{if(checkOwner())paintSearchRows(collect().filter(row=>row.search));};
+  const inactive=()=>document.hidden||window.MisioFlixPlayerActive?.()||/^#\/video(?:\?|$)/i.test(location.hash||'');
   function schedule(delay=500,partial=false){
     if(!partial){fullPending=true;dirtyPosters.clear();dirtyScope=null;}
+    if(inactive()){
+      if(!same(identity(),owner))checkOwner();
+      return; // visibility/player-return invalidates and resumes the visible scan
+    }
     if(busy){
       // A different profile must clear old decorations and cancel its request
       // immediately, even while ordinary same-profile refreshes are coalesced.
@@ -207,6 +212,7 @@
   // native views retain the full path; scroll/expiry/account events also do.
   function noteMutations(records){
     if(!same(identity(),owner)){schedule(0);return;}
+    if(inactive())return;
     const scope=ownWatchScope();
     if(!scope){
       // Native and search surfaces still use their full scan, but unrelated admin
@@ -268,7 +274,7 @@
   async function refresh(only=null){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('local-watch.refresh');try{
     const previousOwner=owner;const who=checkOwner();
     if(previousOwner!==owner||(only&&only.scope!==ownWatchScope()))only=null;
-    if(!who||document.hidden||window.MisioFlixPlayerActive?.()||/^#\/video(?:\?|$)/i.test(location.hash||''))return;
+    if(!who||inactive())return;
     if(Date.now()<scrollUntil){schedule(Math.max(100,scrollUntil-Date.now()));return;}
     // Preserve queued changes before any DOM collection while another read owns the batch.
     if(busy){
@@ -417,11 +423,11 @@
     window.addEventListener('misioflix-player-returned',invalidate);
     window.addEventListener('misioflix-mal-cache-changed',invalidate);
     window.addEventListener('misioflix-mal-updated',invalidate);
-    window.addEventListener('scroll',()=>{scrollUntil=Date.now()+180;schedule(200);},{passive:true,capture:true});
+    window.addEventListener('scroll',()=>{if(inactive())return;scrollUntil=Date.now()+180;schedule(200);},{passive:true,capture:true});
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)invalidate();});
     document.addEventListener('viewshow',()=>schedule());
     document.addEventListener('click',event=>{if(event.target?.closest?.('.btnPlaystate,[data-action="markplayed"],[data-action="markunplayed"]'))window.setTimeout(invalidate,900);},{passive:true});
-    window.setInterval(()=>{if(!document.hidden)schedule();},15000);
+    window.setInterval(()=>{if(!inactive())schedule();},15000);
     schedule();
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();

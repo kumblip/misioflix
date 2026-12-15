@@ -16,6 +16,7 @@
 - Uproszczono zwykłe karuzele gatunkowe: usunięto martwe reguły globalnych list bibliotek z obiektów i pętli filtrowania. Zachowano dokładny zapis kluczy preferencji, istniejące filtry językowe i aktywny filtr bibliotek własnych karuzel.
 - Ograniczono obserwator i cykliczne próby natywnej paginacji do widocznego widoku biblioteki. Home, odtwarzacz i ukryta karta przeglądarki nie planują tych odczytów DOM; zachowano odzyskiwanie po opóźnionym montażu React i nawigacji.
 - Personalizacja nie generuje dwukrotnie domyślnego CSS przy starcie ani ponownie po odczycie identycznych preferencji. W ukrytej karcie nie ponawia cyklicznie odczytu; sprawdza profil przy powrocie. Odpowiedzi wcześniejszych odczytów, także po zmianie A/B/A, nie mogą nadpisać bieżącego wyglądu.
+- Wstrzymano planowanie skanów statusów obejrzeń poza widocznym widokiem oraz podczas odtwarzania. Kolejki flag językowych nie uruchamiają wówczas nowych żądań; odczyt rozpoczęty wcześniej może zasilić cache, ale nie maluje nieaktywnej karty. Po powrocie wznowienie wykorzystuje zachowane dane.
 - Numeracja wydania pozostaje bez zmian.
 
 ## 0.4.281.0 — punkt wyjścia

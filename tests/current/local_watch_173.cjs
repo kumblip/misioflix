@@ -12,12 +12,12 @@ class Node{
   querySelector(){return null;}
   querySelectorAll(){return [];}
 }
-let uid=u,token='first',requests=[],answer=[],now=100000;
+let uid=u,token='first',requests=[],answer=[],now=100000,scheduled=0,player=false;
 const poster=new Node(a),detail=new Node(a),episode=new Node(b),native=new Node(a);
-const window={ApiClient:{getCurrentUserId:()=>uid,accessToken:()=>token,serverId:()=> 'server'},setTimeout:()=>1,dispatchEvent(){}};
+const window={ApiClient:{getCurrentUserId:()=>uid,accessToken:()=>token,serverId:()=> 'server'},setTimeout:()=>{scheduled++;return 1;},MisioFlixPlayerActive:()=>player,dispatchEvent(){}};
 const document={hidden:false,readyState:'loading',addEventListener(){},querySelectorAll:s=>s.includes('local-painted')?[poster,native]:s.includes('local-episode-watch')?[detail,episode]:[]};
 const context=vm.createContext({MisioFlixCatalogRules:require("../../src/Jellyfin.Plugin.MisioFlix/Web/catalog-rules.js"),window,document,location:{hash:'#/home'},AbortController,Event,Date:{now:()=>now},clearTimeout(){},fetch:async(url,options)=>{requests.push({url,options});return {ok:true,json:async()=>answer};}});
-vm.runInContext(src.replace(/\}\)\(\);\s*$/,'window.test={cache,paint,refresh,checkOwner,setCollect:(fn)=>collect=fn};})();'),context);
+vm.runInContext(src.replace(/\}\)\(\);\s*$/,'window.test={cache,paint,refresh,checkOwner,schedule,noteMutations,setCollect:(fn)=>collect=fn};})();'),context);
 const t=window.test;
 const rows=()=>[{node:poster,id:a,kind:'poster'},{node:native,id:a,kind:'native'},{node:detail,id:a,kind:'detail'},{node:episode,id:b,kind:'episode'}];
 t.setCollect(rows);
@@ -44,5 +44,15 @@ t.setCollect(rows);
  assert.equal(poster.getAttribute('data-mf-round-state'),'watched');assert.equal(poster.getAttribute('data-mf-round-count'),'3');
  window.MisioFlixSearchWatchRow=id=>({id,type:'Series',watchStatus:'started',count:3,round:4});
  await t.refresh();assert.equal(requests.length,before);assert.equal(poster.getAttribute('data-mf-round-state'),'rewatching');
- console.log('PASS local frames: batched authenticated reads, state updates, cache, omissions, reused rows, isolated users and MAL');
+ // Hidden/player events must not enqueue timers or start visible scans.
+ let scans=0;t.setCollect(()=>{scans++;return rows();});
+ let count=scheduled;
+ document.hidden=true;for(let i=0;i<100;i++){t.schedule();t.noteMutations([]);}await t.refresh();
+ assert.equal(scheduled,count);assert.equal(scans,0);assert.equal(requests.length,before);
+ document.hidden=false;player=true;for(let i=0;i<100;i++){t.schedule();t.noteMutations([]);}await t.refresh();
+ assert.equal(scheduled,count);assert.equal(scans,0);
+ player=false;context.location.hash='#/video?id=example';t.schedule();await t.refresh();
+ assert.equal(scheduled,count);assert.equal(scans,0);
+ context.location.hash='#/home';t.schedule();assert.equal(scheduled,count+1);
+ console.log('PASS local frames: batched authenticated reads, state updates, cache, omissions, reused rows, isolated users and MAL, no inactive scan timers');
 })().catch(e=>{console.error(e);process.exitCode=1;});
