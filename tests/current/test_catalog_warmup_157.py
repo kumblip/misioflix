@@ -20,8 +20,9 @@ class CatalogWarmup157(unittest.TestCase):
   self.assertIn('[HttpPost("api/catalog/united/sync")]',C)
  def test_home_loads_light_before_deferred_full_catalog_warmup(self):
   b=H.split('async function initializeRecommendations(serial){',1)[1].split('async function loadLibraries',1)[0]
-  self.assertLess(b.index('await Promise.all([getRecommendationCatalog(),librariesReadyPromise,'),b.index('startEarlyProposalPages(area,alive)'))
-  self.assertLess(b.index('await Promise.all([getRecommendationCatalog(),librariesReadyPromise,'),b.index('applyRecommendationCatalog(data)'))
+  self.assertNotIn('startEarlyProposalPages',b)
+  self.assertNotIn('requestUnshared',b)
+  self.assertLess(b.index('await Promise.all([getRecommendationCatalog(),librariesReadyPromise])'),b.index('applyRecommendationCatalog(data)'))
   self.assertLess(b.index('applyRecommendationCatalog(data)'),b.index('paintRecommendationSets()'))
   self.assertNotIn('scheduleCatalogWarmup(serial)',b)
   mount=H.split('function mount(host){',1)[1].split('function unmountHome(){',1)[0]

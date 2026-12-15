@@ -34,7 +34,10 @@ class UnitedRecordScope(unittest.TestCase):
   self.assertIn("async function tx(mode,fn,names=stores)",source)
   self.assertIn("db.transaction(names,mode)",source)
   self.assertIn("tx('readwrite',(s,done,safe)=>",source)
-  self.assertIn("readRevision:key=>tx('readonly'",source)
+  revision=source.split("async readRevision(key){",1)[1].split("read:key=>",1)[0]
+  self.assertIn("if(createdEmpty){createdEmpty=false;return null;}",revision)
+  self.assertIn("return tx('readonly'",revision)
+  self.assertIn("['snapshots']",revision)
   self.assertIn("value.packet.revision:null)),['snapshots'])",source)
   self.assertIn('old.packet.revision===baseRevision',source)
   self.assertIn('if(!delta){s.rows.delete(range(key));',source)

@@ -24,7 +24,7 @@ class ProposalAudioTristate(unittest.TestCase):
         self.assertIn('v14-atomic-language-revision',self.web)
         self.assertIn('librariesReadyPromise=loadLibraries(serial)',self.web)
         startup=self.web.split('async function initializeRecommendations(serial){',1)[1].split('function applyRecommendationCatalog(',1)[0]
-        self.assertLess(startup.index('await Promise.all([getRecommendationCatalog(),librariesReadyPromise,'),startup.index('applyRecommendationCatalog(data)'))
+        self.assertLess(startup.index('await Promise.all([getRecommendationCatalog(),librariesReadyPromise])'),startup.index('applyRecommendationCatalog(data)'))
         self.assertIn('UpdatedUtc?.UtcDateTime.Ticks',self.server)
 
     def test_same_index_as_language_flags_admin_refresh(self):
