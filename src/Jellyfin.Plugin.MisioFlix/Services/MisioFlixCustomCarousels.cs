@@ -13,6 +13,19 @@ namespace Jellyfin.Plugin.MisioFlix.Services;
 
 public sealed partial class MisioFlixCatalogService
 {
+    // Retire only community ratings. Keep the saved carousel identity and all other rules.
+    private static JsonElement NormalizeCustomCarousel(JsonElement definition)
+    {
+        if(definition.ValueKind!=JsonValueKind.Object)return definition;
+        var oldSort=definition.TryGetProperty("sort",out var sort)&&sort.ValueKind==JsonValueKind.String&&sort.GetString()=="community";
+        var oldRange=definition.TryGetProperty("ranges",out var ranges)&&ranges.ValueKind==JsonValueKind.Object&&ranges.TryGetProperty("community_rating",out _);
+        if(!oldSort&&!oldRange)return definition;
+        var node=System.Text.Json.Nodes.JsonNode.Parse(definition.GetRawText())!.AsObject();
+        if(oldSort)node["sort"]="latest";
+        if(oldRange)node["ranges"]!.AsObject().Remove("community_rating");
+        return JsonSerializer.SerializeToElement(node);
+    }
+
     // Definitions are inert data, stored in the same authenticated per-user file.
     private static HashSet<string> ValidateCustomCarousels(JsonElement[] definitions)
     {
@@ -48,7 +61,7 @@ public sealed partial class MisioFlixCatalogService
             EnumValue("audio","all","pl","other","both");EnumValue("subtitles","all","pl","other","both");
             EnumValue("planned","all","yes","no");EnumValue("favorite","all","yes","no");EnumValue("pending","all","yes");
             EnumValue("episodeScope","series","season");
-            EnumValue("sort","random","latest","recent","oldest-played","finish","rating-high","rating-low","community","shortest","rewatches","year-new","year-old","alpha");
+            EnumValue("sort","random","latest","recent","oldest-played","finish","rating-high","rating-low","shortest","rewatches","year-new","year-old","alpha");
             foreach(var field in new[]{"dateFrom","dateTo"})if(d.TryGetProperty(field,out var date)&&(date.ValueKind!=JsonValueKind.String||(!string.IsNullOrEmpty(date.GetString())&&!DateOnly.TryParseExact(date.GetString(),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out _))))Invalid();
             foreach(var field in new[]{"hidden","unrated"})if(d.TryGetProperty(field,out var v)&&v.ValueKind is not (JsonValueKind.True or JsonValueKind.False))Invalid();
             if(d.TryGetProperty("libraries",out var libs))StringArray(libs,256,true);
@@ -59,8 +72,8 @@ public sealed partial class MisioFlixCatalogService
             if(d.TryGetProperty("ranges",out var ranges)){
                 if(ranges.ValueKind!=JsonValueKind.Object)Invalid();
                 foreach(var range in ranges.EnumerateObject()){
-                    if(range.Name is not ("year" or "episode_count" or "season_count" or "duration_minutes" or "rating" or "community_rating" or "completed_count" or "rewatches" or "days")||range.Value.ValueKind!=JsonValueKind.Array||range.Value.GetArrayLength()!=2)Invalid();
-                    double? Bound(JsonElement value){if(value.ValueKind==JsonValueKind.Null)return null;if(value.ValueKind!=JsonValueKind.Number||!value.TryGetDouble(out var x)||!double.IsFinite(x)||x<0||x>10000000||(range.Name is "rating" or "community_rating")&&x>10)throw new ArgumentException("Nieprawidłowy zakres");return x;}
+                    if(range.Name is not ("year" or "episode_count" or "season_count" or "duration_minutes" or "rating" or "completed_count" or "rewatches" or "days")||range.Value.ValueKind!=JsonValueKind.Array||range.Value.GetArrayLength()!=2)Invalid();
+                    double? Bound(JsonElement value){if(value.ValueKind==JsonValueKind.Null)return null;if(value.ValueKind!=JsonValueKind.Number||!value.TryGetDouble(out var x)||!double.IsFinite(x)||x<0||x>10000000||(range.Name is "rating")&&x>10)throw new ArgumentException("Nieprawidłowy zakres");return x;}
                     var a=Bound(range.Value[0]);var b=Bound(range.Value[1]);if(a.HasValue&&b.HasValue&&a.Value>b.Value)Invalid();
                 }
             }

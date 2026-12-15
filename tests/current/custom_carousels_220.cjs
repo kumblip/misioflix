@@ -19,6 +19,12 @@ ctx.recommendationHasRequestedAudio=x=>x.pl_audio;assert(!ctx.customFiltered({au
 // Actual profile wire contract is backwards compatible; a full read after save is mandatory.
 vm.runInContext(slice('  function readHomePreferences(','  async function loadHomePreferences(')+slice('  function genreLanguageOptions(','  function proposalTrackMatches(')+slice('  function genreLanguageMap(','  async function editHomePreferences('),ctx);
 const def={key:'custom:'+id(100),name:'Test',sort:'finish',genres:{and:['fantasy'],not:['horror']}};
+const legacy={...def,sort:'community',ranges:{community_rating:[9,10],rating:[1,9]}};
+const cleaned=ctx.normalizeCustomDefinition(legacy);
+assert.equal(cleaned.sort,'latest');assert.equal(cleaned.ranges.community_rating,undefined);assert.deepEqual(Array.from(cleaned.ranges.rating),[1,9]);assert.equal(legacy.sort,'community');
+assert(matches({ranges:{community_rating:[10,10]}}));assert(!matches({ranges:{community_rating:[10,10],rating:[9,10]}}));
+assert.deepEqual(Array.from(ctx.customOrdered(pool,'community',facts),x=>x.id),Array.from(ctx.customOrdered(pool,'latest',facts),x=>x.id));
+const legacyPrefs=ctx.readHomePreferences({pins:[],genres:[],libraries:null,genreOrder:[legacy.key],customCarousels:[legacy]});assert.equal(legacyPrefs.customCarousels[0].sort,'latest');assert.equal(legacyPrefs.customCarousels[0].ranges.community_rating,undefined);
 const prefs=ctx.readHomePreferences({pins:[],genres:[],libraries:null,genreOrder:[def.key],customCarousels:[def]});assert.equal(prefs.customCarousels.length,1);assert.equal(ctx.readHomePreferences({pins:[],genres:[],libraries:null,genreOrder:[]}).customCarousels.length,0);
 assert(ctx.preferencesMatchEdit(prefs,{action:'genre-layout',genres:[],order:[def.key],customCarousels:[def],genreLanguages:{}}));assert(!ctx.preferencesMatchEdit(prefs,{action:'genre-layout',genres:[],order:[def.key],customCarousels:[{...def,name:'Inna'}],genreLanguages:{}}));
 console.log('PASS 220: custom rules, AND/OR/NOT, exact ranges, unknown scores, season scope, round-aware finish, global intersections, verified profile contract');

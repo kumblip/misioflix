@@ -404,6 +404,7 @@
       if(result?.conflict){need(typeof full==='function','United disk base changed');return save(key,null,full(),bytes,null);}return result;
     }
     return {
+      prepare:()=>open().then(()=>undefined),
       // The revision is a transport hint, never a permission grant or a
       // substitute for decoding the durable records.
       // A revision hint needs only the snapshot store, not every data store.

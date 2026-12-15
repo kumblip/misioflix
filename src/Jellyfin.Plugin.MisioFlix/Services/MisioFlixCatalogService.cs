@@ -100,10 +100,11 @@ public sealed partial class MisioFlixCatalogService
         // the server are omitted from this optional accelerator, not from Home.
         var defs=new List<JsonElement>();
         var fields=new HashSet<string>(StringComparer.Ordinal){"key","name","kind","kinds","status","audio","subtitles","planned","favorite","pending","episodeScope","sort","dateFrom","dateTo","hidden","unrated","libraries","genres","ranges"};
-        foreach(var def in state?.CustomCarousels??Array.Empty<JsonElement>())
+        foreach(var raw in state?.CustomCarousels??Array.Empty<JsonElement>())
         {
             try
             {
+                var def=NormalizeCustomCarousel(raw);
                 ValidateCustomCarousels(new[]{def});
                 if(def.EnumerateObject().All(p=>fields.Contains(p.Name)))defs.Add(def);
             }
@@ -120,6 +121,7 @@ public sealed partial class MisioFlixCatalogService
         {
             var all = await ReadHomePreferencesFileAsync(cancel).ConfigureAwait(false);
             var state = all.GetValueOrDefault(user) ?? new HomePreferences(Array.Empty<string>(), Array.Empty<string>(), null, Array.Empty<string>());
+            if(state.CustomCarousels is { } saved)state=state with {CustomCarousels=saved.Select(NormalizeCustomCarousel).ToArray()};
             if (edit is null) return state;
             switch (edit.Action)
             {
@@ -145,7 +147,7 @@ public sealed partial class MisioFlixCatalogService
                         Pins = state.Pins.Where(x => !x.StartsWith("library:", StringComparison.Ordinal)).ToArray() };
                     break;
                 case "genre-layout":
-                    var custom = edit.CustomCarousels ?? state.CustomCarousels ?? Array.Empty<JsonElement>();
+                    var custom = (edit.CustomCarousels ?? state.CustomCarousels ?? Array.Empty<JsonElement>()).Select(NormalizeCustomCarousel).ToArray();
                     var customKeys = ValidateCustomCarousels(custom);
                     if (edit.Genres is not null && (edit.Genres.Length > 4096 || edit.Genres.Any(x => string.IsNullOrWhiteSpace(x) || x.Length > 1024)))
                         throw new ArgumentException("Nieprawidłowa lista gatunków (limit bezpieczeństwa 4096)");
