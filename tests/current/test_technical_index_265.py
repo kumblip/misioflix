@@ -33,11 +33,16 @@ class Technical265(unittest.TestCase):
   route=A.split('[HttpPost("api/catalog/united/sync")]',1)[1].split('public sealed record CachedShelfAccessRequest',1)[0]
   self.assertIn('[Authorize]',route);self.assertIn('ReadUnitedCatalogAsync',route)
   self.assertFalse((R/"Services/OwnCatalogFingerprintCache.cs").exists())
- def test_ready_probe_never_imports_or_uses_another_profile(self):
-  b=C.split('public async Task<object> ReadReadyWatchlistAsync',1)[1].split('public async Task<Dictionary<Guid,DateTimeOffset>>',1)[0]
-  for term in ('AuthenticatedUserAsync(caller, cancel)','WatchlistImports.TryGetValue(uid','WaitAsync(0, cancel)','previous.Account != account','previous.Input != input.Signature','WatchlistInput(archive, observations)','_history.ReadWatchlist(uid)'):self.assertIn(term,b)
-  self.assertNotIn('ImportMalWatchlistAsync',b);self.assertNotIn('ReadForAuthenticatedUserAsync',b)
-  route=A.split('[HttpGet("api/home/watchlist/ready")]',1)[1].split('public sealed record WatchlistEdit',1)[0]
+ def test_watchlist_uses_only_authenticated_canonical_path(self):
+  self.assertNotIn('ReadReadyWatchlistAsync',C)
+  self.assertNotIn('api/home/watchlist/ready',A)
+  self.assertNotIn('/home/watchlist/ready',H)
+  b=C.split('public async Task<Dictionary<Guid,DateTimeOffset>> ReadWatchlistAsync',1)[1].split('return _history.ReadWatchlist(uid);',1)[0]
+  self.assertIn('AuthenticatedUserAsync(caller,cancel)',b)
+  self.assertIn('var uid=Guid.Parse(userId)',b)
+  self.assertIn('ImportMalWatchlistAsync(caller,userId,uid,cancel)',b)
+  route=A.split('[HttpGet("api/home/watchlist")]',1)[1].split('public sealed record WatchlistEdit',1)[0]
   self.assertIn('[Authorize]',route);self.assertIn('private, no-store',route)
+  self.assertIn('ReadWatchlistAsync(Request,cancel)',route)
   self.assertIn("await unitedRead('/home/watchlist','GET')",H);self.assertIn('scope!==watchlistScope()',H);self.assertNotIn('let watchlistCache',H)
 if __name__=='__main__':unittest.main()
