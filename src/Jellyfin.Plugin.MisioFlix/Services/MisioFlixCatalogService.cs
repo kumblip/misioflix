@@ -64,8 +64,9 @@ public sealed partial class MisioFlixCatalogService
         _mediaSources = mediaSources;
         _history=history; _mal=mal; _malArchive=malArchive;
         // Separate JSON state, never the Jellyfin database, media or NFO files.
-        _startupCatalog = new StartupCatalogStore(Path.Combine(applicationPaths.DataPath, "misioflix", "startup-catalog-v1"));
-        _technicalNfoIndex = new TechnicalNfoIndex(Path.Combine(applicationPaths.DataPath, "misioflix", "technical-nfo-index.json"));
+        var catalogCache = CatalogCacheLocation.ForDataPath(applicationPaths.DataPath);
+        _startupCatalog = new StartupCatalogStore(Path.Combine(catalogCache, "startup-catalog-v1"));
+        _technicalNfoIndex = new TechnicalNfoIndex(Path.Combine(catalogCache, "technical-nfo-index.json"));
         _homePreferencesPath = Path.Combine(applicationPaths.DataPath, "misioflix", "home-preferences.json");
         _hiddenResumePath = Path.Combine(applicationPaths.DataPath, "misioflix", "hidden-resume.json");
         _removedResumePath = Path.Combine(applicationPaths.DataPath, "misioflix", "removed-resume.json");
@@ -2919,7 +2920,7 @@ public sealed partial class MisioFlixCatalogService
         => ReadNfo(path, type, copyGenres: copyGenres, technicalIndex: _technicalNfoIndex, technicalGeneration: generation, technicalItem: item);
 
     private static LocalNfo? ReadNfo(string? itemPath, string type, bool requireMalId = false, bool copyGenres = true,
-        TechnicalNfoIndex? technicalIndex = null, long technicalGeneration = -1, Guid technicalItem = default)
+        TechnicalNfoIndex? technicalIndex = null, long technicalGeneration = -1, Guid technicalItem = default, bool rememberParsed = true)
     {
         var candidates = NfoCandidates(itemPath, type);
         foreach (var file in candidates)
@@ -2996,9 +2997,12 @@ public sealed partial class MisioFlixCatalogService
                     var after = new FileInfo(file);
                     if (after.Length == length && after.LastWriteTimeUtc == stamp && after.CreationTimeUtc == created)
                     {
-                        if (ParsedNfoCache.Count > 8192) ParsedNfoCache.Clear();
-                        ParsedNfoCache[file] = new NfoCacheEntry(stamp, length,
-                            parsed with { Genres = new List<string>(parsed.Genres) }, V("seasonnumber") == "1", created);
+                        if (rememberParsed)
+                        {
+                            if (ParsedNfoCache.Count > 8192) ParsedNfoCache.Clear();
+                            ParsedNfoCache[file] = new NfoCacheEntry(stamp, length,
+                                parsed with { Genres = new List<string>(parsed.Genres) }, V("seasonnumber") == "1", created);
+                        }
                         RememberCompact(parsed);
                     }
                 }

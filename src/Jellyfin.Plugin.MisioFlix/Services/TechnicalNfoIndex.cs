@@ -89,6 +89,7 @@ internal sealed class TechnicalNfoIndex
             var temp = _path + ".tmp";
             try
             {
+                if (!CatalogCacheLocation.CanWrite(Path.GetDirectoryName(_path)!)) return;
                 Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
                 using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
                 {

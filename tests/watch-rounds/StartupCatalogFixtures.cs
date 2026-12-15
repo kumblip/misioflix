@@ -4,6 +4,15 @@ internal static class StartupCatalogFixtures
     private static void Check(bool ok,string message){if(!ok)throw new Exception(message);}
     internal static void Verify(string root)
     {
+        var nvme=Path.Combine(root,"preferred-cache");
+        Directory.CreateDirectory(nvme);
+        var fallback=Path.Combine(root,"misioflix");
+        Check(CatalogCacheLocation.Select(root,null)==fallback,"Unset disk preference must preserve old storage");
+        Check(CatalogCacheLocation.Select(root,Path.Combine(root,"not-mounted"),_=>long.MaxValue)==fallback,"Missing mount accepted");
+        Check(CatalogCacheLocation.Select(root,nvme,_=>CatalogCacheLocation.PreferredFreeBytes-1)==fallback,"Low-space mount accepted");
+        Check(!Directory.Exists(Path.Combine(nvme,"misioflix-catalog-cache-v1")),"Low-space mount was modified");
+        Check(CatalogCacheLocation.Select(root,nvme,_=>long.MaxValue)==Path.Combine(nvme,"misioflix-catalog-cache-v1"),"Writable preferred mount ignored");
+        Check(Directory.GetFiles(Path.Combine(nvme,"misioflix-catalog-cache-v1")).Length==0,"Probe left a file");
         var folder=Path.Combine(root,"startup-fixture");
         var store=new StartupCatalogStore(folder);var generation=store.Begin();
         var row=StartupCatalogRow.From(new CatalogItem {id=Guid.NewGuid().ToString("N"),type="Series",anime=true,genres=new(){"Fantasy"},library_ids=new(){Guid.NewGuid().ToString("N")},mal_id=42,other_subtitles=true});

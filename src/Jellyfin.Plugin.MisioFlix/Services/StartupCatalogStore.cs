@@ -68,6 +68,7 @@ internal sealed class StartupCatalogStore
             var path = PathFor(snapshot.Scope); var tmp = path + ".tmp";
             try
             {
+                if (!CatalogCacheLocation.CanWrite(_folder)) return;
                 Directory.CreateDirectory(_folder);
                 if (OperatingSystem.IsLinux()) File.SetUnixFileMode(_folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
                 using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
