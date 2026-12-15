@@ -40,7 +40,10 @@ test('real Home initialization retains candidates beyond 16000 and inherits anim
   assert.ok(ctx.recommendationCandidates.every(x=>x.type==='Movie'||x.type==='Series'));
   assert.equal(ctx.defaultRecommendationPresets.length,83);
   assert.ok(ctx.defaultRecommendationPresets.some(p=>p.genres[0]==='Gatunek 79'));
-  assert.ok(ctx.defaultRecommendationPresets.every(p=>p.allLibraries&&p.genres.length===1&&p.candidatePool.length));
+  assert.ok(ctx.defaultRecommendationPresets.every(p=>p.allLibraries===undefined&&p.genres.length===1&&p.candidatePool.length));
+  const action=ctx.defaultRecommendationPresets.find(p=>p.genres[0]==='Akcja').candidatePool;
+  assert.equal(action.length,17001);
+  assert.ok(action.some(x=>x.id===parent)&&action.some(x=>x.id===id(17000)),'genre pool includes all authorized libraries');
   assert.equal(ctx.defaultRecommendationPresets.find(p=>p.genres[0]==='Fantasy').candidatePool.length,1);
   assert.ok(!ctx.defaultRecommendationPresets.some(p=>p.genres[0]==='Horror'));
 });
