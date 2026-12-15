@@ -68,6 +68,21 @@ function verifyTitles(state,allowed,forbidden=[]){
   assert.deepEqual(prefs.genreOrder,[genre,custom]);assert.deepEqual(prefs.customCarousels,[definition]);
   let idle=0;await wait('benchmark library scan idle',async()=>{const tasks=(await req('/ScheduledTasks',{token:admin.token})).data;const scan=tasks.find(t=>t.Key==='RefreshLibrary'||t.Name==='Scan Media Library');assert.ok(scan);idle=scan.State==='Idle'?idle+1:0;return idle>=3;},60000);
   const prepared=await sync(admin,server,null,{fresh:true,label:'comparison-'+variant});verifyTitles(prepared.state,['A','B']);assert.equal(prepared.state.entries.size,24);
+  // A prepared server is appropriate for browser-cold measurements, but not
+  // for measuring the cost of a full projection. Exercise both separately.
+  const diagnostic='/MisioFlix/api/diagnostics',samples=[];
+  await post(diagnostic+'/enable?enabled=true',undefined,admin.token);
+  try{
+   for(let i=0;i<3;i++){
+    const rebuilt=await sync(admin,server,prepared.state,{fullCheck:true,label:'comparison-full-build-'+variant});
+    verifyTitles(rebuilt.state,['A','B']);assert.equal(rebuilt.state.revision,prepared.state.revision);
+    samples.push(rebuilt.reply.seconds);
+   }
+   const diag=(await req(diagnostic,{token:admin.token})).data;
+   const projection=diag.metrics.find(x=>x.operation==='unitedProjection');
+   assert.ok(projection?.totalCount>=3,'forced full projections missing');
+   console.log('MF_CLEAN_FULL_BUILD '+JSON.stringify({variant,samples,median:[...samples].sort((a,b)=>a-b)[1],projectionSeconds:projection.meanMs/1000,workCounts:diag.workCounts,fixtureRows:24}));
+  }finally{await post(diagnostic+'/enable?enabled=false',undefined,admin.token);}
   await require('./live-home.cjs')({origin,username,password,server,admin,variant});return;
  }
  await post('/MisioFlix/api/home/preferences',{action:'genre-layout',genres:['Drama'],order:[genre,custom],customCarousels:[{...definition,sort:'community',ranges:{community_rating:[9,10]}}]},admin.token);
@@ -281,7 +296,13 @@ function verifyTitles(state,allowed,forbidden=[]){
  try{
   const measured=await req(syncPath,{method:'POST',token:admin.token,body:{schemaVersion:1,revision:fresh.state.revision}});
   assert.match(measured.serverTiming,/mf-action;dur=\d/);assert.match(measured.serverTiming,/mf-auth;dur=\d/);assert.match(measured.serverTiming,/mf-sync;dur=\d/);
+  const rebuilt=await sync(admin,server,fresh.state,{fullCheck:true,label:'projection-decoration-reuse'});
+  verifyTitles(rebuilt.state,['A','B']);
   const diag=(await req(diagnostic,{token:admin.token})).data;
+  assert.ok(diag.workCounts?.unitedProjectionDecorationHits>=48,'accepted native objects were not reused');
+  assert.equal(diag.workCounts?.unitedProjectionDecorationReads,0,'unexpected duplicate native object lookup in fixture');
+  for(const name of ['unitedProjectionSetup','unitedProjectionMedia','unitedProjectionShelves','unitedProjectionFacts','unitedProjectionWatch','unitedProjectionLocalWatch','unitedProjectionRows','unitedProjectionEvidence'])assert.ok(diag.metrics.some(x=>x.operation===name&&x.totalCount>0),name+' missing');
+  console.log('MF_CLEAN_PROJECTION_REUSE '+JSON.stringify({hits:diag.workCounts.unitedProjectionDecorationHits,reads:diag.workCounts.unitedProjectionDecorationReads,rows:rebuilt.state.entries.size}));
   for(const name of ['unitedHttpAction','unitedHttpResult','unitedAuth','unitedSync'])assert.ok(diag.metrics.some(x=>x.operation===name&&x.totalCount>0),name+' missing');
   await req(diagnostic,{token:limited.token,accept:[401,403]});
   console.log('MF_CLEAN_DIAGNOSTICS_WIRE '+JSON.stringify({optIn:true,action:true,write:true,auth:true,sync:true,adminOnlyReport:true}));

@@ -13,7 +13,7 @@ class UnitedStartup281(unittest.TestCase):
         self.assertIn('capture.ForgetDecorationItem(id)',c)
         self.assertIn('var local=_library.GetItemById(id);if(local is null)throw new InvalidOperationException("United item removed during sync")',c)
         self.assertIn('finalViews=await GetHomeLibrariesAsync',c)
-        self.assertIn('finalEpoch.Shared!=sourceEpoch.Shared' if False else 'sourceEpoch.Shared!=finalEpoch.Shared',c)
+        self.assertIn('sourceEpoch.Shared!=finalEpoch.Shared',c)
         self.assertNotIn('static readonly Dictionary<Guid,BaseItem> decorationItems',c)
     def test_view_waves_trace_in_original_order(self):
         c=(S/'MisioFlixUnitedCatalog.cs').read_text()
