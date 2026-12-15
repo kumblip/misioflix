@@ -2636,7 +2636,9 @@ public sealed partial class MisioFlixCatalogService
             throw new ArgumentException("Wybrana pozycja nie jest anime");
 
         var local = _library.GetItemById(itemId);
-        var animeSource = local is null ? string.Empty : AnimeSourceForItem(_library, local);
+        if (local is null)
+            throw new UnauthorizedAccessException("Pozycja jest poza biblioteką anime");
+        var animeSource = AnimeSourceForItem(_library, local);
         if (animeSource.Length == 0)
             throw new UnauthorizedAccessException("Pozycja jest poza biblioteką anime");
 

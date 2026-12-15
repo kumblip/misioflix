@@ -7,6 +7,7 @@
 - Usunięto historyczne instrukcje, nieaktualne skrypty jednorazowe i potwierdzone duplikaty testów. Przywrócono do aktywnego CI cztery regresje manifestu wydawniczego.
 - Usunięto filtr, sortowanie i przesyłanie ocen społeczności. Stare definicje karuzel są odczytywane bez wycofanego zakresu; sortowanie społeczności zastąpiono „Ostatnio dodane”. Pozostałe warunki, własne oceny i MAL pozostają. Zmiana zapisuje się przy edycji układu, nie przy samym odczycie.
 - Usunięto nieużywany eksperymentalny kompozytor kart, Worker, statyczną warstwę plakatu, osobny cache i testy laboratorium. Zachowano produkcyjną personalizację HTML/CSS i testy rzeczywistych reguł wyglądu; test okna weryfikuje aktywny CSS zamiast adaptera eksperymentu.
+- Usunięto 10 historycznych kopii testów zastąpionych przez aktualne odpowiedniki w `tests/current/`. Jawna kontrola braku lokalnej pozycji przed rozpoznawaniem MAL zachowuje odmowę dostępu i eliminuje ostrzeżenie CS8602.
 - Numeracja wydania pozostaje bez zmian.
 
 ## 0.4.281.0 — punkt wyjścia

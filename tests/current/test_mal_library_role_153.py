@@ -27,6 +27,9 @@ class MalLibraryRole153(unittest.TestCase):
         self.assertLess(resolve.index('found.ValueKind != JsonValueKind.Object'),resolve.index('AnimeSourceForItem(_library, local)'))
         self.assertLess(resolve.index('SameGuid(Text(Get(season.RootElement, "SeriesId")), catalogId)'),resolve.index('ReadNfo(local.Path, type, requireMalId: true)'))
         self.assertLess(resolve.index('if (animeSource.Length == 0)'),resolve.index('ReadNfo(local.Path, type, requireMalId: true)'))
+        self.assertLess(resolve.index('if (local is null)'),resolve.index('AnimeSourceForItem(_library, local)'))
+        missing = resolve.split('if (local is null)',1)[1].split('var animeSource',1)[0]
+        self.assertIn('throw new UnauthorizedAccessException',missing)
         self.assertIn('AnimeSourceForItem(_library, firstLocal).Length != 0',resolve)
         self.assertNotIn('AnimeSource(local.Path)',resolve)
 
