@@ -44,7 +44,16 @@ vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  // Preferen
   await ctx.editHomePreferences({action:'library-layout',order:[b]});assert.deepEqual(created,[id2,id,id2]);assert.equal(ctx.rows.size,1);
   await ctx.editHomePreferences({action:'library-layout',order:null});assert.equal(ctx.rows.size,3);
   assert.equal(g,ctx.genrePinKey(preset(['Fantasy'])));
-  const combo=ctx.genrePinKey(preset(['Akcja','Fantasy'],{allLibraries:true}));
+  const combo=ctx.genrePinKey(preset(['Akcja','Fantasy']));
+  assert.equal(g,'genre:[["fantasy"],false,true,[],[]]','preserve existing saved single-genre key');
+  assert.equal(combo,'genre:[["akcja","fantasy"],true,true,[],[]]','preserve existing saved combination key');
+  const byGenre=new Map(defaultRecommendationPresets.map(p=>[p.normalizedGenres[0],p]));
+  assert.equal(ctx.genrePresetFromKey('genre:[["fantasy"],false,false,["'+id+'"],[]]',byGenre),null,'reject retired global allowlist key');
+  assert.equal(ctx.genrePresetFromKey('genre:[["fantasy"],false,true,[],["'+id+'"]]',byGenre),null,'reject retired global exclusion key');
+  assert.equal(ctx.genrePresetFromKey(g,byGenre),defaultRecommendationPresets[0]);
+  const restored=ctx.genrePresetFromKey(combo,byGenre);
+  assert.equal(ctx.genrePinKey(restored),combo);
+  assert.equal(restored.allLibraries,undefined,'no obsolete runtime fields needed');
   await ctx.editHomePreferences({action:'genre-layout',genres:['Fantasy','Komedia','Akcja'],order:[h,combo,g]});
   assert.equal(ctx.recommendationPresets.length,3);assert.equal(ctx.recommendationPresets[1].matchAll,true);assert.deepEqual(Array.from(ctx.recommendationPresets[1].normalizedGenres),['akcja','fantasy']);
   await ctx.editHomePreferences({action:'genre-layout',genres:[],order:[]});assert.equal(ctx.recommendationPresets.length,0);

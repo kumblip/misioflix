@@ -1381,8 +1381,9 @@
   function libraryPinKey(lib){return 'library:'+(lib.id==='collections'?'collections':compactId(lib.id));}
   function genrePinKey(preset){
     if(preset.definition)return preset.definition.key;
-    return 'genre:'+JSON.stringify([Array.from(new Set(preset.normalizedGenres)).sort(),preset.matchAll===true,
-      preset.allLibraries!==false,Array.from(new Set(preset.libraryIds||[])).sort(),Array.from(new Set(preset.excludedLibraryIds||[])).sort()]);
+    // Preserve the serialized key used by existing personal order/language settings.
+    // Ordinary genre rows span the authorized catalog; library restrictions belong to custom rules.
+    return 'genre:'+JSON.stringify([Array.from(new Set(preset.normalizedGenres)).sort(),preset.matchAll===true,true,[],[]]);
   }
   function syncPinButtons(){
     const picker=homeRoot?.querySelector('.mf-home-genre-picker-toggle');
@@ -1450,7 +1451,7 @@
       if(!Array.isArray(genres)||!genres.length||genres.length>64||!genres.every(g=>typeof g==='string'&&byGenre.has(g))||typeof matchAll!=='boolean'||allLibraries!==true||!Array.isArray(libraryIds)||libraryIds.length||!Array.isArray(excluded)||excluded.length)return null;
       const normalizedGenres=[...new Set(genres)].sort();
       if(normalizedGenres.length===1)return byGenre.get(normalizedGenres[0]);
-      const preset={genres:normalizedGenres.map(g=>byGenre.get(g).genres[0]),normalizedGenres,matchAll,allLibraries:true,libraryIds:[],excludedLibraryIds:[]};
+      const preset={genres:normalizedGenres.map(g=>byGenre.get(g).genres[0]),normalizedGenres,matchAll};
       preset.personalRowId='custom:'+genrePinKey(preset);return preset;
     }catch{return null;}
   }
@@ -1757,7 +1758,7 @@
       if(draft.size<2||draft.size>64)return;
       const normalizedGenres=[...draft].map(key=>available.get(key).genre).sort();
       const byGenre=new Map(entries.map(e=>[e.genre,e.preset]));
-      const preset={genres:normalizedGenres.map(g=>byGenre.get(g).genres[0]),normalizedGenres,matchAll:mode.value==='and',allLibraries:true,libraryIds:[],excludedLibraryIds:[]};
+      const preset={genres:normalizedGenres.map(g=>byGenre.get(g).genres[0]),normalizedGenres,matchAll:mode.value==='and'};
       const key=genrePinKey(preset);preset.personalRowId='custom:'+key;
       available.set(key,{key,name:preset.genres.join(preset.matchAll?' + ':' / '),preset});
       if(!order.includes(key))order.push(key);setCombining(false);draw();
@@ -4821,18 +4822,10 @@
         row.section.dataset.mfGenreKey=id;nextRows.set(id,row);continue;
       }
       if(!selected.length)continue;
-      // Genre/library rules are immutable for the lifetime of this catalog.
+      // Genre rules are immutable for the lifetime of the authorized catalog.
       // Compute their intersection once; only personal filters change on Home.
       if(!preset.candidatePool){
-        const allowed=preset.allLibraries===false?new Set(preset.libraryIds):null;
-        const excluded=preset.allLibraries!==false&&preset.excludedLibraryIds.length
-          ?new Set(preset.excludedLibraryIds):null;
         preset.candidatePool=recommendationCandidates.filter(item=>{
-          if(allowed){
-            if(!Array.isArray(item.library_ids)||!item.library_ids.some(id=>allowed.has(compactId(id))))return false;
-          }else if(excluded&&Array.isArray(item.library_ids)&&item.library_ids.length){
-            if(item.library_ids.every(id=>excluded.has(compactId(id))))return false;
-          }
           const genres=recommendationGenresById.get(compactId(item.id));
           if(!genres)return false;
           return globalThis.MisioFlixCatalogRules.genresMatch(genres,preset.matchAll?{and:selected}:{or:selected});
@@ -5534,7 +5527,7 @@
         }
       }
       defaultRecommendationPresets=[...recommendationGenreOptions].filter(([key])=>pools.has(key)).sort((a,b)=>a[1].localeCompare(b[1],'pl')).map(([key,name])=>{
-        const preset={genres:[name],normalizedGenres:[key],matchAll:false,allLibraries:true,libraryIds:[],excludedLibraryIds:[],candidatePool:pools.get(key)};
+        const preset={genres:[name],normalizedGenres:[key],matchAll:false,candidatePool:pools.get(key)};
         preset.personalRowId='custom:'+genrePinKey(preset);return preset;
       });
       recommendationCatalogReady=true;applyPersonalGenres();syncPinButtons();
