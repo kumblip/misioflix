@@ -11,7 +11,7 @@ class SharedHomeFinal(unittest.TestCase):
   b=C.split('public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(',1)[1].split('// An unknown/incomplete index',1)[0]
   self.assertLess(b.index('"Users/Me"'),b.index('_sharedHomeCatalog.ReadShared'))
   self.assertLess(b.index('GetJsonAsync(origin, path, auth, cancel)'),b.index('cachedHome.MatchesAuthorized'))
-  self.assertIn('ReadCompactNfo(guid, currentItem!.Path, currentType, technicalGeneration)',b)
+  self.assertIn('ReadCompactNfo(guid, currentItem!.Path, currentType, technicalGeneration, work: sharedNfoWork)',b)
   self.assertLess(b.index('changes.ReadyRevision != sharedTicket'),b.index('await ImportMalWatchlistAsync'))
   self.assertIn('allowSharedHome: false',b)
  def test_restart_hints_not_consumed_as_authoritative_nfo(self):
@@ -38,4 +38,12 @@ class SharedHomeFinal(unittest.TestCase):
   self.assertIn('includeStartupPersonal: includeStartupPersonal,',C)
   self.assertIn('StartupPersonal = currentPersonal',STORE)
   for key in ('startupProfileHits','startupProfileMisses','sharedHomeStartupAttempts','sharedHomeNotReady','sharedHomeMissingInvalidOrRevision','sharedHomePreferredStorage','sharedHomeDefaultStorage'):
+   self.assertIn(key,D)
+ def test_warm_reads_reduce_round_trips_without_skipping_permissions(self):
+  self.assertIn('WarmCatalogPageSize = 800',S)
+  for name,end in [('ReadCachedCatalogAccessAsync','ReadCachedShelfAccessAsync'),('ReadStartupCatalogAsync','RefreshStartupMalAsync')]:
+   b=S.split('public async Task<object> '+name,1)[1].split('public async Task<object> '+end,1)[0]
+   for term in ('Limit={WarmCatalogPageSize}','if (count == 0) break','start = checked(start + count)','AuthenticatedUserAsync','GetHomeLibrariesAsync','pagination did not advance'):
+    self.assertIn(term,b)
+  for key in ('startupAccessQuery','startupProfileQuery','startupAccessPages','startupProfilePages','sharedHomeNfo','sharedNfoCompactHits','sharedNfoXmlReads'):
    self.assertIn(key,D)

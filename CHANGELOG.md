@@ -1,5 +1,11 @@
 # MisioFlix — zmiany
 
+## 0.4.286.0 — optymalizacja zwykłego startu i powrotu na Home
+
+- Mniej wywołań stronicowanego API przy aktualnej weryfikacji dostępu i prywatnym katalogu startowym (800 zamiast 400).
+- Jeden odczyt FileInfo na kandydata NFO zamiast osobnego File.Exists; aktualność pliku i kolejność kandydatów zachowane.
+- Rozdzielone pomiary zapytań profilu, uprawnień, weryfikacji NFO oraz rzeczywistego parsowania XML. Bez przebudowy cache lub pełnego zimnego startu.
+
 ## 0.4.285.0 — podłączenie aktywnego katalogu startowego
 
 - Wspólny katalog dyskowy jest wykorzystywany również w autoryzowanym odczycie startowym i odświeżaniu z prywatną projekcją. Stan osobisty pozostaje bieżący, a NFO/MAL są weryfikowane jak wcześniej.

@@ -13,6 +13,9 @@ namespace Jellyfin.Plugin.MisioFlix.Services;
 
 public sealed partial class MisioFlixCatalogService
 {
+    // Warm access and private snapshot reads carry only the fields needed for
+    // verification. Fewer loopback round trips, without retaining permission results.
+    private const int WarmCatalogPageSize = 800;
     private static string StartupScope(Uri origin, string user) => origin.AbsoluteUri + "|" + Guid.Parse(user).ToString("N");
     private static string StartupViews(IEnumerable<HomeLibrary> views) => JsonSerializer.Serialize(views.OrderBy(x => x.id)
         .Select(x => new { x.id, x.category, x.catalogRevision, x.animeRole }));
@@ -107,14 +110,18 @@ public sealed partial class MisioFlixCatalogService
         var known = ids.ToHashSet(); var remaining = ids.ToHashSet(); var seen = new HashSet<Guid>(); var roots = new HashSet<Guid>(); var seasons = new Dictionary<Guid,Guid>();
         var revision = _languageIndex.Revision;
         var start = 0; var newRoots = false;
+        var accessMeasure = MisioFlixDiagnostics.Begin("startupAccessQuery");
+        var accessQueryMs = 0d; var accessPages = 0L;
         while (true)
         {
             cancel.ThrowIfCancellationRequested();
             var path = $"Items?UserId={Uri.EscapeDataString(userId)}" +
                 (libraryId.HasValue ? $"&ParentId={libraryId.Value:N}&Recursive=true&IncludeItemTypes=Movie,Series" : "&Recursive=true&IncludeItemTypes=Movie,Series,Season") +
                 "&CollapseBoxSetItems=false&Fields=ParentId&EnableUserData=false&EnableImages=false&EnableTotalRecordCount=false&SortBy=SortName&SortOrder=Ascending" +
-                $"&StartIndex={start}&Limit=400";
+                $"&StartIndex={start}&Limit={WarmCatalogPageSize}";
+            var pageStarted = accessMeasure.HasValue ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             using var doc = await GetJsonAsync(origin, path, auth, cancel).ConfigureAwait(false);
+            if (accessMeasure.HasValue) { accessPages++; accessQueryMs += System.Diagnostics.Stopwatch.GetElapsedTime(pageStarted).TotalMilliseconds; }
             var items = Get(doc.RootElement, "Items");
             if (items.ValueKind != JsonValueKind.Array) throw new HttpRequestException("Invalid authorized access page");
             var count = items.GetArrayLength(); if (count == 0) break;
@@ -136,6 +143,11 @@ public sealed partial class MisioFlixCatalogService
             start = checked(start + count);
         }
         foreach (var season in seasons) if (roots.Contains(season.Value) && known.Contains(season.Value)) remaining.Remove(season.Key);
+        if (accessMeasure is long accessGen)
+        {
+            MisioFlixDiagnostics.Complete("startupAccessQuery", accessGen, accessQueryMs, false);
+            MisioFlixDiagnostics.CountWork(accessGen, ("startupAccessPages", accessPages), ("startupAccessRows", seen.Count));
+        }
         return new { profile = Guid.Parse(userId).ToString("N"), allowed = remaining.Count == 0 && revision == _languageIndex.Revision,
             libraries, languageRevision = revision, malAccount = _mal.LinkedMalAccountId(userId), newRoots };
     }
@@ -243,10 +255,13 @@ public sealed partial class MisioFlixCatalogService
                 var profile = Guid.Parse(userId);
                 var authorized = new Dictionary<Guid,(string Type,string Parent,StartupPersonalState? Personal)>();
                 var start = 0;
+                var profileQueryMs = 0d; var profilePages = 0L;
                 while (true)
                 {
                     cancel.ThrowIfCancellationRequested();
-                    using var doc = await GetJsonAsync(origin, $"Items?UserId={Uri.EscapeDataString(userId)}&Recursive=true&IncludeItemTypes=Movie,Series,Season&Fields=ParentId,RecursiveItemCount&EnableUserData=true&EnableImages=false&EnableTotalRecordCount=false&SortBy=SortName&SortOrder=Ascending&StartIndex={start}&Limit=400", auth, cancel).ConfigureAwait(false);
+                    var pageStarted = startupMeasure.HasValue ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                    using var doc = await GetJsonAsync(origin, $"Items?UserId={Uri.EscapeDataString(userId)}&Recursive=true&IncludeItemTypes=Movie,Series,Season&Fields=ParentId,RecursiveItemCount&EnableUserData=true&EnableImages=false&EnableTotalRecordCount=false&SortBy=SortName&SortOrder=Ascending&StartIndex={start}&Limit={WarmCatalogPageSize}", auth, cancel).ConfigureAwait(false);
+                    if (startupMeasure.HasValue) { profilePages++; profileQueryMs += System.Diagnostics.Stopwatch.GetElapsedTime(pageStarted).TotalMilliseconds; }
                     var items = Get(doc.RootElement, "Items");
                     if (items.ValueKind != JsonValueKind.Array) throw new HttpRequestException("Invalid authorized catalog");
                     var count = items.GetArrayLength(); if (count == 0) break;
@@ -262,6 +277,11 @@ public sealed partial class MisioFlixCatalogService
                     }
                     if (before == authorized.Count) throw new HttpRequestException("Authorized catalog pagination did not advance");
                     start = checked(start + count);
+                }
+                if (startupMeasure is long queryGen)
+                {
+                    MisioFlixDiagnostics.Complete("startupProfileQuery", queryGen, profileQueryMs, false);
+                    MisioFlixDiagnostics.CountWork(queryGen, ("startupProfilePages", profilePages), ("startupProfileAuthorizedRows", authorized.Count));
                 }
                 var allowedViews = allowed.Select(x => Guid.Parse(x.id)).ToHashSet();
                 var rows = stored.Rows.Where(row => authorized.TryGetValue(Guid.Parse(row.id), out var item) && item.Type == row.type &&

@@ -12,7 +12,10 @@ class Technical265(unittest.TestCase):
   self.assertIn('item.ToString("N")',I)
  def test_read_checks_current_file_before_reuse(self):
   b=C.split('private static LocalNfo? ReadNfo(',1)[1].split('// Broadcast season',1)[0]
-  self.assertLess(b.index('File.Exists(file)'),b.index('technicalIndex.TryRead'))
+  self.assertLess(b.index('if (!info.Exists)'),b.index('technicalIndex.TryRead'))
+  self.assertNotIn('if (!File.Exists(file))',b)
+  for check in ('info.Length','info.LastWriteTimeUtc','info.CreationTimeUtc'):
+   self.assertLess(b.index(check),b.index('technicalIndex.TryRead'))
   self.assertLess(b.index('technicalIndex.TryRead'),b.index('XDocument.Load(xmlReader)'))
   self.assertLess(b.index('after.CreationTimeUtc == created'),b.index('RememberCompact(parsed)'))
   self.assertIn('DtdProcessing.Prohibit',b)

@@ -288,6 +288,8 @@ public sealed partial class MisioFlixCatalogService
         var sharedHits = 0L;
         var sharedMisses = 0L;
         var sharedNfoChecks = 0L;
+        var sharedNfoWork = sharedRows is not null && catalogDiagnostic.HasValue ? new CompactNfoWork() : null;
+        var sharedNfoMs = 0d;
         var start = 0;
         while (true)
         {
@@ -371,7 +373,9 @@ public sealed partial class MisioFlixCatalogService
                             if (usable)
                             {
                                 sharedNfoChecks++;
-                                freshNfo = ReadCompactNfo(guid, currentItem!.Path, currentType, technicalGeneration);
+                                var nfoStarted = sharedNfoWork is not null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                                freshNfo = ReadCompactNfo(guid, currentItem!.Path, currentType, technicalGeneration, work: sharedNfoWork);
+                                if (sharedNfoWork is not null) sharedNfoMs += System.Diagnostics.Stopwatch.GetElapsedTime(nfoStarted).TotalMilliseconds;
                             }
                         }
                         if (usable)
@@ -696,6 +700,13 @@ public sealed partial class MisioFlixCatalogService
                     ("sharedHomeUnavailableReads", sharedRows is null ? 1 : 0),
                     ("sharedHomeRowsReused", sharedHits), ("sharedHomeRowsFallback", sharedMisses),
                     ("sharedHomeNfoChecks", sharedNfoChecks));
+            if (sharedNfoWork is not null)
+            {
+                MisioFlixDiagnostics.Complete("sharedHomeNfo", catalogGen, sharedNfoMs, false);
+                MisioFlixDiagnostics.CountWork(catalogGen, ("sharedNfoCandidates", sharedNfoWork.Candidates),
+                    ("sharedNfoCompactHits", sharedNfoWork.CompactHits), ("sharedNfoParsedHits", sharedNfoWork.ParsedHits),
+                    ("sharedNfoXmlReads", sharedNfoWork.XmlReads), ("sharedNfoMissing", sharedNfoWork.Missing));
+            }
             MisioFlixDiagnostics.Complete("catalogQuery", catalogGen, catalogQueryMs, false);
             MisioFlixDiagnostics.Complete("catalogProjection", catalogGen, catalogProjectionMs, false);
         }
@@ -3003,21 +3014,28 @@ public sealed partial class MisioFlixCatalogService
 
     // Compact reads share the canonical parser and its exact candidate order.
     // Never use compact records for details, playback, ratings or release dates.
-    private LocalNfo? ReadCompactNfo(Guid item, string? path, string type, long generation, bool copyGenres = true)
-        => ReadNfo(path, type, copyGenres: copyGenres, technicalIndex: _technicalNfoIndex, technicalGeneration: generation, technicalItem: item, rememberParsed: false);
+    private sealed class CompactNfoWork
+    {
+        internal long Candidates, CompactHits, ParsedHits, XmlReads, Missing;
+    }
+    private LocalNfo? ReadCompactNfo(Guid item, string? path, string type, long generation, bool copyGenres = true, CompactNfoWork? work = null)
+        => ReadNfo(path, type, copyGenres: copyGenres, technicalIndex: _technicalNfoIndex, technicalGeneration: generation, technicalItem: item, rememberParsed: false, work: work);
 
     private static LocalNfo? ReadNfo(string? itemPath, string type, bool requireMalId = false, bool copyGenres = true,
-        TechnicalNfoIndex? technicalIndex = null, long technicalGeneration = -1, Guid technicalItem = default, bool rememberParsed = true)
+        TechnicalNfoIndex? technicalIndex = null, long technicalGeneration = -1, Guid technicalItem = default, bool rememberParsed = true, CompactNfoWork? work = null)
     {
         var candidates = NfoCandidates(itemPath, type);
         foreach (var file in candidates)
         {
-            if (!File.Exists(file)) continue;
+            if (work is not null) work.Candidates++;
             try
             {
+                // A single FileInfo supplies existence, length and timestamps.
+                // Avoid a separate File.Exists filesystem lookup for every candidate.
                 var info = new FileInfo(file);
+                if (!info.Exists) { if (work is not null) work.Missing++; continue; }
                 if (info.Length > 3_000_000) continue;
-                // File.Exists + FileInfo check stay in place on EVERY read.
+                // Current file identity checks stay in place on EVERY read.
                 // An edited NFO invalidates the parsed value by length/time.
                 // Failures are NEVER cached; a temporarily locked NFO is retried.
                 var stamp = info.LastWriteTimeUtc;
@@ -3033,6 +3051,7 @@ public sealed partial class MisioFlixCatalogService
                 if (ParsedNfoCache.TryGetValue(file, out var cached) &&
                     cached.Length == length && cached.ModifiedUtc == stamp && cached.CreatedUtc == created)
                 {
+                    if (work is not null) work.ParsedHits++;
                     RememberCompact(cached.Parsed);
                     if (requireMalId && !cached.Parsed.MalId.HasValue) continue;
                     return copyGenres ? cached.Parsed with { Genres = new List<string>(cached.Parsed.Genres) } : cached.Parsed;
@@ -3040,6 +3059,7 @@ public sealed partial class MisioFlixCatalogService
                 if (technicalIndex is not null && technicalGeneration >= 0 &&
                     technicalIndex.TryRead(technicalGeneration, technicalItem, file, info, out var compact) && compact is not null)
                 {
+                    if (work is not null) work.CompactHits++;
                     if (requireMalId && !compact.MalId.HasValue) continue;
                     return new LocalNfo(compact.OriginalTitle, compact.DisplayTitle, compact.Year, "", "", new List<string>(compact.Genres),
                         null, compact.MalId, null, false, null, "");
@@ -3051,6 +3071,7 @@ public sealed partial class MisioFlixCatalogService
                     MaxCharactersInDocument = 3_000_000,
                     IgnoreComments = true
                 };
+                if (work is not null) work.XmlReads++;
                 using var xmlReader = XmlReader.Create(file, xmlSettings);
                 var doc = XDocument.Load(xmlReader);
                 var nfo = doc.Root;
