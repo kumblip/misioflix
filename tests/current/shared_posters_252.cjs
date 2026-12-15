@@ -8,7 +8,7 @@ function fixture(memory){
  let now=1000,identity='server:user:token',token='token',next=0;
  const timers=new Map();
  const ctx={navigator:{deviceMemory:memory},document:{hidden:false},owner:'token',registryIdentity:()=>identity,currentToken:()=>token,Date:{now:()=>now},setTimeout:(fn,ms)=>{timers.set(++next,{fn,at:now+ms});return next;},clearTimeout:id=>timers.delete(id)};
- vm.createContext(ctx);vm.runInContext(src.slice(from,to)+'\nthis.api={trackPoster,offerSharedPoster,takeSharedPoster,sharedPosterStats,clearSharedPosters};',ctx);
+ vm.createContext(ctx);vm.runInContext(src.slice(from,to)+'\nthis.api={trackPoster,offerSharedPoster,shareDiscardedPosters,takeSharedPoster,sharedPosterStats,clearSharedPosters};',ctx);
  const api=ctx.api;
  function advance(ms){now+=ms;for(const [id,t] of timers)if(t.at<=now){timers.delete(id);t.fn();}}
  return {api,ctx,advance,identity:v=>identity=v,token:v=>token=v};
@@ -30,5 +30,18 @@ for(const memory of [undefined,2]){
  assert(api.sharedPosterStats().estimatedBytes<=(memory?12:24)*1024*1024);assert(api.sharedPosterStats().size<(memory?12:24));
  ctx.document.hidden=true;api.clearSharedPosters();api.trackPoster(img,url);api.offerSharedPoster(img);assert.equal(api.takeSharedPoster(url),null);
  ctx.document.hidden=false;token('new');assert.equal(api.takeSharedPoster(url),null);
+}
+// Three completed ten-tile rails exceed the existing low-memory budget.
+// Cold handoff offers trailing rails and tiles first, retaining the leading
+// ten without increasing the count or pixel budget.
+for(const memory of [2,8]){
+ const {api}=fixture(memory);
+ const rails=Array.from({length:3},(_,r)=>Array.from({length:10},(_,i)=>image('/Items/'+(r*10+i)+'/Images/Primary')));
+ for(const rail of rails)for(const img of rail)api.trackPoster(img,img.url);
+ for(let i=rails.length-1;i>=0;i--)api.shareDiscardedPosters({isConnected:false,querySelectorAll:()=>rails[i]},true);
+ assert.equal(api.sharedPosterStats().size,memory===2?12:24);
+ assert(api.sharedPosterStats().estimatedBytes<=(memory===2?12:24)*1024*1024);
+ for(const img of rails[0])assert.equal(api.takeSharedPoster(img.url),img,'leading rail must retain its exact image node');
+ assert.equal(api.takeSharedPoster(rails[2][9].url),null);
 }
 console.log('PASS 252: shared image URL, transfer, account/epoch isolation, TTL, count and pixel budget, bad images and visibility');

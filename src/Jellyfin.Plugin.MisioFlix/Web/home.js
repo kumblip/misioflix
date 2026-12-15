@@ -729,9 +729,13 @@
     img.onload=img.onerror=null;img.remove();posterOrigins.delete(img);
     removeSharedPoster(origin.url);sharedPosters.set(origin.url,{img,bytes,at:Date.now()});sharedPosterBytes+=bytes;sharedPosterOffers++;pruneSharedPosters();
   }
-  function shareDiscardedPosters(root){
+  function shareDiscardedPosters(root,preferFirst=false){
     if(!root||root.isConnected)return;
-    for(const img of root.querySelectorAll('.mf-home-cover'))offerSharedPoster(img);
+    const images=root.querySelectorAll('.mf-home-cover');
+    // The existing bounded pool evicts oldest offers first. During a cold
+    // handoff, offer trailing images first so the leading tiles survive.
+    if(preferFirst){for(let i=images.length-1;i>=0;i--)offerSharedPoster(images[i]);}
+    else for(const img of images)offerSharedPoster(img);
   }
   function hasSharedPoster(url){if(!sharedPosterIdentity()||!sharedPosters.size)return false;pruneSharedPosters();return sharedPosters.has(url);}
   function takeSharedPoster(url){
@@ -5140,10 +5144,11 @@
     const handoff=preserve&&job.scopeCurrent();
     if(handoff)earlyProposalOrders=job.orders;
     job.observer?.disconnect();job.controller.abort();
-    for(const row of job.rows){
-      row.section.remove();
-      if(handoff&&typeof shareDiscardedPosters==='function')shareDiscardedPosters(row.section);
-    }
+    for(const row of job.rows)row.section.remove();
+    // Prefer the leading proposal rails within the same count/pixel budget.
+    // Only completed images survive; canonical DTOs still create all cards.
+    if(handoff&&typeof shareDiscardedPosters==='function')
+      for(let i=job.rows.length-1;i>=0;i--)shareDiscardedPosters(job.rows[i].section,true);
   }
   function validEarlyProposalPage(page,spec){
     const items=page?.items;

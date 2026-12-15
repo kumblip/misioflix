@@ -3,12 +3,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const s=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/home.js','utf8');
 const slice=(a,b)=>{const x=s.indexOf(a),y=s.indexOf(b,x+1);assert(x>=0&&y>x);return s.slice(x,y);};
 const id=n=>n.toString(16).padStart(32,'0'),key=n=>'genre:'+JSON.stringify([['g'+n],false,true,[],[]]);
-let active=0,peak=0,reads=[],resolve=[],ready=false,offered=0;
+let active=0,peak=0,reads=[],resolve=[],ready=false,offered=0,offerOrder=[];
 const state={store:{ready:()=>ready}};
 class El{constructor(){this.isConnected=true;this.children=[];this.hidden=false;this.classList={add(){}};}replaceChildren(...v){this.children=v;}remove(){this.isConnected=false;}}
 const prefs={genreOrder:Array.from({length:7},(_,i)=>key(i)),genres:['G0'],customCarousels:[{key:'custom:'+id(1),name:'Custom',sort:'latest'},{key:'custom:'+id(2),name:'Timed',sort:'latest',ranges:{days:[1,2]}}]};
 const area=new El();
-const ctx={AbortController,shareDiscardedPosters:root=>{assert.equal(root.isConnected,false);offered++;},homePreferences:prefs,normalized:x=>x.toLowerCase(),orderedBy:(p,k,order)=>[...p].sort((a,b)=>(order.indexOf(k(a))<0?999:order.indexOf(k(a)))-(order.indexOf(k(b))<0?999:order.indexOf(k(b)))),
+const ctx={AbortController,shareDiscardedPosters:(root,preferFirst)=>{assert.equal(root.isConnected,false);assert.equal(preferFirst,true);offered++;offerOrder.push(root);},homePreferences:prefs,normalized:x=>x.toLowerCase(),orderedBy:(p,k,order)=>[...p].sort((a,b)=>(order.indexOf(k(a))<0?999:order.indexOf(k(a)))-(order.indexOf(k(b))<0?999:order.indexOf(k(b)))),
  recommendationIncludeAnime:true,recommendationAudioMode:'default',recommendationSubtitlesMode:'default',recommendationWatchMode:'all',startupSyncMutation:0,registryIdentity:()=> 'A',homeViewSaved:()=>null,unitedRuntime:()=>state,validId:x=>/^[a-f0-9]{32}$/.test(x||''),compactId:x=>x,SHELF_LIMIT:10,own:()=>new El(),standardShelfControls:(section,top,heading)=>({section,scroll:new El()}),setShelfSortBusy(){},connectShelfNavigation(){},makeCard:item=>Object.assign(new El(),{item}),
  requestUnshared:async(path,method,payload,timeout,signal)=>{active++;peak=Math.max(peak,active);reads.push(path);try{return await new Promise(r=>resolve.push(()=>r({libraryId:new URLSearchParams(path.split('?')[1]).get('carouselKey'),mode:new URLSearchParams(path.split('?')[1]).get('mode'),startIndex:0,nextStartIndex:1,hasMore:false,items:[{id:id(reads.length),type:'Movie'}]})));}finally{active--;}}
 };
@@ -21,7 +21,7 @@ const api=ctx.api,tick=()=>new Promise(r=>setImmediate(r));
  resolve.shift()();await tick();assert.equal(reads.length,4);assert.equal(area.children[0].isConnected,true);
  while(resolve.length){resolve.splice(0).forEach(f=>f());await tick();}
  assert.equal(peak,3);assert.equal(reads.length,8);
- ready=true;api.clearEarlyProposalPages(true);assert.equal(api.orders().size,7);assert.equal(offered,8);
+ ready=true;api.clearEarlyProposalPages(true);assert.equal(api.orders().size,7);assert.equal(offered,8);assert.deepEqual(offerOrder,[...area.children].reverse());
  assert.ok(area.children.every(x=>!x.isConnected));
  ready=false;api.startEarlyProposalPages(area,()=>true);await tick();assert.equal(active,3);
  const before=reads.length;ctx.recommendationAudioMode='pl';api.clearEarlyProposalPages();
