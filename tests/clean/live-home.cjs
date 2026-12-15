@@ -11,13 +11,16 @@ module.exports=async({origin,username,password,server,admin,variant='clean',upgr
   const user=login.locator('input[autocomplete="username"]:visible,input[name="username"]:visible,input[type="text"]:visible').first();
   const pass=login.locator('input[type="password"]:visible').first();
   // Jellyfin can initially display the public account tiles instead of a form.
-  if(!await pass.isVisible()){
-   const manual=login.getByText(/manual login|sign in manually/i).first(),account=login.getByText(username,{exact:true}).first();
-   await Promise.race([pass.waitFor({state:'visible',timeout:30000}),manual.waitFor({state:'visible',timeout:30000}),account.waitFor({state:'visible',timeout:30000})]).catch(()=>{});
-   if(!await pass.isVisible()){
-    if(await manual.isVisible())await manual.click();
-    else if(await account.isVisible())await account.click();
-   }
+  // With multiple accounts the native tile list can be replaced while
+  // loading. Re-query visible controls instead of clicking a stale tile.
+  const manual=login.getByText(/manual login|sign in manually/i).filter({visible:true}).first();
+  const account=login.getByText(username,{exact:true}).filter({visible:true}).first();
+  for(let attempt=0;attempt<8&&!await pass.isVisible();attempt++){
+   await Promise.race([pass.waitFor({state:'visible',timeout:5000}),manual.waitFor({state:'visible',timeout:5000}),account.waitFor({state:'visible',timeout:5000})]).catch(()=>{});
+   if(await pass.isVisible())break;
+   const target=await account.isVisible()?account:await manual.isVisible()?manual:null;
+   if(target){try{await target.click({timeout:3000});}catch(error){if(!await pass.isVisible()&&attempt===7)throw error;}}
+   await pass.waitFor({state:'visible',timeout:3000}).catch(()=>{});
   }
   await pass.waitFor({state:'visible',timeout:30000});
   if(await user.isVisible())await user.fill(username);
