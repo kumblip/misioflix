@@ -7,12 +7,17 @@ H=(ROOT/'Web/home.js').read_text()
 class RecommendationPerformance156(unittest.TestCase):
  def test_authorized_items_and_shared_library_membership(self):
   b=S.split('public async Task<List<HomeTile>> ReadHomeRecommendationCardsAsync(',1)[1].split('public async Task<List<HomeTile>> ReadOwnLibraryCardsAsync(',1)[0]
-  self.assertIn('AuthenticatedUserAsync(caller, cancel)',b)
-  self.assertIn('EnableUserData=true&EnableTotalRecordCount=false',b)
-  self.assertLess(b.index('!allowed.Contains(id)'),b.index('_library.GetItemById(id)'))
-  self.assertEqual(b.count('CollectionLibraryIds(_library, media)'),1)
-  self.assertIn('MakeHomeTile(item, category, media, libraryIds)',b)
-  self.assertIn('ReadCollectionMembershipAsync(origin, auth, userId, found.Keys, cancel)',b)
+  self.assertIn('ReadUnitedCatalogAsync(caller,UnitedCatalogStore.Schema,null,cancel)',b)
+  self.assertIn('packet.Changed.Length!=packet.Count',b)
+  self.assertLess(b.index('!allowed.Contains(id)'),b.index('JsonDocument.Parse(entry.Json)'))
+  self.assertIn('Text(Get(row,"nativeType"))!=type',b)
+  self.assertIn('card.Deserialize<HomeTile>()',b)
+  self.assertIn('requested.Where(found.ContainsKey)',b)
+  self.assertNotIn('GetJsonAsync(',b)
+  projection=(ROOT/'Services/MisioFlixUnitedCatalog.cs').read_text()
+  self.assertIn('AuthenticatedUserAsync(caller,cancel,',projection)
+  self.assertIn('ReadForAuthenticatedUserAsync(caller,ct,carouselFacts:true,united:capture)',projection)
+  self.assertIn('AnimeSourceForLibraryMembership(row.library_ids,local.Path)',projection)
   self.assertIn('ManagedLibraryRoleForMembership(libraryIds)',S)
  def test_no_cache_eviction_on_decorating_dom(self):
      self.assertNotIn("window.addEventListener('misioflix-mal-cards-updated',clearRecommendationCardCache)",H)

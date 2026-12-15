@@ -31,7 +31,12 @@ class MalLibraryRole153(unittest.TestCase):
         self.assertNotIn('AnimeSource(local.Path)',resolve)
 
     def test_cards_overlays_and_filter_share_library_resolution(self):
-        for method,end,item in [('ReadHomeRecommendationCardsAsync','ReadRecommendationWatchStatusesAsync','media'),('ReadRecommendationWatchStatusesAsync','ReadHomeResumeAsync','local'),('ReadHomeResumeAsync','ReadOverlaysAsync','local')]:
+        projection=(ROOT/'Services/MisioFlixUnitedCatalog.cs').read_text(encoding='utf8')
+        self.assertIn('AnimeSourceForLibraryMembership(row.library_ids,local.Path)',projection)
+        cards=S.split('ReadHomeRecommendationCardsAsync(',1)[1].split('ReadOwnLibraryCardsAsync(',1)[0]
+        self.assertIn('ReadUnitedCatalogAsync(caller,UnitedCatalogStore.Schema,null,cancel)',cards)
+        self.assertIn('card.Deserialize<HomeTile>()',cards)
+        for method,end,item in [('ReadRecommendationWatchStatusesAsync','ReadHomeResumeAsync','local'),('ReadHomeResumeAsync','ReadOverlaysAsync','local')]:
             # The next method delimiter may be preceded by XML comments, which is harmless.
             section=S.split(method+'(',1)[1].split(end+'(',1)[0]
             self.assertIn('AnimeSourceForLibraryMembership(libraryIds, media.Path)' if item=='media' else f'AnimeSourceForItem(_library, {item})',section)
