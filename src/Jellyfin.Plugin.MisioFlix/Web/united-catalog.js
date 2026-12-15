@@ -431,8 +431,8 @@
         readReq(s.rows.getAll(range(key)),safe,rows=>readSharedRows(s,key,rows,safe,result=>{changed=result;finish();}));
         readReq(s.malEntries.getAll(range(key)),safe,result=>{mal=result;finish();});
       })),
-      readViews:(key,revision)=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>done(value?.packet?.revision===revision?value.viewIndexes||[]:[]))),
-      writeViews:(key,revision,indexes)=>tx('readwrite',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{if(value?.packet?.revision!==revision){done(false);return;}s.snapshots.put({...value,viewIndexes:indexes});done(true);})),
+      readViews:(key,revision)=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>done(value?.packet?.revision===revision?value.viewIndexes||[]:[])),['snapshots']),
+      writeViews:(key,revision,indexes)=>tx('readwrite',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{if(value?.packet?.revision!==revision){done(false);return;}s.snapshots.put({...value,viewIndexes:indexes});done(true);}),['snapshots']),
       write:(key,packet,bytes)=>save(key,null,packet,bytes,null),
       writeDelta:(key,baseRevision,packet,bytes,full)=>save(key,baseRevision,packet,bytes,full),
       remove:key=>tx('readwrite',(s,done,safe)=>readReq(s.rows.getAll(range(key)),safe,rows=>{s.snapshots.delete(key);s.meta.delete(key);s.rows.delete(range(key));s.malEntries.delete(range(key));adjustReferences(s,rows,[],safe);})),

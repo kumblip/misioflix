@@ -26,6 +26,8 @@ const server=http.createServer((req,res)=>{
   await page.addScriptTag({content:old+'\nwindow.BeforeUnited=window.MisioFlixUnited;'});
   const preceding=execFileSync('git',['show','fd2b9bb2ea76737a770d6e74b206e4a634b1ff8d:'+path],{encoding:'utf8'});
   await page.addScriptTag({content:preceding+'\nwindow.PrecedingUnited=window.MisioFlixUnited;'});
+  const beforeWarm=execFileSync('git',['show','032731fd0aa442707ea3d7ff443698031d6df1d2:'+path],{encoding:'utf8'});
+  await page.addScriptTag({content:beforeWarm+'\nwindow.BeforeWarmUnited=window.MisioFlixUnited;'});
   await page.addScriptTag({content:current});
   const viewsPath='src/Jellyfin.Plugin.MisioFlix/Web/united-views.js';
   const beforeViews=execFileSync('git',['show',baseline+':'+viewsPath],{encoding:'utf8'});
@@ -108,6 +110,33 @@ const server=http.createServer((req,res)=>{
    check(!Object.prototype.hasOwnProperty.call(await next.read(key),'localViewIndexes'),'ordinary read copied optional indexes');
    let extraViewReads=0;const sameTransaction={...next,readViews:async()=>{extraViewReads++;throw Error('redundant view transaction');}};
    await reopen(U,sameTransaction);check(extraViewReads===0,'extra view read on warm startup');
+   // Same database, same saved generation and network delay, interleaved arms.
+   const W=window.BeforeWarmUnited,warmOld=W.indexedDBStorage({dbName:name});
+   const warmComparison={before:[],after:[],viewTransactions:[]};
+   const originalTx=IDBDatabase.prototype.transaction;
+   let capture=null;
+   IDBDatabase.prototype.transaction=function(names,mode,...args){
+    const tx=originalTx.call(this,names,mode,...args);
+    if(this.name===name&&capture)capture.push({mode,stores:[...tx.objectStoreNames]});
+    return tx;
+   };
+   try{
+    capture=[];check(await next.writeViews(key,a.revision,savedIndex)===true,'saved order write failed');
+    check(JSON.stringify(await next.readViews(key,a.revision))===JSON.stringify(savedIndex),'saved order read failed');
+    check(await next.writeViews(key,'0'.repeat(64),[])===false,'stale view write accepted');
+    check(JSON.stringify(await next.readViews(key,a.revision))===JSON.stringify(savedIndex),'stale write changed indexes');
+    warmComparison.viewTransactions=capture;
+    check(capture.length===4&&capture.every(x=>x.stores.length===1&&x.stores[0]==='snapshots'),'view operation locked unrelated stores');
+    for(let i=0;i<3;i++){
+     for(const [label,api,store] of (i%2?[['after',U,next],['before',W,warmOld]]:[['before',W,warmOld],['after',U,next]])){
+      capture=[];const m=await reopen(api,store);
+      warmComparison[label].push({...m,transactions:capture.filter(x=>x.mode==='readonly').length});
+      check(capture.filter(x=>x.mode==='readonly').length===(label==='before'?3:2),'unexpected startup read transaction count');
+     }
+    }
+   }finally{IDBDatabase.prototype.transaction=originalTx;}
+   warmComparison.beforeMedian=median(warmComparison.before.map(x=>x.total));
+   warmComparison.afterMedian=median(warmComparison.after.map(x=>x.total));
    // Compare on one genuinely authorized 12k-record in-memory store.
    const local=U.create({getSession:()=>({...scope,session:'scoped-fixture'}),transport:async()=>a});
    await local.open();
@@ -150,12 +179,13 @@ const server=http.createServer((req,res)=>{
    const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(name,1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
    await new Promise((resolve,reject)=>{const t=db.transaction(['rows','shared'],'readwrite'),rows=t.objectStore('rows'),shared=t.objectStore('shared'),r=rows.get([key,a.changed[0].id]);r.onsuccess=()=>shared.delete(r.result.sharedKey);t.oncomplete=resolve;t.onerror=()=>reject(t.error);});
    db.close();failed=false;try{await next.read(key)}catch{failed=true}check(failed,'missing shared data accepted');
-   return {rows:n,otherRows:8000,decodeComparison,secureContext:isSecureContext,webCrypto:!!crypto.subtle,before:[first,fourth],after:[second,third],reopen:{latency:latency/1000,sequential,parallel},scoped,incremental};
+   return {rows:n,otherRows:8000,decodeComparison,warmComparison,secureContext:isSecureContext,webCrypto:!!crypto.subtle,before:[first,fourth],after:[second,third],reopen:{latency:latency/1000,sequential,parallel},scoped,incremental};
   });
   assert.equal(result.secureContext,false);
   assert.equal(result.webCrypto,false);
   console.log('MF_CLEAN_IDB '+JSON.stringify(result));
   console.log('MF_CLEAN_DECODE '+JSON.stringify(result.decodeComparison));
+  console.log('MF_CLEAN_WARM_COMPARISON '+JSON.stringify(result.warmComparison));
   // Test actual application pool and handoff functions in Chromium. A
   // deterministic transport isolates rendering from NAS/network variability.
   const home=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/home.js','utf8');
