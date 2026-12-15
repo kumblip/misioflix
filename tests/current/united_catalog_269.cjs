@@ -129,6 +129,21 @@ test('Existing IndexedDB device does not opt into first-device startup',async()=
 });
 
 
+test('Cold IndexedDB with no revision skips redundant disk reconstruction only for a complete authorized reply',async()=>{
+ const s=snapshot(header(),rows(3));let reads=0,release,requests=[];
+ const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),storage:{readRevision:async()=>null,read:async()=>{reads++;throw Error('unnecessary disk read')},write:async()=>{}},transport:req=>{requests.push(req);return new Promise(r=>release=r);}});
+ const job=u.open();while(!release)await new Promise(r=>setImmediate(r));
+ assert.equal(u.ready(),false);assert.equal(reads,0);assert.equal(requests[0].revision,null);assert.equal(requests[0].startup,true);
+ release(packet(s));await job;assert.equal(u.get(id(1000)).rating,7);assert.equal(reads,0);assert.equal(requests.length,1);
+});
+test('Missing revision with unexpected delta or failed hint retains verified recovery',async()=>{
+ const s=snapshot(header(),rows(3));
+ for(const failed of [false,true]){
+  let reads=0,calls=[];
+  const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),storage:{readRevision:async()=>{if(failed)throw Error('hint unavailable');return null;},read:async()=>{reads++;return packet(s)},write:async()=>{}},transport:async req=>{calls.push(req);return packet(s,s);}});
+  await u.open();assert.equal(reads,1);assert.equal(calls.length,2);assert.equal(calls[1].revision,s.revision);assert.equal(u.get(id(1000)).rating,7);
+ }
+});
 test('IndexedDB revision hint overlaps authenticated sync and verified local read without early publication',async()=>{
  const s=snapshot(header(),rows(3));let releaseDisk,releaseReply;const calls=[];
  const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),storage:{

@@ -509,18 +509,24 @@
           // while IndexedDB reconstructs the local baseline. Neither result
           // can publish on its own. A concurrent write or corrupt local data
           // may invalidate the hint; retry once with the verified revision.
-          let hint=null;
-          try{const value=await storage.readRevision(diskKey(expected));if(hash(value))hint=value;}catch(error){onError(error);}
+          let hint=null,missing=false;
+          try{const value=await storage.readRevision(diskKey(expected));if(hash(value))hint=value;else missing=value===null;}catch(error){onError(error);}
           need(current(key,gen),'United session superseded');
-          const disk=loadDisk(expected,key,gen);
-          // Keep the rejection handled while the local reconstruction runs.
-          const reply=send(hint).then(value=>({value}),error=>({error}));
-          baseline=await disk;need(current(key,gen),'United session superseded');
-          if(!active&&baseline)candidate=baseline;
-          const result=await reply;if('error' in result)throw result.error;
-          packet=result.value;
-          if(hint!==(baseline?.revision||null)&&['delta','unchanged'].includes(packet?.mode))
-            packet=await send(baseline?.revision||null,baseline?.entries.size||0);
+          // A confirmed absent revision needs no second disk read for a full
+          // authorized response. A failed hint or unexpected delta still
+          // follows the verified-baseline recovery path.
+          if(missing)packet=await send(null);
+          if(!missing||packet?.mode!=='full'){
+            const disk=loadDisk(expected,key,gen);
+            // Keep the rejection handled while the local reconstruction runs.
+            const reply=missing?Promise.resolve({value:packet}):send(hint).then(value=>({value}),error=>({error}));
+            baseline=await disk;need(current(key,gen),'United session superseded');
+            if(!active&&baseline)candidate=baseline;
+            const result=await reply;if('error' in result)throw result.error;
+            packet=result.value;
+            if(hint!==(baseline?.revision||null)&&['delta','unchanged'].includes(packet?.mode))
+              packet=await send(baseline?.revision||null,baseline?.entries.size||0);
+          }
         }else{
           baseline=baseline||await loadDisk(expected,key,gen);need(current(key,gen),'United session superseded');
           if(!active&&baseline)candidate=baseline; // private, unexposed delta baseline for a retry
