@@ -43,12 +43,12 @@ const api=ctx.api,tick=()=>new Promise(r=>setImmediate(r));
   vm.createContext(startup);
   vm.runInContext(slice('  async function initializeRecommendations(','  function applyRecommendationCatalog('),startup);
   const job=startup.initializeRecommendations(1);await tick();
-  assert.deepEqual(events,['preview','catalog'],'both reads start before the directory completes');
+  assert.deepEqual(events,['catalog','preview'],'canonical exchange starts before early scaffolding; both precede directory completion');
   catalog.resolve(data);await tick();
-  assert.deepEqual(events,['preview','catalog'],'canonical paint must await the directory');
+  assert.deepEqual(events,['catalog','preview'],'canonical paint must await the directory');
   if(cancel)startup.recommendationCatalogGeneration++;
   libraries.resolve();await job;
-  assert.deepEqual(events,cancel?['preview','catalog']:['preview','catalog','handoff','paint']);
+  assert.deepEqual(events,cancel?['catalog','preview']:['catalog','preview','handoff','paint']);
  }
  console.log('PASS United Clean cold proposals: independent completion, three reads, no total cap, filter cancellation and random prefix reconciliation');
 })().catch(e=>{console.error(e);process.exitCode=1;});

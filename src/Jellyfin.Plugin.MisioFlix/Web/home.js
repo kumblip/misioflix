@@ -5197,17 +5197,16 @@
     const generation=++recommendationCatalogGeneration;
     const alive=()=>isCurrent(serial)&&area.isConnected&&generation===recommendationCatalogGeneration;
     recommendationInitialized=true;syncPinButtons();
-    area.replaceChildren(own('p','mf-home-empty','Wczytywanie propozycji…'));
     try{
       area.replaceChildren(own('p','mf-home-empty','Wczytywanie katalogu propozycji…'));
       if(homePreferencesPromise)await homePreferencesPromise;
       if(!alive())return;
       if(!homePreferencesReady)throw Error('Nie udało się odczytać preferencji');
-      // Saved pages are independently authorized on the server. Do not delay
-      // them behind the native library directory. The final catalogue paint
-      // still needs that directory for library categories and anime grouping.
-      if(typeof startEarlyProposalPages==='function')startEarlyProposalPages(area,alive);
-      const [data]=await Promise.all([getRecommendationCatalog(),librariesReadyPromise]);
+      // Launch the canonical exchange before constructing the early rails.
+      // Independently authorized first pages and the native directory remain
+      // concurrent; final painting must still await the complete directory.
+      const [data]=await Promise.all([getRecommendationCatalog(),librariesReadyPromise,
+        Promise.resolve().then(()=>{if(alive()&&typeof startEarlyProposalPages==='function')startEarlyProposalPages(area,alive);})]);
       if(!alive())return;
       if(recommendationWatchMode!=='all'&&watchIndexFresh())await refreshRecommendationWatchStatuses(true);
       if(!alive())return;
