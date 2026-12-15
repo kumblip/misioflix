@@ -44,6 +44,14 @@ const api=ctx.api,tick=()=>new Promise(r=>setImmediate(r));
  while(resolve.length){resolve.splice(0).forEach(f=>f());await tick();}
  assert.equal(reads.length,started);api.clearEarlyProposalPages(true);
  assert.equal(api.orders().size,1);assert.equal(active,0);
+ // Dispatch alone prevents new speculation, without making the store ready.
+ ready=false;state.serial++;state.coldTransportSerial=state.serial;
+ const dispatched=reads.length;api.startEarlyProposalPages(area,()=>true);await tick();
+ assert.equal(reads.length,dispatched);assert.equal(state.store.ready(),false);
+ state.serial++;api.startEarlyProposalPages(area,()=>true);await tick();assert.equal(active,3);
+ const running=reads.length;state.coldTransportSerial=state.serial;
+ resolve.shift()();await tick();assert.equal(reads.length,running);
+ api.clearEarlyProposalPages();while(resolve.length){resolve.splice(0).forEach(f=>f());await tick();}assert.equal(active,0);
  // A slow library directory must not serialize the authorized first pages
  // or the canonical request. The final paint must still await both reads.
  const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};

@@ -24,25 +24,22 @@ const tick=()=>new Promise(r=>setImmediate(r));
  ready=false;const fifth=ctx.loadResume(serial);identity='B';serial++;native[4].resolve(result(8));canonical[4].resolve(result(8));await fifth;assert.equal(painted.length,5);
  ready=true;const warm=ctx.loadResume(serial);assert.equal(native.length,5);canonical[5].resolve(result(9));await warm;assert.equal(painted.length,6);assert.equal(errors,0);
  console.log('PASS United Clean native resume: before full catalog, identical response no repaint, canonical precedence, mutation/session cancellation and warm path');
- // The ready-list only controls the collapsed heading, never hydrates cards.
+ // The collapsed heading uses only the canonical private list, with no speculative request.
  const from=s.indexOf('  async function paintWatchlistShelf('),to=s.indexOf('  function openWatchlist()',from);
  assert(from>0&&to>from);
- let early=[],full=[],hydrations=0,hidden=0;
- const plan='a'.repeat(32),date='2026-01-01T10:00:00Z';
+ let full=[],hydrations=0,hidden=0;
+ const plan='a'.repeat(32);
  const wrow={section:{isConnected:true,hidden:true},refresh:{disabled:false},scroll:{replaceChildren(){}},job:0,expanded:false};
- const wctx={AbortController,epoch:serial,registryIdentity:()=>identity,startupSyncMutation:0,isCurrent:x=>x===serial,unitedFirstPageState:()=>ready?null:state,watchlistShelf:wrow,
-  requestUnshared:(path,method,payload,timeout,signal)=>{assert.equal(path,'/home/watchlist/ready');return new Promise(resolve=>early.push({resolve,signal}));},
-  normalizeWatchlistIds:data=>Object.keys(data),loadWatchlist:()=>new Promise((resolve,reject)=>full.push({resolve,reject})),
+ const wctx={epoch:serial,isCurrent:x=>x===serial,watchlistShelf:wrow,
+  requestUnshared:()=>{throw Error('unexpected speculative read');},
+  loadWatchlist:()=>new Promise((resolve,reject)=>full.push({resolve,reject})),
   hideEmptyWatchlist:r=>{hidden++;r.section.hidden=true;},historyCardPage:async()=>{hydrations++;return {items:[]};},own:()=>({})};
  vm.createContext(wctx);vm.runInContext(s.slice(from,to),wctx);
- ready=false;let task=wctx.paintWatchlistShelf();early[0].resolve({ready:true,items:{[plan]:date}});await tick();assert.equal(wrow.section.hidden,false);assert.equal(hydrations,0);
- ready=true;full[0].resolve([]);await task;assert.equal(wrow.section.hidden,true);assert.equal(hidden,1);assert(early[0].signal.aborted);
- ready=false;task=wctx.paintWatchlistShelf();early[1].resolve({ready:false,items:{[plan]:date}});await tick();assert.equal(wrow.section.hidden,true);
- ready=true;full[1].resolve([plan]);await task;assert.equal(wrow.section.hidden,false);
- wrow.section.hidden=true;ready=false;task=wctx.paintWatchlistShelf();ready=true;full[2].resolve([]);await task;early[2].resolve({ready:true,items:{[plan]:date}});await tick();assert.equal(wrow.section.hidden,true);
- ready=false;task=wctx.paintWatchlistShelf();wctx.startupSyncMutation++;early[3].resolve({ready:true,items:{[plan]:date}});await tick();assert.equal(wrow.section.hidden,true);
- ready=true;full[3].resolve([]);await task;
- ready=false;task=wctx.paintWatchlistShelf();early[4].resolve({ready:true,items:{[plan]:date}});await tick();assert.equal(wrow.section.hidden,false);full[4].reject(Error('503'));await task;assert.equal(wrow.section.hidden,true);
- task=wctx.paintWatchlistShelf(true);assert.equal(early.length,5);full[5].resolve([plan]);await task;assert.equal(wrow.section.hidden,false);assert.equal(hydrations,0);
- console.log('PASS United Clean watchlist ready: early collapsed heading, canonical correction, no card hydration, late response/mutation/failure guards');
+ let task=wctx.paintWatchlistShelf();assert.equal(wrow.section.hidden,true);
+ full[0].resolve([plan]);await task;assert.equal(wrow.section.hidden,false);assert.equal(hydrations,0);
+ task=wctx.paintWatchlistShelf();full[1].resolve([]);await task;assert.equal(wrow.section.hidden,true);assert.equal(hidden,1);
+ const stale=wctx.paintWatchlistShelf(),current=wctx.paintWatchlistShelf();full[3].resolve([]);await current;full[2].resolve([plan]);await stale;assert.equal(wrow.section.hidden,true);
+ task=wctx.paintWatchlistShelf(true);full[4].resolve([plan]);await task;assert.equal(wrow.section.hidden,false);assert.equal(hydrations,0);
+ wrow.expanded=true;task=wctx.paintWatchlistShelf();full[5].resolve([plan]);await task;assert.equal(hydrations,1);
+ console.log('PASS United Clean watchlist: canonical heading, no speculative read, stale response guard and on-demand hydration');
 })().catch(e=>{console.error(e);process.exitCode=1;});
