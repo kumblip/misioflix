@@ -21,7 +21,7 @@ class UnitedStartup281(unittest.TestCase):
         self.assertIn('views.Chunk(input.Shared is null?3:1)',c)
         self.assertLess(c.index('await Task.WhenAll(first)'),c.index('TraceUnitedPage(ShelfPath(view,0)'))
         self.assertIn('offset=checked(offset+count)',c)
-        self.assertIn('if(pending.IsCompletedSuccessfully)pending.Result.Dispose()',c)
+        self.assertIn('if(firstPage.IsCompletedSuccessfully)firstPage.Result.Dispose()',c)
         raw=p.split('private async Task<JsonDocument> ReadUnitedPageRawAsync',1)[1].split('private static JsonDocument TraceUnitedPage',1)[0]
         self.assertNotIn('UnitedSourceTrace.Current',raw)
 if __name__=='__main__':unittest.main()

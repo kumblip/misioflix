@@ -329,7 +329,7 @@ public sealed partial class MisioFlixCatalogService
             finally
             {
                 // Also dispose successful responses when another page in the wave fails.
-                foreach(var pending in first)if(pending.IsCompletedSuccessfully)pending.Result.Dispose();
+                foreach(var firstPage in first)if(firstPage.IsCompletedSuccessfully)firstPage.Result.Dispose();
             }
         }
         Phase("unitedProjectionShelves");
