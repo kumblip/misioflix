@@ -27,7 +27,7 @@ test('newer individual MAL edit survives older archive and account switch discar
 });
 test('Home never schedules a MAL pull; manual refresh is explicit and coalesced',async()=>{
  let calls=0,release,events=0;const window={dispatchEvent:()=>events++};const scope='server:user:token';
- const c=vm.createContext({window,onUserSwitch:()=>{},homeArchiveScope:()=>scope,request:async(path,method)=>{assert.equal(path,'/refresh');assert.equal(method,'POST');calls++;return await new Promise(r=>release=r);},Error,detailSessions:new Map(),sessionValidated:new Set(),homeArchiveGeneration:0,detailGeneration:0,detailPanel:null,currentDetail:'',currentDetailKey:'',indexRequestedUser:'',CustomEvent:class{constructor(type,opts){this.type=type;this.detail=opts.detail;}}});
+ const c=vm.createContext({window,onUserSwitch:()=>{},homeArchiveScope:()=>scope,request:async(path,method)=>{assert.equal(path,'/refresh');assert.equal(method,'POST');calls++;return await new Promise(r=>release=r);},Error,detailSessions:new Map(),sessionValidated:new Set(),homeArchiveGeneration:0,detailGeneration:0,detailPanel:null,currentDetail:'',currentDetailKey:'',CustomEvent:class{constructor(type,opts){this.type=type;this.detail=opts.detail;}}});
  vm.runInContext(mal.slice(mal.indexOf('  const manualPulls='),mal.indexOf('  function mountRefreshButtons(')),c);
  assert.equal(calls,0);const a=c.refreshFromMal(),b=c.refreshFromMal();assert.equal(a,b);assert.equal(calls,1);release({changed:false});await a;assert.equal(events,0);
  const d=c.refreshFromMal();assert.equal(calls,2);release({changed:true});await d;assert.equal(events,1);assert(!mal.includes('function archivePulse('));

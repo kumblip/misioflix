@@ -55,6 +55,8 @@ class MalView0433(unittest.TestCase):
     def test_index_fetch_only_while_opening_anime(self):
         self.assertNotIn("request('/status?refresh=false')",MAL)
         self.assertIn('ensureIndexFromSelectedAnime(uid)',MAL)
+        self.assertNotIn('indexRequestedUser',MAL)
+        self.assertNotRegex(MAL,r'\bindexRequest\b')
         self.assertIn('MisioFlixUnitedMalState',MAL)
     def test_save_and_refresh_update_local_frames(self):
         self.assertIn('saveIndexEntry(uid,malId,entry)',MAL)

@@ -339,7 +339,6 @@
   function saveIndexEntry(uid,malId,entry){
     const state=storedIndexState(uid),data=state.entries;if(entry)data[malId]=entry;else delete data[malId];storeIndex(uid,data,state.full);
   }
-  let indexRequest=null,indexRequestedUser='';
   // Details need one record, not another complete list. A ready United
   // snapshot is already the index for all its consumers.
   function ensureIndexFromSelectedAnime(uid){
@@ -461,7 +460,7 @@
     malResumeCatalogs=new Set();malResumeSeasons=new Map();malResumeEpisodes=new Set();malResumeReadAt=0;malResumePromise=null;malResumeRevision++;
     malEpisodeIndexes.clear();clearMalEpisodeFrames();
     document.querySelectorAll('[data-mf-mal-frame]').forEach(node=>node.removeAttribute('data-mf-mal-frame'));
-    sessionValidated.clear();detailSessions.clear();detailGeneration++;indexRequestedUser='';
+    sessionValidated.clear();detailSessions.clear();detailGeneration++;
     detailPanel?.remove();clearHeaderForPreviousDetail();detailPanel=null;currentDetail='';currentDetailKey='';
     closeDialog();
   }
@@ -512,7 +511,7 @@
     const job=request('/refresh','POST').then(data=>{
       if(scope!==homeArchiveScope())throw Error('Zmieniono użytkownika Jellyfin');
       if(data.changed===true){
-        homeArchiveGeneration++;detailSessions.clear();sessionValidated.clear();indexRequestedUser='';detailGeneration++;detailPanel?.remove();detailPanel=null;currentDetail='';currentDetailKey='';
+        homeArchiveGeneration++;detailSessions.clear();sessionValidated.clear();detailGeneration++;detailPanel?.remove();detailPanel=null;currentDetail='';currentDetailKey='';
         window.dispatchEvent(new CustomEvent('misioflix-watchlist-mal-changed',{detail:{malPull:true}}));
       }
       return data;
@@ -1190,7 +1189,7 @@
     window.addEventListener('misioflix-mal-cache-changed',schedule);
     window.addEventListener('misioflix-mal-binding-ready',schedule);
     window.addEventListener('misioflix-mal-updated',()=>{
-      detailSessions.clear();detailGeneration++;indexRequestedUser='';detailPanel?.remove();
+      detailSessions.clear();detailGeneration++;detailPanel?.remove();
       detailPanel=null;currentDetail='';currentDetailKey='';schedule();
     });
     schedule();
