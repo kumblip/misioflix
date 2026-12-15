@@ -257,16 +257,16 @@
   // revision. Old data is never displayed before the authenticated exchange.
   function indexedDBStorage(options={}){
     const dbName=options.dbName||'mf-united-database-v1',maxProfiles=options.maxProfiles||4,limit=options.maxBytes||MAX_BYTES;
-    const stores=['snapshots','meta','rows','shared','malEntries'];let promise;
+    const stores=['snapshots','meta','rows','shared','malEntries'];let promise,createdEmpty=false;
     function open(){if(!globalThis.indexedDB)return Promise.reject(Error('IndexedDB unavailable'));if(!promise){
-      let failed=false;const attempt=new Promise((resolve,reject)=>{
+      let failed=false,createdHere=false;const attempt=new Promise((resolve,reject)=>{
         const r=indexedDB.open(dbName,1);const fail=e=>{failed=true;reject(e);};
-        r.onupgradeneeded=()=>{if(failed){r.transaction?.abort();return;}const db=r.result;db.createObjectStore('snapshots',{keyPath:'key'});db.createObjectStore('meta',{keyPath:'key'});db.createObjectStore('rows',{keyPath:['key','id']}).createIndex('byShared','sharedKey');db.createObjectStore('shared',{keyPath:'key'});db.createObjectStore('malEntries',{keyPath:['key','part']});};
-        r.onsuccess=()=>{const db=r.result;if(failed){db.close();return;}if(!stores.every(x=>db.objectStoreNames.contains(x))){db.close();fail(Error('United database name conflicts with a rollback store'));return;}db.onversionchange=()=>{db.close();if(promise===tracked)promise=null;};resolve(db);};
+        r.onupgradeneeded=()=>{if(failed){r.transaction?.abort();return;}createdHere=true;const db=r.result;db.createObjectStore('snapshots',{keyPath:'key'});db.createObjectStore('meta',{keyPath:'key'});db.createObjectStore('rows',{keyPath:['key','id']}).createIndex('byShared','sharedKey');db.createObjectStore('shared',{keyPath:'key'});db.createObjectStore('malEntries',{keyPath:['key','part']});};
+        r.onsuccess=()=>{const db=r.result;if(failed){db.close();return;}if(!stores.every(x=>db.objectStoreNames.contains(x))){db.close();fail(Error('United database name conflicts with a rollback store'));return;}createdEmpty=createdHere;db.onversionchange=()=>{db.close();if(promise===tracked){promise=null;createdEmpty=false;}};resolve(db);};
         r.onerror=()=>fail(r.error);r.onblocked=()=>fail(Error('IndexedDB blocked'));
       });const tracked=attempt.catch(e=>{if(promise===tracked)promise=null;throw e;});promise=tracked;
     }return promise;}
-    async function tx(mode,fn,names=stores){const db=await open();return new Promise((resolve,reject)=>{
+    async function tx(mode,fn,names=stores){const db=await open();createdEmpty=false;return new Promise((resolve,reject)=>{
       const t=db.transaction(names,mode);let value,error;const safe=cb=>event=>{try{cb(event);}catch(e){error=e;try{t.abort();}catch{};}};
       t.oncomplete=()=>resolve(value);t.onerror=()=>reject(error||t.error);t.onabort=()=>reject(error||t.error||Error('IndexedDB aborted'));
       try{fn(Object.fromEntries(names.map(name=>[name,t.objectStore(name)])),x=>value=x,safe);}catch(e){error=e;try{t.abort();}catch{}reject(e);}
@@ -408,7 +408,14 @@
       // The revision is a transport hint, never a permission grant or a
       // substitute for decoding the durable records.
       // A revision hint needs only the snapshot store, not every data store.
-      readRevision:key=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>done(value?.format===3&&hash(value.packet?.revision)?value.packet.revision:null)),['snapshots']),
+      async readRevision(key){
+        await open();
+        // This connection just created an empty database. A null transport
+        // hint is safe even if another tab writes meanwhile: the server must
+        // send a full authorized generation, not an unverified local delta.
+        if(createdEmpty){createdEmpty=false;return null;}
+        return tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>done(value?.format===3&&hash(value.packet?.revision)?value.packet.revision:null)),['snapshots']);
+      },
       read:key=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{
         if(!value){done(null);return;}need(value.format===3,'Invalid United disk format');
         let changed=null,mal=null;

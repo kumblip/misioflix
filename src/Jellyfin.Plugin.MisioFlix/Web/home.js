@@ -194,7 +194,6 @@
     // The old DOM is retained solely for its scroll anchors while access is
     // being checked. No stale card is visible or interactive during that check.
     if(typeof document==='undefined')return;
-    if(blocked&&typeof clearEarlyProposalPages==='function')clearEarlyProposalPages();
     document.documentElement?.classList.toggle('mf-united-access-pending',!!blocked);
   }
   // Retention and access freshness are separate. A catalogue is not stale
@@ -286,16 +285,7 @@
     const state={identity,store:null,views:null,last:0,dirty:false,reconciliationPending:false,pending:null,timer:0,mutationTimer:0,serial:0,malGeneration:null,unsupported:false,retryAt:0,failures:0,mutationReads:new Map(),confirmedActions:new WeakMap(),verifyNext:false,malApplied:null,lastActivity:Date.now(),idleTimer:0,expired:false,sourceRevision:null,accessRevision:null,latestSignal:null,stream:null,streamConnected:false,streamRetry:0,signalTimer:0};
     const store=window.MisioFlixUnited.create({
       getSession:()=>{const current=registryIdentity();if(current!==identity||owner!==currentToken())return null;const [server,profile,session]=JSON.parse(current);return {server,profile,session};},
-      transport:async(body,{signal})=>{
-        const serial=state.serial;
-        if(!state.wasReady)state.coldTransportSerial=serial;
-        const packet=await requestUnshared('/catalog/united/sync','POST',body,120000,signal);
-        // Receipt is only a scheduling hint, never permission to publish.
-        if(body.startup===true&&packet?.mode==='full'&&packet.baseRevision===null&&
-          Array.isArray(packet.changed)&&packet.count===packet.changed.length&&
-          !signal?.aborted&&unitedSessionAlive(state)&&state.serial===serial)state.coldReplySerial=serial;
-        return packet;
-      },
+      transport:(body,{signal})=>requestUnshared('/catalog/united/sync','POST',body,120000,signal),
       storage:unitedStorage(),requireCoverage:window.MisioFlixUnitedViews.required
     });
     state.store=store;state.views=window.MisioFlixUnitedViews.create(store);unitedState=state;scheduleUnitedIdle(state);
@@ -313,9 +303,6 @@
       try{const h=store.header();if(h.languageRevision!==languageIndexRevision)setLanguageIndexRevision(h.languageRevision);
         if(event.kind!=='local')applyUnitedMal(state);
       }finally{unitedApplying=false;}
-      // A verified first generation supersedes unfinished optional proposal reads.
-      // Keep completed tiles for the normal authorized poster handoff.
-      if(!state.wasReady&&!state.dirty&&typeof stopEarlyProposalReads==='function')stopEarlyProposalReads();
       // A bounded first page is only a displayed page, never a catalogue generation.
       if(homeRoot?.isConnected&&isCurrent(epoch))for(const row of rows.values())reconcileUnitedFirstPage(row,state);
       if((event.kind==='delta'||state.wasReady)&&(event.changed.length||event.removed.length||event.headerChanged||state.pendingIds?.size||state.pendingHeader))queueUnitedViewUpdate(state,event);
@@ -389,7 +376,6 @@
   }
   function markUnitedDirty(){
     if(unitedApplying)return;
-    if(typeof clearEarlyProposalPages==='function')clearEarlyProposalPages();
     const state=unitedRuntime();if(!state||state.expired||!state.store.ready()&&!state.pending)return;
     state.dirty=true;
     // Supersede any response started before a confirmed mutation. Retain the
@@ -4239,7 +4225,6 @@
     append(button,track,label);
     button.addEventListener('click',()=>{
       recommendationIncludeAnime=!recommendationIncludeAnime;
-      if(typeof clearEarlyProposalPages==='function')clearEarlyProposalPages();
       button.setAttribute('aria-checked',String(recommendationIncludeAnime));
       const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('filterChange');
       if(recommendationInitialized&&recommendationCandidates.length)paintRecommendationSets();
@@ -4274,7 +4259,6 @@
     button.addEventListener('click',()=>{
       const modes=['default','pl','original','all'];
       recommendationAudioMode=modes[(modes.indexOf(recommendationAudioMode)+1)%modes.length];
-      if(typeof clearEarlyProposalPages==='function')clearEarlyProposalPages();
       showState();
       const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('filterChange');
       if(recommendationInitialized && recommendationCandidates.length)paintRecommendationSets();
@@ -4310,7 +4294,6 @@
     button.addEventListener('click',()=>{
       const modes=['default','pl','other','all'];
       recommendationSubtitlesMode=modes[(modes.indexOf(recommendationSubtitlesMode)+1)%modes.length];
-      if(typeof clearEarlyProposalPages==='function')clearEarlyProposalPages();
       showState();
       const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('filterChange');
       if(recommendationInitialized && recommendationCandidates.length)paintRecommendationSets();
@@ -4356,7 +4339,6 @@
       const previous=recommendationWatchMode;
       recommendationWatchMode=previous==='all'?'unwatched':
         previous==='unwatched'?'started':previous==='started'?'completed':'all';
-      if(typeof clearEarlyProposalPages==='function')clearEarlyProposalPages();
       showState();
       if(recommendationWatchMode!=='all' && (!recommendationWatchSnapshot||!watchIndexFresh()))
         void refreshRecommendationWatchStatuses();
@@ -4727,7 +4709,6 @@
   function paintRecommendationSets(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.paintRecommendationSets');try{
     const area=homeRoot?.querySelector('#mf-home-recommendations');
     if(!area||!recommendationInitialized)return;
-    if(typeof earlyProposalJob!=='undefined'&&earlyProposalJob&&!recommendationCatalogReady)return;
     recommendationObserver?.disconnect();recommendationObserver=null;
     if(!recommendationPresets.length){
       for(const row of recommendationRows.values()){row.generation++;row.hasMore=false;row.rail?.clear();row.section.remove();}
@@ -4968,9 +4949,7 @@
   }
   function retainedRecommendationPool(key,pool){
     const saved=retainedOrder;
-    const early=typeof earlyProposalOrders!=='undefined'?earlyProposalOrders.get(key):null;
-    if(early)earlyProposalOrders.delete(key);
-    const prior=early||(saved&&saved.identity===registryIdentity()&&saved.scope===catalogFullKey('proposals')?saved.orders.get(key):null);
+    const prior=saved&&saved.identity===registryIdentity()&&saved.scope===catalogFullKey('proposals')?saved.orders.get(key):null;
     if(!prior)return randomizeRecommendations(pool);
     const remaining=new Map(pool.map(row=>[compactId(row.id),row])),ordered=[];
     for(const id of prior){const row=remaining.get(id);if(row){ordered.push(row);remaining.delete(id);}}
@@ -4982,7 +4961,7 @@
       const key=row.section?.dataset?.mfPin;
       // Do not generate an order for an untouched rail merely to leave Home.
       // Previously visible/retained orders still survive navigation.
-      const prior=(typeof earlyProposalOrders!=='undefined'&&earlyProposalOrders.get(key))||(retainedOrder?.identity===job.identity&&retainedOrder.scope===job.scope?retainedOrder.orders.get(key):null);
+      const prior=retainedOrder?.identity===job.identity&&retainedOrder.scope===job.scope?retainedOrder.orders.get(key):null;
       const ids=row.randomOrderPrepared===false?prior:row.randomPool?.map(x=>compactId(x.id));
       if(!key||!ids?.length||total+ids.length>30000)continue;
       total+=ids.length;orders.set(key,ids);
@@ -5150,100 +5129,6 @@
     if(homePreferences.genreOrder?.length||homePreferences.genres?.length||homePreferences.customCarousels?.some(d=>!d.hidden)){await initializeRecommendations(serial);return;}
     area.replaceChildren(own('p','mf-home-empty','Nie wybrano gatunków. Użyj przycisku 🎞️ Karuzele.'));syncPinButtons();
   }
-  // First pages use the same carousel controls, card renderer and shared
-  // three-read queue as libraries. They never enter the catalogue or page cache.
-  let earlyProposalJob=null,earlyProposalOrders=new Map();
-  function earlyProposalSpecs(preferences){
-    const order=preferences.genreOrder||[],names=new Map((preferences.genres||[]).map(name=>[normalized(name),name]));
-    const specs=new Map();
-    for(const key of order.length?order:(preferences.genres||[]).map(name=>'genre:'+JSON.stringify([[normalized(name)],false,true,[],[]]))){
-      if(typeof key!=='string'||!key.startsWith('genre:')||key.length>2000)continue;
-      try{
-        const a=JSON.parse(key.slice(6));
-        if(!Array.isArray(a)||a.length!==5||!Array.isArray(a[0])||!a[0].length||a[0].length>64||
-          !a[0].every(g=>typeof g==='string'&&g.length>0)||typeof a[1]!=='boolean'||a[2]!==true||
-          !Array.isArray(a[3])||a[3].length||!Array.isArray(a[4])||a[4].length)continue;
-        // Only exact canonical keys; legacy incompatible settings use the full view.
-        if(a[0].length===1&&a[1])continue;
-        specs.set(key,{key,mode:'random',name:a[0].map(g=>names.get(g)||g).join(a[1]?' + ':' / ')});
-      }catch{/* malformed legacy preferences are left to the original path */}
-    }
-    for(const def of preferences.customCarousels||[]){
-      const mode=def.sort||'random';
-      if(def.hidden||!/^custom:[0-9a-f]{32}$/.test(def.key)||!['random','latest'].includes(mode)||def.pending==='yes'||Array.isArray(def.ranges?.days))continue;
-      specs.set(def.key,{key:def.key,name:def.name,mode});
-    }
-    return orderedBy([...specs.values()],x=>x.key,preferences.genreOrder??preferences.pins);
-  }
-  function earlyProposalDefaults(){
-    return recommendationIncludeAnime&&recommendationAudioMode==='default'&&recommendationSubtitlesMode==='default'&&recommendationWatchMode==='all';
-  }
-  function stopEarlyProposalReads(){
-    earlyProposalJob?.observer?.disconnect();
-    earlyProposalJob?.controller.abort();
-  }
-  function coldProposalReadNeeded(state){
-    // Once the canonical exchange is dispatched, no new speculative proposal
-    // page should compete with it. Already-started pages may finish and hand off.
-    return state.coldTransportSerial!==state.serial&&state.coldReplySerial!==state.serial;
-  }
-  function clearEarlyProposalPages(preserve=false){
-    const job=earlyProposalJob;earlyProposalJob=null;earlyProposalOrders=new Map();
-    if(!job)return;
-    const handoff=preserve&&job.scopeCurrent();
-    if(handoff)earlyProposalOrders=job.orders;
-    job.observer?.disconnect();job.controller.abort();
-    for(const row of job.rows)row.section.remove();
-    // Prefer the leading proposal rails within the same count/pixel budget.
-    // Only completed images survive; canonical DTOs still create all cards.
-    if(handoff&&typeof shareDiscardedPosters==='function')
-      for(let i=job.rows.length-1;i>=0;i--)shareDiscardedPosters(job.rows[i].section,true);
-  }
-  function validEarlyProposalPage(page,spec){
-    const items=page?.items;
-    return page?.libraryId===spec.key&&page.mode===spec.mode&&page.startIndex===0&&Array.isArray(items)&&items.length<=SHELF_LIMIT&&
-      items.every(x=>validId(x?.id)&&['Movie','Series'].includes(x.type))&&new Set(items.map(x=>compactId(x.id))).size===items.length&&
-      typeof page.hasMore==='boolean'&&page.nextStartIndex===items.length&&(!page.hasMore||items.length===SHELF_LIMIT);
-  }
-  function startEarlyProposalPages(area,alive){
-    const state=unitedFirstPageState();
-    if(!state||!coldProposalReadNeeded(state)||!earlyProposalDefaults()||area.hidden||homeViewSaved()||earlyProposalJob)return;
-    const specs=earlyProposalSpecs(homePreferences);if(!specs.length)return;
-    const identity=registryIdentity(),mutation=startupSyncMutation,preferences=homePreferences;
-    const scopeCurrent=()=>alive()&&identity===registryIdentity()&&mutation===startupSyncMutation&&preferences===homePreferences&&earlyProposalDefaults();
-    const job={rows:[],orders:new Map(),controller:new AbortController(),observer:null,scopeCurrent};earlyProposalJob=job;
-    const current=()=>earlyProposalJob===job&&scopeCurrent()&&unitedFirstPageState()===state;
-    for(const spec of specs){
-      const section=own('section','mf-home-shelf mf-home-genre-shelf'),top=own('div','mf-home-shelf-heading mf-home-shelf-history-heading');
-      const heading=own('h2','',spec.name);
-      const row=standardShelfControls(section,top,heading,{label:spec.name,scrollLabel:'Propozycje: '+spec.name,mode:spec.mode,message:'Wczytywanie pozycji…'});
-      row.busy=true;row.hasMore=false;setShelfSortBusy(row,true);connectShelfNavigation(row.scroll,row);
-      row.spec=spec;job.rows.push(row);
-    }
-    area.replaceChildren(...job.rows.map(row=>row.section));
-    const load=row=>void queueUnitedPage(async()=>{
-      if(!current()||!coldProposalReadNeeded(state))return;
-      try{
-        const path='/home/recommendation-cards?carouselKey='+encodeURIComponent(row.spec.key)+'&mode='+row.spec.mode+'&limit='+SHELF_LIMIT;
-        const page=await requestUnshared(path,'GET',undefined,18000,job.controller.signal);
-        if(!current()||!row.section.isConnected)return;
-        if(!validEarlyProposalPage(page,row.spec)||!page.items.length){row.section.remove();return;}
-        const nodes=page.items.map(item=>{const card=makeCard(item);card.classList.add('mf-home-genre-card');return card;});
-        row.scroll.replaceChildren(...nodes);
-        if(row.spec.mode==='random')job.orders.set(row.spec.key,page.items.map(x=>compactId(x.id)));
-      }catch{if(current())row.section.remove();}
-    });
-    if(typeof IntersectionObserver==='function'){
-      const observer=new IntersectionObserver(entries=>{
-        if(!current())return;
-        for(const entry of entries)if(entry.isIntersecting){
-          observer.unobserve(entry.target);
-          const row=job.rows.find(x=>x.section===entry.target);if(row)load(row);
-        }
-      },{rootMargin:'400px 0px'});
-      job.observer=observer;for(const row of job.rows)observer.observe(row.section);
-    }else for(const row of job.rows)load(row);
-  }
   async function initializeRecommendations(serial){
     const area=homeRoot?.querySelector('#mf-home-recommendations');
     if(!area||recommendationInitialized)return;
@@ -5256,22 +5141,18 @@
       if(homePreferencesPromise)await homePreferencesPromise;
       if(!alive())return;
       if(!homePreferencesReady)throw Error('Nie udało się odczytać preferencji');
-      // Launch the canonical exchange before constructing the early rails.
-      // Independently authorized first pages and the native directory remain
-      // concurrent; final painting must still await the complete directory.
-      const [data]=await Promise.all([getRecommendationCatalog(),librariesReadyPromise,
-        Promise.resolve().then(()=>{if(alive()&&typeof startEarlyProposalPages==='function')startEarlyProposalPages(area,alive);})]);
+      // The authorized catalogue and directory run concurrently. No second
+      // proposal request, duplicate card construction or speculative poster fetch.
+      const [data]=await Promise.all([getRecommendationCatalog(),librariesReadyPromise]);
       if(!alive())return;
       if(recommendationWatchMode!=='all'&&watchIndexFresh())await refreshRecommendationWatchStatuses(true);
       if(!alive())return;
-      if(typeof clearEarlyProposalPages==='function')clearEarlyProposalPages(true);
       applyRecommendationCatalog(data);
       if(recommendationWatchMode!=='all'&&!recommendationWatchSnapshot)void refreshRecommendationWatchStatuses();
       // Scoped search catalogs are loaded on demand.
       diagEnd?.();
     }catch(e){
       if(!alive())return;
-      if(typeof clearEarlyProposalPages==='function')clearEarlyProposalPages();
       recommendationInitialized=false;recommendationCandidates=[];indexedCandidatePool=null;indexedCandidateMap=null;recommendationPresets=[];
       recommendationCatalogReady=false;syncPinButtons();
       area.replaceChildren(own('p','mf-home-empty','Nie udało się pobrać propozycji. Użyj przycisku 🎞️ Karuzele, aby spróbować jeszcze raz.'));
@@ -6217,7 +6098,6 @@
     }finally{mounting=false;}
   }finally{mfPerfEnd243?.();}}
   function unmountHome(){
-    if(typeof clearEarlyProposalPages==='function')clearEarlyProposalPages();
     if(homeRoot)rememberHomeView();
     homePositionPending=null;if(homePositionFrame)cancelAnimationFrame(homePositionFrame);homePositionFrame=0;
     retainUnitedHomeOrder(true);retainedShelfAccess=null;
@@ -6265,7 +6145,6 @@
       return;
     }
     if(owner!==token||identityChanged||homeRoot&&homeViewIdentity!==identityNow){
-      if(typeof clearEarlyProposalPages==='function')clearEarlyProposalPages();
       retainUnitedHomeOrder();
       closeLegend();closeGenrePicker();
       owner=token;epoch++;historyIndexCache=null;carouselFactsCache=null;clearFinishFacts();watchlistShelf=null;
@@ -6283,7 +6162,6 @@
       }
       if(homeHost===host){syncCollectionsPage();maybeOpenLinkedGenre();return;}
     }
-    if(typeof clearEarlyProposalPages==='function')clearEarlyProposalPages();
     for(const r of rows.values())r.rail?.clear();for(const r of recommendationRows.values())r.rail?.clear();
     homeRoot?.remove();
     window.MisioFlixDiagnosticSession?.homeMounted?.('0.4.143.0');

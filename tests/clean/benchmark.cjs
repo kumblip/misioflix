@@ -62,6 +62,16 @@ const server=http.createServer((req,res)=>{
    const median=xs=>[...xs].sort((a,b)=>a-b)[1];
    const decodeComparison={rows:n,...decodeTimes,beforeMedian:median(decodeTimes.before),afterMedian:median(decodeTimes.after)};
 
+   // A truly newly created database needs no snapshot transaction to send
+   // the first full request. Once written, the normal revision path remains.
+   const cold=U.indexedDBStorage({dbName:'mf-clean-new-db'}),originalTransaction=IDBDatabase.prototype.transaction;
+   let coldReads=0;IDBDatabase.prototype.transaction=function(names,mode,...args){if(this.name==='mf-clean-new-db'&&mode==='readonly')coldReads++;return originalTransaction.call(this,names,mode,...args);};
+   try{
+    await cold.prepare();check(await cold.readRevision(key)===null&&coldReads===0,'new database executed redundant revision read');
+    const small=packet(scope,7,0,3);await cold.write(key,small,100000);
+    check(await cold.readRevision(key)===small.revision&&coldReads===1,'existing snapshot hint lost');
+    const reopened=U.indexedDBStorage({dbName:'mf-clean-new-db'});check(await reopened.readRevision(key)===small.revision&&coldReads===2,'reopen must read revision');
+   }finally{IDBDatabase.prototype.transaction=originalTransaction;}
    const name='mf-clean-comparison',storage=B.indexedDBStorage({dbName:name});
    await storage.write(key,a,20000000);
    await storage.write(otherKey,b,15000000);
@@ -144,13 +154,10 @@ const server=http.createServer((req,res)=>{
   const home=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/home.js','utf8');
   const pick=(a,b)=>{const i=home.indexOf(a),j=home.indexOf(b,i+1);assert(i>=0&&j>i);return home.slice(i,j);};
   const pool=pick('  // Shared primary-image pool','  function ensureHomeCollectionPreviewObserver(){');
-  const handoff=pick('  function clearEarlyProposalPages(','  function validEarlyProposalPage(');
   await page.addScriptTag({content:`(()=>{let owner='fixture',identity='server:user:fixture';const registryIdentity=()=>identity,currentToken=()=>owner;
     ${pool}
-    let earlyProposalJob=null,earlyProposalOrders=new Map();
-    ${handoff}
     window.posterFixture={trackPoster,takeSharedPoster,sharedPosterStats,clearSharedPosters,setIdentity:x=>identity=x,
-      finish:(rows,preserve=true)=>{earlyProposalJob={rows,orders:new Map(),scopeCurrent:()=>true,controller:new AbortController()};clearEarlyProposalPages(preserve);}};
+      finish:(rows,preserve=true)=>{for(const row of rows)row.section.remove();if(preserve)for(const row of rows)shareDiscardedPosters(row.section);}};
   })();`});
   const countsBefore=posterRequests;
   const handoffResult=await page.evaluate(async()=>{
@@ -161,13 +168,13 @@ const server=http.createServer((req,res)=>{
       for(let i=0;i<10;i++){const src=url(base+i);const img=(reuse&&api.takeSharedPoster(src))||document.createElement('img');img.className='mf-home-cover';img.width=64;img.height=96;if(!img.src)img.src=src;api.trackPoster(img,src);section.appendChild(img);images.push(img);}
       document.body.appendChild(section);return {section,images};};
     const decoded=async row=>{await Promise.all(row.images.map(img=>img.decode()));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));};
-    // 400 ms canonical delay, 80 ms early page response, actual delayed HTTP posters.
+    // Retained poster reuse on card replacement, with actual delayed HTTP images.
     let at=performance.now();await delay(400);let row=make(100,false);const baseTiles=(performance.now()-at)/1000;await decoded(row);const basePosters=(performance.now()-at)/1000;row.section.remove();api.clearSharedPosters();
     at=performance.now();const canonical=delay(400);await delay(80);row=make(200,false);const earlyTiles=(performance.now()-at)/1000;await decoded(row);const earlyPosters=(performance.now()-at)/1000;await canonical;
     const prior=row.images.slice();const handoffAt=performance.now();api.finish([row]);const next=make(200,true);await decoded(next);
     const reused=next.images.filter((img,i)=>img===prior[i]).length;check(reused===10,'poster nodes were recreated');const transfer=(performance.now()-handoffAt)/1000;
     next.section.remove();api.clearSharedPosters();
-    // Filter cancellation is not a handoff, and account change flushes the pool.
+    // Discard without offering images; account change flushes the pool.
     const rejected=make(300,false);await decoded(rejected);api.finish([rejected],false);check(api.sharedPosterStats().size===0,'cancelled page offered posters');
     const changed=make(400,false);await decoded(changed);api.finish([changed]);api.setIdentity('server:other:fixture');check(!api.takeSharedPoster(url(400)),'other user reused a poster');
     return {baseTiles,basePosters,earlyTiles,earlyPosters,transfer,reused};

@@ -30,20 +30,9 @@ module.exports=async({origin,username,password,server,admin})=>{
   await loginContext.close();
   // storageState contains cookies/localStorage, not IndexedDB. A fresh
   // context is a new cold browser cache, but the server catalogue exists.
-  async function measure(disableEarly=false){
+  async function measure(){
    const context=await browser.newContext({...mobile,storageState:session});
    try{
-    // Both arms install the same routing rule, so disabling the browser's
-    // HTTP cache does not favor either arm. Only the optional bounded request
-    // receives a 409 in the control arm; all other responses are real.
-    let rejected=0;
-    await context.route('**/MisioFlix/api/home/recommendation-cards?**',route=>{
-      const url=new URL(route.request().url());
-      if(disableEarly&&url.searchParams.has('carouselKey')){
-        rejected++;return route.fulfill({status:409,headers:{'cache-control':'private, no-store'},body:''});
-      }
-      return route.continue();
-    });
     const page=await context.newPage(),cdp=await context.newCDPSession(page);
     await cdp.send('Emulation.setCPUThrottlingRate',{rate:4});
     await cdp.send('Network.enable');
@@ -119,11 +108,13 @@ module.exports=async({origin,username,password,server,admin})=>{
     assert.ok(result.tile>0&&result.poster>=result.tile&&result.full>0&&result.visibleCards>0);
     assert.ok(sync>0&&images>0,'missing native requests');
     assert.ok(result.mount>0&&result.tile>=result.mount,'missing full home mount metric');
-    return {...result,fastRequests:fast,rejected,syncRequests:sync,imageRequests:images};
+    assert.equal(fast,0,'speculative proposal request during Home');
+    return {...result,fastRequests:fast,syncRequests:sync,imageRequests:images};
    }finally{await context.close();}
   }
-  const current=await measure(),control=await measure(true);
-  assert.equal(control.rejected,control.fastRequests,'control must not accept an early page');
-  console.log('MF_CLEAN_FULL_HOME '+JSON.stringify({current,control,cpuThrottle:4,width:390,height:844,latencySeconds:0.04,downloadMbps:5,fixtureRows:24,physicalPhone:false,controlDefinition:'same current build; early proposal requests return 409'}));
+  const samples=[];for(let i=0;i<3;i++)samples.push(await measure());
+  const median=key=>samples.map(x=>x[key]).sort((a,b)=>a-b)[1];
+  const medians=Object.fromEntries(['api','mount','tile','poster','full','imageRequests','syncRequests'].map(key=>[key,median(key)]));
+  console.log('MF_CLEAN_FULL_HOME '+JSON.stringify({current:samples[1],samples,medians,cpuThrottle:4,width:390,height:844,latencySeconds:0.04,downloadMbps:5,fixtureRows:24,physicalPhone:false,controlDefinition:'three fresh browser contexts; canonical-only proposals'}));
  }finally{await browser.close();}
 };
