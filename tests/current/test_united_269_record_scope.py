@@ -31,7 +31,11 @@ class UnitedRecordScope(unittest.TestCase):
   self.assertIn('ensureUnited(state,true,false,fullCheck).then(resolve,reject);',home)
  def test_record_storage_is_transactional_and_scoped(self):
   source=(W/'united-catalog.js').read_text()
-  self.assertIn("db.transaction(stores,mode)",source)
+  self.assertIn("async function tx(mode,fn,names=stores)",source)
+  self.assertIn("db.transaction(names,mode)",source)
+  self.assertIn("tx('readwrite',(s,done,safe)=>",source)
+  self.assertIn("readRevision:key=>tx('readonly'",source)
+  self.assertIn("value.packet.revision:null)),['snapshots'])",source)
   self.assertIn('old.packet.revision===baseRevision',source)
   self.assertIn('if(!delta){s.rows.delete(range(key));',source)
   self.assertIn('for(const id of packet.removed)s.rows.delete([key,id]);',source)
