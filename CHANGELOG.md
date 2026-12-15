@@ -10,6 +10,7 @@
 - Usunięto 10 historycznych kopii testów zastąpionych przez aktualne odpowiedniki w `tests/current/`. Jawna kontrola braku lokalnej pozycji przed rozpoznawaniem MAL zachowuje odmowę dostępu i eliminuje ostrzeżenie CS8602.
 - Usunięto pozostałe 27 historycznych plików testowych starego portalu i wcześniejszej nakładki. Zachowano potrzebne kontrakty OAuth (jednorazowy state, powiązanie konta, prywatny zapis, odświeżanie tokenów) i regresję dialogu produkcyjnego oraz lokalnych zasobów w aktywnym CI.
 - Usunięto cztery zastąpione skrypty Chromium (249 → 250, diagnostyka 256 → 260, start 253 → 254, synchronizacja 255 → status delta 256) i sześć powtórzonych testów metadanych wydania; zachowano wspólny kontrakt wersji oraz wszystkie scenariusze funkcjonalne w aktualnych odpowiednikach.
+- Zastąpiono zamrożoną sumę SHA256 całego serwisu MAL kontrolami jedynej autoryzowanej ścieżki zapisu, metod HTTP i rzeczywistych zdarzeń formularza. Zachowano regresję odzyskiwania Home oraz istniejące testy odczytu, OAuth, archiwum i liczników MAL.
 - Numeracja wydania pozostaje bez zmian.
 
 ## 0.4.281.0 — punkt wyjścia

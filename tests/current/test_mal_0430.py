@@ -104,6 +104,72 @@ class MAL0430(unittest.TestCase):
         self.assertIn('seasonId:ctx.seasonId||null',WEB)
         self.assertIn('AuthorizedMalIdAsync',CTRL)
 
+    def test_mal_list_write_has_one_authorized_entry_point(self):
+        sources={p.relative_to(SRC).as_posix():p.read_text(encoding='utf8')
+                 for p in SRC.rglob('*.cs')}
+        # Check the whole production tree, not a frozen digest of read-side code.
+        for pattern in (r'\.\s*UpdateAsync\s*\([^;]*?\bnew\s+MalUpdate\s*\(',
+                        r'\bnew\s+MalUpdate\s*\(',
+                        r'\b_mal\s*\.\s*UpdateAsync\s*\('):
+            hits=[name for name,text in sources.items() for _ in re.finditer(pattern,text)]
+            self.assertEqual(hits,['Controllers/MisioFlixController.cs'],pattern)
+        self.assertRegex(CTRL,r'\[HttpPost\("api/mal/update"\)\]\s*\[Authorize\]')
+        edit=CTRL.split('public async Task<IActionResult> MalUpdate(',1)[1].split('[HttpGet',1)[0]
+        write=edit.index('_mal.UpdateAsync(user,malId,')
+        for guard in ('AuthorizedMalIdAsync(Request,input.CatalogId,input.SeasonId,cancel)',
+                      'GetAuthenticatedUserIdAsync(Request,cancel)'):
+            self.assertLess(edit.index(guard),write)
+        self.assertIn('new MalUpdate(input.Status,input.Score,input.EpisodesWatched,input.TimesRewatched)',edit)
+        self.assertLess(write,edit.index('_malArchive.CheckDue(user, force:true)'))
+        self.assertIn('catch(UnauthorizedAccessException){return Forbid();}',edit)
+
+    def test_mal_transport_mutates_list_only_in_explicit_update(self):
+        update=SERVICE.split('public async Task<MalEntry> UpdateAsync(',1)[1].split('private static MalEntry ReadEntry(',1)[0]
+        outside=SERVICE.replace(update,'')
+        self.assertEqual(re.findall(r'SendJsonAsync\s*\(\s*HttpMethod\.(\w+)',update),['Patch'])
+        self.assertIn('$"anime/{malId}/my_list_status", token, fields, cancel',update)
+        self.assertGreater(len(re.findall(r'SendJsonAsync\s*\(\s*HttpMethod\.Get',outside)),0)
+        self.assertTrue(all(m=='Get' for m in re.findall(r'SendJsonAsync\s*\(\s*HttpMethod\.(\w+)',outside)))
+        # Every call must declare its verb explicitly; the declaration is the only exception.
+        args=re.findall(r'SendJsonAsync\s*\(\s*([^,\n]+)',SERVICE)
+        self.assertEqual(args.count('HttpMethod method'),1)
+        self.assertTrue(all(a in ('HttpMethod method','HttpMethod.Get','HttpMethod.Patch') for a in args),args)
+        self.assertEqual(args.count('HttpMethod.Patch'),1)
+        # POST is OAuth only. No alternative HTTP client write path is allowed here.
+        self.assertEqual(re.findall(r'new\s+HttpRequestMessage\s*\(\s*(\w+(?:\.\w+)?)',SERVICE),['HttpMethod.Post','method'])
+        exchange=SERVICE.split('private async Task<TokenRecord> ExchangeAsync(',1)[1].split('private async Task WriteTokenAsync(',1)[0]
+        self.assertIn('new HttpRequestMessage(HttpMethod.Post, TokenUrl)',exchange)
+        self.assertIn('TokenUrl = "https://myanimelist.net/v1/oauth2/token"',SERVICE)
+        self.assertIn('ApiUrl = "https://api.myanimelist.net/v2/"',SERVICE)
+        self.assertEqual(re.findall(r'_client\s*\.\s*(\w+)\s*\(',SERVICE),['SendAsync','SendAsync'])
+        for guard in ('UserId(userId)','ListLock(user)','AccessAsync(user, cancel)','await gate.WaitAsync(cancel)'):
+            self.assertLess(update.index(guard),update.index('SendJsonAsync(HttpMethod.Patch'))
+        self.assertLess(update.index('SendJsonAsync(HttpMethod.Patch'),update.index('finally { gate.Release(); }'))
+        self.assertIn('if (fields.Count == 0) throw',update)
+        for field in ('Score','EpisodesWatched','TimesRewatched'):
+            self.assertIn('if (value.'+field+'.HasValue)',update)
+        for p in SRC.rglob('*.cs'):
+            if p.name!='MisioFlixMalService.cs':
+                text=p.read_text(encoding='utf8')
+                self.assertNotIn('api.myanimelist.net',text,p)
+                self.assertNotRegex(text,r'/my_list_status\b',str(p))
+
+    def test_browser_only_calls_list_update_from_form_submit(self):
+        editor=WEB.split('  function renderEntry(',1)[1].split('  window.MisioFlixMountPopupMal=',1)[0]
+        submit=editor.split("form.addEventListener('submit',async event=>{",1)[1].split("refresh.addEventListener('click'",1)[0]
+        self.assertIn("save.type='submit'",editor)
+        self.assertIn("if(!form.isConnected||!isSame()||save.disabled)return;",submit)
+        self.assertIn("request('/update','POST'",submit)
+        self.assertEqual(WEB.count("request('/update','POST'"),1)
+        self.assertNotRegex(WEB,r'\.\s*(?:requestSubmit|submit)\s*\(')
+        for p in (SRC/'Web').rglob('*'):
+            if p.suffix not in ('.js','.html'): continue
+            text=p.read_text(encoding='utf8')
+            self.assertNotIn('api.myanimelist.net',text,p)
+            self.assertNotIn('api/mal/update',text,p)
+            if p.name!='mal.js':
+                self.assertNotRegex(text,r"""['"]/update['"]\s*,\s*['"]POST['"]""",str(p))
+
     def test_explicit_write_refresh_only(self):
         self.assertIn("'/update','POST'",WEB)
         self.assertIn('&refresh=true',WEB)
