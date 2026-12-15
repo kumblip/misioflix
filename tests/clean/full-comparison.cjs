@@ -1,0 +1,14 @@
+'use strict';
+const fs=require('node:fs'),assert=require('node:assert/strict');
+function read(path,variant){
+ const lines=fs.readFileSync(path,'utf8').split('\n').filter(x=>x.startsWith('MF_CLEAN_FULL_HOME '));
+ assert.equal(lines.length,1);const value=JSON.parse(lines[0].slice('MF_CLEAN_FULL_HOME '.length));
+ assert.equal(value.variant,variant);assert.equal(value.samples.length,3);assert.equal(value.warmSamples.length,3);
+ assert.ok(value.samples.every(x=>x.firstRevisionHint===false)&&value.warmSamples.every(x=>x.firstRevisionHint===true));
+ for(const x of [...value.samples,...value.warmSamples])assert.ok(x.poster>=x.tile&&x.tile>=x.api&&x.syncRequests>=1);
+ return value;
+}
+const before=read(process.argv[2],'reference'),after=read(process.argv[3],'clean');
+for(const key of ['cpuThrottle','width','height','latencySeconds','downloadMbps','fixtureRows'])assert.equal(before[key],after[key]);
+const compare=(b,a)=>Object.fromEntries(['api','mount','tile','poster','apiToTile','apiToPoster','imageRequests','syncRequests'].map(key=>[key,{before:b[key],after:a[key],difference:a[key]-b[key]}]));
+console.log('MF_CLEAN_FULL_COMPARISON '+JSON.stringify({reference:'368a194f74fa792cea4ff9bb551a48d507b85681',cold:compare(before.medians,after.medians),warm:compare(before.warmMedians,after.warmMedians),referenceSamples:{cold:before.samples.map(x=>x.poster),warm:before.warmSamples.map(x=>x.poster)},cleanSamples:{cold:after.samples.map(x=>x.poster),warm:after.warmSamples.map(x=>x.poster)},sameRunner:true,sequentialServers:true,fixtureRows:before.fixtureRows,physicalPhone:false}));

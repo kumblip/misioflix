@@ -44,3 +44,33 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Porównanie tej samej bazy IndexedDB i kodu produkcyjnego
         run: node tests/clean/benchmark.cjs
+  full-comparison:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: npm install --no-save --no-package-lock --no-audit --no-fund playwright@1.58.2
+      - run: npx playwright install --with-deps chromium
+      - name: Build both complete plugins
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/mf-reference" 368a194f74fa792cea4ff9bb551a48d507b85681
+          dotnet build "$RUNNER_TEMP/mf-reference/src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj" --configuration Release
+          dotnet build src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj --configuration Release
+      - name: Full Home reference versus United Clean
+        run: |
+          export MF_LIVE_BENCHMARK_ONLY=1
+          MF_LIVE_VARIANT=reference MF_LIVE_PLUGIN_DLL="$RUNNER_TEMP/mf-reference/src/Jellyfin.Plugin.MisioFlix/bin/Release/net10.0/Jellyfin.Plugin.MisioFlix.dll" bash tests/clean/live-shelf.sh | tee "$RUNNER_TEMP/mf-reference.log"
+          docker rm -f mf-clean-live
+          MF_LIVE_VARIANT=clean bash tests/clean/live-shelf.sh | tee "$RUNNER_TEMP/mf-clean.log"
+          node tests/clean/full-comparison.cjs "$RUNNER_TEMP/mf-reference.log" "$RUNNER_TEMP/mf-clean.log"
+      - name: Container log on failure
+        if: failure()
+        run: docker logs --tail 120 mf-clean-live 2>&1 || true
+      - name: Cleanup test server
+        if: always()
+        run: docker rm -f mf-clean-live || true

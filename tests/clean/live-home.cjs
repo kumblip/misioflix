@@ -2,7 +2,7 @@
 // A full native Jellyfin page, including its injected plugin assets. Login
 // credentials are only the temporary CI account. Never log the storage state.
 const assert=require('node:assert/strict'),{chromium}=require('playwright');
-module.exports=async({origin,username,password,server,admin})=>{
+module.exports=async({origin,username,password,server,admin,variant='clean'})=>{
  const browser=await chromium.launch({headless:true});
  const mobile={viewport:{width:390,height:844},deviceScaleFactor:1,isMobile:true,hasTouch:true};
  try{
@@ -108,9 +108,9 @@ module.exports=async({origin,username,password,server,admin})=>{
     assert.ok(result.tile>0&&result.poster>=result.tile&&result.full>0&&result.visibleCards>0);
     assert.ok(sync>0&&images>0,'missing native requests');
     assert.ok(result.mount>0&&result.tile>=result.mount,'missing full home mount metric');
-    assert.equal(fast,0,'speculative proposal request during Home');
+    if(variant==='clean')assert.equal(fast,0,'speculative proposal request during Home');
     assert.equal(firstRevisionHint,warm,'unexpected first revision hint');
-    const measured={...result,fastRequests:fast,syncRequests:sync,imageRequests:images,firstRevisionHint};
+    const measured={...result,apiToTile:result.tile-result.api,apiToPoster:result.poster-result.api,fastRequests:fast,syncRequests:sync,imageRequests:images,firstRevisionHint};
     // Outside timed interval: confirm durable persistence before the second document.
     if(!warm)assert.equal(await page.evaluate(()=>window.MisioFlixSyncUnitedNow()),true);
     return measured;
@@ -121,7 +121,7 @@ module.exports=async({origin,username,password,server,admin})=>{
    const context=await browser.newContext({...mobile,storageState:session});
    try{samples.push(await measurePage(context));warmSamples.push(await measurePage(context,true));}finally{await context.close();}
   }
-  const mediansOf=rows=>Object.fromEntries(['api','mount','tile','poster','full','imageRequests','syncRequests'].map(key=>[key,rows.map(x=>x[key]).sort((a,b)=>a-b)[1]]));
-  console.log('MF_CLEAN_FULL_HOME '+JSON.stringify({current:samples[1],samples,medians:mediansOf(samples),warmSamples,warmMedians:mediansOf(warmSamples),cpuThrottle:4,width:390,height:844,latencySeconds:0.04,downloadMbps:5,fixtureRows:24,physicalPhone:false,controlDefinition:'three paired cold and warm document loads; warm uses the same browser context with verified persisted catalogue'}));
+  const mediansOf=rows=>Object.fromEntries(['api','mount','tile','poster','full','apiToTile','apiToPoster','imageRequests','syncRequests'].map(key=>[key,rows.map(x=>x[key]).sort((a,b)=>a-b)[1]]));
+  console.log('MF_CLEAN_FULL_HOME '+JSON.stringify({variant,current:samples[1],samples,medians:mediansOf(samples),warmSamples,warmMedians:mediansOf(warmSamples),cpuThrottle:4,width:390,height:844,latencySeconds:0.04,downloadMbps:5,fixtureRows:24,physicalPhone:false,controlDefinition:'three paired cold and warm document loads; warm uses the same browser context with verified persisted catalogue'}));
  }finally{await browser.close();}
 };

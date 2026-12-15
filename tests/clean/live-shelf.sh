@@ -20,7 +20,7 @@ for lib in A B; do
   done
 done
 mkdir -p "$work/config/plugins/MisioFlix_0.4.279.0" "$work/config/plugins/configurations"
-cp src/Jellyfin.Plugin.MisioFlix/bin/Release/net10.0/Jellyfin.Plugin.MisioFlix.dll "$work/config/plugins/MisioFlix_0.4.279.0/"
+cp "${MF_LIVE_PLUGIN_DLL:-src/Jellyfin.Plugin.MisioFlix/bin/Release/net10.0/Jellyfin.Plugin.MisioFlix.dll}" "$work/config/plugins/MisioFlix_0.4.279.0/"
 # Jellyfin normally resolves its own assemblies, including SQLite.
 cat > "$work/config/plugins/configurations/Jellyfin.Plugin.MisioFlix.xml" <<'XML'
 <?xml version="1.0" encoding="utf-8"?>

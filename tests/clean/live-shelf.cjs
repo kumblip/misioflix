@@ -56,6 +56,17 @@ function verifyTitles(state,allowed,forbidden=[]){
  const genre='genre:'+JSON.stringify([['drama'],false,true,[],[]]);
  const custom='custom:'+'c'.repeat(32);
  const definition={key:custom,name:'MF Own',kinds:['movie'],status:'all',genres:{and:['drama'],or:[],not:[]},sort:'latest',ranges:{}};
+ // Compare both complete plugin builds before mutations and extra collection tests.
+ // No community-rating migration or Clean-only endpoints in the reference arm.
+ if(process.env.MF_LIVE_BENCHMARK_ONLY==='1'){
+  const variant=process.env.MF_LIVE_VARIANT;assert.ok(['reference','clean'].includes(variant));
+  await post('/MisioFlix/api/home/preferences',{action:'genre-layout',genres:['Drama'],order:[genre,custom],customCarousels:[definition]},admin.token);
+  const prefs=(await req('/MisioFlix/api/home/preferences',{token:admin.token})).data;
+  assert.deepEqual(prefs.genreOrder,[genre,custom]);assert.deepEqual(prefs.customCarousels,[definition]);
+  let idle=0;await wait('benchmark library scan idle',async()=>{const tasks=(await req('/ScheduledTasks',{token:admin.token})).data;const scan=tasks.find(t=>t.Key==='RefreshLibrary'||t.Name==='Scan Media Library');assert.ok(scan);idle=scan.State==='Idle'?idle+1:0;return idle>=3;},60000);
+  const prepared=await sync(admin,server,null,{fresh:true,label:'comparison-'+variant});verifyTitles(prepared.state,['A','B']);assert.equal(prepared.state.entries.size,24);
+  await require('./live-home.cjs')({origin,username,password,server,admin,variant});return;
+ }
  await post('/MisioFlix/api/home/preferences',{action:'genre-layout',genres:['Drama'],order:[genre,custom],customCarousels:[{...definition,sort:'community',ranges:{community_rating:[9,10]}}]},admin.token);
  const preferencesPath='/MisioFlix/api/home/preferences';
  const savedPreferences=await req(preferencesPath,{token:admin.token});
