@@ -1,6 +1,6 @@
 # MisioFlix — zmiany
 
-## Gałąź robocza (bez nowego wydania)
+## 0.4.282.0 — uporządkowanie i optymalizacja
 
 - Włączono automatyczny build gałęzi `4.168-ulepszanie` i testy C#.
 - Usunięto identyczny duplikat testu menu 209/210.
@@ -20,7 +20,7 @@
 - Zabezpieczono odczyty połączenia MAL i dialog OAuth przed opóźnioną odpowiedzią po zmianie sesji oraz przed nadpisaniem nowszego żądania przez starsze. Rozpoznawanie sesji obejmuje serwer, użytkownika i token. Bez zmian w ręcznym zapisie listy MAL.
 - Personalizacja wyglądu dołącza do już rozpoczętego odczytu `/home/preferences` przez Home w tej samej sesji i montażu. Po zakończeniu nie ma wspólnego cache; ręczne odświeżanie i zapis zachowują własne żądania. Klucz sesji wyglądu uwzględnia serwer.
 - Moduł MAL nie planuje skanów DOM, odczytów aktywnego wznowienia, impulsów archiwum ani odświeżania lokalnego podsumowania w ukrytej karcie lub podczas odtwarzania. Po powrocie wykonuje pełną aktualizację widocznych danych, bez zmian w ręcznym zapisie MAL.
-- Numeracja wydania pozostaje bez zmian.
+- Wydanie testowe zmian z gałęzi `4.168-ulepszanie`, bez zmiany ABI, identyfikatora wtyczki i formatu danych.
 
 ## 0.4.281.0 — punkt wyjścia
 
