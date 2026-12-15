@@ -17,7 +17,7 @@ class Access268(unittest.TestCase):
   self.assertLess(b.index("return job.data;"),b.index("/catalog/startup/validate"))
   for term in ("access?.allowed===true", "accessMatchesRegistry", "access.malAccount===previous.malAccount", "identity!==registryIdentity()"):
    self.assertIn(term,b)
-  self.assertIn("Promise.allSettled([librariesReadyPromise,proposalsReady])",HOME)
+  self.assertIn("Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady])",HOME)
  def test_disk_snapshot_requires_current_revision(self):
   self.assertIn("saved.revision===String(lib.catalogRevision||'')",HOME)
   self.assertIn("saved.languageRevision===access.languageRevision",HOME)

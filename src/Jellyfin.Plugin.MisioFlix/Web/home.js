@@ -14,7 +14,7 @@
   const RANDOM_LIMIT = 5;
   // Adaptive speculation only: never change the visible render window, card
   // styling, priority reads or the bilateral minimum data buffer.
-  const adaptiveMetrics={longTasks:0,slowPaints:0,slowReads:0,dataConstrained:0,posterDeferred:0,warmupDeferred:0,longFrames:0,railConstrained:0,railResumed:0,cpuHoldActivations:0,cpuHoldExtendedMs:0,posterSrcAssignments:0,posterPoolInvalidated:0};
+  const adaptiveMetrics={longTasks:0,slowPaints:0,slowReads:0,dataConstrained:0,posterDeferred:0,warmupDeferred:0,startupSyncDeferred:0,startupSyncSkipped:0,longFrames:0,railConstrained:0,railResumed:0,cpuHoldActivations:0,cpuHoldExtendedMs:0,posterSrcAssignments:0,posterPoolInvalidated:0};
   let adaptiveCpuUntil=0,adaptiveNetUntil=0,adaptiveLastLong=-Infinity,adaptiveObserver=null,adaptiveFrameObserver=null;
   function extendCpuHold(now,ms){const before=Math.max(now,adaptiveCpuUntil),until=Math.max(before,now+ms);if(until>before){if(adaptiveCpuUntil<=now)adaptiveMetrics.cpuHoldActivations++;adaptiveMetrics.cpuHoldExtendedMs+=until-before;adaptiveCpuUntil=until;}}
   function adaptiveNoteCpu(duration,kind='longtask'){
@@ -580,16 +580,30 @@
     }).finally(()=>{if(controller)watchIndexControls.delete(controller);if(watchIndexPending===pending)watchIndexPending=null;});
     watchIndexPending=pending;return pending;
   }
+  // Shared admission gate for optional Home reads only. Explicit filters and
+  // fresh access checks never wait here. A deadline must not override busy UI.
+  function homeBackgroundBusy(){
+    return adaptiveDelay()>0||Date.now()<catalogInteractionUntil||Date.now()<nativePlayUntil||
+      !!activeSearch||homePreferencesBusy||recommendationCardInFlight.size>0||recommendationCardQueue.length>0||
+      !!watchIndexPending||!!recommendationWatchPending||!!startupCatalogJob?.running||
+      (recommendationInitialized&&!recommendationCatalogReady)||
+      [...rows.values(),...recommendationRows.values()].some(row=>row.busy||row.retainedRefreshBusy);
+  }
+  let watchWarmupJob=null;
   function scheduleWatchWarmup(serial){
     const identity=registryIdentity();if(!identity||navigator.connection?.saveData)return;
-    let attempts=0;
+    if(watchWarmupJob?.serial===serial&&watchWarmupJob.identity===identity)return;
+    const job={serial,identity,attempts:0};watchWarmupJob=job;
+    const finish=()=>{if(watchWarmupJob===job)watchWarmupJob=null;};
     const run=()=>{
-      if(!isCurrent(serial)||identity!==registryIdentity()||document.hidden||navigator.connection?.saveData||!homeRoot?.isConnected||watchIndexFresh()||watchIndexPending)return;
-      const hold=adaptiveDelay();if(hold>0){adaptiveMetrics.warmupDeferred++;if(++attempts<10)setTimeout(run,Math.max(500,hold+20));return;}
-      if(Date.now()<catalogInteractionUntil||Date.now()<nativePlayUntil||recommendationCardInFlight.size||[...rows.values(),...recommendationRows.values()].some(row=>row.busy)){
-        if(++attempts<10)setTimeout(run,500);return;
+      if(watchWarmupJob!==job)return;
+      if(!isCurrent(serial)||identity!==registryIdentity()||document.hidden||navigator.connection?.saveData||!homeRoot?.isConnected||globalThis.window?.MisioFlixPlayerActive?.()||watchIndexFresh()||watchIndexPending){finish();return;}
+      if(homeBackgroundBusy()){
+        adaptiveMetrics.warmupDeferred++;
+        if(++job.attempts<10)setTimeout(run,Math.max(500,adaptiveDelay()+20));else finish();
+        return;
       }
-      watchIndexMetrics.warmed++;if(typeof refreshRecommendationWatchStatuses==='function')void refreshRecommendationWatchStatuses(true);else void readWatchIndex('/home/recommendation-watch-status').catch(()=>{});
+      finish();watchIndexMetrics.warmed++;if(typeof refreshRecommendationWatchStatuses==='function')void refreshRecommendationWatchStatuses(true);else void readWatchIndex('/home/recommendation-watch-status').catch(()=>{});
     };
     setTimeout(run,600);
   }
@@ -4934,8 +4948,8 @@
   function startHomeAccess(serial){
     const previous=retainedStartup,identity=registryIdentity(),scope=catalogFullKey('proposals');
     if(!retainableStartup(previous,identity,scope))return null;
-    const entry={previous,identity,scope,serial,promise:null};
-    entry.promise=verifyStartupAccess(previous,identity).then(answer=>{entry.answer=answer;return answer;});
+    const entry={previous,identity,scope,serial,promise:null,controller:new AbortController()};
+    entry.promise=verifyStartupAccess(previous,identity,entry.controller.signal).then(answer=>{entry.answer=answer;return answer;});
     // Consumer may disappear before the promise is joined by proposals.
     entry.promise.catch(()=>{});homeAccessPending=entry;return entry;
   }
@@ -4984,7 +4998,7 @@
   const HOME_SHELF_BYTES=8*1024*1024; // bounded retained loaded pages; no navigation/idle eviction
   const retainedShelves=new Map();let retainedShelfBytes=0;
   function dropRetainedShelf(id){const old=retainedShelves.get(id);if(old){retainedShelfBytes-=old.bytes;retainedShelves.delete(id);}}
-  function clearRetainedHome(){if(retainedStartup)clearRecommendationCardCache();retainedStartup=null;retainedOrder=null;retainedView=null;homeAccessPending=null;retainedShelfAccess=null;retainedShelves.clear();retainedShelfBytes=0;}
+  function clearRetainedHome(){if(retainedStartup)clearRecommendationCardCache();retainedStartup=null;retainedOrder=null;retainedView=null;homeAccessPending?.controller?.abort();homeAccessPending=null;retainedShelfAccess=null;retainedShelves.clear();retainedShelfBytes=0;}
   function retainableStartup(job,identity,scope,now=Date.now()){
     return !!identity&&!!scope&&job?.identity===identity&&job.scope===scope&&!!job.rows&&!!job.data&&job.profileBound===true&&Number.isFinite(job.validatedAt);
   }
@@ -5347,13 +5361,16 @@
     job.scheduled=true;
     const started=Date.now();
     const run=async()=>{
-      if(!startupAlive(job))return;
-      // Do not compete with the first visible batch or a user who is scrolling.
-      if(Date.now()-started<6000&&(recommendationCardInFlight.size||recommendationCardQueue.length||[...rows.values()].some(row=>row.busy)||watchIndexPending||Date.now()<catalogInteractionUntil||adaptiveDelay()>0)){
-        job.timer=setTimeout(run,350);return;
-      }
+      if(!startupAlive(job)||navigator.connection?.saveData){job.scheduled=false;return;}
       if(activeSearch){job.scheduled=false;return;}
-      if(navigator.connection?.saveData)return;
+      // Wait for foreground work and the optional watch warmup. If Home stays
+      // busy, abandon this speculative attempt rather than forcing a scan.
+      if(homeBackgroundBusy()){
+        adaptiveMetrics.startupSyncDeferred++;
+        if(Date.now()-started>=30000){job.scheduled=false;adaptiveMetrics.startupSyncSkipped++;return;}
+        job.timer=setTimeout(run,Math.max(500,adaptiveDelay()+20));return;
+      }
+      job.running=true;
       try{
         if(!job.rows&&!job.malVersions){const local=await request('/home/startup-mal','GET',undefined,5000,job.controller.signal);if(!startupAlive(job))return;acceptStartupMal(job,local);}
         const input={knownMalAccount:job.malAccount,knownMal:job.malVersions};
@@ -5406,6 +5423,7 @@
         job.syncAt=Date.now();job.checkedMutation=mutation;
         if(job.rows&&input.recheckCatalog){job.fullAt=job.syncAt;job.recheck=false;}
       }catch{/* Preserve the last complete projection. Explicit retry/next entry still works. */}
+      finally{job.running=false;}
     };
     job.timer=setTimeout(run,800);
   }
@@ -6440,7 +6458,7 @@
       void Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady]).then(()=>{
         if(isCurrent(serial)&&homePreferencesReady)scheduleCatalogWarmup(serial);
       });
-      void Promise.allSettled([librariesReadyPromise,proposalsReady]).then(()=>{
+      void Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady]).then(()=>{
         if(isCurrent(serial)&&homePreferencesReady){startupMountComplete=serial;scheduleWatchWarmup(serial);scheduleStartupSync(serial);}
       });
     }finally{mounting=false;}
@@ -6448,7 +6466,7 @@
   function unmountHome(){
     if(homeRoot)rememberHomeView();
     homePositionPending=null;if(homePositionFrame)cancelAnimationFrame(homePositionFrame);homePositionFrame=0;
-    cancelStartupSync(true);homeAccessPending=null;retainedShelfAccess=null;
+    cancelStartupSync(true);homeAccessPending?.controller?.abort();homeAccessPending=null;retainedShelfAccess=null;watchWarmupJob=null;
     if(startupWatchlist?.cache&&watchlistCache===startupWatchlist.cache&&(!watchlistCache.ids||watchlistCache.promise))watchlistCache=null;
     finishStartupWatchlist(startupWatchlist);
     clearWatchlistRemove();closeLegend();

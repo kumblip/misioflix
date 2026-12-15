@@ -5,6 +5,7 @@
 - Mniej wywołań stronicowanego API przy aktualnej weryfikacji dostępu i prywatnym katalogu startowym (800 zamiast 400).
 - Jeden odczyt FileInfo na kandydata NFO zamiast osobnego File.Exists; aktualność pliku i kolejność kandydatów zachowane.
 - Rozdzielone pomiary zapytań profilu, uprawnień, weryfikacji NFO oraz rzeczywistego parsowania XML. Bez przebudowy cache lub pełnego zimnego startu.
+- Priorytet pierwszych karuzel i przewijania: opcjonalny refresh nie wymusza skanowania po 6 s, rozgrzewka statusów i refresh nie startują równocześnie, porzucone zapytanie dostępu jest anulowane.
 
 ## 0.4.285.0 — podłączenie aktywnego katalogu startowego
 
