@@ -163,6 +163,21 @@ function verifyTitles(state,allowed,forbidden=[]){
  await req(shelf(a,10),{token:limited.token,accept:[409]});
  const restrictedProposal=await req(proposalCards([permitted,forbidden]),{token:limited.token});assert.deepEqual(restrictedProposal.data.map(x=>compact(x.id)),[permitted]);
  console.log('MF_CLEAN_PROPOSAL_AUTH '+JSON.stringify({requested:2,returned:restrictedProposal.data.length,forbiddenDenied:true}));
+ // Native ID lookups must not expose metadata even outside the United UI.
+ const mixedIds=[permitted,forbidden].join(',');
+ for(const endpoint of ['overlays','language-flags','local-watch?summaryOnly=true','local-watch?summaryOnly=false']){
+  const path='/MisioFlix/api/'+endpoint+(endpoint.includes('?')?'&':'?')+'ids='+mixedIds;
+  const reply=await req(path,{token:limited.token});
+  assert.deepEqual(reply.data.map(x=>compact(x.id)),[permitted],endpoint+' native visibility');
+ }
+ const status=(await req('/MisioFlix/api/home/recommendation-watch-status?ids='+mixedIds,{token:limited.token})).data;
+ assert.deepEqual(Object.keys(status).map(compact),[permitted]);
+ await req('/MisioFlix/api/item/'+permitted+'/rating',{token:limited.token});
+ await req('/MisioFlix/api/item/'+forbidden+'/rating',{token:limited.token,accept:[403]});
+ await post('/MisioFlix/api/item/'+forbidden+'/rating',{rating:7},limited.token,[403]);
+ await post('/MisioFlix/api/home/watchlist/'+forbidden,{planned:true},limited.token,[401,403]);
+ await req('/MisioFlix/api/item/'+forbidden,{token:limited.token,accept:[401,403,404]});
+ console.log('MF_CLEAN_NATIVE_VISIBILITY '+JSON.stringify({overlays:true,flags:true,localWatch:true,watchStatus:true,ratingRead:true,ratingWrite:true,watchlistWrite:true,details:true}));
  console.log('MF_CLEAN_LIVE_SHELF '+JSON.stringify({results,restrictedDenied:true,fullRows:initial.state.entries.size}));
  // Create collections only after ordinary movie pages were checked: their
  // existing collection badges deliberately require the normal fallback.

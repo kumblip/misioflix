@@ -340,6 +340,7 @@ public sealed partial class MisioFlixCatalogService
                 // The GUID originates from the already-authorized /Items result.
                 var originalItem = _library.GetItemById(guid);
                 if (originalItem is null) { if(united is not null)UnitedSourceTrace.Current?.Invalidate(); continue; }
+                if(targetItem.HasValue&&united is null&&!NativeItemVisible(userId,originalItem))continue;
                 // Resolve membership through Jellyfin's own physical library mapping, never
                 // the display name or a guessed path. These IDs also scope genre proposals.
                 var libraryIds = _library.GetCollectionFolders(originalItem)
@@ -1138,7 +1139,7 @@ public sealed partial class MisioFlixCatalogService
         var candidates=new List<(MisioFlixWatchHistoryService.RatingOffer Offer,Guid Target,bool Anime)>();
         foreach(var offer in pending) {
             cancel.ThrowIfCancellationRequested();
-            if(_library.GetItemById(offer.RootId) is not BaseItem root)continue;
+            if(_library.GetItemById(offer.RootId) is not BaseItem root||!NativeItemVisible(userId,root))continue;
             var anime=AnimeSourceForItem(_library,root).Length!=0;
             var season=offer.TargetId!=offer.RootId;
             // Never send an anime to Jellyfin's local score, even without MAL ID.
@@ -1146,7 +1147,7 @@ public sealed partial class MisioFlixCatalogService
             if(anime && !season && root is MediaBrowser.Controller.Entities.TV.Series)continue;
             var target=offer.TargetId;
             if(season) {
-                if(_library.GetItemById(target) is not MediaBrowser.Controller.Entities.TV.Season local || local.SeriesId!=offer.RootId)continue;
+                if(_library.GetItemById(target) is not MediaBrowser.Controller.Entities.TV.Season local || local.SeriesId!=offer.RootId||!NativeItemVisible(userId,local))continue;
                 // A missing season identity is not permission to edit the root's MAL entry.
                 if(ReadNfo(local.Path,"Season",requireMalId:true)?.MalId is not >0)continue;
             }
@@ -1207,7 +1208,7 @@ public sealed partial class MisioFlixCatalogService
                 if(!Guid.TryParse(Text(Get(row,"Id")),out var id)||!allowed.Contains(id)||!seen.Add(id)||
                     !roots.TryGetValue(id,out var history)||history.LastPlayed is not DateTimeOffset date)continue;
                 var type=Text(Get(row,"Type"));if(type is not ("Movie" or "Series"))continue;
-                if(_library.GetItemById(id) is not BaseItem local)continue;
+                if(_library.GetItemById(id) is not BaseItem local||!NativeItemVisible(userId,local))continue;
                 var memberships=CollectionLibraryIds(_library,local).ToArray();
                 var libs=memberships.Where(visible.Contains).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 var anime=AnimeSourceForLibraryMembership(memberships,local.Path).Length != 0;
@@ -1285,7 +1286,7 @@ public sealed partial class MisioFlixCatalogService
         {
             cancel.ThrowIfCancellationRequested();
             if (!Guid.TryParse(Text(Get(item, "Id")), out var id) || !allowed.Contains(id) || found.ContainsKey(id)) continue;
-            if (_library.GetItemById(id) is not BaseItem media) continue;
+            if (_library.GetItemById(id) is not BaseItem media||!NativeItemVisible(userId,media)) continue;
             var memberships = CollectionLibraryIds(_library, media).ToArray();
             // Enforce the parent membership independently of the query string.
             if (!memberships.Contains(libraryId.ToString("N"), StringComparer.OrdinalIgnoreCase)) continue;
@@ -1364,7 +1365,7 @@ public sealed partial class MisioFlixCatalogService
                 cancel.ThrowIfCancellationRequested();
                 if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||!requested.Contains(id))continue;
                 if(Text(Get(item,"Type")) is not ("Movie" or "Series" or "Season"))continue;
-                if(_library.GetItemById(id) is not BaseItem local)continue;
+                if(_library.GetItemById(id) is not BaseItem local||united is null&&!NativeItemVisible(userId,local))continue;
                 summaryItems[id]=(local,_history.ReadSearchSummary(userGuid,local));
             }
             var missing=summaryItems.Where(x=>x.Value.Summary is null).Select(x=>x.Key).ToArray();
@@ -1389,7 +1390,7 @@ public sealed partial class MisioFlixCatalogService
             cancel.ThrowIfCancellationRequested();
             var indexed=summaryItems.GetValueOrDefault(id);
             var local = summaryOnly?indexed.Item:_library.GetItemById(id);
-            if (local is null) continue;
+            if (local is null||united is null&&!summaryOnly&&!NativeItemVisible(userId,local)) continue;
             var rootId = local switch
             {
                 MediaBrowser.Controller.Entities.TV.Episode watchEpisode => watchEpisode.SeriesId,
@@ -1585,7 +1586,7 @@ public sealed partial class MisioFlixCatalogService
         void Project(JsonElement item, Guid id)
         {
             var local = _library.GetItemById(id);
-            if (local is null) return;
+            if (local is null||united is null&&requestedIds is not null&&!NativeItemVisible(userId,local)) return;
             var type = Text(Get(item, "Type"));
             if (type != "Movie" && type != "Series") return;
             var key = id.ToString("N");
@@ -1686,7 +1687,7 @@ public sealed partial class MisioFlixCatalogService
         {
             if (!Guid.TryParse(Text(Get(item,"Id")), out var id) || !allowedIds.Contains(id)) continue;
             var libItem = _library.GetItemById(id);
-            if (libItem is null) continue;
+            if (libItem is null||!NativeItemVisible(userId,libItem)) continue;
             var type = Text(Get(item,"Type"));
             if (type is "Movie" or "Series") mediaIds.Add(id);
             var anime = AnimeSourceForItem(_library, libItem).Length > 0;
@@ -1863,7 +1864,7 @@ public sealed partial class MisioFlixCatalogService
         var requestedSet = requested.ToHashSet();
         foreach (var item in found.EnumerateArray())
         {
-            if (!Guid.TryParse(Text(Get(item, "Id")), out var id) || !requestedSet.Contains(id)) continue;
+            if (!Guid.TryParse(Text(Get(item, "Id")), out var id) || !requestedSet.Contains(id)||!NativeItemVisible(userId,_library.GetItemById(id))) continue;
             var type = Text(Get(item, "Type"));
             if (type is not ("Movie" or "Episode" or "Video" or "Series" or "Season")) continue;
             var key = id.ToString("N");
@@ -2212,7 +2213,7 @@ public sealed partial class MisioFlixCatalogService
             using var page=await GetJsonAsync(origin,$"Items?UserId={Uri.EscapeDataString(userId)}&Ids={Uri.EscapeDataString(string.Join(',',candidates.Keys.Select(id=>id.ToString("N"))))}&EnableUserData=true&Limit={batch.Length}",auth,cancel).ConfigureAwait(false);
             var items=Get(page.RootElement,"Items");if(items.ValueKind!=JsonValueKind.Array)continue;
             foreach(var item in items.EnumerateArray()) {
-                if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||!candidates.TryGetValue(id,out var candidate))continue;
+                if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||!candidates.TryGetValue(id,out var candidate)||!NativeItemVisible(userId,_library.GetItemById(id)))continue;
                 var entry=ToResumeItem(item,isNextUp:true);
                 if(entry is null||!Guid.TryParse(entry.catalog_id,out var parent)||parent!=candidate.Catalog)continue;
                 entry.position_ticks=candidate.Position;entry.next_up=candidate.Position<=0;
@@ -2261,6 +2262,7 @@ public sealed partial class MisioFlixCatalogService
         bool hide, CancellationToken cancel)
     {
         var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
+        if(!NativeItemVisible(userId,_library.GetItemById(catalogId)))throw new UnauthorizedAccessException("Item is not accessible to this user");
         // Verify the exact target through Jellyfin's user-scoped API, without a
         // costly full catalogue scan on every dismissal or restoration.
         using (var result = await GetJsonAsync(origin,
@@ -2301,6 +2303,7 @@ public sealed partial class MisioFlixCatalogService
         Guid resumeId, CancellationToken cancel)
     {
         var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
+        if(!NativeItemVisible(userId,_library.GetItemById(resumeId))||!NativeItemVisible(userId,_library.GetItemById(catalogId)))throw new UnauthorizedAccessException("Item not accessible");
         using var verified = await GetJsonAsync(origin,
             $"Items?UserId={Uri.EscapeDataString(userId)}&Ids={resumeId:N}&EnableUserData=true&Limit=1",
             auth, cancel).ConfigureAwait(false);
@@ -2486,6 +2489,13 @@ public sealed partial class MisioFlixCatalogService
     // One authorized media item, not a scan of every anime in the user's library.
     // Jellyfin returns compact (N) GUIDs from Items, while ASP.NET binds the same
     // values to canonical (D) Guids. Always compare the parsed value, not strings.
+    // Native ID-filtered queries can bypass library visibility. Reuse Jellyfin's
+    // own standalone access policy, including parental/tag and folder checks.
+    // Do not cache permissions or repeat this check over a United projection.
+    private bool NativeItemVisible(string userId, BaseItem? item)
+        => item is not null && Guid.TryParse(userId,out var uid) &&
+            _users.GetUserById(uid) is { } user && item.IsVisibleStandalone(user);
+
     private static bool SameGuid(string? value, Guid id) =>
         Guid.TryParse(value, out var parsed) && parsed == id;
 
@@ -2514,6 +2524,7 @@ public sealed partial class MisioFlixCatalogService
             throw new UnauthorizedAccessException("Pozycja nie jest dostępna dla użytkownika");
         var type = Text(Get(found, "Type"));
         var local = _library.GetItemById(itemId);
+        if(!NativeItemVisible(userId,local)||seasonId.HasValue&&!NativeItemVisible(userId,_library.GetItemById(catalogId)))throw new UnauthorizedAccessException("Pozycja nie jest dostępna dla użytkownika");
         if (seasonId.HasValue)
         {
             if (type != "Season" || local is not MediaBrowser.Controller.Entities.TV.Season season || season.SeriesId != catalogId ||
@@ -2548,7 +2559,7 @@ public sealed partial class MisioFlixCatalogService
         if (found.ValueKind != JsonValueKind.Object)
             throw new UnauthorizedAccessException("Media not accessible");
         var local = _library.GetItemById(itemId);
-        if (local is null) throw new UnauthorizedAccessException("Media not accessible");
+        if (local is null||!NativeItemVisible(userId,local)) throw new UnauthorizedAccessException("Media not accessible");
         var eligible = AnimeSourceForItem(_library, local).Length == 0;
         return (origin, auth, userId, eligible, PersonalRating(found));
     }
