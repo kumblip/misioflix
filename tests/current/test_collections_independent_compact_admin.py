@@ -25,7 +25,9 @@ class CollectionsAdmin(unittest.TestCase):
  def test_admin_sections_are_compact_without_losing_edit(self):
   self.assertIn('max-width:1080px',ADMIN)
   self.assertIn("const box=el('details');box.className='mf-lib-entry'",ADMIN)
-  self.assertIn('source.open=true',ADMIN)
+  self.assertIn("role.addEventListener('change'",ADMIN)
+  self.assertIn("input.addEventListener('input'",ADMIN)
+  self.assertIn('Paths:row.paths,JellyfinPaths:row.livePaths',ADMIN)
   self.assertIn('mf-config-help',ADMIN)
   self.assertNotIn('mf-carousel-layout-panel',ADMIN)
   self.assertIn('mf-library-save',ADMIN)

@@ -41,22 +41,19 @@ class SeasonsAndLibraryProposals(unittest.TestCase):
             self.assertIn(key,SERVICE)
         for key in ('Biblioteki Jellyfina','Odczytane NFO','seasonsScanned','missingSeasonCount','completeScan'):
             self.assertIn(key.lower(), PAGE.lower())
-    def test_proposals_default_all_including_future(self):
+    def test_personal_genres_and_custom_library_filters(self):
+        # Old global configuration still round-trips; actual rules are user-scoped.
         self.assertIn('AllLibraries { get; set; } = true',CONFIG)
-        self.assertIn('List<string> LibraryIds',CONFIG)  # legacy compatibility
+        self.assertIn('List<string> LibraryIds',CONFIG)
         self.assertIn('List<string> ExcludedLibraryIds',CONFIG)
-        self.assertIn('allLibraries = x?.AllLibraries != false',ROUTER)
-        self.assertIn('libraryIds = (x?.LibraryIds',ROUTER)  # legacy compatibility
-        self.assertIn('excludedLibraryIds = (x?.ExcludedLibraryIds',ROUTER)
+        self.assertNotIn('api/home/recommendation-genres',ROUTER)
         self.assertIn('library_ids = libraryIds', CATALOG)
         self.assertIn('GetCollectionFolders(originalItem)',CATALOG)
-        self.assertIn('preset.allLibraries===false?new Set(preset.libraryIds)',HOME)  # legacy conversion
-        self.assertIn('preset.excludedLibraryIds.length',HOME)
-        self.assertIn('item.library_ids.every(id=>excluded.has(compactId(id)))',HOME)
-        self.assertIn('item.library_ids.some',HOME)
+        self.assertIn('allLibraries:true,libraryIds:[],excludedLibraryIds:[]',HOME)
+        self.assertIn('allLibraries!==true||!Array.isArray(libraryIds)||libraryIds.length',HOME)
+        self.assertIn('if(def.libraries?.length&&!item.library_ids?.some(v=>def.libraries.includes(compactId(v))))return false;',HOME)
         self.assertIn('Library/VirtualFolders',PAGE)
-        self.assertIn('Nowe biblioteki zawsze otrzymują TAK',PAGE)
-        self.assertIn('ExcludedLibraryIds:[...new Set',PAGE)
-        self.assertIn('AllLibraries:true,LibraryIds:[]',PAGE)  # new sets never use legacy allowlist
+        self.assertNotIn('cfg.RecommendationSets=',PAGE)
+        self.assertIn("action:'genre-layout'",HOME)
 
 if __name__ == '__main__':unittest.main()

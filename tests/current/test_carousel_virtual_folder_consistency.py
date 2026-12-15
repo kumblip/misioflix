@@ -7,9 +7,9 @@ SERVICE=(ROOT/'src/Jellyfin.Plugin.MisioFlix/Services/MisioFlixCatalogService.cs
 class CarouselVirtualFolders(unittest.TestCase):
     def test_all_virtual_folders_are_listed_without_type_or_role_filter(self):
         self.assertIn("kind:String(lib.CollectionType||'mixed')", CONFIG)
-        self.assertIn('libraries.filter(x=>normalizedId(x.ItemId)).map(x=>{', CONFIG)
+        self.assertIn('rows=libraries.filter(lib=>normalizedId(lib.ItemId)).map(lib=>{', CONFIG)
         self.assertNotIn("||role.startsWith('anime_')",CONFIG)
-        self.assertIn('const id=normalizedId(x.ItemId),entry=mapping.get(id)', CONFIG)
+        self.assertIn('const id=normalizedId(lib.ItemId),saved=prior.get(id)', CONFIG)
     def test_same_authenticated_shelf_query_for_every_role(self):
         section=SERVICE.split('public async Task<HomeShelfResponse> ReadHomeShelfAsync(',1)[1].split('public async Task<HomeShelfResponse> ReadHomeCollectionsAsync(',1)[0]
         self.assertIn('GetHomeLibrariesAsync(origin, auth, userId, cancel)',section)

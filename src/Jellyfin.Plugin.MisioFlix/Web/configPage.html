@@ -327,7 +327,7 @@
    const panel=view.querySelector('#mf-diagnostics-panel');
    if(!panel || typeof panel.querySelector!=='function')return {activate(){}};
    const status=panel.querySelector('#mf-diag-status'), tbody=panel.querySelector('#mf-diag-metrics'), cache=panel.querySelector('#mf-diag-cache');
-   const names={catalog:'Katalog',shelf:'Biblioteka',shelves:'Biblioteki (batch)',recommendationCards:'Karty propozycji',recommendationGenres:'Gatunki',resume:'Oglądaj dalej',libraries:'Lista bibliotek',collections:'Kolekcje',recommendations:'Przygotowanie propozycji',carouselRender:'Renderowanie karuzeli',filterChange:'Zmiana filtra',playHandoff:'Play / Resume'};
+   const names={catalog:'Katalog',shelf:'Biblioteka',shelves:'Biblioteki (batch)',recommendationCards:'Karty propozycji',resume:'Oglądaj dalej',libraries:'Lista bibliotek',collections:'Kolekcje',recommendations:'Przygotowanie propozycji',carouselRender:'Renderowanie karuzeli',filterChange:'Zmiana filtra',playHandoff:'Play / Resume'};
    const buttons=[...panel.querySelectorAll('button')];
    let active=null, startupIssue=null;
    const getApi=()=>typeof ApiClient!=='undefined'&&ApiClient?ApiClient:window.ApiClient||window.ConnectionManager?.getApiClient?.();

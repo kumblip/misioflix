@@ -19,7 +19,10 @@ class Diagnostics141(unittest.TestCase):
         code=(ROOT/'Services/ScriptInjection.cs').read_text()
         self.assertLess(code.index('assets/diagnostics.js'),code.index('assets/home.js'))
         code=(ROOT/'Controllers/MisioFlixController.cs').read_text()
-        self.assertEqual(code.count('[MisioFlixMeasure('),36)
+        self.assertEqual(code.count('[MisioFlixMeasure('),33)
+        for retired in ('carouselLayout','recommendationGenres','recommendationOptions'):
+            self.assertNotIn(f'[MisioFlixMeasure("{retired}")]',code)
+            self.assertNotIn(f'"{retired}"',(ROOT/'Services/MisioFlixDiagnostics.cs').read_text())
         self.assertIn('[HttpPost("api/catalog/startup/validate")]', code)
         self.assertIn('[MisioFlixMeasure("finishFacts")]',code)
         self.assertIn('"diagnostics.js" => ("Web.diagnostics.js"',code)
