@@ -194,7 +194,23 @@
   function styleNode(){if(!style){style=el('style');style.id='mf-appearance-rules';document.head.append(style);}return style;}
   function apply(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('appearance.apply');try{const v=currentView();lastView=v;styleNode().textContent=Object.keys(CATS).map(c=>cssFor(v,c,settings(state,v,c))).concat(cssFor(v,'library',settings(state,v,'library'),false,true)).join('\n');window.dispatchEvent(new Event('misioflix-appearance-changed'));}finally{mfPerfEnd243?.();}}
   async function req(a,payload){const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);try{const r=await fetch('/MisioFlix/api/home/preferences',{method:payload?'POST':'GET',cache:'no-store',headers:{Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-appearance", Version="0.4.240", Token="${a.token.replace(/["\r\n]/g,'')}"`,...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{}),signal:controller.signal});if(!r.ok)throw Error('HTTP '+r.status);return await r.json();}finally{clearTimeout(timeout);}}
-  async function sync(force=false){const a=account(),key=a?.key||'';if(key!==session){editor?.close();session=key;state=fresh();ready=false;loading=null;failedAt=0;apply();}else if(lastView!==currentView())apply();if(!a||ready&&!force)return ready;if(loading)return loading;if(!force&&Date.now()-failedAt<10000)return false;const job=req(a).then(data=>{if(account()?.key!==key)return false;state=normalize(data.appearance);ready=true;apply();return true;}).catch(()=>{failedAt=Date.now();return false;}).finally(()=>{if(loading===job)loading=null;});loading=job;return job;}
+  async function sync(force=false){
+    const a=account(),key=a?.key||'';
+    if(key!==session){editor?.close();session=key;state=fresh();ready=false;loading=null;failedAt=0;apply();}
+    else if(lastView!==currentView())apply();
+    if(!a||ready&&!force)return ready;
+    if(loading)return loading;
+    if(!force&&Date.now()-failedAt<10000)return false;
+    const job=req(a).then(data=>{
+      if(loading!==job||session!==key||account()?.key!==key)return false;
+      const next=normalize(data.appearance),changed=canonical(next)!==canonical(state);
+      state=next;ready=true;
+      if(changed||lastView!==currentView())apply();
+      return true;
+    }).catch(()=>{if(loading===job&&session===key&&account()?.key===key)failedAt=Date.now();return false;})
+      .finally(()=>{if(loading===job)loading=null;});
+    loading=job;return job;
+  }
   async function save(next){const a=account();if(!a||a.key!==session)throw Error('Zmieniono profil');const payload=normalize(next);const data=await req(a,{action:'appearance',appearance:payload});if(account()?.key!==a.key)throw Error('Zmieniono profil');const verified=normalize(data.appearance);if(canonical(verified)!==canonical(payload))throw Error('Serwer nie potwierdził zapisu');state=verified;ready=true;apply();}
   function sampleData(i){const image=[...document.querySelectorAll('.mf-home-0412 .mf-home-cover')][i%2];return {title:i%2?'Przykładowy serial':'Przykładowe anime',type:'Series',anime:!(i%2),year:2024,seasons:2,episodes:24,userRating:8,malRating:9,memberCollectionCount:3,genres:['Akcja','Fantasy','Komedia','Dramat','Magia'],description:'Przykładowy opis produkcji. Zobacz, jak zmienia się tekst, wielkość oznaczeń oraz proporcje plakatu.',previewImage:image?.src,flags:i%2?{pl:'both',en:'audio'}:{pl:'audio',en:'subtitles'},roundState:i%2?'rewatching':'watched',pending:!(i%2),full:i%2?'1×':'2×',rewatch:i%2?'':'1↻'};}
   // Native Jellyfin owns the real card DOM. Use a read-only representative
@@ -310,6 +326,16 @@
     render();const ro=new ResizeObserver(entries=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('appearance.ResizeObserver.1',entries);try{if(!overlay.isConnected){ro.disconnect();return;}refreshPreview();}finally{mfPerfEnd243?.();}});ro.observe(preview);header.querySelector('button').focus();
   }
   window.MisioFlixAppearance={open};
-  function start(){apply();void sync();window.addEventListener('resize',()=>{if(lastView!==currentView())apply();});window.addEventListener('hashchange',()=>{editor?.close();void sync();});window.addEventListener('pageshow',()=>void sync());setInterval(()=>void sync(),2500);}
+  function start(){
+    // sync applies the initial defaults itself, even before authentication.
+    void sync();
+    window.addEventListener('resize',()=>{if(lastView!==currentView())apply();});
+    window.addEventListener('hashchange',()=>{editor?.close();void sync();});
+    window.addEventListener('pageshow',()=>void sync());
+    // Retain the account-change fallback for Jellyfin's SPA, but do not
+    // retry preference reads from an invisible tab. Resume immediately.
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)void sync();});
+    setInterval(()=>{if(!document.hidden)void sync();},2500);
+  }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
 })();

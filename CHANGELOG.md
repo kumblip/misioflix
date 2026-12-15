@@ -15,6 +15,7 @@
 - Usunięto dwa martwe edytory globalnych karuzel z panelu administratora, ich style, trzy nieużywane endpointy oraz dwa testy wycofanych edytorów. Zachowano działające preferencje per użytkownik, własne karuzele i role/ścieżki bibliotek. Stare właściwości konfiguracji pozostają wyłącznie do bezstratnego odczytu i zapisu dawnych konfiguracji/kopii.
 - Uproszczono zwykłe karuzele gatunkowe: usunięto martwe reguły globalnych list bibliotek z obiektów i pętli filtrowania. Zachowano dokładny zapis kluczy preferencji, istniejące filtry językowe i aktywny filtr bibliotek własnych karuzel.
 - Ograniczono obserwator i cykliczne próby natywnej paginacji do widocznego widoku biblioteki. Home, odtwarzacz i ukryta karta przeglądarki nie planują tych odczytów DOM; zachowano odzyskiwanie po opóźnionym montażu React i nawigacji.
+- Personalizacja nie generuje dwukrotnie domyślnego CSS przy starcie ani ponownie po odczycie identycznych preferencji. W ukrytej karcie nie ponawia cyklicznie odczytu; sprawdza profil przy powrocie. Odpowiedzi wcześniejszych odczytów, także po zmianie A/B/A, nie mogą nadpisać bieżącego wyglądu.
 - Numeracja wydania pozostaje bez zmian.
 
 ## 0.4.281.0 — punkt wyjścia
