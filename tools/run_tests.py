@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Run only maintained MisioFlix tests under tests/current.
 
-Historical test files under tests/ are preserved for reference; many assert
-literal versions 0.4.6-0.4.11 and must not be used to validate later releases.
-Add new tests to tests/current; workflows remain unchanged.
+Legacy tests outside tests/current are not executed here. Review their
+coverage before retiring them. C# tests run separately via WatchRounds.csproj.
+Add maintained Python and Node tests to tests/current.
 """
 from pathlib import Path
 import subprocess

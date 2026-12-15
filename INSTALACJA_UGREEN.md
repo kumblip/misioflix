@@ -1,50 +1,21 @@
-# Instalacja po pomyślnej kompilacji — UGREEN DXP4800 Plus, Jellyfin 12.4
+# Instalacja, aktualizacja i odzyskiwanie — Jellyfin 12.4
 
-**Nie instaluj ZIP-a ze źródłami z tej wiadomości bez zbudowanej DLL.**
+## Instalacja i aktualizacja
 
-1. Zrób kopię konfiguracji Jellyfin i zanotuj istniejący sposób uruchomienia.
-2. W Docker → Container → Jellyfin → Basic Information → Volume Mapping znajdź
-   **hostowy katalog** połączony z **`/config` wewnątrz Jellyfin**.
-   To ważne: lokalizacja na NAS-ie nie musi być `/volume1/docker/jellyfin/config`.
-3. W hostowym katalogu konfiguracji utwórz:
-   `plugins/MisioFlix_0.4.0/`.
-4. Umieść tam z *paczki skompilowanej* pliki:
-   `Jellyfin.Plugin.MisioFlix.dll` i `meta.json`.
-   Pozostaw wszystkie inne wtyczki i ustawienia bez zmian.
-5. W Docker uruchom ponownie **wyłącznie kontener Jellyfin**.
-6. Wejdź w Jellyfin Dashboard → Plugins i sprawdź status MisioFlix.
-7. Sprawdź `http://kumadlaneko:8096/MisioFlix/api/health`.
-8. Otwórz `http://kumadlaneko:8096/web/index.html`, odśwież bez cache (Ctrl+F5),
-   zaloguj się i sprawdź przycisk misioflix (prawy dolny róg).
-9. Otwórz obie wyszukiwarki. Katalog może być pusty, dopóki nie dodasz bibliotek
-   do Jellyfin. Gatunki anime pochodzą z plików NFO, a pozostałe z Jellyfin.
-10. Przetestuj oryginalny odtwarzacz i powrót do katalogu na jednym tytule,
-    zanim udostępnisz to pozostałym użytkownikom.
+1. Zabezpiecz konfigurację i dane Jellyfin, w tym dane MisioFlixa. Na UGREEN z Dockerem sprawdź rzeczywiste mapowanie woluminu `/config`; nie zakładaj konkretnej ścieżki hosta.
+2. Używaj wydania zgodnego z Jellyfin 12.4, opublikowanego w [repozytorium MisioFlix](https://github.com/kumblip/misioflix/releases). Manifest katalogu wtyczek: https://raw.githubusercontent.com/kumblip/misioflix/main/manifest.json.
+3. Aktualizację najlepiej zlecić z ustawień MisioFlixa, gdzie kopia zapasowa poprzedza instalację. Przy ręcznej instalacji lub instalacji poza panelem wykonaj własną zweryfikowaną kopię — wtyczka nie przechwytuje takich operacji.
+4. Przy ręcznej instalacji użyj zbudowanego ZIP-a zawierającego `Jellyfin.Plugin.MisioFlix.dll` i `meta.json`; zachowaj układ wersjonowanych katalogów wtyczek Jellyfin. Nie nadpisuj innych wtyczek ani katalogów danych.
+5. Uruchom ponownie tylko Jellyfin. Sprawdź w panelu administratora wersję wtyczki, stronę główną, biblioteki z ograniczonym dostępem, wyszukiwanie, MAL i natywne odtwarzanie.
 
-**Uwaga o NFO:** Jellyfin musi wewnątrz swego kontenera widzieć
-`/media/raid/animelektor` jako istniejącą ścieżkę do odczytu.
-Według wcześniejszej konfiguracji Twój Jellyfin już ma odczyt `/volume1/media`
-zamontowany jako `/media/raid`. Wtyczka sama nie zakłada nowego woluminu.
+Ścieżki bibliotek anime mają być dostępne wewnątrz kontenera Jellyfin. Ustaw role i ścieżki bibliotek w panelu MisioFlixa; nie twórz dodatkowego portu ani serwera.
 
-## Nie ruszamy projektów
+## Kopie i przywracanie
 
-- Jellyfin: `:8096` — pozostaje jedynym docelowym adresem użytkownika.
-- misioflix 0.2 `:8097`: stare testowe rozwiązanie, może zostać do porównania.
-- misioflix Bridge 0.3 `:8098`: wersja eksperymentalna, nie jest potrzebna wtyczce.
+- Panel administratora „Kopie zapasowe MisioFlix” umożliwia tworzenie, pobranie i zaplanowanie przywrócenia kopii. Kopia zawiera dane MisioFlixa, konfigurację, oceny Jellyfin i bieżące archiwum MAL, nie pełną bazę Jellyfin ani multimedia.
+- Przed przywróceniem użyj zgodnej wersji źródłowej kopii. Przywrócenie planuje się w panelu, a wykonuje podczas następnego restartu Jellyfin. Nie kasuj ręcznie danych, aby wymusić odtworzenie.
+- Kopie zawierają prywatne dane i tokeny MAL, nie są przeznaczone do publicznego udostępniania. Zabezpiecz je również poza NAS-em.
+- Archiwum MAL służy do odczytu i pobierania danych; nie importuj jego JSON-ów do MAL ani do katalogu wtyczek. Zapis listy MAL tylko po świadomym zatwierdzeniu użytkownika.
+- W razie problemu z uruchomieniem zatrzymaj Jellyfin, wyłącz lub odłóż poza katalog wtyczek wyłącznie wadliwą wersję MisioFlix, przywróć zgodną zweryfikowaną wersję, uruchom ponownie i sprawdź logi. Nie usuwaj katalogu danych, bibliotek, NFO ani innych wtyczek.
 
-## Cofnięcie zmian
-
-Jeżeli Jellyfin nie startuje po instalacji:
-
-1. W Docker zatrzymaj **tylko Jellyfin**.
-2. Z folderu `/config/plugins` (ścieżka hosta ustalona w kroku 2) **przenieś**
-   `MisioFlix_0.4.0` poza katalog `plugins` lub zmień nazwę tak, aby nie była
-   rozpoznawana jako wtyczka.
-3. Uruchom ponownie Jellyfin. Jego oryginalny `index.html` nigdy nie był modyfikowany.
-4. Nie usuwaj innych katalogów `plugins`, NFO ani zawartości bibliotek.
-
-## Ograniczenia etapu 0.4
-
-Ten etap to kontrolowany test mechanizmu osadzania i własnego katalogu.
-Automatyczne zastąpienie wszystkich standardowych kart i zgodność aplikacji
-Jellyfin Mobile/Media Player to kolejne etapy — nie deklarujemy ich jako gotowych.
+Opis mechanizmu kopii: [changelog 0.4.187.0](CHANGELOG_v0.4.187_BACKUPY.md). Historyczne instrukcje są w [Git](https://github.com/kumblip/misioflix/tree/a30f4852e8d4daab3abd5ec4f7cc6a02e4f73f66).

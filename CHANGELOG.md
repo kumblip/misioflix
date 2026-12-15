@@ -1,0 +1,14 @@
+# MisioFlix — zmiany
+
+## Gałąź robocza (bez nowego wydania)
+
+- Włączono automatyczny build gałęzi `4.168-ulepszanie` i testy C#.
+- Usunięto identyczny duplikat testu menu 209/210.
+- Usunięto historyczne instrukcje, nieaktualne skrypty jednorazowe i potwierdzone duplikaty testów. Przywrócono do aktywnego CI cztery regresje manifestu wydawniczego.
+- Brak zmian w kodzie produkcyjnym i numeracji wydania.
+
+## 0.4.281.0 — punkt wyjścia
+
+Wydanie przywraca kod 0.4.268.0 z nowym numerem wersji. Szczegóły: [0.4.268.0](CHANGELOG_v0.4.268.md). Informacje o mechanizmie kopii: [0.4.187.0](CHANGELOG_v0.4.187_BACKUPY.md).
+
+Pełne historyczne changelogi i instrukcje instalacji są nadal dostępne w [archiwalnym drzewie Git](https://github.com/kumblip/misioflix/tree/a30f4852e8d4daab3abd5ec4f7cc6a02e4f73f66), historii commitów, tagach i [opublikowanych wydaniach](https://github.com/kumblip/misioflix/releases). Nie usunięto żadnego wydania ani tagu.

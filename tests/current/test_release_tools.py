@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 import zipfile
 
-SCRIPT = Path(__file__).resolve().parents[1] / 'tools' / 'update_manifest.py'
+SCRIPT = Path(__file__).resolve().parents[2] / 'tools' / 'update_manifest.py'
 spec = importlib.util.spec_from_file_location('misioflix_manifest_update', SCRIPT)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)

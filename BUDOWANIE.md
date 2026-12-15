@@ -4,7 +4,7 @@
 
 1. Wypakuj ZIP z poprawką. Na aktualnej gałęzi `main` repozytorium MisioFlix nadpisz wszystkie pliki z paczki, zachowując ścieżki, także ukryty katalog `.github/workflows/`.
 2. Zatwierdź i wyślij wszystkie pliki razem w jednym commicie na `main`. Nie przesyłaj samego ZIP-a jako pliku do repozytorium — GitHub nie rozpakowuje go do źródeł. Numer `meta.json` i wersje w `.csproj` muszą być zgodne.
-3. GitHub Actions automatycznie uruchomi „MisioFlix - opublikuj wydanie dla Jellyfin”. Nie trzeba ręcznie wpisywać `PUBLIKUJ`. Workflow build nadal wykonuje niezależny build kontrolny.
+3. GitHub Actions automatycznie uruchomi „MisioFlix - opublikuj wydanie dla Jellyfin”. Nie trzeba ręcznie wpisywać `PUBLIKUJ`. Workflow build nadal wykonuje niezależny build kontrolny. Na gałęzi roboczej `4.168-ulepszanie` push uruchamia wyłącznie build, testy i artefakt, nie publikację. Nie scalaj zmian do `main` bez zgody właściciela.
 4. Gdy testy i kompilacja przejdą, pojawi się GitHub Release `v<version>` z ZIP-em instalacyjnym, MD5 i SHA-256. Workflow uzupełni manifest repozytorium Jellyfin.
 5. W razie błędu sprawdź log Actions. Możesz ponowić nieudany workflow lub uruchomić go ręcznie dla `main` z `PUBLIKUJ`. Ponowienie nie zwiększa wersji i nie nadpisuje istniejących wydań. Jeśli release już powstał, ale zapis manifestu się nie udał, ponowienie spróbuje użyć jego oryginalnej paczki. Szkic release lub manifest bez tagu wymaga ręcznego sprawdzenia.
 
