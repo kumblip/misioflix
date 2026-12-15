@@ -26,9 +26,10 @@ module.exports=async({origin,username,password,server,admin,a,b,list,genre,custo
  verifyTitles(old.state,['A','B']);verifyTitles(oldPrivate.state,['A'],['B']);
  assert.equal(old.reply.data.diskPersisted,true);assert.equal(oldPrivate.reply.data.diskPersisted,true);
  assert.equal(old.state.entries.get(scored).row.card.userRating,8);assert.equal(oldPrivate.state.entries.get(scored).row.card.userRating,6);
+ const plugins=path.join(work,'config','plugins'),oldDir=path.join(plugins,'MisioFlix_'+before),newDir=path.join(plugins,'MisioFlix_'+after);
+ let newState,newPrivateState,changedPrefs,changedPlans,changedPrivatePlans;
  const install=async()=>{
   execFileSync('docker',['stop','mf-clean-live'],{stdio:'inherit'});
-  const plugins=path.join(work,'config','plugins'),oldDir=path.join(plugins,'MisioFlix_'+before),newDir=path.join(plugins,'MisioFlix_'+after);
   assert.ok(fs.existsSync(oldDir));assert.ok(!fs.existsSync(newDir));
   // Preserve previous binary outside the plugin loader; do not touch config,
   // profiles, database, cache, media or browser storage.
@@ -53,7 +54,46 @@ module.exports=async({origin,username,password,server,admin,a,b,list,genre,custo
   for(const [state,score,id] of [[next.state,8,planned],[nextPrivate.state,6,privatePlanned]]){
    assert.equal(state.entries.get(scored).row.card.userRating,score);assert.ok(state.entries.get(id).row.plannedAt);
   }
+  // Make new changes on the candidate: rollback must not merely restore an
+  // old backup that loses everything done after the upgrade.
+  await post(prefs,{action:'genre-layout',genres:['Drama'],order:[genre,custom],customCarousels:[{...definition,name:'MF Own after upgrade'}]},admin.token);
+  changedPrefs=(await req(prefs,{token:admin.token})).data;
+  assert.equal(changedPrefs.customCarousels[0].name,'MF Own after upgrade');
+  await post(rating(scored),{rating:9},admin.token);
+  await post(rating(scored),{rating:7},limited.token);
+  await post(watch+'/'+planned,{planned:false},admin.token);
+  await post(watch+'/'+privatePlanned,{planned:false},limited.token);
+  await post(watch+'/'+privatePlanned,{planned:true},admin.token);
+  await post(watch+'/'+planned,{planned:true},limited.token);
+  changedPlans=(await req(watch,{token:admin.token})).data;changedPrivatePlans=(await req(watch,{token:limited.token})).data;
+  assert.deepEqual(Object.keys(changedPlans).map(compact),[privatePlanned]);assert.deepEqual(Object.keys(changedPrivatePlans).map(compact),[planned]);
+  newState=(await sync(admin,server,next.state,{label:'candidate-changed-admin'})).state;
+  newPrivateState=(await sync(limited,server,nextPrivate.state,{label:'candidate-changed-limited'})).state;
+  assert.equal(newState.entries.get(scored).row.card.userRating,9);assert.equal(newPrivateState.entries.get(scored).row.card.userRating,7);
   console.log('MF_CLEAN_UPGRADE_DATA '+JSON.stringify({before,after,sameServer:true,sameUsers:true,preferences:true,legacySortMigrated:true,ratings:true,watchlists:true,isolated:true,adminRows:next.state.entries.size,limitedRows:nextPrivate.state.entries.size,adminMode:next.reply.data.mode,limitedMode:nextPrivate.reply.data.mode}));
  };
- await require('./live-home.cjs')({origin,username,password,server,admin,variant:'reference',upgrade:{before,after,install}});
+ const rollback=async()=>{
+  assert.ok(newState&&newPrivateState);
+  execFileSync('docker',['stop','mf-clean-live'],{stdio:'inherit'});
+  fs.renameSync(newDir,path.join(work,'candidate-plugin'));
+  fs.renameSync(path.join(work,'previous-plugin'),oldDir);
+  execFileSync('docker',['start','mf-clean-live'],{stdio:'inherit'});
+  await wait('reference reloaded on same server',async()=>{const h=(await req('/MisioFlix/api/health',{token:admin.token})).data;return h?.enabled&&h.version===before;});
+  assert.equal(compact((await req('/System/Info/Public')).data.Id),server);
+  assert.equal(compact((await req('/Users/Me',{token:admin.token})).data.Id),admin.id);
+  assert.equal(compact((await req('/Users/Me',{token:limited.token})).data.Id),limited.id);
+  assert.deepEqual((await req(prefs,{token:admin.token})).data,changedPrefs);
+  assert.deepEqual((await req(prefs,{token:limited.token})).data,privatePrefs);
+  assert.deepEqual((await req(watch,{token:admin.token})).data,changedPlans);
+  assert.deepEqual((await req(watch,{token:limited.token})).data,changedPrivatePlans);
+  assert.equal((await req(rating(scored),{token:admin.token})).data.rating,9);
+  assert.equal((await req(rating(scored),{token:limited.token})).data.rating,7);
+  const back=await sync(admin,server,newState,{label:'rollback-admin'}),backPrivate=await sync(limited,server,newPrivateState,{label:'rollback-limited'});
+  verifyTitles(back.state,['A','B']);verifyTitles(backPrivate.state,['A'],['B']);
+  for(const [state,score,id] of [[back.state,9,privatePlanned],[backPrivate.state,7,planned]]){
+   assert.equal(state.entries.get(scored).row.card.userRating,score);assert.ok(state.entries.get(id).row.plannedAt);
+  }
+  console.log('MF_CLEAN_ROLLBACK_DATA '+JSON.stringify({from:after,to:before,sameServer:true,sameUsers:true,postUpgradeWritesRetained:true,ratings:true,watchlists:true,preferences:true,isolatedCatalogue:true,adminRows:back.state.entries.size,limitedRows:backPrivate.state.entries.size,adminMode:back.reply.data.mode,limitedMode:backPrivate.reply.data.mode}));
+ };
+ await require('./live-home.cjs')({origin,username,password,server,admin,variant:'reference',upgrade:{before,after,install,rollback}});
 };

@@ -33,7 +33,7 @@ module.exports=async({origin,username,password,server,admin,variant='clean',upgr
   await loginContext.close();
   // storageState contains cookies/localStorage, not IndexedDB. A fresh
   // context is a new cold browser cache, but the server catalogue exists.
-  async function measurePage(context,warm=false){
+  async function measurePage(context,warm=false,assetVersion=null){
    const page=await context.newPage();
    try{
     const cdp=await context.newCDPSession(page);
@@ -88,7 +88,7 @@ module.exports=async({origin,username,password,server,admin,variant='clean',upgr
     });
     const response=await page.goto(origin+'/web/index.html#/home',{waitUntil:'domcontentloaded',timeout:60000});
     assert.ok(response?.ok());const html=await response.text();assert.ok(html.includes('data-misioflix="home"'),'native HTML lacks plugin injection');
-    if(upgrade)assert.ok(html.includes('home.js?v='+(warm?upgrade.after:upgrade.before)),'wrong injected asset version');
+    if(upgrade)assert.ok(html.includes('home.js?v='+(assetVersion|| (warm?upgrade.after:upgrade.before))),'wrong injected asset version');
     await page.locator('#mf-home-recommendations .mf-home-card').first().waitFor({state:'visible',timeout:120000});
     // Native resume/hero can push proposals below the initial viewport.
     // The test measures actual first rail at its visible scroll position.
@@ -112,11 +112,11 @@ module.exports=async({origin,username,password,server,admin,variant='clean',upgr
     assert.ok(result.tile>0&&result.poster>=result.tile&&result.full>0&&result.visibleCards>0);
     assert.ok(sync>0&&images>0,'missing native requests');
     assert.ok(result.mount>0&&result.tile>=result.mount,'missing full home mount metric');
-    if(variant==='clean'||upgrade&&warm)assert.equal(fast,0,'speculative proposal request during Home');
+    if(variant==='clean'||upgrade&&warm&&assetVersion!==upgrade.before)assert.equal(fast,0,'speculative proposal request during Home');
     assert.equal(firstRevisionHint,warm,'unexpected first revision hint');
     const measured={...result,apiToTile:result.tile-result.api,apiToPoster:result.poster-result.api,fastRequests:fast,syncRequests:sync,imageRequests:images,firstRevisionHint};
     // Outside timed interval: confirm durable persistence before the second document.
-    if(!warm)assert.equal(await page.evaluate(()=>window.MisioFlixSyncUnitedNow()),true);
+    if(!warm||upgrade)assert.equal(await page.evaluate(()=>window.MisioFlixSyncUnitedNow()),true);
     return measured;
    }finally{await page.close();}
   }
@@ -125,6 +125,7 @@ module.exports=async({origin,username,password,server,admin,variant='clean',upgr
    try{
     const before=await measurePage(context);await upgrade.install();const after=await measurePage(context,true);
     console.log('MF_CLEAN_UPGRADE_BROWSER '+JSON.stringify({before:upgrade.before,after:upgrade.after,oldIndexedDBReused:after.firstRevisionHint,newAssets:true,oldPoster:before.poster,newPoster:after.poster}));
+    if(upgrade.rollback){await upgrade.rollback();const back=await measurePage(context,true,upgrade.before);console.log('MF_CLEAN_ROLLBACK_BROWSER '+JSON.stringify({from:upgrade.after,to:upgrade.before,indexedDBReused:back.firstRevisionHint,referenceAssets:true,poster:back.poster}));}
    }finally{await context.close();}
    return;
   }
