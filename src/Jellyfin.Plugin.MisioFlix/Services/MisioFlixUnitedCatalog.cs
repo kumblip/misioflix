@@ -210,6 +210,8 @@ public sealed partial class MisioFlixCatalogService
 
     private async Task<UnitedCatalogProjection> BuildUnitedProjectionAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedInputPages input,CancellationToken ct,Guid? preparingAdministrator=null,bool background=false)
     {
+        var phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();
+        void Phase(string name){input.Time(name,phaseStarted);phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();}
         await EnsureLanguageIndexAsync(ct).ConfigureAwait(false);
         using var trace=new UnitedSourceTrace();
         var sourceEpoch=UnitedSourceClock.Current(scope.Profile);
@@ -222,8 +224,10 @@ public sealed partial class MisioFlixCatalogService
         var connection=await _mal.ReadLocalConnectionAsync(uid,ct).ConfigureAwait(false);var linked=connection.MalUserId??0;
         // Exactly one full media projection. Other queries below obtain only
         // memberships/resume facts; they do not fetch another media catalogue.
+        Phase("unitedProjectionSetup");
         var catalog=await ReadForAuthenticatedUserAsync(caller,ct,carouselFacts:true,united:capture).ConfigureAwait(false);
         if(capture.Profile!=scope.Profile||catalog.items.Count>UnitedCatalogStore.MaxRows)throw new UnauthorizedAccessException("United scope changed");
+        Phase("unitedProjectionMedia");
         var views=capture.Views;var byView=views.ToDictionary(v=>v.id,StringComparer.OrdinalIgnoreCase);
         var source=new Dictionary<string,CatalogItem>(StringComparer.Ordinal);
         foreach(var row in catalog.items)
@@ -285,6 +289,7 @@ public sealed partial class MisioFlixCatalogService
             }
             foreach(var id in direct){if(!shelfScopes.TryGetValue(id,out var list))shelfScopes[id]=list=new();list.Add(view.id);}
         }
+        Phase("unitedProjectionShelves");
         var roots=source.Values.Where(x=>x.type is "Movie" or "Series").ToArray();
         // Reconcile MAL plans using the exact same freshly authorized media pool.
         // A failed import must not publish a supposedly complete watchlist.
@@ -298,16 +303,21 @@ public sealed partial class MisioFlixCatalogService
         {
             beforeSources=afterImport;before=afterImport.Stamp();coldBefore=UnitedColdStamp(uid,afterImport);
         }
+        Phase("unitedProjectionImport");
         var historyEpoch=UnitedSourceClock.Current(scope.Profile);
         var watchlist=_history.ReadWatchlist(scope.Profile);
         var historyRoots=_history.ReadPlaybackRoots(scope.Profile);
         var factsCatalog=catalog with { items=source.Values.Where(x=>x.type!="BoxSet"&&Text(Get(capture.Native[Guid.Parse(x.id)],"Type"))!="Folder").Select(x=>x.CopyForFacts()).ToList() };
         var factsResponse=JsonSerializer.SerializeToElement(await ReadCarouselFactsAsync(caller,ct,factsCatalog,capture,watchlist,historyRoots).ConfigureAwait(false));
         var facts=Get(factsResponse,"items").EnumerateArray().ToDictionary(x=>Text(Get(x,"id")),x=>x,StringComparer.Ordinal);
+        Phase("unitedProjectionFacts");
         var resume=input.Resume??await ReadResumeAsync(origin,auth,uid,ct).ConfigureAwait(false);input.Resume=null;
+        Phase("unitedProjectionResume");
         var watch=await ReadRecommendationWatchStatusesAsync(caller,ct,united:capture,sharedResume:resume).ConfigureAwait(false);
+        Phase("unitedProjectionWatch");
         var localWatch=(await ReadLocalWatchStatusesAsync(caller,"",ct,includeNative:true,summaryOnly:true,united:capture).ConfigureAwait(false)).ToDictionary(x=>x.id,StringComparer.Ordinal);
         if(historyEpoch!=UnitedSourceClock.Current(scope.Profile))throw new InvalidOperationException("United private generation changed during projection");
+        Phase("unitedProjectionLocalWatch");
         var flags=_languageIndex;
         // Existing exact badge calculation, once for the authorized roots. Keep
         // collection relationships separate from native collection item counts.
@@ -324,7 +334,9 @@ public sealed partial class MisioFlixCatalogService
             containing[row.id]=ids;
             foreach(var id in ids){if(!collectionMembers.TryGetValue(id,out var list))collectionMembers[id]=list=new();list.Add(row.id);}
         }
+        Phase("unitedProjectionRelations");
         var badges=await ReadCollectionMembershipAsync(origin,auth,uid,roots.Select(x=>Guid.Parse(x.id)),ct,memberships).ConfigureAwait(false);
+        Phase("unitedProjectionBadges");
         var pending=await ReadPendingMalAsync(caller,false,ct,capture).ConfigureAwait(false);
         var pendingRows=pending.items.Where(r=>source.ContainsKey(r.id.ToString("N"))&&source.ContainsKey(r.scopeId.ToString("N"))).ToArray();
         pending=pending with {items=pendingRows,count=pendingRows.Length};
@@ -335,6 +347,7 @@ public sealed partial class MisioFlixCatalogService
             if(entry.season.HasValue)foreach(var season in source.Values.Where(x=>x.type=="Season"&&x.parent_series_id==entry.catalog_id&&x.season_number==entry.season))
                 if(localWatch.TryGetValue(season.id,out var seasonState)&&seasonState.round==0)localWatch[season.id]=seasonState with {watchStatus="started"};
         }
+        Phase("unitedProjectionPending");
         var rows=new List<JsonElement>(source.Count);
         foreach(var row in source.Values)
         {
@@ -378,6 +391,7 @@ public sealed partial class MisioFlixCatalogService
             }
             rows.Add(JsonSerializer.SerializeToElement(node));
         }
+        Phase("unitedProjectionRows");
         var finalViews=await GetHomeLibrariesAsync(origin,auth,uid,ct).ConfigureAwait(false);
         if(!views.OrderBy(x=>x.id).SequenceEqual(finalViews.OrderBy(x=>x.id))||_mal.LinkedMalAccountId(uid)!=linked||flags.Revision!=catalog.languageRevision||_languageIndex.Revision!=flags.Revision)
             throw new InvalidOperationException("United source generation changed");
@@ -396,6 +410,7 @@ public sealed partial class MisioFlixCatalogService
             libraries=views,legacyLibraries=legacyLibraries.OrderBy(x=>x,StringComparer.Ordinal).ToArray(),
             carouselRules,
             resume=new {items=resume.items.Where(ResumeAllowed).ToArray(),hidden=resume.hidden.Where(ResumeAllowed).ToArray()},mal=StartupMal(uid,united:capture),pendingMal=JsonSerializer.SerializeToElement(pending,new JsonSerializerOptions(JsonSerializerDefaults.Web))});
+        Phase("unitedProjectionFinal");
         var malProof=BuildUnitedMalProof(uid,capture.Archive(_malArchive,uid));
         var malIds=source.Values.Where(x=>x.anime&&x.mal_id is >0).ToDictionary(x=>Guid.Parse(x.id),x=>x.mal_id!.Value);
         var afterSources=CaptureUnitedExternal(uid);
@@ -415,11 +430,13 @@ public sealed partial class MisioFlixCatalogService
         var finalEpoch=UnitedSourceClock.Current(scope.Profile);
         if(sourceEpoch.Active&&(!finalEpoch.Active||sourceEpoch.Shared!=finalEpoch.Shared||sourceEpoch.Native!=finalEpoch.Native||historyEpoch.Profile!=finalEpoch.Profile))throw new InvalidOperationException("United access or private generation changed during projection");
         // An administrator's preparation must NEVER become an authorization proof for the target user's token.
-        return new(scope,header,rows,preparingAdministrator.HasValue||background?null:proof)
+        var projection=new UnitedCatalogProjection(scope,header,rows,preparingAdministrator.HasValue||background?null:proof)
         {
             // A preparation can supply comparison evidence, but only a real
             // user-scoped live verification can promote it to a RAM proof.
             ColdEvidence=SealUnitedColdEvidence(proof,trace,coldBefore,coldAfter,coldPolicyBefore,coldPolicyAfter,memberships,badges,source,capture)
         };
+        Phase("unitedProjectionEvidence");
+        return projection;
     }
 }

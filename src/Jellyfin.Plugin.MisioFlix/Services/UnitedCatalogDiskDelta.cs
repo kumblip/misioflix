@@ -8,15 +8,15 @@ public sealed partial class UnitedCatalogStore
 {
     private static readonly string[] RelationFields={"library_ids","shelf_ids","collection_ids","member_ids"};
     private sealed record DatabaseRelation(string Kind,int Ordinal,string Target);
-    private static (string State,List<DatabaseRelation> Links) SplitRelations(string json)
+    private static List<DatabaseRelation> ExtractRelations(JsonObject row,bool split)
     {
-        var row=JsonNode.Parse(json)!.AsObject();var links=new List<DatabaseRelation>();
+        var links=new List<DatabaseRelation>();
         foreach(var field in RelationFields)if(row[field] is JsonArray ids)
         {
             for(var i=0;i<ids.Count;i++){var target=ids[i]?.GetValue<string>();Require(GuidN(target),"Invalid United relation");links.Add(new(field,i,target!));}
-            row[field]=new JsonArray();
+            if(split)row[field]=new JsonArray();
         }
-        return(CanonicalNode(row),links);
+        return links;
     }
     private static JsonObject RestoreRelations(string json,List<DatabaseRelation>? links)
     {
@@ -41,16 +41,16 @@ public sealed partial class UnitedCatalogStore
         }
         return result;
     }
-    private static void SaveRelations(SqliteConnection db,SqliteTransaction tx,string server,string profile,string item,List<DatabaseRelation> links,List<DatabaseRelation>? before)
+    private static void SaveRelations(SqliteCommand removeRelation,SqliteCommand sharedRelation,SqliteCommand profileRelation,string server,string profile,string item,List<DatabaseRelation> links,List<DatabaseRelation>? before)
     {
         if(before is not null&&before.SequenceEqual(links))return;
         var old=(before??new()).ToDictionary(x=>(x.Kind,x.Ordinal));var next=links.ToDictionary(x=>(x.Kind,x.Ordinal));
-        foreach(var (key,link) in old)if(!next.ContainsKey(key))Execute(db,tx,"DELETE FROM profile_relations WHERE server=$p0 AND profile=$p1 AND item=$p2 AND kind=$p3 AND ordinal=$p4",server,profile,item,link.Kind,link.Ordinal);
+        foreach(var (key,link) in old)if(!next.ContainsKey(key))ExecuteWrite(removeRelation,server,profile,item,link.Kind,link.Ordinal);
         foreach(var (key,link) in next)
         {
             if(old.TryGetValue(key,out var previous)&&previous==link)continue;
-            Execute(db,tx,"INSERT OR IGNORE INTO shared_relations VALUES($p0,$p1,$p2,$p3)",server,item,link.Kind,link.Target);
-            Execute(db,tx,"INSERT INTO profile_relations VALUES($p0,$p1,$p2,$p3,$p4,$p5) ON CONFLICT(server,profile,item,kind,ordinal) DO UPDATE SET target=excluded.target",server,profile,item,link.Kind,link.Ordinal,link.Target);
+            ExecuteWrite(sharedRelation,server,item,link.Kind,link.Target);
+            ExecuteWrite(profileRelation,server,profile,item,link.Kind,link.Ordinal,link.Target);
         }
     }
     private static readonly HashSet<string> LibraryFields=new(StringComparer.Ordinal){"id","name","category","href","animeRole"};

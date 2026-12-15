@@ -317,6 +317,31 @@ internal static class UnitedCatalogFixtures
         Check(second.Mode=="delta"&&second.Changed.Length==1&&Count(path,"SELECT COUNT(*) FROM fixture_writes WHERE kind='personal'")==1&&Count(path,"SELECT COUNT(*) FROM fixture_writes WHERE kind<>'personal'")==0,"one-row durable delta");
         store.ClearBaselines();var third=await store.ExchangeAsync(scope,1,second.Revision,_=>Task.FromResult(Project(3)),default);
         Check(third.Mode=="delta"&&third.Changed.Length==1,"durable delta replay after RAM loss");
+        // Exercise prepared relation deletes, inserts and ordinal replacements,
+        // followed by exact wire-byte recovery from SQLite, with more than one row.
+        var secondLib=Guid.NewGuid().ToString("N");
+        UnitedCatalogProjection Relocated(bool reverse)
+        {
+            var original=Project(3);
+            var header=System.Text.Json.Nodes.JsonNode.Parse(original.Header.GetRawText())!.AsObject();
+            header["libraries"]!.AsArray().Add(new System.Text.Json.Nodes.JsonObject{["id"]=secondLib,["name"]="Other",["category"]="movies"});
+            var rows=original.Rows.Select((entry,i)=>{
+                if(i!=0&&i!=1)return entry;
+                var row=System.Text.Json.Nodes.JsonNode.Parse(entry.GetRawText())!.AsObject();
+                row["library_ids"]=JsonSerializer.SerializeToNode(i==0?(reverse?new[]{secondLib}:new[]{lib,secondLib}):new[]{secondLib});
+                row["shelf_ids"]=JsonSerializer.SerializeToNode(i==0?(reverse?new[]{secondLib}:new[]{lib,secondLib}):new[]{secondLib});
+                return JsonSerializer.SerializeToElement(row);
+            }).ToArray();
+            return new(scope,JsonSerializer.SerializeToElement(header),rows,new Probe());
+        }
+        var expanded=await store.ExchangeAsync(scope,1,third.Revision,_=>Task.FromResult(Relocated(false)),default);
+        var moved=await store.ExchangeAsync(scope,1,expanded.Revision,_=>Task.FromResult(Relocated(true)),default);
+        Check(expanded.Mode=="delta"&&expanded.Changed.Length==2&&moved.Mode=="delta"&&moved.Changed.Length==1,"relation insert and ordinal replacement");
+        Check(Count(path,$"SELECT count(*) FROM profile_relations WHERE profile='{scope.Profile:N}' AND item='{ids[0]}'")==2,"obsolete relation ordinals removed");
+        Check(Count(path,$"SELECT count(*) FROM profile_relations WHERE profile='{scope.Profile:N}' AND item='{ids[0]}' AND target='{secondLib}'")==2,"new relation targets persisted");
+        store.ClearBaselines();
+        var restored=await store.ExchangeAsync(scope,1,moved.Revision,_=>Task.FromResult(Relocated(false)),default);
+        Check(restored.Mode=="delta"&&restored.Changed.Length==1&&restored.Revision==expanded.Revision&&restored.Changed.Single()==expanded.Changed.Single(x=>x.Id==ids[0]),"exact durable relation round trip");
         var archive=Path.Combine(directory,"mal-entry-fixtures");Directory.CreateDirectory(archive);
         var at=DateTimeOffset.UtcNow;var later=at.AddSeconds(1);var row=JsonSerializer.SerializeToElement(new{node=new{id=12},list_status=new{status="completed",score=9}});
         File.WriteAllText(Path.Combine(archive,MalArchiveEntryDisk.Name(12)),JsonSerializer.Serialize(new MalArchiveEntryDisk.Entry(42,12,at,later,row)));

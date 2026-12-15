@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
 module.exports=async({origin,username,password,server,admin,a,b,list,genre,custom,definition,req,post,wait,login,sync,verifyTitles,compact,limitedName,health})=>{
- const before='0.4.279.0',after='0.4.280.0',work=process.env.MF_LIVE_WORK,archive=process.env.MF_LIVE_UPGRADE_ZIP;
+ const before='0.4.280.0',after='0.4.281.0',work=process.env.MF_LIVE_WORK,archive=process.env.MF_LIVE_UPGRADE_ZIP;
  assert.equal(health.version,before);assert.ok(work&&archive&&fs.existsSync(archive));
  const prefs='/MisioFlix/api/home/preferences',watch='/MisioFlix/api/home/watchlist';
  const rating=id=>'/MisioFlix/api/item/'+id+'/rating';

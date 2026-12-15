@@ -58,13 +58,13 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: Build both complete plugins
         run: |
-          git worktree add --detach "$RUNNER_TEMP/mf-reference" 368a194f74fa792cea4ff9bb551a48d507b85681
+          git worktree add --detach "$RUNNER_TEMP/mf-reference" c098a0f640b6f0ac8e9f527f1e023ca260ddbb65
           dotnet build "$RUNNER_TEMP/mf-reference/src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj" --configuration Release
           dotnet build src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj --configuration Release
       - name: Full Home reference versus United Clean
         run: |
           export MF_LIVE_BENCHMARK_ONLY=1
-          MF_LIVE_VARIANT=reference MF_LIVE_PLUGIN_VERSION=0.4.279.0 MF_LIVE_PLUGIN_DLL="$RUNNER_TEMP/mf-reference/src/Jellyfin.Plugin.MisioFlix/bin/Release/net10.0/Jellyfin.Plugin.MisioFlix.dll" bash tests/clean/live-shelf.sh | tee "$RUNNER_TEMP/mf-reference.log"
+          MF_LIVE_VARIANT=reference MF_LIVE_PLUGIN_VERSION=0.4.280.0 MF_LIVE_PLUGIN_DLL="$RUNNER_TEMP/mf-reference/src/Jellyfin.Plugin.MisioFlix/bin/Release/net10.0/Jellyfin.Plugin.MisioFlix.dll" bash tests/clean/live-shelf.sh | tee "$RUNNER_TEMP/mf-reference.log"
           docker rm -f mf-clean-live
           MF_LIVE_VARIANT=clean bash tests/clean/live-shelf.sh | tee "$RUNNER_TEMP/mf-clean.log"
           node tests/clean/full-comparison.cjs "$RUNNER_TEMP/mf-reference.log" "$RUNNER_TEMP/mf-clean.log"
@@ -98,7 +98,7 @@ jobs:
         run: |
           dotnet publish src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj --configuration Release --output build/publish
           python3 tools/package.py
-          zip="dist/MisioFlix_0.4.280.0_JF12.4.zip"
+          zip="dist/MisioFlix_0.4.281.0_JF12.4.zip"
           test "$(cat "$zip.md5")" = "$(md5sum "$zip" | cut -d ' ' -f1)"
           test "$(cat "$zip.sha256")" = "$(sha256sum "$zip" | cut -d ' ' -f1)"
           cp manifest.json "$RUNNER_TEMP/mf-candidate-manifest.json"
@@ -106,16 +106,16 @@ jobs:
           git diff --exit-code -- manifest.json
       - name: Build previously published source
         run: |
-          git worktree add --detach "$RUNNER_TEMP/mf-upgrade-reference" 368a194f74fa792cea4ff9bb551a48d507b85681
+          git worktree add --detach "$RUNNER_TEMP/mf-upgrade-reference" c098a0f640b6f0ac8e9f527f1e023ca260ddbb65
           dotnet build "$RUNNER_TEMP/mf-upgrade-reference/src/Jellyfin.Plugin.MisioFlix/Jellyfin.Plugin.MisioFlix.csproj" --configuration Release
       - name: Upgrade same installation from candidate archive
         run: |
-          MF_LIVE_PLUGIN_VERSION=0.4.279.0 MF_LIVE_PLUGIN_DLL="$RUNNER_TEMP/mf-upgrade-reference/src/Jellyfin.Plugin.MisioFlix/bin/Release/net10.0/Jellyfin.Plugin.MisioFlix.dll" MF_LIVE_UPGRADE_ZIP="$PWD/dist/MisioFlix_0.4.280.0_JF12.4.zip" bash tests/clean/live-shelf.sh
+          MF_LIVE_PLUGIN_VERSION=0.4.280.0 MF_LIVE_PLUGIN_DLL="$RUNNER_TEMP/mf-upgrade-reference/src/Jellyfin.Plugin.MisioFlix/bin/Release/net10.0/Jellyfin.Plugin.MisioFlix.dll" MF_LIVE_UPGRADE_ZIP="$PWD/dist/MisioFlix_0.4.281.0_JF12.4.zip" bash tests/clean/live-shelf.sh
       - name: Retain verified candidate (Actions artifact, not release)
         uses: actions/upload-artifact@v4
         with:
-          name: MisioFlix-0.4.280.0-tested-candidate
-          path: dist/MisioFlix_0.4.280.0_JF12.4.zip*
+          name: MisioFlix-0.4.281.0-tested-candidate
+          path: dist/MisioFlix_0.4.281.0_JF12.4.zip*
           if-no-files-found: error
           retention-days: 14
       - name: Container log on failure

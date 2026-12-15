@@ -20,12 +20,12 @@ public sealed partial class UnitedCatalogStore
     {"id","serverId","type","title","year","format","description","genres","hasPrimary","malId"};
     private static readonly HashSet<string> TechnicalFactFields=new(StringComparer.Ordinal)
     {"id","type","title","year","parent_series_id","community_rating","duration_minutes"};
-    private static (string Technical,string Personal) SplitRow(string json)
+    private static (string Technical,string Personal,List<DatabaseRelation> Links) SplitRow(string json)
     {
         var personal=JsonNode.Parse(json)!.AsObject();var technical=new JsonObject();
         static void Move(JsonObject from,JsonObject to,IEnumerable<string> names)
         {
-            foreach(var name in names)if(from.TryGetPropertyValue(name,out var value)){to[name]=value?.DeepClone();from.Remove(name);}
+            foreach(var name in names)if(from.TryGetPropertyValue(name,out var value)){from.Remove(name);to[name]=value;}
         }
         Move(personal,technical,TechnicalFields);
         if(personal["facts"] is JsonObject facts){var shared=new JsonObject();Move(facts,shared,TechnicalFactFields);technical["facts"]=shared;}
@@ -36,7 +36,9 @@ public sealed partial class UnitedCatalogStore
             {var shared=new JsonObject();Move(variant,shared,TechnicalCardFields);sharedVariants[key]=shared;}
             if(sharedVariants.Count>0)technical["cardVariants"]=sharedVariants;
         }
-        return (Canonical(JsonSerializer.SerializeToElement(technical)),Canonical(JsonSerializer.SerializeToElement(personal)));
+        // Split relations on the same JSON tree; do not serialize, parse and canonicalize personal data twice.
+        var links=ExtractRelations(personal,true);
+        return (Canonical(JsonSerializer.SerializeToElement(technical)),Canonical(JsonSerializer.SerializeToElement(personal)),links);
     }
     private static string JoinRow(string shared,JsonObject row)
     {
@@ -188,6 +190,16 @@ END;
     }
     private static int Execute(SqliteConnection db,SqliteTransaction? tx,string sql,params object?[] values)
     {using var cmd=Command(db,tx,sql,values);return cmd.ExecuteNonQuery();}
+    private static SqliteCommand PrepareWrite(SqliteConnection db,SqliteTransaction tx,string sql,int parameters)
+    {
+        var cmd=Command(db,tx,sql,new object?[parameters]);
+        try{cmd.Prepare();return cmd;}catch{cmd.Dispose();throw;}
+    }
+    private static int ExecuteWrite(SqliteCommand cmd,params object?[] values)
+    {
+        for(var i=0;i<values.Length;i++)cmd.Parameters[i].Value=values[i]??DBNull.Value;
+        return cmd.ExecuteNonQuery();
+    }
     private static object? Scalar(SqliteConnection db,SqliteTransaction? tx,string sql,params object?[] values)
     {using var cmd=Command(db,tx,sql,values);return cmd.ExecuteScalar();}
     private SqliteConnection OpenDatabase(bool write)
@@ -389,16 +401,21 @@ LIMIT $p3
                 Execute(db,tx,"DELETE FROM profile_items WHERE server=$p0 AND profile=$p1 AND item=$p2",server,profile,id);
             Time("unitedSaveProfile");
             phase="unitedSaveRowsFailed";
+            // Reuse five statements for the entire transaction, not one SQLite command per row/edge.
+            using var sharedWrite=PrepareWrite(db,tx,"INSERT INTO shared_items VALUES($p0,$p1,$p2,$p3) ON CONFLICT(server,item,content_hash) DO UPDATE SET json=excluded.json WHERE json<>excluded.json",4);
+            using var personalWrite=PrepareWrite(db,tx,"INSERT INTO profile_items VALUES($p0,$p1,$p2,$p3,$p4,$p5) ON CONFLICT(server,profile,item) DO UPDATE SET row_hash=excluded.row_hash,shared_hash=excluded.shared_hash,personal_json=excluded.personal_json",6);
+            using var removeRelation=PrepareWrite(db,tx,"DELETE FROM profile_relations WHERE server=$p0 AND profile=$p1 AND item=$p2 AND kind=$p3 AND ordinal=$p4",5);
+            using var sharedRelation=PrepareWrite(db,tx,"INSERT OR IGNORE INTO shared_relations VALUES($p0,$p1,$p2,$p3)",4);
+            using var profileRelation=PrepareWrite(db,tx,"INSERT INTO profile_relations VALUES($p0,$p1,$p2,$p3,$p4,$p5) ON CONFLICT(server,profile,item,kind,ordinal) DO UPDATE SET target=excluded.target",6);
             foreach(var entry in snapshot.Entries.Values)
             {
                 cancel.ThrowIfCancellationRequested();
                 if(previous is not null&&previous.Entries.TryGetValue(entry.Id,out var prior)&&prior.Hash==entry.Hash)continue;
-                var (common,personal)=SplitRow(entry.Json);var hash=Digest(common);
-                var (state,links)=SplitRelations(personal);
-                Execute(db,tx,"INSERT INTO shared_items VALUES($p0,$p1,$p2,$p3) ON CONFLICT(server,item,content_hash) DO UPDATE SET json=excluded.json WHERE json<>excluded.json",server,entry.Id,hash,common);
-                Execute(db,tx,"INSERT INTO profile_items VALUES($p0,$p1,$p2,$p3,$p4,$p5) ON CONFLICT(server,profile,item) DO UPDATE SET row_hash=excluded.row_hash,shared_hash=excluded.shared_hash,personal_json=excluded.personal_json",server,profile,entry.Id,entry.Hash,hash,state);
-                var oldLinks=previous is not null&&previous.Entries.TryGetValue(entry.Id,out var priorEntry)?SplitRelations(priorEntry.Json).Links:null;
-                SaveRelations(db,tx,server,profile,entry.Id,links,oldLinks);
+                var (common,state,links)=SplitRow(entry.Json);var hash=Digest(common);
+                ExecuteWrite(sharedWrite,server,entry.Id,hash,common);
+                ExecuteWrite(personalWrite,server,profile,entry.Id,entry.Hash,hash,state);
+                var oldLinks=previous is not null&&previous.Entries.TryGetValue(entry.Id,out var priorEntry)?ExtractRelations(JsonNode.Parse(priorEntry.Json)!.AsObject(),false):null;
+                SaveRelations(removeRelation,sharedRelation,profileRelation,server,profile,entry.Id,links,oldLinks);
             }
             Time("unitedSaveRows");
             phase="unitedSaveHeaderFailed";
