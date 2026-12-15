@@ -6246,8 +6246,15 @@
   let queued=false;
   function schedule(){
     if(queued)return;
+    // Coalesce native DOM changes as before, but do not impose the
+    // maintenance debounce on the first mount of a ready, visible home.
+    const cold=!homeRoot?.isConnected&&!ownPage?.root?.isConnected&&!document.hidden&&homeRoute()&&
+      !!registryIdentity()&&!window.MisioFlixPlayerActive?.()&&!unitedState?.expired&&
+      startFailures===0&&Date.now()>=startRetryAt&&
+      !!window.MisioFlixMarks&&!!window.MisioFlixCatalogRules&&!!window.MisioFlixUnited&&!!window.MisioFlixUnitedViews&&
+      !!document.querySelector('#indexPage,.homePage,main');
     queued=true;
-    window.setTimeout(()=>{queued=false;safeReconcile();},180);
+    window.setTimeout(()=>{queued=false;safeReconcile();},cold?0:180);
   }
   // Jellyfin 12.4 can occasionally attach its native /mixed scroll component
   // before its scroll-controller method is available on the first cold load.
