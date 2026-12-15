@@ -14,6 +14,7 @@
 - Usunięto martwy skaner języków przez HTTP (`CalculateLanguageFlagsAsync`) oraz jego nieużywany stan `SawStreamInfo`. Aktywny natywny indeks, odczyt autoryzowany i harmonogram pozostały bez zmian. Test sprawdza aktualny indeks zamiast starej pętli pobierania odcinków.
 - Usunięto dwa martwe edytory globalnych karuzel z panelu administratora, ich style, trzy nieużywane endpointy oraz dwa testy wycofanych edytorów. Zachowano działające preferencje per użytkownik, własne karuzele i role/ścieżki bibliotek. Stare właściwości konfiguracji pozostają wyłącznie do bezstratnego odczytu i zapisu dawnych konfiguracji/kopii.
 - Uproszczono zwykłe karuzele gatunkowe: usunięto martwe reguły globalnych list bibliotek z obiektów i pętli filtrowania. Zachowano dokładny zapis kluczy preferencji, istniejące filtry językowe i aktywny filtr bibliotek własnych karuzel.
+- Ograniczono obserwator i cykliczne próby natywnej paginacji do widocznego widoku biblioteki. Home, odtwarzacz i ukryta karta przeglądarki nie planują tych odczytów DOM; zachowano odzyskiwanie po opóźnionym montażu React i nawigacji.
 - Numeracja wydania pozostaje bez zmian.
 
 ## 0.4.281.0 — punkt wyjścia
