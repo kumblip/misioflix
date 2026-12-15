@@ -52,6 +52,26 @@ internal static class StartupCatalogFixtures
         File.WriteAllText(Directory.GetFiles(sharedFolder,"*.json").Single(),"invalid");
         Check(shared.ReadShared("cfg","lang") is null,"Corrupt shared file accepted");
         shared.Clear();
+        var changes=new SharedHomeChanges();
+        var id=Guid.NewGuid();var other=Guid.NewGuid();
+        var initial=changes.Take()!;
+        Check(initial.Full&&!changes.IsReady,"Initial full preparation not gated");
+        changes.Add(id);changes.Add(id);
+        changes.Finish(initial,true);
+        Check(!changes.IsReady,"Concurrent change lost after full preparation");
+        var delta=changes.Take()!;
+        Check(!delta.Full&&delta.Ids.SequenceEqual(new[]{id}),"Duplicate changes not coalesced");
+        changes.Add(other);changes.Finish(delta,false);
+        var retry=changes.Take()!;
+        Check(retry.Ids.ToHashSet().SetEquals(new[]{id,other}),"Failed batch lost changes");
+        changes.Finish(retry,true);
+        Check(changes.IsReady,"Clean catalog not ready");
+        for(var i=0;i<2049;i++) changes.Add(Guid.NewGuid());
+        var overflow=changes.Take()!;
+        Check(overflow.Full&&overflow.Ids.Length==0,"Overflow did not bound memory");
+        changes.RequestFull();changes.Finish(overflow,true);
+        Check(!changes.IsReady&&changes.Take()!.Full,"Structural invalidation lost during publication");
+        Console.WriteLine("PASS shared Home: bounded coalescing, concurrent invalidation and retry");
         Console.WriteLine("PASS 266: durable startup snapshots, isolation, change fingerprints, stale-write and reset guards; shared Home disk snapshot");
     }
 }

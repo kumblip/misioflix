@@ -3078,7 +3078,7 @@ public sealed partial class MisioFlixCatalogService
         {
             // Derived caches only. Do not delete the language index, MAL archive,
             // playback history, preferences, watchlist, credentials or media files.
-            if (full) { _technicalNfoIndex.Clear(); _startupCatalog.Clear(); _sharedHomeCatalog.Clear(); }
+            if (full) { MisioFlixCatalogWarmupHostedService.Changes.RequestFull(); _technicalNfoIndex.Clear(); _startupCatalog.Clear(); _sharedHomeCatalog.Clear(); }
             else _technicalNfoIndex.DropMemory();
             ParsedNfoCache.Clear();
             SeasonProbes.Clear();

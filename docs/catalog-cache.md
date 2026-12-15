@@ -20,3 +20,9 @@ Wybrana lokalizacja jest stała do restartu procesu; przy spadku wolnego miejsca
 Jedna rozgrzewka pobiera natywny katalog filmów, seriali i sezonów, uzupełnia kompaktowy indeks NFO i zapisuje wspólny snapshot Home w `shared-home-v1` (maks. 8 MiB na plik). Zawiera identyfikatory, przynależność do bibliotek, gatunki, datę dodania, typ, powiązania sezonów, flagi językowe i identyfikator MAL z NFO. Nie zawiera danych użytkownika, tokenów ani zapamiętanych decyzji autoryzacji. Nie trzyma gotowej projekcji stale w RAM. Reset pełny usuwa również ten snapshot. Po zmianie konfiguracji lub rewizji językowej snapshot nie jest ważny.
 
 Na tym etapie snapshot jest przygotowywany i zapisywany, lecz jeszcze nie jest używany do odpowiedzi HTTP. Potrzebne są aktualizacje po zmianach biblioteki i odczyt przecinający dane z bieżącym autoryzowanym katalogiem użytkownika. Log serwera wskazuje liczbę wierszy i faktyczne powodzenie zapisu.
+
+## Etap 3: aktualizacje i ochrona odtwarzania
+
+Zdarzenia Jellyfin ItemAdded/ItemUpdated/ItemRemoved dodają wyłącznie identyfikatory do kolejki (maks. 2048, duplikaty scalane). Zmiany filmu/sezonu/serialu przeliczają odpowiednie wiersze, serialu również jego aktualne i poprzednie sezony. Zdarzenia folderu i przepełnienie kolejki wymagają pełnego przygotowania. Zmiana konfiguracji lub indeksu językowego również unieważnia projekcję. Plik jest zapisywany atomowo po partii zmian; nie jest to zapis pojedynczych bajtów w pliku.
+
+Przy aktywnej sesji odtwarzania Jellyfin (NowPlayingItem) ciężka praca jest odraczana, również w trakcie przygotowania. Dotyczy także Direct Play. Kontrola co 5 sekund nie skanuje biblioteki, ponowna próba po błędzie najwcześniej za 60 sekund. Nie jest to pomiar obciążenia CPU ani wykrywanie wszystkich procesów transkodowania poza sesjami Jellyfin. Snapshot nie jest jeszcze używany w HTTP.
