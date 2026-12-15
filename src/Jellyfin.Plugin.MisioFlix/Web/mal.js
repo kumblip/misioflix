@@ -145,8 +145,9 @@
     if(mixed)page.setAttribute('data-mf-mal-frame','mixed');
     else page.removeAttribute('data-mf-mal-frame');
   }
+  function malInactive(){return document.hidden||!!window.MisioFlixPlayerActive?.();}
   async function refreshMalResume(){
-    if(window.MisioFlixPlayerActive?.())return;
+    if(malInactive())return;
     const uid=currentUser,ownerToken=token();
     if(ownerToken!==malResumeOwnerToken){
       malResumeOwnerToken=ownerToken;malResumeRevision++;malResumeReadAt=0;malResumePromise=null;
@@ -188,7 +189,7 @@
         const same=sameSet(malResumeCatalogs,catalogs)&&sameSet(malResumeEpisodes,episodes)&&malResumeSeasons.size===seasons.size&&[...seasons].every(([id,set])=>malResumeSeasons.has(id)&&sameSet(malResumeSeasons.get(id),set));
         malResumeCatalogs=catalogs;malResumeSeasons=seasons;malResumeEpisodes=episodes;
         if(same){malPaintStats.unchangedResume++;return;}
-        if(window.MisioFlixPlayerActive?.())return;
+        if(malInactive())return;
         decorateMalCards();
         decorateMalEpisodeFrames();
         updateVisibleDetailMalFrame();
@@ -490,6 +491,7 @@
     window.setTimeout(()=>URL.revokeObjectURL(url),30000);
   }
   async function archivePulse(){
+    if(malInactive())return;
     if(homeRoute()&&typeof window.MisioFlixHomeUsesStartupMal==='function'&&window.MisioFlixHomeUsesStartupMal()!==false)return; // Home schedules refresh after initial rendering.
     const uid=userId();if(!valid(uid)||!token())return;
     if(archivePulseUser===uid&&Date.now()-lastArchivePulse<90000)return;
@@ -686,7 +688,7 @@
   async function loadLocalMalView(panel,view,ctx){
     const job=localMalViews.get(panel);if(!job||job.view!==view)return;
     const run=++job.run,capturedToken=token();
-    const alive=()=>panel.isConnected&&view.isConnected&&localMalViews.get(panel)===job&&job.run===run&&compact(userId())===ctx.userId&&token()===capturedToken&&(ctx.popupCurrent?ctx.popupCurrent():ctx.generation===detailGeneration&&detailId()===ctx.pageId);
+    const alive=()=>!malInactive()&&panel.isConnected&&view.isConnected&&localMalViews.get(panel)===job&&job.run===run&&compact(userId())===ctx.userId&&token()===capturedToken&&(ctx.popupCurrent?ctx.popupCurrent():ctx.generation===detailGeneration&&detailId()===ctx.pageId);
     if(!alive())return;
     const id=ctx.seasonId||ctx.catalogId;
     try{
@@ -703,8 +705,10 @@
   }
   let localMalTimer=0;
   function refreshLocalMalViews(){
-    window.clearTimeout(localMalTimer);localMalTimer=window.setTimeout(()=>{
-      if(window.MisioFlixPlayerActive?.())return;
+    window.clearTimeout(localMalTimer);localMalTimer=0;
+    if(malInactive())return;
+    localMalTimer=window.setTimeout(()=>{
+      localMalTimer=0;if(malInactive())return;
       for(const [panel,job] of localMalViews){if(!panel.isConnected||!job.view.isConnected)localMalViews.delete(panel);else void loadLocalMalView(panel,job.view,job.ctx);}
     },350);
   }
@@ -1063,7 +1067,7 @@
   window.MisioFlixMalPaintStats=()=>({...malPaintStats});
   function tick(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('mal.tick');try{
     timer=0;const previousUser=currentUser,previousScope=currentConnectionScope;onUserSwitch();
-    if(window.MisioFlixPlayerActive?.()){fullMalTick=true;dirtyMalCards.clear();return;}
+    if(malInactive()){fullMalTick=true;dirtyMalCards.clear();return;}
     const partial=!fullMalTick&&previousUser===currentUser&&previousScope===currentConnectionScope;
     const candidates=[...dirtyMalCards];dirtyMalCards.clear();fullMalTick=false;
     if(partial){malPaintStats.partial++;malPaintStats.candidates+=candidates.length;decorateMalCards(candidates);void refreshMalResume();void archivePulse();return;}
@@ -1075,10 +1079,14 @@
     void refreshMalResume(); // Display-only Jellyfin read; does not touch MAL.
     void archivePulse();
   }finally{mfPerfEnd243?.();}}
-  function schedule(partial=false){if(partial!==true)fullMalTick=true;if(timer)return;timer=window.setTimeout(tick,180);}
+  function schedule(partial=false){
+    if(malInactive()){onUserSwitch();fullMalTick=true;dirtyMalCards.clear();if(timer){window.clearTimeout(timer);timer=0;}return;}
+    if(partial!==true)fullMalTick=true;if(timer)return;timer=window.setTimeout(tick,180);
+  }
   function init(){
     if(observing)return;observing=true;
     const mo=new (window.MisioFlixBodyObserver||MutationObserver)(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('mal.MutationObserver.1',changes);try{
+      if(malInactive()){schedule();return;}
       // Own modal/form updates are not Jellyfin navigation.
       const relevant=changes.filter(c=>c.type==='childList' &&
         !(c.target?.nodeType===1 && c.target.closest('.mf-mal-detail-panel, .mf-mal-modal-overlay')));
@@ -1117,7 +1125,7 @@
     ['hashchange','popstate'].forEach(e=>window.addEventListener(e,malResumeNavigation));
     window.addEventListener('pageshow',invalidateMalResume);
     window.addEventListener('misioflix-player-returned',()=>{invalidateMalResume();refreshLocalMalViews();});
-    document.addEventListener('visibilitychange',()=>{if(!document.hidden)invalidateMalResume();});
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)invalidateMalResume();else schedule();});
     window.addEventListener('misioflix-local-watch-changed',invalidateMalResume);
     window.addEventListener('misioflix-resume-changed',invalidateMalResume);
     document.addEventListener('ended',event=>{if(event.target?.tagName==='VIDEO')invalidateMalResume();},true);
@@ -1141,7 +1149,7 @@
     },true);
     window.addEventListener('misioflix-local-watch-changed',refreshLocalMalViews);
     window.addEventListener('pageshow',refreshLocalMalViews);
-    document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshLocalMalViews();});
+    document.addEventListener('visibilitychange',refreshLocalMalViews);
     window.addEventListener('misioflix-mal-cache-changed',schedule);
     window.addEventListener('misioflix-mal-binding-ready',schedule);
     window.addEventListener('misioflix-mal-updated',()=>{

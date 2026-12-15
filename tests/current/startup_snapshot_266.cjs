@@ -39,9 +39,9 @@ test('newer individual MAL edit survives older archive and account switch discar
  assert.ok(apply({account:99,complete:false}));assert.equal(c.currentHomeArchive(s.uid).full,false);assert.equal(c.currentHomeArchive(s.uid).entries[1],undefined);
 });
 test('Home does not initiate a MAL archive pulse while capability is unresolved',async()=>{
- let calls=0;const window={MisioFlixHomeUsesStartupMal:()=>null};const c=vm.createContext({window,homeRoute:()=>true,userId:()=>id(11),valid:()=>true,token:()=> 't',request:async()=>{calls++;},Date});
+ let calls=0,inactive=false;const window={MisioFlixHomeUsesStartupMal:()=>null};const c=vm.createContext({window,malInactive:()=>inactive,homeRoute:()=>true,userId:()=>id(11),valid:()=>true,token:()=> 't',request:async()=>{calls++;},Date});
  vm.runInContext('let lastArchivePulse=0,archivePulseUser="";'+mal.slice(mal.indexOf('  async function archivePulse('),mal.indexOf('  async function renderArchive(')),c);
- await c.archivePulse();assert.equal(calls,0);window.MisioFlixHomeUsesStartupMal=()=>true;await c.archivePulse();assert.equal(calls,0);window.MisioFlixHomeUsesStartupMal=()=>false;await c.archivePulse();assert.equal(calls,1);
+ await c.archivePulse();assert.equal(calls,0);window.MisioFlixHomeUsesStartupMal=()=>true;await c.archivePulse();assert.equal(calls,0);window.MisioFlixHomeUsesStartupMal=()=>false;inactive=true;await c.archivePulse();assert.equal(calls,0,'no archive pulse in inactive tab');inactive=false;await c.archivePulse();assert.equal(calls,1);
 });
 
 const personal={nativeKnown:true,rating:8,nativeStatus:'watched',nativePlayCount:2,positionTicks:0,lastPlayed:'2026-01-01',favorite:false,localState:'watched',completedCount:2,round:2,hasLocalActivity:true,malPending:false,malStatus:null};

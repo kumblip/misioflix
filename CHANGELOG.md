@@ -19,6 +19,7 @@
 - Wstrzymano planowanie skanów statusów obejrzeń poza widocznym widokiem oraz podczas odtwarzania. Kolejki flag językowych nie uruchamiają wówczas nowych żądań; odczyt rozpoczęty wcześniej może zasilić cache, ale nie maluje nieaktywnej karty. Po powrocie wznowienie wykorzystuje zachowane dane.
 - Zabezpieczono odczyty połączenia MAL i dialog OAuth przed opóźnioną odpowiedzią po zmianie sesji oraz przed nadpisaniem nowszego żądania przez starsze. Rozpoznawanie sesji obejmuje serwer, użytkownika i token. Bez zmian w ręcznym zapisie listy MAL.
 - Personalizacja wyglądu dołącza do już rozpoczętego odczytu `/home/preferences` przez Home w tej samej sesji i montażu. Po zakończeniu nie ma wspólnego cache; ręczne odświeżanie i zapis zachowują własne żądania. Klucz sesji wyglądu uwzględnia serwer.
+- Moduł MAL nie planuje skanów DOM, odczytów aktywnego wznowienia, impulsów archiwum ani odświeżania lokalnego podsumowania w ukrytej karcie lub podczas odtwarzania. Po powrocie wykonuje pełną aktualizację widocznych danych, bez zmian w ręcznym zapisie MAL.
 - Numeracja wydania pozostaje bez zmian.
 
 ## 0.4.281.0 — punkt wyjścia
