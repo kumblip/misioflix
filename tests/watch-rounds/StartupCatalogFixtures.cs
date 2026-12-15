@@ -52,6 +52,19 @@ internal static class StartupCatalogFixtures
         File.WriteAllText(Directory.GetFiles(sharedFolder,"*.json").Single(),"invalid");
         Check(shared.ReadShared("cfg","lang") is null,"Corrupt shared file accepted");
         shared.Clear();
+        var libraryId=Guid.Parse(publicRow.library_ids.Single());
+        var visible=new HashSet<Guid>{libraryId};var hidden=new HashSet<Guid>();
+        Check(publicRow.MatchesAuthorized("Series","",visible,visible),"Authorized anime root rejected");
+        Check(!publicRow.MatchesAuthorized("Series","",hidden,hidden),"Hidden membership accepted");
+        Check(!publicRow.MatchesAuthorized("Series","",visible,hidden),"Ambiguous classification accepted");
+        Check(!publicRow.MatchesAuthorized("Movie","",visible,visible),"Type mismatch accepted");
+        Check(!row.MatchesAuthorized("Series","",visible,visible),"Private row accepted");
+        var parentId=Guid.NewGuid();
+        var seasonRow=publicRow with {type="Season",parent_series_id=parentId.ToString("N")};
+        Check(seasonRow.MatchesAuthorized("Season",parentId.ToString(),visible,visible),"Current season parent rejected");
+        Check(!seasonRow.MatchesAuthorized("Season",Guid.NewGuid().ToString(),visible,visible),"Stale season parent accepted");
+        var ordinary=publicRow with {anime=false,type="Season"};
+        Check(ordinary.MatchesAuthorized("Season","",visible,hidden),"Ordinary season skip marker rejected");
         var changes=new SharedHomeChanges();
         var id=Guid.NewGuid();var other=Guid.NewGuid();
         var initial=changes.Take()!;
@@ -66,6 +79,8 @@ internal static class StartupCatalogFixtures
         Check(retry.Ids.ToHashSet().SetEquals(new[]{id,other}),"Failed batch lost changes");
         changes.Finish(retry,true);
         Check(changes.IsReady,"Clean catalog not ready");
+        var ticket=changes.ReadyRevision;changes.Add(id);Check(changes.ReadyRevision is null,"Dirty ticket accepted");
+        changes.Finish(changes.Take()!,true);Check(changes.ReadyRevision.HasValue&&changes.ReadyRevision!=ticket,"Old ticket accepted after rebuild");
         for(var i=0;i<2049;i++) changes.Add(Guid.NewGuid());
         var overflow=changes.Take()!;
         Check(overflow.Full&&overflow.Ids.Length==0,"Overflow did not bound memory");

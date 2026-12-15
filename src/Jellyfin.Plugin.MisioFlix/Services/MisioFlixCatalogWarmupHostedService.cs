@@ -26,7 +26,7 @@ public sealed partial class MisioFlixCatalogService
         var config = Plugin.Instance?.Configuration;
         return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
-            configured = config?.LibraryPathsConfigured, revision = config?.LibraryPathsRevision, libraries = config?.LibraryPaths,
+            schema = 2, configured = config?.LibraryPathsConfigured, revision = config?.LibraryPathsRevision, libraries = config?.LibraryPaths,
             animeRoot = config?.AnimeRoot, animeOriginalRoot = config?.AnimeOriginalRoot
         })));
     }
@@ -40,7 +40,8 @@ public sealed partial class MisioFlixCatalogService
         var membership = folders.Select(folder => folder.Id.ToString("N")).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var anime = AnimeSourceForLibraryMembership(membership, item.Path).Length != 0 ||
             (Plugin.Instance?.Configuration?.LibraryPathsConfigured != true && folders.Any(folder => folder.Name.Contains("anime", StringComparison.OrdinalIgnoreCase)));
-        if (!anime && type == "Season") return null;
+        // Keep ordinary seasons as skip markers; the Home wire contract still
+        // excludes them. This avoids a native membership lookup for each one.
         var local = anime ? ReadNfo(item.Path, type, copyGenres: false, technicalIndex: _technicalNfoIndex,
             technicalGeneration: generation, technicalItem: item.Id, rememberParsed: false) : null;
         var id = item.Id.ToString("N");
@@ -54,8 +55,7 @@ public sealed partial class MisioFlixCatalogService
     }
 
     // One technical projection shared by all profiles, with no user tokens, grants,
-    // playback history or user data. It is not served to clients until a separately
-    // verified authorized consumption path is in place.
+    // playback history or user data. HTTP consumption separately authorizes each row.
     internal async Task<(int Rows, int Nfo, bool Saved)> PrepareSharedHomeCatalogAsync(CancellationToken cancel, Func<bool> busy)
     {
         const int maxItems = 8192;

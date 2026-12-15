@@ -25,6 +25,23 @@ public sealed record StartupCatalogRow(string id, string[] library_ids, bool ani
     internal static StartupCatalogRow From(CatalogItem row) => new(row.id, row.library_ids.ToArray(), row.anime,
         row.type, row.parent_series_id, row.genres.ToArray(), row.date_added, row.pl_audio,
         row.pl_subtitles, row.en_subtitles, row.other_audio, row.other_subtitles, row.mal_id, row.StartupPersonal);
+    // A row is only eligible after the caller's current Items and Views checks.
+    // Unknown/mixed membership or ambiguous classification uses the original
+    // projection instead. Never treat a stored membership as an access grant.
+    internal bool MatchesAuthorized(string type, string parent, IReadOnlySet<Guid> views, IReadOnlySet<Guid> animeViews)
+    {
+        if (personal is not null || type != this.type || library_ids.Length == 0) return false;
+        var isAnimeView = false;
+        foreach (var library in library_ids)
+        {
+            if (!Guid.TryParse(library, out var id) || !views.Contains(id)) return false;
+            isAnimeView |= animeViews.Contains(id);
+        }
+        if (anime != isAnimeView) return false;
+        return type != "Season" || !anime ||
+            (Guid.TryParse(parent_series_id, out var storedParent) && storedParent != Guid.Empty &&
+             Guid.TryParse(parent, out var actualParent) && storedParent == actualParent);
+    }
     internal string Fingerprint() => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(this)));
 }
 internal sealed class StartupCatalogStore
