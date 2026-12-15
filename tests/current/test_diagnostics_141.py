@@ -19,7 +19,7 @@ class Diagnostics141(unittest.TestCase):
         code=(ROOT/'Services/ScriptInjection.cs').read_text()
         self.assertLess(code.index('assets/diagnostics.js'),code.index('assets/home.js'))
         code=(ROOT/'Controllers/MisioFlixController.cs').read_text()
-        self.assertEqual(code.count('[MisioFlixMeasure('),31)
+        self.assertEqual(code.count('[MisioFlixMeasure('),32)
         self.assertNotIn('[HttpPost("api/catalog/startup/validate")]', code)
         self.assertIn('[HttpPost("api/catalog/united/sync")]', code)
         self.assertIn('[MisioFlixMeasure("finishFacts")]',code)

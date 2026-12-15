@@ -29,7 +29,7 @@
   const encoder=new TextEncoder(),hexTable=Array.from({length:256},(_,x)=>x.toString(16).padStart(2,'0'));
   const hex=xs=>{let result='';for(const x of xs)result+=hexTable[x];return result;};
   const trace=(event,counts)=>globalThis.MisioFlixDiagnosticSession?.united?.(event,counts);
-  const phase=name=>globalThis.MisioFlixDiagnosticSession?.start?.('united.'+name)||(()=>{});
+  const phase=name=>{const operation='united.'+name,early=globalThis.MisioFlixStartup?.span?.(operation),end=globalThis.MisioFlixDiagnosticSession?.start?.(operation);return early||end?()=>{early?.();end?.();}:()=>{};};
   const rotate=(x,n)=>(x>>>n)|(x<<(32-n));
   // Synchronous SHA has no await or externally supplied callback while these
   // buffers are in use. Reuse bounded scratch for small UTF-8 records; large
@@ -259,16 +259,16 @@
     const dbName=options.dbName||'mf-united-database-v1',maxProfiles=options.maxProfiles||4,limit=options.maxBytes||MAX_BYTES;
     const stores=['snapshots','meta','rows','shared','malEntries'];let promise,createdEmpty=false;
     function open(){if(!globalThis.indexedDB)return Promise.reject(Error('IndexedDB unavailable'));if(!promise){
-      let failed=false,createdHere=false;const attempt=new Promise((resolve,reject)=>{
-        const r=indexedDB.open(dbName,1);const fail=e=>{failed=true;reject(e);};
-        r.onupgradeneeded=()=>{if(failed){r.transaction?.abort();return;}createdHere=true;const db=r.result;db.createObjectStore('snapshots',{keyPath:'key'});db.createObjectStore('meta',{keyPath:'key'});db.createObjectStore('rows',{keyPath:['key','id']}).createIndex('byShared','sharedKey');db.createObjectStore('shared',{keyPath:'key'});db.createObjectStore('malEntries',{keyPath:['key','part']});};
-        r.onsuccess=()=>{const db=r.result;if(failed){db.close();return;}if(!stores.every(x=>db.objectStoreNames.contains(x))){db.close();fail(Error('United database name conflicts with a rollback store'));return;}createdEmpty=createdHere;db.onversionchange=()=>{db.close();if(promise===tracked){promise=null;createdEmpty=false;}};resolve(db);};
-        r.onerror=()=>fail(r.error);r.onblocked=()=>fail(Error('IndexedDB blocked'));
+      let failed=false,createdHere=false;const openEnd=globalThis.MisioFlixStartup?.span?.('idb.open');const attempt=new Promise((resolve,reject)=>{
+        const r=indexedDB.open(dbName,1);const fail=e=>{failed=true;openEnd?.();globalThis.MisioFlixStartup?.mark?.('idb-open-error');reject(e);};
+        r.onupgradeneeded=()=>{if(failed){r.transaction?.abort();return;}createdHere=true;globalThis.MisioFlixStartup?.mark?.('idb-created');const db=r.result;db.createObjectStore('snapshots',{keyPath:'key'});db.createObjectStore('meta',{keyPath:'key'});db.createObjectStore('rows',{keyPath:['key','id']}).createIndex('byShared','sharedKey');db.createObjectStore('shared',{keyPath:'key'});db.createObjectStore('malEntries',{keyPath:['key','part']});};
+        r.onsuccess=()=>{openEnd?.();const db=r.result;if(failed){db.close();return;}if(!stores.every(x=>db.objectStoreNames.contains(x))){db.close();fail(Error('United database name conflicts with a rollback store'));return;}createdEmpty=createdHere;db.onversionchange=()=>{db.close();if(promise===tracked){promise=null;createdEmpty=false;}};resolve(db);};
+        r.onerror=()=>fail(r.error);r.onblocked=()=>{globalThis.MisioFlixStartup?.mark?.('idb-open-blocked');fail(Error('IndexedDB blocked'));};
       });const tracked=attempt.catch(e=>{if(promise===tracked)promise=null;throw e;});promise=tracked;
     }return promise;}
     async function tx(mode,fn,names=stores){const db=await open();createdEmpty=false;return new Promise((resolve,reject)=>{
-      const t=db.transaction(names,mode);let value,error;const safe=cb=>event=>{try{cb(event);}catch(e){error=e;try{t.abort();}catch{};}};
-      t.oncomplete=()=>resolve(value);t.onerror=()=>reject(error||t.error);t.onabort=()=>reject(error||t.error||Error('IndexedDB aborted'));
+      const end=globalThis.MisioFlixStartup?.span?.('idb.'+mode);const t=db.transaction(names,mode);let value,error;const safe=cb=>event=>{try{cb(event);}catch(e){error=e;try{t.abort();}catch{};}};
+      t.oncomplete=()=>{end?.();resolve(value);};t.onerror=()=>{end?.();reject(error||t.error);};t.onabort=()=>{end?.();reject(error||t.error||Error('IndexedDB aborted'));};
       try{fn(Object.fromEntries(names.map(name=>[name,t.objectStore(name)])),x=>value=x,safe);}catch(e){error=e;try{t.abort();}catch{}reject(e);}
     });}
     const range=key=>IDBKeyRange.bound([key,''],[key,'\uffff']);
@@ -403,23 +403,26 @@
       }finally{transactionEnd();}
       if(result?.conflict){need(typeof full==='function','United disk base changed');return save(key,null,full(),bytes,null);}return result;
     }
-    const readSnapshot=(key,includeViews=false,onRevision=null)=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{
+    const readSnapshot=(key,includeViews=false,onRevision=null)=>tx('readonly',(s,done,safe)=>{const snapshotEnd=globalThis.MisioFlixStartup?.span?.('idb.snapshot');readReq(s.snapshots.get(key),safe,value=>{snapshotEnd?.();
         // Start authenticated transport from the same snapshot used for reconstruction.
-        onRevision?.(value?.format===3&&hash(value.packet?.revision)?value.packet.revision:null);
+        const hint=value?.format===3&&hash(value.packet?.revision)?value.packet.revision:null;
+        if(onRevision)globalThis.MisioFlixStartup?.mark?.(hint?'idb-revision-hint':'idb-missing-snapshot');onRevision?.(hint);
         if(!value){done(null);return;}need(value.format===3,'Invalid United disk format');
         let changed=null,mal=null;
         function finish(){
           if(changed===null||mal===null)return;
+          const headerEnd=globalThis.MisioFlixStartup?.span?.('idb.reconstructHeader');
           const headerJson=joinDiskHeader(value.headerLayout,new Map(mal.map(x=>[x.part,x.value])));
           const external=JSON.parse(headerJson).carouselIndexHash!==undefined;
           const carouselViews=external?mal.filter(x=>x.part.startsWith('carousel:')).map(x=>({key:x.part.slice(9),membersJson:x.value})):undefined;
-          done({...value.packet,headerJson,changed,removed:[],carouselViews,removedCarouselViews:external?[]:undefined,...(includeViews?{localViewIndexes:value.viewIndexes||[]}:{})});
+          headerEnd?.();done({...value.packet,headerJson,changed,removed:[],carouselViews,removedCarouselViews:external?[]:undefined,...(includeViews?{localViewIndexes:value.viewIndexes||[]}:{})});
         }
         // Independent reads within one consistent transaction. Start both
         // before waiting for the shared row reconstruction.
-        readReq(s.rows.getAll(range(key)),safe,rows=>readSharedRows(s,key,rows,safe,result=>{changed=result;finish();}));
-        readReq(s.malEntries.getAll(range(key)),safe,result=>{mal=result;finish();});
-      }));
+        const rowsEnd=globalThis.MisioFlixStartup?.span?.('idb.profileRows'),malEnd=globalThis.MisioFlixStartup?.span?.('idb.malRows');
+        readReq(s.rows.getAll(range(key)),safe,rows=>{rowsEnd?.();const sharedEnd=globalThis.MisioFlixStartup?.span?.('idb.sharedRows');readSharedRows(s,key,rows,safe,result=>{sharedEnd?.();changed=result;finish();});});
+        readReq(s.malEntries.getAll(range(key)),safe,result=>{malEnd?.();mal=result;finish();});
+      });});
     return {
       prepare:()=>open().then(()=>undefined),
       // The revision is a transport hint, never a permission grant or a
@@ -436,7 +439,7 @@
       read:(key,includeViews=false)=>readSnapshot(key,includeViews),
       async readStartup(key,onRevision){
         await open();
-        if(createdEmpty){createdEmpty=false;onRevision(null);return null;}
+        if(createdEmpty){createdEmpty=false;globalThis.MisioFlixStartup?.mark?.('idb-missing-snapshot');onRevision(null);return null;}
         return readSnapshot(key,true,onRevision);
       },
       readViews:(key,revision)=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>done(value?.packet?.revision===revision?value.viewIndexes||[]:[])),['snapshots']),

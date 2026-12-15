@@ -107,12 +107,18 @@ module.exports=async({origin,username,password,server,admin,variant='clean',upgr
         const key=path.endsWith('/catalog/united/sync')?'sync':path.endsWith('/home/preferences')?'preferences':path.endsWith('/home/libraries')?'libraries':url.searchParams.has('carouselKey')?'earlyPage':null;
         return key?[{key,start:entry.startTime/1000,fetch:entry.fetchStart/1000,sent:entry.requestStart/1000,headers:entry.responseStart/1000,end:entry.responseEnd/1000,duration:entry.duration/1000}]:[];
       });
-      return {...window.__mfFullHome,visibleCards:document.querySelectorAll('#mf-home-recommendations .mf-home-card').length,requests};
+      const startup=window.MisioFlixStartup?.snapshot?.()?.timing||null;
+      return {...window.__mfFullHome,visibleCards:document.querySelectorAll('#mf-home-recommendations .mf-home-card').length,requests,...(startup?{startupEvidence:{marks:startup.marks,spans:startup.spans,resourceCount:startup.resourceCount,resources:startup.resources.filter(x=>x.kind==='mf:catalog/united/sync'),droppedSpans:startup.droppedSpans}}:{})};
     });
     assert.ok(result.tile>0&&result.poster>=result.tile&&result.full>0&&result.visibleCards>0);
     assert.ok(sync>0&&images>0,'missing native requests');
     assert.ok(result.mount>0&&result.tile>=result.mount,'missing full home mount metric');
-    if(variant==='clean'||upgrade&&warm&&assetVersion!==upgrade.before)assert.equal(fast,0,'speculative proposal request during Home');
+    if(variant==='clean'||upgrade&&warm&&assetVersion!==upgrade.before){assert.equal(fast,0,'speculative proposal request during Home');
+     const evidence=result.startupEvidence;if(evidence){for(const k of ['home-mounted','catalog-authorized','preferences-ready','libraries-ready','proposal-first-card','proposal-first-poster-ready'])assert.ok(Number.isFinite(evidence.marks[k]),'missing startup mark '+k);
+      for(const op of ['idb.open','united.transport','united.wireDecode','united.publish','home.projection','home.rail'])assert.ok(evidence.spans.some(x=>x.operation===op),'missing startup span '+op);
+      if(warm)assert.ok(evidence.spans.some(x=>x.operation==='idb.snapshot'),'missing startup snapshot read');
+     }
+    }
     assert.equal(firstRevisionHint,warm,'unexpected first revision hint');
     const measured={...result,apiToTile:result.tile-result.api,apiToPoster:result.poster-result.api,fastRequests:fast,syncRequests:sync,imageRequests:images,firstRevisionHint};
     // Outside timed interval: confirm durable persistence before the second document.

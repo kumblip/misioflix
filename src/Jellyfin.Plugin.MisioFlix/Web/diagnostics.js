@@ -158,12 +158,13 @@
       for(const type of ['resource','longtask','layout-shift','event','long-animation-frame','paint','largest-contentful-paint']){
         if(!win.PerformanceObserver?.supportedEntryTypes?.includes(type))continue;
         try{const observer=new win.PerformanceObserver(list=>{if(!active||!valid())return;for(const e of list.getEntries()){
+          if(type==='longtask'||type==='long-animation-frame')win.MisioFlixStartup?.work?.(type,e);
           if(e.startTime<started)continue;
           if(type==='resource')resource(e);
           else if(type==='longtask'){windowStats.longTasks++;windowStats.longTaskMs+=e.duration;windowStats.maxLongTaskMs=Math.max(windowStats.maxLongTaskMs,e.duration);incident('long-task',e.duration,undefined,e.startTime);}
           else if(type==='layout-shift'){if(!e.hadRecentInput){windowStats.layoutShifts++;windowStats.layoutShiftScore+=e.value;}}
           else {const s=stat(work,current+'|browser.'+type);s.count++;s.totalMs+=e.duration||0;s.maxMs=Math.max(s.maxMs,e.duration||0);if(type==='event'&&finite(e.processingStart-e.startTime))s.inputDelayMs=(s.inputDelayMs||0)+e.processingStart-e.startTime;if(type==='long-animation-frame'){if(finite(e.blockingDuration))s.blockingMs=(s.blockingMs||0)+e.blockingDuration;attributeFrame(e);}}
-        }});observer.observe({type,...(type==='event'?{durationThreshold:16}:{})});observers.push(observer);support.push(type);}catch{observerFailures.push(type);}
+        }});observer.observe({type,...(type==='event'?{durationThreshold:16}:['longtask','long-animation-frame'].includes(type)?{buffered:true}:{})});observers.push(observer);support.push(type);}catch{observerFailures.push(type);}
       }
       on(win,'hashchange',transition);on(win,'misioflix-player-returned',()=>{united('player-returned');});for(const event of ['playing','ended','pause'])on(doc,event,e=>{if(e.target?.tagName==='VIDEO')united('media-'+event);},true);on(doc,'playing',e=>{if(e.target?.tagName==='VIDEO'&&liveRoute()!==current)transition();},true);on(doc,'scroll',()=>{windowStats.scrollEvents++;},{capture:true,passive:true});on(doc,'click',()=>{windowStats.clicks++;},{capture:true,passive:true});on(doc,'keydown',()=>{windowStats.keys++;},{capture:true,passive:true});on(win,'error',e=>{windowStats.errors++;recordError(e,false);},true);on(win,'unhandledrejection',e=>{windowStats.rejections++;recordError(e,true);});for(const [event,key] of [['waiting','mediaWaiting'],['stalled','mediaStalled'],['playing','mediaPlaying'],['seeking','mediaSeeking'],['error','mediaErrors']])on(doc,event,e=>{if(e.target?.tagName==='VIDEO')windowStats[key]++;},true);on(doc,'visibilitychange',()=>{lastFrame=0;sample('visibility');});
       if(win.requestAnimationFrame)raf=win.requestAnimationFrame(frameTick);

@@ -651,6 +651,7 @@ public sealed class MisioFlixController : ControllerBase
     public sealed record UnitedSyncRequest(int SchemaVersion,string? Revision,bool Fresh=false,bool FullCheck=false,bool CompactHeader=false,bool HeaderDelta=false,bool Startup=false);
     [HttpPost("api/catalog/united/sync")]
     [Authorize]
+    [MisioFlixMeasure("unitedHttpAction")]
     [RequestSizeLimit(4096)]
     public async Task<IActionResult> UnitedSync([FromBody] UnitedSyncRequest input,CancellationToken cancel)
     {
