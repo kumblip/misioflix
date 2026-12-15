@@ -24,6 +24,8 @@ const server=http.createServer((req,res)=>{
   const page=await browser.newPage({viewport:{width:390,height:844}});
   await page.goto('http://mf-clean.test:'+server.address().port);
   await page.addScriptTag({content:old+'\nwindow.BeforeUnited=window.MisioFlixUnited;'});
+  const preceding=execFileSync('git',['show','fd2b9bb2ea76737a770d6e74b206e4a634b1ff8d:'+path],{encoding:'utf8'});
+  await page.addScriptTag({content:preceding+'\nwindow.PrecedingUnited=window.MisioFlixUnited;'});
   await page.addScriptTag({content:current});
   const viewsPath='src/Jellyfin.Plugin.MisioFlix/Web/united-views.js';
   const beforeViews=execFileSync('git',['show',baseline+':'+viewsPath],{encoding:'utf8'});
@@ -47,6 +49,19 @@ const server=http.createServer((req,res)=>{
    }
    for(const t of ['', 'abc','Żółć 日本語 😀',...Array.from({length:140},(_,i)=>'z'.repeat(i)), 'ż'.repeat(5461),'😀'.repeat(3000),'a'.repeat(120000)])check(B.sha256(t)===U.sha256(t),'SHA-256 mismatch');
    const a=packet(scope,7),b=packet(other,9,6000,8000);
+   // Direct predecessor comparison, interleaved on the same packet/runner.
+   const P=window.PrecedingUnited,decodeTimes={before:[],after:[]};
+   for(const api of [P,U])await api.decode(a,null,scope);
+   for(let round=0;round<3;round++){
+    for(const api of round%2?[U,P]:[P,U]){
+     const at=performance.now(),value=await api.decode(a,null,scope),seconds=(performance.now()-at)/1000;
+     check(value.revision===a.revision&&value.entries.size===n,'direct decode mismatch');
+     decodeTimes[api===P?'before':'after'].push(seconds);
+    }
+   }
+   const median=xs=>[...xs].sort((a,b)=>a-b)[1];
+   const decodeComparison={rows:n,...decodeTimes,beforeMedian:median(decodeTimes.before),afterMedian:median(decodeTimes.after)};
+
    const name='mf-clean-comparison',storage=B.indexedDBStorage({dbName:name});
    await storage.write(key,a,20000000);
    await storage.write(otherKey,b,15000000);
@@ -118,11 +133,12 @@ const server=http.createServer((req,res)=>{
    const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(name,1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
    await new Promise((resolve,reject)=>{const t=db.transaction(['rows','shared'],'readwrite'),rows=t.objectStore('rows'),shared=t.objectStore('shared'),r=rows.get([key,a.changed[0].id]);r.onsuccess=()=>shared.delete(r.result.sharedKey);t.oncomplete=resolve;t.onerror=()=>reject(t.error);});
    db.close();failed=false;try{await next.read(key)}catch{failed=true}check(failed,'missing shared data accepted');
-   return {rows:n,otherRows:8000,secureContext:isSecureContext,webCrypto:!!crypto.subtle,before:[first,fourth],after:[second,third],reopen:{latency:latency/1000,sequential,parallel},scoped,incremental};
+   return {rows:n,otherRows:8000,decodeComparison,secureContext:isSecureContext,webCrypto:!!crypto.subtle,before:[first,fourth],after:[second,third],reopen:{latency:latency/1000,sequential,parallel},scoped,incremental};
   });
   assert.equal(result.secureContext,false);
   assert.equal(result.webCrypto,false);
   console.log('MF_CLEAN_IDB '+JSON.stringify(result));
+  console.log('MF_CLEAN_DECODE '+JSON.stringify(result.decodeComparison));
   // Test actual application pool and handoff functions in Chromium. A
   // deterministic transport isolates rendering from NAS/network variability.
   const home=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/home.js','utf8');

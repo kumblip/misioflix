@@ -64,12 +64,16 @@
   const sessionKey=s=>s&&guid(s.server)&&guid(s.profile)&&typeof s.session==='string'&&s.session.length?JSON.stringify([s.server,s.profile,s.session]):null;
   const diskKey=s=>s.server+':'+s.profile;
   const manifest=(headerHash,entries)=>headerHash+'\n'+[...entries].sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0).map(([id,e])=>id+':'+e.hash+'\n').join('');
-  async function parseEntry(e){
-    need(plain(e)&&guid(e.id)&&hash(e.hash)&&typeof e.json==='string'&&e.json.length<=1024*1024,'Invalid United record envelope');
-    need(await digest(e.json)===e.hash,'United record checksum mismatch');
+  function parseVerifiedEntry(e,checksum){
+    need(checksum===e.hash,'United record checksum mismatch');
     const row=JSON.parse(e.json);
     need(plain(row)&&row.id===e.id&&types.has(row.type)&&typeof row.title==='string'&&Array.isArray(row.library_ids)&&row.library_ids.every(guid)&&new Set(row.library_ids).size===row.library_ids.length,'Invalid United record');
     return {id:e.id,hash:e.hash,json:e.json,row:freezeParsed(row)};
+  }
+  function parseEntry(e,subtle){
+    need(plain(e)&&guid(e.id)&&hash(e.hash)&&typeof e.json==='string'&&e.json.length<=1024*1024,'Invalid United record envelope');
+    // HTTP has no asynchronous crypto operation to await per record.
+    return subtle?subtle.digest('SHA-256',encoder.encode(e.json)).then(bytes=>parseVerifiedEntry(e,hex(new Uint8Array(bytes)))):parseVerifiedEntry(e,sha256(e.json));
   }
   async function decodeHeader(json,expected){
     need(typeof json==='string'&&json.length<=MAX_HEADER_BYTES,'Invalid United header');const h=JSON.parse(json);
@@ -141,12 +145,21 @@
     for(const id of packet.removed){need(guid(id)&&entries.has(id)&&!touched.has(id),'Invalid removal');touched.add(id);entries.delete(id);}
     // Bound payload before parsing and hash only new/changed records; unchanged records retain object identity.
     let incoming=0;for(const e of packet.changed){need(plain(e)&&typeof e.json==='string','Invalid record');incoming+=6*e.json.length+1024;need(incoming<=MAX_BYTES,'United data budget exceeded');}
+    const subtle=globalThis.crypto?.subtle;
+    const readEntry=e=>{
+      const old=baseline?.entries.get(e.id);
+      return old&&old.id===e.id&&old.hash===e.hash&&old.json===e.json?old:parseEntry(e,subtle);
+    };
+    const acceptEntry=entry=>{need(!touched.has(entry.id),'Duplicate United update');touched.add(entry.id);const old=entries.get(entry.id)||baseline?.entries.get(entry.id);entries.set(entry.id,old?.hash===entry.hash?old:entry);};
     for(let i=0;i<packet.changed.length;i+=64){
-      const batch=await Promise.all(packet.changed.slice(i,i+64).map(e=>{
-        const old=baseline?.entries.get(e.id);
-        return old&&old.id===e.id&&old.hash===e.hash&&old.json===e.json?old:parseEntry(e);
-      }));
-      for(const entry of batch){need(!touched.has(entry.id),'Duplicate United update');touched.add(entry.id);const old=entries.get(entry.id)||baseline?.entries.get(entry.id);entries.set(entry.id,old?.hash===entry.hash?old:entry);}
+      if(subtle){
+        const batch=await Promise.all(packet.changed.slice(i,i+64).map(readEntry));
+        for(const entry of batch)acceptEntry(entry);
+      }else{
+        // Keep a batch checkpoint, but avoid per-row promises and arrays.
+        for(let j=i,end=Math.min(i+64,packet.changed.length);j<end;j++)acceptEntry(readEntry(packet.changed[j]));
+        await Promise.resolve();
+      }
     }
     recordsEnd();const relationsEnd=phase("decodeRelations");
     need(entries.size===packet.count&&entries.size<=MAX_ROWS,'United count mismatch');
