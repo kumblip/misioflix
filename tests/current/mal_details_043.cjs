@@ -123,5 +123,47 @@ async function checkReader(type, anime, entry, overlaysError=false) {
   paint({...common,animeVerified:true,phase:'irrelevant'});
   assert.equal(panel.hidden,true, 'Non-anime must remain hidden');
   assert(source.includes("panel.hidden=true; // No loading flash"), 'Mounted panel must start hidden');
+  // Former standalone portal OAuth tests now exercise the production MAL dialog and request helper.
+  const calls=[],opened=[];
+  function element(tag,cls='',text=''){
+    return {tag,className:cls,textContent:text,children:[],events:{},value:'',
+      setAttribute(){},addEventListener(name,fn){this.events[name]=fn;},
+      append(...nodes){this.children.push(...nodes);},appendChild(n){this.append(n);return n;},
+      replaceChildren(...nodes){this.children=nodes;},remove(){this.removed=true;}};
+  }
+  const doc={body:element('body')},win={open:(...args)=>opened.push(args),dispatchEvent(){}};
+  let connected=false;
+  const username='<img src=x onerror=alert(1)> & Friends';
+  const fetchMock=async(url,opts)=>{
+    calls.push({url,opts});
+    if(url.endsWith('/connect'))return {ok:true,json:async()=>({url:'https://myanimelist.net/mock-oauth'})};
+    if(url.endsWith('/complete')){connected=true;return {ok:true,json:async()=>({connected:true})};}
+    throw Error('Unexpected request: '+url);
+  };
+  const makeDialog=new Function('document','window','el','fetch','headers','API','connectionStatus','renderArchive','clearCache','syncHomeButton','sessionValidated','currentUser',
+    'let dialog=null,connection=null;\n'+part('  async function request(', '  function value(')+'\\n'+part('  function closeDialog()', '  const statuses=')+'\nreturn {openDialog,closeDialog};');
+  const dialogTest=makeDialog(doc,win,element,fetchMock,()=>({Authorization:'test-only'}),'/MisioFlix/api/mal',async()=>({connected,username}),async()=>{},()=>{},()=>{},new Set(),uid);
+  await dialogTest.openDialog();
+  const overlay=doc.body.children[0];
+  const walk=n=>[n,...n.children.flatMap(walk)];
+  const button=text=>walk(overlay).find(n=>n.tag==='button'&&n.textContent===text);
+  await button('Zaloguj przez MyAnimeList').events.click();
+  assert.deepEqual(opened,[['https://myanimelist.net/mock-oauth','_blank','noopener,noreferrer']]);
+  const input=walk(overlay).find(n=>n.tag==='input');
+  assert.equal(input.autocomplete,'off');
+  input.value='https://invalid.example/callback?code=x&state=y';
+  await button('Zakończ łączenie').events.click();
+  assert.equal(calls.length,1,'invalid callback does not send anything');
+  const callback='http://localhost:8765/callback?code=one-time&state=test-state';
+  input.value=callback;
+  await button('Zakończ łączenie').events.click();
+  assert.equal(calls[1].url,'/MisioFlix/api/mal/complete');
+  assert.equal(calls[1].opts.method,'POST');
+  assert.deepEqual(JSON.parse(calls[1].opts.body),{redirectUrl:callback});
+  assert.equal(input.value,'','one-time code is cleared after success');
+  assert(walk(overlay).some(n=>n.textContent.includes(username)),'username is plain text, not markup');
+  assert(walk(overlay).every(n=>!('innerHTML' in n)));
+  dialogTest.closeDialog();assert.equal(overlay.removed,true);
+  console.log('PASS production MAL OAuth dialog: POST body, invalid callback rejected, cleared input and text-only identity');
   console.log('PASS 0.4.44: MAL null/omitted=pink only after verified read, green/gold unchanged, non-anime hidden');
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -15,6 +15,7 @@ class ReleaseContract093(unittest.TestCase):
         self.assertIn(f'<AssemblyVersion>{CURRENT_RELEASE}</AssemblyVersion>',csproj)
         self.assertIn(f'<FileVersion>{CURRENT_RELEASE}</FileVersion>',csproj)
         self.assertEqual(meta['targetAbi'],'12.4.0.0')
+        self.assertEqual(meta['assemblies'],['Jellyfin.Plugin.MisioFlix.dll'])
 
     def test_current_active_tests_have_no_stale_version_literal(self):
         tests=PROJECT_ROOT/'tests/current'

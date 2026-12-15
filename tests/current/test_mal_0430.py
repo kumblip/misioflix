@@ -9,6 +9,8 @@ SRC = ROOT / 'src' / 'Jellyfin.Plugin.MisioFlix'
 CTRL = (SRC/'Controllers/MisioFlixController.cs').read_text(encoding='utf8')
 WEB = (SRC/'Web/mal.js').read_text(encoding='utf8')
 INJECT = (SRC/'Services/ScriptInjection.cs').read_text(encoding='utf8')
+SERVICE = (SRC/'Services/MisioFlixMalService.cs').read_text(encoding='utf8')
+REFRESH = (SRC/'Services/MisioFlixMalRefreshHostedService.cs').read_text(encoding='utf8')
 
 
 class MAL0430(unittest.TestCase):
@@ -55,6 +57,53 @@ class MAL0430(unittest.TestCase):
         self.assertIn("'/complete','POST'",WEB)
         self.assertIn("'/callback'",WEB)
         self.assertNotIn('client_secret',WEB)
+
+    def test_oauth_state_and_manual_callback_scope(self):
+        start = SERVICE.split('public (string url, string message, bool manual) Start(',1)[1].split('public Task FinishAsync',1)[0]
+        self.assertIn('RandomUrlSafe(32)',start)
+        self.assertIn('RandomUrlSafe(48)',start)
+        self.assertIn('Pending[state] = new AuthPending(UserId(userId)',start)
+        self.assertIn('DateTimeOffset.UtcNow.AddMinutes(10)',start)
+        self.assertIn('["code_challenge_method"] = "plain"',start)
+        manual = SERVICE.split('public async Task FinishManualAsync(',1)[1].split('private async Task FinishCoreAsync(',1)[0]
+        for guard in ('UserId(userId)', 'ManualRedirect(redirect)', 'pasted.GetLeftPart(UriPartial.Path)',
+                      'pasted.Fragment', 'pasted.UserInfo', 'QueryHelpers.ParseQuery(pasted.Query)',
+                      'codes.Count != 1', 'states.Count != 1', 'user, manual: true, cancel'):
+            self.assertIn(guard,manual)
+        core = SERVICE.split('private async Task FinishCoreAsync(',1)[1].split('private async Task EnsureAccountNotLinkedElsewhereAsync',1)[0]
+        for guard in ('pending.Expires < DateTimeOffset.UtcNow', 'pending.UserId != expectedUser',
+                      'ManualRedirect(pending.Redirect) != manual', 'currentRedirect, pending.Redirect'):
+            self.assertLess(core.index(guard),core.index('Pending.TryRemove(state'))
+        self.assertLess(core.index('Pending.TryRemove(state'),core.index('await ExchangeAsync'))
+        self.assertRegex(CTRL,r'\[HttpPost\("api/mal/complete"\)\]\s*\[Authorize\]')
+        controller = CTRL.split('public async Task<IActionResult> MalComplete(',1)[1].split('[HttpGet("api/mal/callback")]',1)[0]
+        self.assertLess(controller.index('GetAuthenticatedUserIdAsync(Request, cancel)'),controller.index('_mal.FinishManualAsync(user, input.RedirectUrl'))
+        self.assertIn('expectedUser: null, manual: false',SERVICE)
+
+    def test_oauth_credentials_are_private_and_account_bound(self):
+        for guard in ('UserId(userId) + ".json"', 'TokenLocks.GetOrAdd(user', 'ListLocks.GetOrAdd(user',
+                      'RandomNumberGenerator.GetBytes', 'File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite)',
+                      'File.Move(temp, filename, true)', '"users/@me"'):
+            self.assertIn(guard,SERVICE)
+        core = SERVICE.split('private async Task FinishCoreAsync(',1)[1].split('private async Task EnsureAccountNotLinkedElsewhereAsync',1)[0]
+        self.assertLess(core.index('await AccountLinkGate.WaitAsync'),core.index('EnsureAccountNotLinkedElsewhereAsync(pending.UserId, identity.Id'))
+        self.assertLess(core.index('EnsureAccountNotLinkedElsewhereAsync(pending.UserId, identity.Id'),core.index('WriteTokenAsync(pending.UserId'))
+        self.assertIn('MalUserId = identity.Id, MalUsername = identity.Username',core)
+        self.assertIn('else if (token.MalUserId == malId)',SERVICE)
+        switch = WEB.split('function onUserSwitch()',1)[1].split('async function connectionStatus',1)[0]
+        for guard in ('connection=null', 'connectionPromise=null', 'detailSessions.clear()', 'detailGeneration++', 'closeDialog()'):
+            self.assertIn(guard,switch)
+
+    def test_background_refresh_only_renews_credentials(self):
+        refresh = SERVICE.split('public async Task<BackgroundRefreshResult> RefreshInactiveAccountsAsync(',1)[1].split('private async Task<MalIdentity> IdentifyAsync',1)[0]
+        for guard in ('TokenLock(user)', 'DateTimeOffset.UtcNow.AddDays(7)', '"refresh_token"',
+                      'WriteTokenAsync(user', 'MalUserId = token.MalUserId, MalUsername = token.MalUsername'):
+            self.assertIn(guard,refresh)
+        for forbidden in ('UpdateAsync(', 'HttpMethod.Patch', 'my_list_status'):
+            self.assertNotIn(forbidden,refresh)
+        self.assertIn('TimeSpan.FromHours(12)',REFRESH)
+        self.assertIn('RefreshInactiveAccountsAsync(stoppingToken)',REFRESH)
+        self.assertIn('AddHostedService<MisioFlixMalRefreshHostedService>()',INJECT)
 
     def test_season_uses_own_mal_id(self):
         # The active resolver verifies the requested season against its parent

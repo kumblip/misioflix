@@ -15,7 +15,7 @@ python3 tools/package.py
 
 Wymagania: Python 3, Node.js, .NET SDK 10. Runner uruchamia testy `test_*.py` i `*.cjs` z `tests/current/`. Zestaw C# jest osobnym krokiem. Build na `main` i gałęzi roboczej uruchamia testy i tworzy artefakt, a workflow wydania publikuje wyłącznie z `main` zgodnie z kontraktem numeracji.
 
-Testy pod `tools/*_browser.py` korzystają z Playwright/Chromium i symulowanych API. Nie są automatycznie uruchamiane przez powyższy runner. Uruchamiaj odpowiednie scenariusze w środowisku wyposażonym w Chromium i Playwright; zachowaj zależności między ich fixture'ami. Historyczne testy poza aktywnym zestawem nie są dowodem poprawności obecnej wersji.
+Testy pod `tools/*_browser.py` korzystają z Playwright/Chromium i symulowanych API. Nie są automatycznie uruchamiane przez powyższy runner. Uruchamiaj odpowiednie scenariusze w środowisku wyposażonym w Chromium i Playwright; zachowaj zależności między ich fixture'ami. Historyczne testy wersji 0.4.1–0.4.19 przeniesiono do historii Git; aktualne regresje zachowują testy działających funkcji i kontrakty bezpieczeństwa MAL.
 
 ## Przed wydaniem
 

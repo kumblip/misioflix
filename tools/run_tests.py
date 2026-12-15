@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run only maintained MisioFlix tests under tests/current.
 
-Legacy tests outside tests/current are not executed here. Review their
-coverage before retiring them. C# tests run separately via WatchRounds.csproj.
+Historical tests are archived in Git; maintained tests live here.
+C# tests run separately via WatchRounds.csproj.
 Add maintained Python and Node tests to tests/current.
 """
 from pathlib import Path

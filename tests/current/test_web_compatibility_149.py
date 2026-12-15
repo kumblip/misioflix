@@ -17,6 +17,17 @@ class WebCompatibility149(unittest.TestCase):
         self.assertEqual(assets,['startup.js','theme.css','catalog-rules.js','marks.js','client.js','diagnostics.js','home.js','appearance.js','details.js','library-scroll.js','next-episode-watch.js','player-back.js','mal.js','mal-archive.css','mal-frames.css','local-watch.js','language-flags.css','language-flags.js'])
         self.assertIn('!input.Contains(InjectionMarker, StringComparison.Ordinal)',INJ)
         self.assertIn('new StringBuilder(InjectionMarker)',INJ)
+    def test_local_embedded_assets_and_response_stream(self):
+        project=(ROOT/'Jellyfin.Plugin.MisioFlix.csproj').read_text()
+        self.assertIn('<EmbeddedResource Include="Web/**/*" />',project)
+        assets=re.findall(r'assets/([\w.-]+)\?v=',INJ)
+        for name in assets:
+            self.assertTrue((ROOT/'Web'/name).is_file(),name)
+        for name in ('logo.png','mark.png','background.png'):
+            self.assertTrue((ROOT/'Web/assets'/name).is_file(),name)
+        self.assertIn('/MisioFlix/assets/background.png',(ROOT/'Web/theme.css').read_text())
+        self.assertIn('!IsIndex(ctx.Request.Path.Value)',INJ)
+        self.assertIn('ctx.Response.Body = originalStream',INJ)
     def test_visual_dependencies_and_independent_player_hooks(self):
         for flag, assets in [('WebHomeEnabled',['home.js']),('WebLibraryScrollEnabled',['library-scroll.js']),('WebMalEnabled',['mal.js','mal-archive.css','mal-frames.css']),('WebLanguageFlagsEnabled',['language-flags.css','language-flags.js'])]:
             for asset in assets:
