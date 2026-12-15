@@ -30,15 +30,15 @@ module.exports=async({origin,username,password,server,admin})=>{
   await loginContext.close();
   // storageState contains cookies/localStorage, not IndexedDB. A fresh
   // context is a new cold browser cache, but the server catalogue exists.
-  async function measure(){
-   const context=await browser.newContext({...mobile,storageState:session});
+  async function measurePage(context,warm=false){
+   const page=await context.newPage();
    try{
-    const page=await context.newPage(),cdp=await context.newCDPSession(page);
+    const cdp=await context.newCDPSession(page);
     await cdp.send('Emulation.setCPUThrottlingRate',{rate:4});
     await cdp.send('Network.enable');
     await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:40,downloadThroughput:625000,uploadThroughput:125000,connectionType:'cellular4g'});
-    let fast=0,sync=0,images=0;
-    page.on('request',r=>{const u=new URL(r.url());if(u.pathname.endsWith('/catalog/united/sync'))sync++;if(u.searchParams.has('carouselKey'))fast++;if(u.pathname.includes('/Images/Primary'))images++;});
+    let fast=0,sync=0,images=0,firstRevisionHint=null;
+    page.on('request',r=>{const u=new URL(r.url());if(u.pathname.endsWith('/catalog/united/sync')){sync++;if(sync===1)firstRevisionHint=typeof r.postDataJSON()?.revision==='string';}if(u.searchParams.has('carouselKey'))fast++;if(u.pathname.includes('/Images/Primary'))images++;});
     await page.addInitScript(()=>{
      const metrics=window.__mfFullHome={api:null,mount:null,tile:null,poster:null,full:null,initialCards:null};
      // Record only timing markers, never database keys, credentials or payloads.
@@ -109,12 +109,19 @@ module.exports=async({origin,username,password,server,admin})=>{
     assert.ok(sync>0&&images>0,'missing native requests');
     assert.ok(result.mount>0&&result.tile>=result.mount,'missing full home mount metric');
     assert.equal(fast,0,'speculative proposal request during Home');
-    return {...result,fastRequests:fast,syncRequests:sync,imageRequests:images};
-   }finally{await context.close();}
+    assert.equal(firstRevisionHint,warm,'unexpected first revision hint');
+    const measured={...result,fastRequests:fast,syncRequests:sync,imageRequests:images,firstRevisionHint};
+    // Outside timed interval: confirm durable persistence before the second document.
+    if(!warm)assert.equal(await page.evaluate(()=>window.MisioFlixSyncUnitedNow()),true);
+    return measured;
+   }finally{await page.close();}
   }
-  const samples=[];for(let i=0;i<3;i++)samples.push(await measure());
-  const median=key=>samples.map(x=>x[key]).sort((a,b)=>a-b)[1];
-  const medians=Object.fromEntries(['api','mount','tile','poster','full','imageRequests','syncRequests'].map(key=>[key,median(key)]));
-  console.log('MF_CLEAN_FULL_HOME '+JSON.stringify({current:samples[1],samples,medians,cpuThrottle:4,width:390,height:844,latencySeconds:0.04,downloadMbps:5,fixtureRows:24,physicalPhone:false,controlDefinition:'three fresh browser contexts; canonical-only proposals'}));
+  const samples=[],warmSamples=[];
+  for(let i=0;i<3;i++){
+   const context=await browser.newContext({...mobile,storageState:session});
+   try{samples.push(await measurePage(context));warmSamples.push(await measurePage(context,true));}finally{await context.close();}
+  }
+  const mediansOf=rows=>Object.fromEntries(['api','mount','tile','poster','full','imageRequests','syncRequests'].map(key=>[key,rows.map(x=>x[key]).sort((a,b)=>a-b)[1]]));
+  console.log('MF_CLEAN_FULL_HOME '+JSON.stringify({current:samples[1],samples,medians:mediansOf(samples),warmSamples,warmMedians:mediansOf(warmSamples),cpuThrottle:4,width:390,height:844,latencySeconds:0.04,downloadMbps:5,fixtureRows:24,physicalPhone:false,controlDefinition:'three paired cold and warm document loads; warm uses the same browser context with verified persisted catalogue'}));
  }finally{await browser.close();}
 };

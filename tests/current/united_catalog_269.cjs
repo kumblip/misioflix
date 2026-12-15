@@ -212,3 +212,12 @@ test('Row-local materialized shelves re-evaluate only changed IDs and keep exact
  checks=0;u.view('bounded-shelf',{...options(),shuffle:true});assert.equal(checks,1200);
  console.log('MF_CLEAN_ROW_LOCAL '+JSON.stringify({rows:2400,previousChecks:1200,changedChecks:2}));
 });
+
+test('Warm restore uses view indexes from the same snapshot read, without an extra transaction',async()=>{
+ const s=snapshot(header(),rows(3));let reads=0,extra=0,release;
+ const ids=[id(1000),id(1001)],version='fixture';
+ const u=U.create({getSession:()=>({server:S,profile:A,session:'A'}),storage:{readRevision:async()=>s.revision,read:async(key,includeViews)=>{reads++;assert.equal(includeViews,true);return {...packet(s),localViewIndexes:[{key:'retained',version,ids,random:true}]};},readViews:async()=>{extra++;throw Error('redundant view read');},write:async()=>{}},transport:()=>new Promise(r=>release=r)});
+ const job=u.open();while(!release)await new Promise(r=>setImmediate(r));assert.equal(u.ready(),false);
+ release(packet(s,s));await job;assert.equal(reads,1);assert.equal(extra,0);
+ const got=u.view('retained',{version,random:true,filter:()=>{throw Error('saved order was recomputed');}});assert.deepEqual(got,ids);
+});

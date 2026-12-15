@@ -101,6 +101,13 @@ const server=http.createServer((req,res)=>{
    }
    const serialStorage={...next};delete serialStorage.readRevision;
    const sequential=await reopen(U,serialStorage),parallel=await reopen(U,next);
+   // Snapshot and optional local order indexes come from one consistent transaction.
+   const savedIndex=[{key:'fixture',version:'1',ids:a.changed.slice(0,20).map(x=>x.id),random:true}];
+   await next.writeViews(key,a.revision,savedIndex);
+   const rawWithViews=await next.read(key,true);check(JSON.stringify(rawWithViews.localViewIndexes)===JSON.stringify(savedIndex),'snapshot view indexes missing');
+   check(!Object.prototype.hasOwnProperty.call(await next.read(key),'localViewIndexes'),'ordinary read copied optional indexes');
+   let extraViewReads=0;const sameTransaction={...next,readViews:async()=>{extraViewReads++;throw Error('redundant view transaction');}};
+   await reopen(U,sameTransaction);check(extraViewReads===0,'extra view read on warm startup');
    // Compare on one genuinely authorized 12k-record in-memory store.
    const local=U.create({getSession:()=>({...scope,session:'scoped-fixture'}),transport:async()=>a});
    await local.open();

@@ -416,7 +416,7 @@
         if(createdEmpty){createdEmpty=false;return null;}
         return tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>done(value?.format===3&&hash(value.packet?.revision)?value.packet.revision:null)),['snapshots']);
       },
-      read:key=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{
+      read:(key,includeViews=false)=>tx('readonly',(s,done,safe)=>readReq(s.snapshots.get(key),safe,value=>{
         if(!value){done(null);return;}need(value.format===3,'Invalid United disk format');
         let changed=null,mal=null;
         function finish(){
@@ -424,7 +424,7 @@
           const headerJson=joinDiskHeader(value.headerLayout,new Map(mal.map(x=>[x.part,x.value])));
           const external=JSON.parse(headerJson).carouselIndexHash!==undefined;
           const carouselViews=external?mal.filter(x=>x.part.startsWith('carousel:')).map(x=>({key:x.part.slice(9),membersJson:x.value})):undefined;
-          done({...value.packet,headerJson,changed,removed:[],carouselViews,removedCarouselViews:external?[]:undefined});
+          done({...value.packet,headerJson,changed,removed:[],carouselViews,removedCarouselViews:external?[]:undefined,...(includeViews?{localViewIndexes:value.viewIndexes||[]}:{})});
         }
         // Independent reads within one consistent transaction. Start both
         // before waiting for the shared row reconstruction.
@@ -461,8 +461,8 @@
       if(current(key,gen)){persistedRevision=s.revision;persistenceError=null;}
       }finally{end();}
     }).catch(error=>{if(current(key,gen)){persistedRevision=null;persistenceError=String(error?.message||error);}onError(error);});}
-    async function loadDisk(expected,key,gen){if(!storage)return null;try{const end=phase("diskRead");let raw;try{raw=await storage.read(diskKey(expected));}finally{end();}if(!current(key,gen))return null;if(!raw){persistedRevision=null;return null;}const decodeEnd=phase("diskDecode");let decoded;try{decoded=await decode(raw,null,expected);}finally{decodeEnd();}if(!current(key,gen))return null;persistedRevision=decoded.revision;
-      if(!active&&storage.readViews){try{const list=await storage.readViews(diskKey(expected),decoded.revision);if(current(key,gen)&&!active)restoreViews(list,decoded);}catch(e){onError(e);}}
+    async function loadDisk(expected,key,gen){if(!storage)return null;try{const end=phase("diskRead");let raw;try{raw=await storage.read(diskKey(expected),!active);}finally{end();}if(!current(key,gen))return null;if(!raw){persistedRevision=null;return null;}const decodeEnd=phase("diskDecode");let decoded;try{decoded=await decode(raw,null,expected);}finally{decodeEnd();}if(!current(key,gen))return null;persistedRevision=decoded.revision;
+      if(!active){try{const list=Object.prototype.hasOwnProperty.call(raw,'localViewIndexes')?raw.localViewIndexes:await storage.readViews?.(diskKey(expected),decoded.revision);if(current(key,gen)&&!active)restoreViews(list,decoded);}catch(e){onError(e);}}
       return decoded;}catch(e){if(current(key,gen)){persistedRevision=null;persistenceError=String(e?.message||e);}onError(e);return null;}}
     function saveViews(){
       if(!storage?.writeViews||viewSaveQueued||overlays.size||headerOverlay||!active)return;

@@ -34,7 +34,7 @@ class UnitedRecordScope(unittest.TestCase):
   self.assertIn("async function tx(mode,fn,names=stores)",source)
   self.assertIn("db.transaction(names,mode)",source)
   self.assertIn("tx('readwrite',(s,done,safe)=>",source)
-  revision=source.split("async readRevision(key){",1)[1].split("read:key=>",1)[0]
+  revision=source.split("async readRevision(key){",1)[1].split("read:(key,includeViews=false)=>",1)[0]
   self.assertIn("if(createdEmpty){createdEmpty=false;return null;}",revision)
   self.assertIn("return tx('readonly'",revision)
   self.assertIn("['snapshots']",revision)
