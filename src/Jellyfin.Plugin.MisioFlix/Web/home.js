@@ -186,7 +186,7 @@
   let unitedDisk=null;
   function unitedStorage(){return unitedDisk??=window.MisioFlixUnited.indexedDBStorage();}
   function prepareUnitedStorage(){
-    if(!window.MisioFlixUnited||document.hidden||!homeRoute()||!registryIdentity()||window.MisioFlixColdResetInProgress||window.MisioFlixPlayerActive?.()||unitedState?.expired)return;
+    if(unitedDisk||!window.MisioFlixUnited||document.hidden||!homeRoute()||!registryIdentity()||window.MisioFlixColdResetInProgress||window.MisioFlixPlayerActive?.()||unitedState?.expired)return;
     // Only open the shared database connection. No profile data is read or authorized here.
     void unitedStorage().prepare().catch(()=>{});
   }

@@ -248,8 +248,8 @@ public sealed partial class MisioFlixCatalogService
             {
                 // Use the full, freshly authorized native row only for event IDs.
                 row.has_image=HasPrimaryImage(json);row.date_added=Text(Get(json,"DateCreated"));
-                row.community_rating=PositiveRating(Get(json,"CommunityRating"));row.duration_minutes=Number(Get(json,"RunTimeTicks"))>0?Number(Get(json,"RunTimeTicks"))/TimeSpan.TicksPerMinute:null;
-                Set("has_image",row.has_image);Set("date_added",row.date_added);Set("community_rating",row.community_rating);Set("duration_minutes",row.duration_minutes);
+                row.duration_minutes=Number(Get(json,"RunTimeTicks"))>0?Number(Get(json,"RunTimeTicks"))/TimeSpan.TicksPerMinute:null;
+                Set("has_image",row.has_image);Set("date_added",row.date_added);node.Remove("community_rating");Set("duration_minutes",row.duration_minutes);
                 void NativeCard(JsonObject target)
                 {
                     target["hasPrimary"]=row.has_image;target["serverId"]=Text(Get(json,"ServerId"));

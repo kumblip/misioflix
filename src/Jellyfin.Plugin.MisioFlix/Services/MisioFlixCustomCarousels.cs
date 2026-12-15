@@ -174,6 +174,6 @@ public sealed partial class MisioFlixCatalogService
         // Do not send search plots, paths or unrelated catalog fields in the facts response.
         if(_mal.LinkedMalAccountId(uid)!=linked)throw new InvalidOperationException("MAL account changed");
         var allowedIds=catalog.items.Select(x=>Guid.TryParse(x.id,out var id)?id:Guid.Empty).ToHashSet();
-        return new { items=catalog.items.Select(x=>new { x.id,x.type,x.title,x.year,x.parent_series_id,x.episode_count,x.season_count,x.rating,x.rating_known,x.community_rating,x.duration_minutes,x.favorite,x.last_played,x.remaining,x.completed_count,x.cycle,x.watch_status }), planned=(sharedWatchlist??_history.ReadWatchlist(user)).Keys.Where(allowedIds.Contains).Select(x=>x.ToString("N")).ToArray() };
+        return new { items=catalog.items.Select(x=>new { x.id,x.type,x.title,x.year,x.parent_series_id,x.episode_count,x.season_count,x.rating,x.rating_known,x.duration_minutes,x.favorite,x.last_played,x.remaining,x.completed_count,x.cycle,x.watch_status }), planned=(sharedWatchlist??_history.ReadWatchlist(user)).Keys.Where(allowedIds.Contains).Select(x=>x.ToString("N")).ToArray() };
     }
 }

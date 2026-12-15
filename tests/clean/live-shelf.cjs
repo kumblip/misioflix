@@ -55,8 +55,8 @@ function verifyTitles(state,allowed,forbidden=[]){
 
  const genre='genre:'+JSON.stringify([['drama'],false,true,[],[]]);
  const custom='custom:'+'c'.repeat(32);
- const definition={key:custom,name:'MF Own',kinds:['movie'],status:'all',genres:{and:['drama'],or:[],not:[]},sort:'latest'};
- await post('/MisioFlix/api/home/preferences',{action:'genre-layout',genres:['Drama'],order:[genre,custom],customCarousels:[definition]},admin.token);
+ const definition={key:custom,name:'MF Own',kinds:['movie'],status:'all',genres:{and:['drama'],or:[],not:[]},sort:'latest',ranges:{}};
+ await post('/MisioFlix/api/home/preferences',{action:'genre-layout',genres:['Drama'],order:[genre,custom],customCarousels:[{...definition,sort:'community',ranges:{community_rating:[9,10]}}]},admin.token);
  const preferencesPath='/MisioFlix/api/home/preferences';
  const savedPreferences=await req(preferencesPath,{token:admin.token});
  assert.match(savedPreferences.cache,/no-store/);
@@ -70,6 +70,10 @@ function verifyTitles(state,allowed,forbidden=[]){
  const V=require('../../src/Jellyfin.Plugin.MisioFlix/Web/united-views.js');
  const u=U.create({getSession:()=>({server,profile:admin.id,session:'ci'}),transport:async()=>initial.reply.data});
  await u.open();
+ for(const row of initial.state.entries.values()){
+  assert.equal(Object.hasOwn(row.row,'community_rating'),false,'unused community rating in record');
+  if(row.row.facts)assert.equal(Object.hasOwn(row.row.facts,'community_rating'),false,'unused community rating in facts');
+ }
  const adapter=V.create(u);
  const shelf=(lib,limit)=>'/MisioFlix/api/home/shelf?libraryId='+compact(lib.Id)+'&mode=latest&startIndex=0&limit='+limit+'&unitedPage=true';
  const proposal=(key,mode='random',limit=10)=>'/MisioFlix/api/home/recommendation-cards?carouselKey='+encodeURIComponent(key)+'&mode='+mode+'&limit='+limit;
