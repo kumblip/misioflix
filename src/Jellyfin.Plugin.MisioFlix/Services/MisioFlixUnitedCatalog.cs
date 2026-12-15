@@ -71,23 +71,23 @@ public sealed partial class MisioFlixCatalogService
 
     private sealed class UnitedProjectionSupersededException : InvalidOperationException { }
 
-    public async Task<UnitedCatalogPacket> ReadUnitedCatalogAsync(HttpRequest caller,int schemaVersion,string? revision,CancellationToken cancel,bool fresh=false,bool fullCheck=false,bool compactHeader=false,bool headerDelta=false,bool startup=false)
+    public async Task<UnitedCatalogPacket> ReadUnitedCatalogAsync(HttpRequest caller,int schemaVersion,string? revision,CancellationToken cancel,bool fresh=false,bool fullCheck=false,bool compactHeader=false,bool headerDelta=false,bool startup=false,Action<string,double>? requestTiming=null)
     {
         // Retry only an exchange abandoned BEFORE projection because the source
         // generation moved. Reauthenticate and capture a fresh ticket, never reuse
         // an authorization result or loop indefinitely on active playback writes.
-        try{return await ReadUnitedCatalogCoreAsync(caller,schemaVersion,revision,cancel,fresh,fullCheck,compactHeader,headerDelta,startup).ConfigureAwait(false);}
+        try{return await ReadUnitedCatalogCoreAsync(caller,schemaVersion,revision,cancel,fresh,fullCheck,compactHeader,headerDelta,startup,requestTiming).ConfigureAwait(false);}
         catch(UnitedProjectionSupersededException)
         {
             cancel.ThrowIfCancellationRequested();
-            return await ReadUnitedCatalogCoreAsync(caller,schemaVersion,revision,cancel,fresh,fullCheck,compactHeader,headerDelta,startup).ConfigureAwait(false);
+            return await ReadUnitedCatalogCoreAsync(caller,schemaVersion,revision,cancel,fresh,fullCheck,compactHeader,headerDelta,startup,requestTiming).ConfigureAwait(false);
         }
     }
-    private async Task<UnitedCatalogPacket> ReadUnitedCatalogCoreAsync(HttpRequest caller,int schemaVersion,string? revision,CancellationToken cancel,bool fresh,bool fullCheck,bool compactHeader,bool headerDelta,bool startup)
+    private async Task<UnitedCatalogPacket> ReadUnitedCatalogCoreAsync(HttpRequest caller,int schemaVersion,string? revision,CancellationToken cancel,bool fresh,bool fullCheck,bool compactHeader,bool headerDelta,bool startup,Action<string,double>? requestTiming)
     {
         var diagnostic=MisioFlixDiagnostics.Begin("unitedSync");
         var started=System.Diagnostics.Stopwatch.GetTimestamp();
-        void Observe(string operation,double ms){if(diagnostic is long gen)MisioFlixDiagnostics.Complete(operation,gen,ms,false);}
+        void Observe(string operation,double ms){if(diagnostic is long gen){MisioFlixDiagnostics.Complete(operation,gen,ms,false);requestTiming?.Invoke(operation,ms);}}
         Observe(revision is null?"unitedRequestNoRevision":"unitedRequestWithRevision",0);
         if(startup)Observe("unitedRequestStartup",0);if(fresh)Observe("unitedRequestFresh",0);if(fullCheck)Observe("unitedRequestFullCheck",0);
         void CountPacket(UnitedCatalogPacket packet)

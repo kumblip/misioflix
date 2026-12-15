@@ -14,7 +14,7 @@ async function req(route,{method='GET',body,token,accept=[200,204],headers={}}={
  const text=await response.text();
  if(!accept.includes(response.status))throw Error(method+' '+route.split('?')[0]+' HTTP '+response.status+' '+text.slice(0,200));
  let data=null;if(text&&response.headers.get('content-type')?.includes('json'))data=JSON.parse(text);
- return {status:response.status,data,seconds:(performance.now()-at)/1000,bytes:Buffer.byteLength(text),encoding:response.headers.get('content-encoding'),cache:response.headers.get('cache-control')};
+ return {status:response.status,data,seconds:(performance.now()-at)/1000,bytes:Buffer.byteLength(text),encoding:response.headers.get('content-encoding'),cache:response.headers.get('cache-control'),serverTiming:response.headers.get('server-timing')};
 }
 async function wait(label,fn,ms=120000){const end=Date.now()+ms;let last;while(Date.now()<end){try{const v=await fn();if(v)return v;}catch(e){last=e.message;}await sleep(1000);}throw Error(label+' timeout '+(last||''));}
 const post=(route,body,token,accept)=>req(route,{method:'POST',body,token,accept});
@@ -273,5 +273,18 @@ function verifyTitles(state,allowed,forbidden=[]){
  const fresh=await sync(admin,server,null,{fresh:true,label:'private-full-reference'});
  assert.equal(fresh.state.revision,delta.state.revision,'delta differs from complete projection');
  console.log('MF_CLEAN_LIVE_DELTA '+JSON.stringify({rows:delta.state.entries.size,changed:delta.reply.data.changed.length,seconds:delta.reply.seconds,bytes:delta.reply.bytes,fullSeconds:fresh.reply.seconds,fullBytes:fresh.reply.bytes,otherUnchanged:true}));
+ // Verify the actual diagnostic wire contract, then disable before measuring Home.
+ const diagnostic='/MisioFlix/api/diagnostics';
+ const disabled=await req(syncPath,{method:'POST',token:admin.token,body:{schemaVersion:1,revision:fresh.state.revision}});
+ assert.equal(disabled.serverTiming,null,'timings enabled without opt-in');
+ await post(diagnostic+'/enable?enabled=true',undefined,admin.token);
+ try{
+  const measured=await req(syncPath,{method:'POST',token:admin.token,body:{schemaVersion:1,revision:fresh.state.revision}});
+  assert.match(measured.serverTiming,/mf-action;dur=\d/);assert.match(measured.serverTiming,/mf-auth;dur=\d/);assert.match(measured.serverTiming,/mf-sync;dur=\d/);
+  const diag=(await req(diagnostic,{token:admin.token})).data;
+  for(const name of ['unitedHttpAction','unitedHttpResult','unitedAuth','unitedSync'])assert.ok(diag.metrics.some(x=>x.operation===name&&x.totalCount>0),name+' missing');
+  await req(diagnostic,{token:limited.token,accept:[401,403]});
+  console.log('MF_CLEAN_DIAGNOSTICS_WIRE '+JSON.stringify({optIn:true,action:true,write:true,auth:true,sync:true,adminOnlyReport:true}));
+ }finally{await post(diagnostic+'/enable?enabled=false',undefined,admin.token);}
  await require('./live-home.cjs')({origin,username,password,server,admin});
 })().catch(error=>{console.error(error.stack||error.message);process.exit(1);});

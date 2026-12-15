@@ -659,7 +659,28 @@ public sealed class MisioFlixController : ControllerBase
         Response.Headers.CacheControl = "private, no-store";
         try
         {
-            var packet = await _catalog.ReadUnitedCatalogAsync(Request,input.SchemaVersion,input.Revision,cancel,input.Fresh,input.FullCheck,input.CompactHeader,input.HeaderDelta,input.Startup).ConfigureAwait(false);
+            // Only while diagnostics are enabled: a small per-response breakdown.
+            // Values describe observed work; parallel phases must not be added.
+            Dictionary<string,double>? timing=MisioFlixDiagnostics.Begin("unitedHttpAction") is not null ? new(StringComparer.Ordinal) : null;
+            void ObserveTiming(string operation,double ms)
+            {
+                if(timing is null||!double.IsFinite(ms)||ms<0)return;
+                var name=operation switch
+                {
+                    "unitedAuth"=>"mf-auth","unitedIdentity"=>"mf-identity","unitedStorage"=>"mf-storage",
+                    "unitedExternalStamp"=>"mf-external","unitedSync"=>"mf-sync","unitedScopeWait"=>"mf-wait",
+                    "unitedDiskRead"=>"mf-disk","unitedBuild"=>"mf-build","unitedSave"=>"mf-save",
+                    "unitedStartupAccess"=>"mf-access","unitedProjection"=>"mf-projection",
+                    "unitedSourcePages"=>"mf-pages","unitedSourceFinal"=>"mf-final",_=>null
+                };
+                if(name is null)return;
+                lock(timing)timing[name]=timing.GetValueOrDefault(name)+ms;
+            }
+            var packet = await _catalog.ReadUnitedCatalogAsync(Request,input.SchemaVersion,input.Revision,cancel,input.Fresh,input.FullCheck,input.CompactHeader,input.HeaderDelta,input.Startup,timing is null?null:ObserveTiming).ConfigureAwait(false);
+            if(timing is not null&&!Response.HasStarted)
+            {
+                lock(timing)Response.Headers["Server-Timing"]=string.Join(", ",timing.Select(pair=>pair.Key+";dur="+pair.Value.ToString("0.0",System.Globalization.CultureInfo.InvariantCulture)));
+            }
             return new JsonResult(packet, UnitedCatalogPacket.WireJson);
         }
         catch (UnauthorizedAccessException) { return Forbid(); }

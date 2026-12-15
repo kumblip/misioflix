@@ -114,7 +114,7 @@ module.exports=async({origin,username,password,server,admin,variant='clean',upgr
     assert.ok(sync>0&&images>0,'missing native requests');
     assert.ok(result.mount>0&&result.tile>=result.mount,'missing full home mount metric');
     if(variant==='clean'||upgrade&&warm&&assetVersion!==upgrade.before){assert.equal(fast,0,'speculative proposal request during Home');
-     const evidence=result.startupEvidence;if(evidence){for(const k of ['home-mounted','catalog-authorized','preferences-ready','libraries-ready','proposal-first-card','proposal-first-poster-ready'])assert.ok(Number.isFinite(evidence.marks[k]),'missing startup mark '+k);
+     const evidence=result.startupEvidence;assert.ok(evidence,'missing production startup diagnostics');if(evidence){for(const k of ['home-mounted','catalog-authorized','preferences-ready','libraries-ready','proposal-first-card','proposal-first-poster-ready'])assert.ok(Number.isFinite(evidence.marks[k]),'missing startup mark '+k);
       for(const op of ['idb.open','united.transport','united.wireDecode','united.publish','home.projection','home.rail'])assert.ok(evidence.spans.some(x=>x.operation===op),'missing startup span '+op);
       if(warm)assert.ok(evidence.spans.some(x=>x.operation==='idb.snapshot'),'missing startup snapshot read');
      }

@@ -6091,14 +6091,16 @@
       syncCollectionsPage();
       const early=globalThis.window?.MisioFlixStartup;
       const prefsEnd=early?.span?.('home.preferences'),libsEnd=early?.span?.('home.libraries');
-      homePreferencesPromise=loadHomePreferences(serial).finally(()=>prefsEnd?.());
-      librariesReadyPromise=loadLibraries(serial).catch(()=>{}).finally(()=>libsEnd?.());
+      homePreferencesPromise=loadHomePreferences(serial);
+      librariesReadyPromise=loadLibraries(serial).catch(()=>{});
+      if(prefsEnd)void homePreferencesPromise.then(prefsEnd,prefsEnd);if(libsEnd)void librariesReadyPromise.then(libsEnd,libsEnd);
       if(savedView?.mode==='libraries')homeRoot.querySelector('.mf-home-content-mode-toggle')?.mfRestoreMode?.('libraries');
       // All consumers share the authorized United generation; status filters
       // read it only when requested.
       const resumeEnd=early?.span?.('home.resume'),watchEnd=early?.span?.('home.watchlist');
-      const resumeReady=loadResume(serial).finally(()=>resumeEnd?.()),watchlistReady=paintWatchlistShelf().finally(()=>watchEnd?.()),proposalsReady=savedView?.mode==='libraries'?Promise.resolve():prepareRecommendations(serial);
-      void Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady]).then(()=>early?.mark?.('home-initial-jobs-settled'));
+      const resumeReady=loadResume(serial),watchlistReady=paintWatchlistShelf(),proposalsReady=savedView?.mode==='libraries'?Promise.resolve():prepareRecommendations(serial);
+      if(resumeEnd)void resumeReady.then(resumeEnd,resumeEnd);if(watchEnd)void watchlistReady.then(watchEnd,watchEnd);
+      const initialJobs=Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady]);if(early)void initialJobs.then(()=>early.mark?.('home-initial-jobs-settled'));
     }finally{mounting=false;}
   }finally{mfPerfEnd243?.();earlyEnd?.();}}
   function unmountHome(){
@@ -6209,7 +6211,9 @@
       !!window.MisioFlixMarks&&!!window.MisioFlixCatalogRules&&!!window.MisioFlixUnited&&!!window.MisioFlixUnitedViews&&
       !!document.querySelector('#indexPage,.homePage,main');
     queued=true;
-    window.setTimeout(()=>{queued=false;safeReconcile();},cold?0:180);
+    if(cold)window.MisioFlixStartup?.mark?.('schedule-ready');
+    const queueEnd=cold?window.MisioFlixStartup?.span?.('home.scheduleWait'):null;
+    window.setTimeout(()=>{queued=false;queueEnd?.();safeReconcile();},cold?0:180);
   }
   // Jellyfin 12.4 can occasionally attach its native /mixed scroll component
   // before its scroll-controller method is available on the first cold load.
