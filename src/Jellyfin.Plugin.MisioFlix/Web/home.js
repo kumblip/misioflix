@@ -4540,14 +4540,25 @@
     heading.appendChild(headingButton);
     setShelfKey(section,pinKey);
     const controls=standardShelfControls(section,top,heading,{label:genre,scrollLabel:'Propozycje: '+genre,mode:'random',message:'Wczytywanie pozycji…'});
-    const base=[...items].sort((a,b)=>String(b.date_added||'').localeCompare(String(a.date_added||'')));
-    // Shuffle the complete preset, then restrict that order to the active filters.
-    // The relative order of surviving titles remains stable until explicit shuffle.
-    const eligible=new Set(items.map(item=>compactId(item.id)));
-    const randomPool=typeof retainedRecommendationPool==='function'&&typeof retainedOrder!=='undefined'?retainedRecommendationPool(pinKey,fullPool):randomizeRecommendations(fullPool);
-    const row={...controls,isGenre:true,genre,
-      matching:items,randomPool,base,ordered:randomPool.filter(item=>eligible.has(compactId(item.id))),
-      mode:'random',offset:0,hasMore:base.length>0,busy:false,generation:0,needsLoad:true,renderedCards:new Map()};
+    // A shell has no need to sort or shuffle its complete authorized pool.
+    // Materialize the existing orders on first use (visible page or click).
+    let base,randomPool,ordered;
+    const row={...controls,isGenre:true,genre,matching:items,
+      get base(){return base??=[...this.matching].sort((a,b)=>String(b.date_added||'').localeCompare(String(a.date_added||'')));},
+      set base(value){base=value;},
+      get randomPool(){return randomPool??=(typeof retainedRecommendationPool==='function'&&typeof retainedOrder!=='undefined'?retainedRecommendationPool(pinKey,fullPool):randomizeRecommendations(fullPool));},
+      set randomPool(value){randomPool=value;},
+      get randomOrderPrepared(){return randomPool!==undefined;},
+      get ordered(){
+        if(ordered!==undefined)return ordered;
+        if(this.mode==='random'){
+          const eligible=new Set(this.matching.map(item=>compactId(item.id)));
+          return ordered=this.randomPool.filter(item=>eligible.has(compactId(item.id)));
+        }
+        return ordered=['recent','finish'].includes(this.mode)?[]:this.base;
+      },
+      set ordered(value){ordered=value;},
+      mode:'random',offset:0,hasMore:items.length>0,busy:false,generation:0,needsLoad:true,renderedCards:new Map()};
     connectShelfNavigation(row.scroll,row);
     headingButton.addEventListener('click',()=>openRecommendationListing(row));
     row.mfSyncSort=()=>syncShelfSort(row);
@@ -4557,14 +4568,14 @@
       row.mode=mode;
       if(changedHistoryMode){row.rail?.clear();row.renderedCards.clear();row.scroll.replaceChildren();}
       if(mode==='random')row.randomPool=randomizeRecommendations(row.randomPool);
-      const eligible=new Set(row.base.map(item=>compactId(item.id)));
+      const eligible=new Set(row.matching.map(item=>compactId(item.id)));
       row.ordered=mode==='random'?row.randomPool.filter(item=>eligible.has(compactId(item.id))):row.customFacts?customOrdered(row.base,mode,row.customFacts):mode==='recent'||mode==='finish'?[]:row.base;
       row.offset=0;row.hasMore=row.ordered.length>0;row.needsLoad=true;
       row.mfSyncSort();
       void loadRecommendationPage(row,true);
     };
     row.mfSwap=swap;connectShelfSort(row,swap);
-    if(typeof restoreRailView==='function'&&restoreRailView(row)){row.ordered=row.mode==='random'?row.randomPool.filter(item=>eligible.has(compactId(item.id))):row.mode==='recent'||row.mode==='finish'?[]:row.base;row.hasMore=!!row.ordered.length;row.mfSyncSort();}
+    if(typeof restoreRailView==='function'&&restoreRailView(row)){row.hasMore=!['recent','finish'].includes(row.mode)&&items.length>0;row.mfSyncSort();}
     return row;
   }
   async function loadRecommendationPage(row,reset){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.loadRecommendationPage');try{
@@ -4959,7 +4970,11 @@
   function rememberHomeOrder(job){
     const orders=new Map();let total=0;
     for(const row of recommendationRows.values()){
-      const key=row.section?.dataset?.mfPin,ids=row.randomPool?.map(x=>compactId(x.id));
+      const key=row.section?.dataset?.mfPin;
+      // Do not generate an order for an untouched rail merely to leave Home.
+      // Previously visible/retained orders still survive navigation.
+      const prior=typeof earlyProposalOrders!=='undefined'&&earlyProposalOrders.get(key)||retainedOrder?.orders.get(key);
+      const ids=row.randomOrderPrepared===false?prior:row.randomPool?.map(x=>compactId(x.id));
       if(!key||!ids?.length||total+ids.length>30000)continue;
       total+=ids.length;orders.set(key,ids);
     }

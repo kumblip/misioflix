@@ -99,7 +99,9 @@ class ProposalSets108(unittest.TestCase):
         self.assertIn("button.setAttribute('aria-checked',String(recommendationIncludeAnime))",HOME.split('function recommendationAnimeToggle(){',1)[1].split('function randomizeRecommendations(',1)[0])
         shelf=HOME.split('  function recommendationShelf(',1)[1].split('  async function loadRecommendationPage(',1)[0]
         self.assertIn("mode:'random'",shelf)
-        self.assertIn('ordered:randomPool.filter(',shelf)
+        self.assertIn('get ordered(){',shelf)
+        self.assertIn('return ordered=this.randomPool.filter(',shelf)
+        self.assertIn('get base(){return base??=',shelf)
         self.assertIn('randomizeRecommendations(row.randomPool)',shelf)
         self.assertIn("connectShelfSort(row,swap)",shelf)
         self.assertIn("row.mode==='random'",HOME.replace("syncShelfSort(row)","row.mode==='random'"))
