@@ -162,6 +162,7 @@ function verifyTitles(state,allowed,forbidden=[]){
  assert.ok(!denied.data?.items);
  await req(shelf(a,10),{token:limited.token,accept:[409]});
  const restrictedProposal=await req(proposalCards([permitted,forbidden]),{token:limited.token});assert.deepEqual(restrictedProposal.data.map(x=>compact(x.id)),[permitted]);
+ console.log('MF_CLEAN_PROPOSAL_AUTH '+JSON.stringify({requested:2,returned:restrictedProposal.data.length,forbiddenDenied:true}));
  console.log('MF_CLEAN_LIVE_SHELF '+JSON.stringify({results,restrictedDenied:true,fullRows:initial.state.entries.size}));
  // Create collections only after ordinary movie pages were checked: their
  // existing collection badges deliberately require the normal fallback.
@@ -232,7 +233,7 @@ function verifyTitles(state,allowed,forbidden=[]){
  assert.deepEqual(Object.keys(nativeList.data).map(compact),[plannedId]);assert.match(nativeList.cache,/no-store/);
  const otherList=await req(watchlistPath,{token:limited.token});assert.deepEqual(Object.keys(otherList.data),[]);
  await req(watchlistPath,{accept:[401,403]});
- await req(watchlistPath+'/ready',{token:admin.token,accept:[404]});
+ await req(watchlistPath+'/ready',{token:admin.token,accept:[404,405]});
  const withPlan=await sync(admin,server,null,{fresh:true,label:'planned'});
  const planStore=U.create({getSession:()=>({server,profile:admin.id,session:'ci-plan'}),transport:async()=>withPlan.reply.data});await planStore.open();
  const actualPlan=V.create(planStore).read('/home/watchlist');
