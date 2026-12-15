@@ -20,7 +20,7 @@ const defaultState=()=>({pins:[],genres:[],libraries:null,genreOrder:[]});
 const ctx={homeRoot:root,epoch:1,isCurrent:n=>n===serial,homePreferences:defaultState(),homePreferencesReady:false,homePreferencesBusy:false,
   recommendationCatalogReady:true,libraryChoicesReady:true,libraryChoices:[],genrePicker:null,rows:new Map(),recommendationRows:new Map(),defaultRecommendationPresets,recommendationPresets:[],
   recommendationGenreOptions:new Map([['fantasy','Fantasy'],['akcja','Akcja'],['komedia','Komedia'],['horror','Horror']]),
-  normalized:x=>x.toLowerCase(),compactId:x=>x.replace(/-/g,'').toLowerCase(),own:(...args)=>new El(...args),append:(p,...kids)=>kids.forEach(k=>p.appendChild(k)),
+  registryIdentity:()=>user+'-scope',normalized:x=>x.toLowerCase(),compactId:x=>x.replace(/-/g,'').toLowerCase(),own:(...args)=>new El(...args),append:(p,...kids)=>kids.forEach(k=>p.appendChild(k)),
   paintRecommendationSets:()=>paints++,recommendationWatchMode:'all',recommendationWatchSnapshot:null,libraryObserver:null,IntersectionObserver:undefined,loadShelf:(row)=>{row.loaded=true;loads.push(row.lib.id);},shelfShell:lib=>{const section=new El('section','',lib.name);section.isConnected=false;section.dataset.mfPin=ctx.libraryPinKey(lib);created.push(lib.id);return {section,lib,mode:'latest'};},libraryShelfTitle:lib=>lib.name,window:{alert:x=>messages.push(x)},
   request:async(path,method,payload)=>{const who=user;calls.push({path,method,payload,who});if(fail)throw Error('offline');const current=remote.get(who)||defaultState();
     if(method==='POST'){
@@ -31,7 +31,15 @@ const ctx={homeRoot:root,epoch:1,isCurrent:n=>n===serial,homePreferences:default
 };
 vm.createContext(ctx);vm.runInContext(source.slice(source.indexOf('  // Preferences contain no item data'),source.indexOf('  let historyIndexCache=null;'))+source.slice(source.indexOf('  function renderLibraryRows(reuse=false){'),source.indexOf('  async function loadLibraries(serial,background=false){')),ctx);
 (async()=>{
-  await ctx.loadHomePreferences(1);assert.equal(ctx.homePreferencesReady,true);
+  let initialRelease;delay=new Promise(r=>initialRelease=r);
+  const initial=ctx.loadHomePreferences(1),shared=ctx.pendingHomePreferences();
+  assert(shared,'the in-flight Home GET is shareable');
+  assert.equal(calls.length,1);
+  user='b';assert.equal(ctx.pendingHomePreferences(),null,'different authenticated identity cannot join');
+  user='a';assert.equal(ctx.pendingHomePreferences(),shared);
+  delay=null;initialRelease();await initial;await shared;
+  assert.equal(ctx.pendingHomePreferences(),null,'completed profile is not a cache');
+  assert.equal(ctx.homePreferencesReady,true);
   assert.equal(ctx.personalGenrePresets(null).length,0);
   ctx.libraryChoices=[{id,name:'A'},{id:id2,name:'B'},{id:'3'.repeat(32),name:'C'}];
   const a=ctx.libraryPinKey(ctx.libraryChoices[0]),b=ctx.libraryPinKey(ctx.libraryChoices[1]);

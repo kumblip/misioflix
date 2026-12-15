@@ -1366,12 +1366,24 @@
     if(typeof raw!=='object'||Array.isArray(raw))throw Error('Nieprawidłowe języki karuzel');
     return {pins:field('pins','Pins',false),genres:field('genres','Genres'),libraries:field('libraries','Libraries'),genreOrder:order,genreLanguages:genreLanguageMap(raw,order||[]),customCarousels:Array.isArray(data.customCarousels??data.CustomCarousels)?(data.customCarousels??data.CustomCarousels).filter(x=>x&&/^custom:[0-9a-f]{32}$/.test(x.key)&&typeof x.name==='string'):[]};
   }
+  // Only share the actual pending authenticated GET with appearance.
+  // Never reuse a completed response or a read from another Home mount.
+  let homePreferenceRead=null;
+  function pendingHomePreferences(){
+    const read=homePreferenceRead;
+    return read?.scope&&isCurrent(read.serial)&&read.scope===registryIdentity()?read.promise:null;
+  }
   async function loadHomePreferences(serial){
+    let read;
     try{
-      const data=await request('/home/preferences','GET',undefined,5000);
+      const scope=typeof registryIdentity==='function'?registryIdentity():'';
+      const promise=request('/home/preferences','GET',undefined,5000);
+      read={serial,scope,promise};homePreferenceRead=read;
+      const data=await promise;
       if(!isCurrent(serial))return;
       homePreferences=readHomePreferences(data);homePreferencesReady=true;
     }catch{if(isCurrent(serial))homePreferencesReady=false;}
+    finally{if(homePreferenceRead===read)homePreferenceRead=null;}
   }
   function orderedBy(entries,key,order){
     const ranks=new Map((order||[]).map((id,i)=>[id,i]));
@@ -6666,6 +6678,7 @@
       if(!state?.watchSnapshot || owner!==currentToken() || state.watchSnapshotToken!==currentToken() || state.watchSnapshotScope!==catalogScope())return null;
       return state.watchSnapshot.get(compactId(id))||null;
     };
+    window.MisioFlixPendingHomePreferences=pendingHomePreferences;
     window.MisioFlixAppearanceCard=renderCard;
     window.MisioFlixAppearanceToolbar=()=>shelfToolbar({label:"Podgląd",mode:"latest"}).tools;
     window.MisioFlixNativeCardResume=nativeCardResume;

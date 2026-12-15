@@ -188,7 +188,7 @@
   const button=(text,fn)=>{const b=el('button','mf-home-button',text);b.type='button';b.addEventListener('click',fn);return b;};
   const select=(options,value,fn)=>{const n=el('select','mf-ap-select');for(const [k,t] of Object.entries(options)){const o=el('option','',t);o.value=k;n.append(o);}n.value=value;n.addEventListener('change',()=>fn(n.value));return n;};
   const api=()=>window.ApiClient||window.ConnectionManager?.getApiClient?.();
-  const account=()=>{const a=api();const uid=a?.getCurrentUserId?.();const token=typeof a?.accessToken==='function'?a.accessToken():a?.accessToken;return uid&&token?{key:String(uid)+':'+token,token}:null;};
+  const account=()=>{const a=api();const uid=a?.getCurrentUserId?.();const token=typeof a?.accessToken==='function'?a.accessToken():a?.accessToken;const server=typeof a?.serverId==='function'?a.serverId():a?.serverId;return uid&&token?{key:JSON.stringify([String(server||''),String(uid),token]),token}:null;};
   const currentView=()=>viewFor(window.innerWidth,window.innerHeight);
   let state=fresh(),session='',ready=false,loading=null,editor=null,style=null,lastView='',failedAt=0;
   function styleNode(){if(!style){style=el('style');style.id='mf-appearance-rules';document.head.append(style);}return style;}
@@ -201,7 +201,10 @@
     if(!a||ready&&!force)return ready;
     if(loading)return loading;
     if(!force&&Date.now()-failedAt<10000)return false;
-    const job=req(a).then(data=>{
+    // Home already requests this exact authenticated profile during mount.
+    // Join only its live GET; explicit refresh and standalone appearance keep their own read.
+    const shared=!force?window.MisioFlixPendingHomePreferences?.():null;
+    const job=(shared||req(a)).then(data=>{
       if(loading!==job||session!==key||account()?.key!==key)return false;
       const next=normalize(data.appearance),changed=canonical(next)!==canonical(state);
       state=next;ready=true;

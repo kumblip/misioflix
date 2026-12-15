@@ -18,6 +18,7 @@
 - Personalizacja nie generuje dwukrotnie domyślnego CSS przy starcie ani ponownie po odczycie identycznych preferencji. W ukrytej karcie nie ponawia cyklicznie odczytu; sprawdza profil przy powrocie. Odpowiedzi wcześniejszych odczytów, także po zmianie A/B/A, nie mogą nadpisać bieżącego wyglądu.
 - Wstrzymano planowanie skanów statusów obejrzeń poza widocznym widokiem oraz podczas odtwarzania. Kolejki flag językowych nie uruchamiają wówczas nowych żądań; odczyt rozpoczęty wcześniej może zasilić cache, ale nie maluje nieaktywnej karty. Po powrocie wznowienie wykorzystuje zachowane dane.
 - Zabezpieczono odczyty połączenia MAL i dialog OAuth przed opóźnioną odpowiedzią po zmianie sesji oraz przed nadpisaniem nowszego żądania przez starsze. Rozpoznawanie sesji obejmuje serwer, użytkownika i token. Bez zmian w ręcznym zapisie listy MAL.
+- Personalizacja wyglądu dołącza do już rozpoczętego odczytu `/home/preferences` przez Home w tej samej sesji i montażu. Po zakończeniu nie ma wspólnego cache; ręczne odświeżanie i zapis zachowują własne żądania. Klucz sesji wyglądu uwzględnia serwer.
 - Numeracja wydania pozostaje bez zmian.
 
 ## 0.4.281.0 — punkt wyjścia
