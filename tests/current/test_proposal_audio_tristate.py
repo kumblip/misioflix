@@ -23,7 +23,8 @@ class ProposalAudioTristate(unittest.TestCase):
     def test_manual_refresh_invalidates_catalog_snapshot(self):
         self.assertIn('v14-atomic-language-revision',self.web)
         self.assertIn('librariesReadyPromise=loadLibraries(serial)',self.web)
-        self.assertIn('if(librariesReadyPromise)await librariesReadyPromise;',self.web)
+        startup=self.web.split('async function initializeRecommendations(serial){',1)[1].split('function applyRecommendationCatalog(',1)[0]
+        self.assertLess(startup.index('await Promise.all([getRecommendationCatalog(),librariesReadyPromise])'),startup.index('applyRecommendationCatalog(data)'))
         self.assertIn('UpdatedUtc?.UtcDateTime.Ticks',self.server)
 
     def test_same_index_as_language_flags_admin_refresh(self):

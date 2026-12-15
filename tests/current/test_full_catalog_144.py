@@ -45,4 +45,4 @@ class FullCatalog144(unittest.TestCase):
         self.assertIn("catalogSchemaVersion = 'v14-atomic-language-revision'", HOME)
         self.assertIn("compactId(serverId) + ':' + compactId(userId) + ':' + catalogSchemaVersion + ':' + libraryPathsRevision", HOME)
         self.assertIn("state.identity!==registryIdentity()", HOME)
-        self.assertIn('const data=await getRecommendationCatalog()', HOME)
+        self.assertIn('const [data]=await Promise.all([getRecommendationCatalog(),librariesReadyPromise])', HOME)
