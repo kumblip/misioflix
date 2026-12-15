@@ -279,7 +279,15 @@
     const state={identity,store:null,views:null,last:0,dirty:false,reconciliationPending:false,pending:null,timer:0,mutationTimer:0,serial:0,malGeneration:null,unsupported:false,retryAt:0,failures:0,mutationReads:new Map(),confirmedActions:new WeakMap(),verifyNext:false,malApplied:null,lastActivity:Date.now(),idleTimer:0,expired:false,sourceRevision:null,accessRevision:null,latestSignal:null,stream:null,streamConnected:false,streamRetry:0,signalTimer:0};
     const store=window.MisioFlixUnited.create({
       getSession:()=>{const current=registryIdentity();if(current!==identity||owner!==currentToken())return null;const [server,profile,session]=JSON.parse(current);return {server,profile,session};},
-      transport:(body,{signal})=>requestUnshared('/catalog/united/sync','POST',body,120000,signal),
+      transport:async(body,{signal})=>{
+        const serial=state.serial;
+        const packet=await requestUnshared('/catalog/united/sync','POST',body,120000,signal);
+        // Receipt is only a scheduling hint, never permission to publish.
+        if(body.startup===true&&packet?.mode==='full'&&packet.baseRevision===null&&
+          Array.isArray(packet.changed)&&packet.count===packet.changed.length&&
+          !signal?.aborted&&unitedSessionAlive(state)&&state.serial===serial)state.coldReplySerial=serial;
+        return packet;
+      },
       storage:window.MisioFlixUnited.indexedDBStorage(),requireCoverage:window.MisioFlixUnitedViews.required
     });
     state.store=store;state.views=window.MisioFlixUnitedViews.create(store);unitedState=state;scheduleUnitedIdle(state);
@@ -297,6 +305,9 @@
       try{const h=store.header();if(h.languageRevision!==languageIndexRevision)setLanguageIndexRevision(h.languageRevision);
         if(event.kind!=='local')applyUnitedMal(state);
       }finally{unitedApplying=false;}
+      // A verified first generation supersedes unfinished optional proposal reads.
+      // Keep completed tiles for the normal authorized poster handoff.
+      if(!state.wasReady&&!state.dirty&&typeof stopEarlyProposalReads==='function')stopEarlyProposalReads();
       // A bounded first page is only a displayed page, never a catalogue generation.
       if(homeRoot?.isConnected&&isCurrent(epoch))for(const row of rows.values())reconcileUnitedFirstPage(row,state);
       if((event.kind==='delta'||state.wasReady)&&(event.changed.length||event.removed.length||event.headerChanged||state.pendingIds?.size||state.pendingHeader))queueUnitedViewUpdate(state,event);
@@ -5138,6 +5149,13 @@
   function earlyProposalDefaults(){
     return recommendationIncludeAnime&&recommendationAudioMode==='default'&&recommendationSubtitlesMode==='default'&&recommendationWatchMode==='all';
   }
+  function stopEarlyProposalReads(){
+    earlyProposalJob?.observer?.disconnect();
+    earlyProposalJob?.controller.abort();
+  }
+  function coldProposalReadNeeded(state){
+    return state.coldReplySerial===undefined||state.coldReplySerial!==state.serial;
+  }
   function clearEarlyProposalPages(preserve=false){
     const job=earlyProposalJob;earlyProposalJob=null;earlyProposalOrders=new Map();
     if(!job)return;
@@ -5158,7 +5176,7 @@
   }
   function startEarlyProposalPages(area,alive){
     const state=unitedFirstPageState();
-    if(!state||!earlyProposalDefaults()||area.hidden||homeViewSaved()||earlyProposalJob)return;
+    if(!state||!coldProposalReadNeeded(state)||!earlyProposalDefaults()||area.hidden||homeViewSaved()||earlyProposalJob)return;
     const specs=earlyProposalSpecs(homePreferences);if(!specs.length)return;
     const identity=registryIdentity(),mutation=startupSyncMutation,preferences=homePreferences;
     const scopeCurrent=()=>alive()&&identity===registryIdentity()&&mutation===startupSyncMutation&&preferences===homePreferences&&earlyProposalDefaults();
@@ -5173,7 +5191,7 @@
     }
     area.replaceChildren(...job.rows.map(row=>row.section));
     const load=row=>void queueUnitedPage(async()=>{
-      if(!current())return;
+      if(!current()||!coldProposalReadNeeded(state))return;
       try{
         const path='/home/recommendation-cards?carouselKey='+encodeURIComponent(row.spec.key)+'&mode='+row.spec.mode+'&limit='+SHELF_LIMIT;
         const page=await requestUnshared(path,'GET',undefined,18000,job.controller.signal);

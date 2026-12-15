@@ -4,7 +4,7 @@ const s=fs.readFileSync('src/Jellyfin.Plugin.MisioFlix/Web/home.js','utf8');
 const slice=(a,b)=>{const x=s.indexOf(a),y=s.indexOf(b,x+1);assert(x>=0&&y>x);return s.slice(x,y);};
 const id=n=>n.toString(16).padStart(32,'0'),key=n=>'genre:'+JSON.stringify([['g'+n],false,true,[],[]]);
 let active=0,peak=0,reads=[],resolve=[],ready=false,offered=0,offerOrder=[];
-const state={store:{ready:()=>ready}};
+const state={serial:1,store:{ready:()=>ready}};
 class El{constructor(){this.isConnected=true;this.children=[];this.hidden=false;this.classList={add(){}};}replaceChildren(...v){this.children=v;}remove(){this.isConnected=false;}}
 const prefs={genreOrder:Array.from({length:7},(_,i)=>key(i)),genres:['G0'],customCarousels:[{key:'custom:'+id(1),name:'Custom',sort:'latest'},{key:'custom:'+id(2),name:'Timed',sort:'latest',ranges:{days:[1,2]}}]};
 const area=new El();
@@ -13,7 +13,7 @@ const ctx={AbortController,shareDiscardedPosters:(root,preferFirst)=>{assert.equ
  requestUnshared:async(path,method,payload,timeout,signal)=>{active++;peak=Math.max(peak,active);reads.push(path);try{return await new Promise(r=>resolve.push(()=>r({libraryId:new URLSearchParams(path.split('?')[1]).get('carouselKey'),mode:new URLSearchParams(path.split('?')[1]).get('mode'),startIndex:0,nextStartIndex:1,hasMore:false,items:[{id:id(reads.length),type:'Movie'}]})));}finally{active--;}}
 };
 vm.createContext(ctx);
-vm.runInContext(slice('  function unitedFirstPageState(){','  function unitedLatestEligible(')+slice('  let earlyProposalJob=null,earlyProposalOrders=new Map();','  async function initializeRecommendations(')+'\nthis.api={startEarlyProposalPages,clearEarlyProposalPages,earlyProposalSpecs,validEarlyProposalPage,orders:()=>earlyProposalOrders};',ctx);
+vm.runInContext(slice('  function unitedFirstPageState(){','  function unitedLatestEligible(')+slice('  let earlyProposalJob=null,earlyProposalOrders=new Map();','  async function initializeRecommendations(')+'\nthis.api={startEarlyProposalPages,stopEarlyProposalReads,clearEarlyProposalPages,earlyProposalSpecs,validEarlyProposalPage,orders:()=>earlyProposalOrders};',ctx);
 const api=ctx.api,tick=()=>new Promise(r=>setImmediate(r));
 (async()=>{
  assert.equal(api.earlyProposalSpecs(prefs).length,8);
@@ -29,6 +29,21 @@ const api=ctx.api,tick=()=>new Promise(r=>setImmediate(r));
  assert.equal(reads.length,before);assert.equal(api.orders().size,0);assert.equal(offered,8);
  assert.ok(area.children.every(x=>!x.isConnected));
  assert.equal(api.validEarlyProposalPage({libraryId:key(0),mode:'random',startIndex:0,nextStartIndex:2,hasMore:false,items:[{id:id(1),type:'Movie'},{id:id(1),type:'Movie'}]},{key:key(0),mode:'random'}),false);
+ // A received full packet suppresses new optional reads, but never changes
+ // the verified store's ready state. A newer serial permits a fresh attempt.
+ ctx.recommendationAudioMode='default';state.coldReplySerial=state.serial;
+ const receivedCount=reads.length;
+ api.startEarlyProposalPages(area,()=>true);await tick();
+ assert.equal(reads.length,receivedCount);assert.equal(state.store.ready(),false);
+ state.serial++;api.startEarlyProposalPages(area,()=>true);await tick();assert.equal(active,3);
+ const started=reads.length;state.coldReplySerial=state.serial;
+ resolve.shift()();await tick();assert.equal(reads.length,started,'queued reads must not start after full receipt');
+ // The first completed tile is retained, but pending transport is stopped
+ // as soon as the authorized generation commits.
+ ready=true;api.stopEarlyProposalReads();
+ while(resolve.length){resolve.splice(0).forEach(f=>f());await tick();}
+ assert.equal(reads.length,started);api.clearEarlyProposalPages(true);
+ assert.equal(api.orders().size,1);assert.equal(active,0);
  // A slow library directory must not serialize the authorized first pages
  // or the canonical request. The final paint must still await both reads.
  const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
