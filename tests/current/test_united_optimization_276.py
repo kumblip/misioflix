@@ -36,8 +36,10 @@ class United276(unittest.TestCase):
             self.assertIn('"'+name+'"',diag)
     def test_browser_reuse_needs_exact_bytes(self):
         code=(ROOT/'Web/united-catalog.js').read_text()
-        self.assertIn('old.id===e.id&&old.hash===e.hash&&old.json===e.json?old:parseEntry(e)',code)
-        self.assertIn('await digest(e.json)===e.hash',code)
+        self.assertIn('old.id===e.id&&old.hash===e.hash&&old.json===e.json?old:parseEntry(e,subtle)',code)
+        self.assertIn("need(checksum===e.hash,'United record checksum mismatch')",code)
+        self.assertIn("subtle.digest('SHA-256',encoder.encode(e.json)).then(bytes=>parseVerifiedEntry(e,hex(new Uint8Array(bytes))))",code)
+        self.assertIn('parseVerifiedEntry(e,sha256(e.json))',code)
         self.assertIn('checkRelations(entries,ids)',code)
         self.assertIn('await digest(manifest(headerHash,entries))===packet.revision',code)
         self.assertIn('phase("persistPrepare")',code);self.assertIn('phase("persistTransaction")',code)
