@@ -5200,14 +5200,14 @@
     area.replaceChildren(own('p','mf-home-empty','Wczytywanie propozycji…'));
     try{
       area.replaceChildren(own('p','mf-home-empty','Wczytywanie katalogu propozycji…'));
-      if(librariesReadyPromise)await librariesReadyPromise;
       if(homePreferencesPromise)await homePreferencesPromise;
       if(!alive())return;
       if(!homePreferencesReady)throw Error('Nie udało się odczytać preferencji');
-      // Keep canonical synchronization in flight; each visible saved page can
-      // complete independently, without being persisted as a complete pool.
+      // Saved pages are independently authorized on the server. Do not delay
+      // them behind the native library directory. The final catalogue paint
+      // still needs that directory for library categories and anime grouping.
       if(typeof startEarlyProposalPages==='function')startEarlyProposalPages(area,alive);
-      const data=await getRecommendationCatalog();
+      const [data]=await Promise.all([getRecommendationCatalog(),librariesReadyPromise]);
       if(!alive())return;
       if(recommendationWatchMode!=='all'&&watchIndexFresh())await refreshRecommendationWatchStatuses(true);
       if(!alive())return;

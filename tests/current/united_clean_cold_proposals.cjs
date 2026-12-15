@@ -29,5 +29,26 @@ const api=ctx.api,tick=()=>new Promise(r=>setImmediate(r));
  assert.equal(reads.length,before);assert.equal(api.orders().size,0);assert.equal(offered,8);
  assert.ok(area.children.every(x=>!x.isConnected));
  assert.equal(api.validEarlyProposalPage({libraryId:key(0),mode:'random',startIndex:0,nextStartIndex:2,hasMore:false,items:[{id:id(1),type:'Movie'},{id:id(1),type:'Movie'}]},{key:key(0),mode:'random'}),false);
+ // A slow library directory must not serialize the authorized first pages
+ // or the canonical request. The final paint must still await both reads.
+ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
+ for(const cancel of [false,true]){
+  const libraries=deferred(),catalog=deferred(),events=[],root=new El(),data={items:[]};
+  const startup={homeRoot:{querySelector:()=>root},recommendationInitialized:false,recommendationCatalogGeneration:0,
+   isCurrent:()=>true,window:{},syncPinButtons(){},own:()=>new El(),homePreferencesReady:true,
+   homePreferencesPromise:Promise.resolve(),librariesReadyPromise:libraries.promise,
+   startEarlyProposalPages:()=>events.push('preview'),getRecommendationCatalog:()=>{events.push('catalog');return catalog.promise;},
+   recommendationWatchMode:'all',clearEarlyProposalPages:()=>events.push('handoff'),
+   applyRecommendationCatalog:value=>{assert.equal(value,data);events.push('paint');}};
+  vm.createContext(startup);
+  vm.runInContext(slice('  async function initializeRecommendations(','  function applyRecommendationCatalog('),startup);
+  const job=startup.initializeRecommendations(1);await tick();
+  assert.deepEqual(events,['preview','catalog'],'both reads start before the directory completes');
+  catalog.resolve(data);await tick();
+  assert.deepEqual(events,['preview','catalog'],'canonical paint must await the directory');
+  if(cancel)startup.recommendationCatalogGeneration++;
+  libraries.resolve();await job;
+  assert.deepEqual(events,cancel?['preview','catalog']:['preview','catalog','handoff','paint']);
+ }
  console.log('PASS United Clean cold proposals: independent completion, three reads, no total cap, filter cancellation and random prefix reconciliation');
 })().catch(e=>{console.error(e);process.exitCode=1;});
