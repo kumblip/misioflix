@@ -24,8 +24,8 @@ public sealed partial class MisioFlixCatalogService
         var config = Plugin.Instance?.Configuration;
         return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
-            config?.LibraryPathsConfigured, config?.LibraryPathsRevision, config?.LibraryPaths,
-            config?.AnimeRoot, config?.AnimeOriginalRoot
+            configured = config?.LibraryPathsConfigured, revision = config?.LibraryPathsRevision, libraries = config?.LibraryPaths,
+            animeRoot = config?.AnimeRoot, animeOriginalRoot = config?.AnimeOriginalRoot
         })));
     }
 
