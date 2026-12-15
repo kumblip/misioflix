@@ -56,6 +56,9 @@ function verifyTitles(state,allowed,forbidden=[]){
  const genre='genre:'+JSON.stringify([['drama'],false,true,[],[]]);
  const custom='custom:'+'c'.repeat(32);
  const definition={key:custom,name:'MF Own',kinds:['movie'],status:'all',genres:{and:['drama'],or:[],not:[]},sort:'latest',ranges:{}};
+ if(process.env.MF_LIVE_UPGRADE_ZIP){
+  await require('./live-upgrade.cjs')({origin,username,password,server,admin,a,b,list,genre,custom,definition,req,post,wait,login,sync,verifyTitles,compact,limitedName,health});return;
+ }
  // Compare both complete plugin builds before mutations and extra collection tests.
  // No community-rating migration or Clean-only endpoints in the reference arm.
  if(process.env.MF_LIVE_BENCHMARK_ONLY==='1'){

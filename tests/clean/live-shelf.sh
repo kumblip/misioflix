@@ -19,8 +19,9 @@ for lib in A B; do
     printf '<movie><title>%s</title><plot>Local test fixture</plot><year>2025</year><genre>Drama</genre><lockdata>true</lockdata></movie>' "$name" > "$dir/$name.nfo"
   done
 done
-mkdir -p "$work/config/plugins/MisioFlix_0.4.279.0" "$work/config/plugins/configurations"
-cp "${MF_LIVE_PLUGIN_DLL:-src/Jellyfin.Plugin.MisioFlix/bin/Release/net10.0/Jellyfin.Plugin.MisioFlix.dll}" "$work/config/plugins/MisioFlix_0.4.279.0/"
+version="${MF_LIVE_PLUGIN_VERSION:-$(python3 -c 'import json; print(json.load(open("meta.json"))["version"])')}"
+mkdir -p "$work/config/plugins/MisioFlix_$version" "$work/config/plugins/configurations"
+cp "${MF_LIVE_PLUGIN_DLL:-src/Jellyfin.Plugin.MisioFlix/bin/Release/net10.0/Jellyfin.Plugin.MisioFlix.dll}" "$work/config/plugins/MisioFlix_$version/"
 # Jellyfin normally resolves its own assemblies, including SQLite.
 cat > "$work/config/plugins/configurations/Jellyfin.Plugin.MisioFlix.xml" <<'XML'
 <?xml version="1.0" encoding="utf-8"?>
@@ -36,4 +37,4 @@ cat > "$work/config/plugins/configurations/Jellyfin.Plugin.MisioFlix.xml" <<'XML
 XML
 docker run -d --name mf-clean-live -p 127.0.0.1:18096:8096 \
   -v "$work/config:/config" -v "$work/cache:/cache" -v "$work/media:/media:ro" jellyfin/jellyfin:12.4
-MF_LIVE_ORIGIN=http://127.0.0.1:18096 node tests/clean/live-shelf.cjs
+MF_LIVE_WORK="$work" MF_LIVE_ORIGIN=http://127.0.0.1:18096 node tests/clean/live-shelf.cjs
