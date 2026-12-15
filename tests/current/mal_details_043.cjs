@@ -141,7 +141,7 @@ async function checkReader(type, anime, entry, overlaysError=false) {
     throw Error('Unexpected request: '+url);
   };
   const makeDialog=new Function('document','window','el','fetch','headers','API','connectionStatus','renderArchive','clearCache','syncHomeButton','sessionValidated','currentUser',
-    'let dialog=null,connection=null;\n'+part('  async function request(', '  function value(')+'\n'+part('  function closeDialog()', '  const statuses=')+'\nreturn {openDialog,closeDialog};');
+    'let dialog=null,connection=null,connectionPromise=null,currentConnectionScope="test-session",connectionEpoch=1;const valid=()=>true,token=()=>"test-token",onUserSwitch=()=>{},connectionScope=()=>currentConnectionScope;\n'+part('  async function request(', '  function value(')+'\n'+part('  function closeDialog()', '  const statuses=')+'\nreturn {openDialog,closeDialog};');
   const dialogTest=makeDialog(doc,win,element,fetchMock,()=>({Authorization:'test-only'}),'/MisioFlix/api/mal',async()=>({connected,username}),async()=>{},()=>{},()=>{},new Set(),uid);
   await dialogTest.openDialog();
   const overlay=doc.body.children[0];
@@ -165,5 +165,35 @@ async function checkReader(type, anime, entry, overlaysError=false) {
   assert(walk(overlay).every(n=>!('innerHTML' in n)));
   dialogTest.closeDialog();assert.equal(overlay.removed,true);
   console.log('PASS production MAL OAuth dialog: POST body, invalid callback rejected, cleared input and text-only identity');
+  // Run real connectionStatus with controlled concurrent requests and session epochs.
+  const pending=[],published=[];
+  let account='a',tokenValue='token-a';
+  const createConnection=new Function('request','readScope','published','valid',
+    'let currentUser="a",currentConnectionScope=readScope(),connectionEpoch=0,connection=null,connectionPromise=null;const token=()=>readScope().split(":")[1],connectionScope=readScope,homeRoute=()=>true;function onUserSwitch(){const scope=readScope();if(scope!==currentConnectionScope){currentConnectionScope=scope;connectionEpoch++;connection=null;connectionPromise=null;}}function syncHomeButton(){published.push(connection);}\n'+part('  async function connectionStatus(', '  function syncHomeButton(')+'\nreturn {connectionStatus,get:()=>connection,pending:()=>connectionPromise};');
+  const state=createConnection(endpoint=>new Promise(resolve=>pending.push({endpoint,resolve})),()=>account+':'+tokenValue,published,()=>true);
+  const old=state.connectionStatus(),oldResult=old.catch(e=>e.message);
+  assert.equal(pending[0].endpoint,'/connection/local');
+  const forced=state.connectionStatus(true);
+  assert.equal(pending[1].endpoint,'/connection');
+  pending[0].resolve({connected:true,username:'old'});
+  assert.equal(await oldResult,'Zmieniono sesję Jellyfin');
+  assert(state.pending(),'old finally must not release newer request');
+  pending[1].resolve({connected:true,username:'fresh'});
+  assert.equal((await forced).username,'fresh');
+  assert.equal(state.get().username,'fresh');
+  const late=state.connectionStatus(true),lateResult=late.catch(e=>e.message);
+  account='b';tokenValue='token-b';
+  const other=state.connectionStatus();
+  account='a';tokenValue='token-a';
+  const returned=state.connectionStatus();
+  const otherResult=other.catch(e=>e.message);
+  pending[2].resolve({connected:true,username:'stale A'});
+  pending[3].resolve({connected:true,username:'stale B'});
+  assert.equal(await lateResult,'Zmieniono sesję Jellyfin');
+  assert.equal(await otherResult,'Zmieniono sesję Jellyfin');
+  pending[4].resolve({connected:true,username:'new A'});
+  assert.equal((await returned).username,'new A');
+  assert.deepEqual(published.map(x=>x.username),['fresh','new A']);
+  console.log('PASS MAL connection: forced read, A/B/A epoch isolation and stale promise cleanup');
   console.log('PASS 0.4.44: MAL null/omitted=pink only after verified read, green/gold unchanged, non-anime hidden');
 })().catch(e=>{console.error(e);process.exitCode=1;});
