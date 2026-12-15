@@ -42,6 +42,16 @@ internal static class StartupCatalogFixtures
         Check(!shared.SaveShared(sharedGen,"cfg","lang",DateTimeOffset.UtcNow,new[]{row}),"Private state entered shared snapshot");
         var publicRow=row with {personal=null};
         Check(shared.SaveShared(sharedGen,"cfg","lang",DateTimeOffset.UtcNow,new[]{publicRow}),"Shared snapshot was not persisted");
+        // A shared row is never the source of the two users' personal data.
+        var currentA=publicRow.ProjectAuthorized(publicRow.id,"Series","",new(){"Current"},99,"now",personalA);
+        var currentB=publicRow.ProjectAuthorized(publicRow.id,"Series","",new(){"New"},null,"later",personalB);
+        Check(StartupCatalogRow.From(currentA).personal==personalA && StartupCatalogRow.From(currentB).personal==personalB,
+            "Shared startup lost or mixed current profiles");
+        Check(currentA.mal_id==99 && currentB.mal_id is null && currentA.genres.SequenceEqual(new[]{"Current"}) &&
+            currentB.date_added=="later" && publicRow.personal is null && publicRow.mal_id==42,
+            "Shared startup used stale MAL/genre/date values or modified shared state");
+        Check(!shared.SaveShared(sharedGen,"cfg","lang",DateTimeOffset.UtcNow,new[]{StartupCatalogRow.From(currentA)}),
+            "Private projected row accepted in shared file");
         var loaded=new StartupCatalogStore(sharedFolder).ReadShared("cfg","lang");
         Check(loaded?.Rows.Single().Fingerprint()==publicRow.Fingerprint()&&loaded.Rows.Single().personal is null,"Shared snapshot failed round trip");
         Check(shared.ReadShared("changed","lang") is null&&shared.ReadShared("cfg","changed") is null,"Stale shared revision accepted");

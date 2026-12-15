@@ -257,17 +257,29 @@ public sealed partial class MisioFlixCatalogService
         var mappingDiagnostic = watchlistMapping ? MisioFlixDiagnostics.Begin("watchlistMapping") : null;
         double mappingQueryMs = 0, mappingMembershipMs = 0, mappingNfoMs = 0;
         // Only the active global light Home contract may consume the shared file.
-        // Never change full search, private startup snapshots, scoped libraries,
-        // carousel facts or the independent MAL mapping endpoint.
+        // Both light Home and the private startup projection use the same
+        // technical facts. Personal state always comes from this caller's Items.
+        // Full search, scoped libraries and independent mapping stay unchanged.
         var sharedEligible = allowSharedHome && light && !libraryId.HasValue && !ownIndex &&
-            !carouselFacts && !watchlistMapping && !includeStartupPersonal &&
-            config.WebHomeEnabled;
+            !carouselFacts && !watchlistMapping && config.WebHomeEnabled;
         var changes = MisioFlixCatalogWarmupHostedService.Changes;
         var sharedTicket = sharedEligible ? changes.ReadyRevision : null;
         var sharedStamp = sharedTicket.HasValue ? SharedHomeStamp() : null;
         var sharedReadStarted = sharedTicket.HasValue && catalogDiagnostic.HasValue ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         var shared = sharedTicket.HasValue ? _sharedHomeCatalog.ReadShared(sharedStamp!, languageSnapshot.Revision) : null;
-        if (sharedTicket != changes.ReadyRevision) shared = null;
+        var sharedReadRaced = sharedTicket.HasValue && sharedTicket != changes.ReadyRevision;
+        if (sharedReadRaced) shared = null;
+        if (sharedEligible && catalogDiagnostic is long attemptGen)
+        {
+            MisioFlixDiagnostics.CountWork(attemptGen,
+                ("sharedHomeAttempts", 1),
+                ("sharedHomeStartupAttempts", includeStartupPersonal ? 1 : 0),
+                ("sharedHomeNotReady", sharedTicket.HasValue ? 0 : 1),
+                ("sharedHomeMissingInvalidOrRevision", sharedTicket.HasValue && shared is null && !sharedReadRaced ? 1 : 0),
+                ("sharedHomeReadRaced", sharedReadRaced ? 1 : 0),
+                ("sharedHomePreferredStorage", SharedHomePreferredStorage ? 1 : 0),
+                ("sharedHomeDefaultStorage", SharedHomePreferredStorage ? 0 : 1));
+        }
         var sharedRows = shared?.Rows.ToDictionary(row => Guid.Parse(row.id));
         if (sharedReadStarted != 0 && catalogDiagnostic is long sharedReadGen)
             MisioFlixDiagnostics.Complete("sharedHomeDiskRead", sharedReadGen, System.Diagnostics.Stopwatch.GetElapsedTime(sharedReadStarted).TotalMilliseconds, false);
@@ -365,18 +377,10 @@ public sealed partial class MisioFlixCatalogService
                         if (usable)
                         {
                             sharedHits++;
-                            result.Add(new CatalogItem
-                            {
-                                id = itemId, library_ids = cachedHome.library_ids.ToList(),
-                                anime = cachedHome.anime, type = currentType,
-                                parent_series_id = cachedHome.anime && currentType == "Season" ? currentParent : string.Empty,
-                                genres = cachedHome.anime ? freshNfo?.Genres ?? new List<string>() : Strings(Get(json, "Genres")),
-                                mal_id = freshNfo?.MalId,
-                                date_added = Text(Get(json, "DateCreated")),
-                                pl_audio = cachedHome.pl_audio, pl_subtitles = cachedHome.pl_subtitles,
-                                en_subtitles = cachedHome.en_subtitles, other_audio = cachedHome.other_audio,
-                                other_subtitles = cachedHome.other_subtitles
-                            });
+                            result.Add(cachedHome.ProjectAuthorized(itemId, currentType, currentParent,
+                                cachedHome.anime ? freshNfo?.Genres ?? new List<string>() : Strings(Get(json, "Genres")),
+                                freshNfo?.MalId, Text(Get(json, "DateCreated")),
+                                startupGeneration >= 0 ? ReadStartupNative(json, cachedHome.anime) : null));
                             continue;
                         }
                     }
@@ -682,7 +686,8 @@ public sealed partial class MisioFlixCatalogService
             if (catalogDiagnostic is long raceGen)
                 MisioFlixDiagnostics.CountWork(raceGen, ("sharedHomeRaceFallback", 1));
             return await ReadForAuthenticatedUserAsync(caller, cancel, light: true,
-                includeWatchlist: includeWatchlist, allowSharedHome: false).ConfigureAwait(false);
+                includeWatchlist: includeWatchlist, includeStartupPersonal: includeStartupPersonal,
+                allowSharedHome: false).ConfigureAwait(false);
         }
         if (catalogDiagnostic is long catalogGen)
         {

@@ -224,7 +224,11 @@ public sealed partial class MisioFlixCatalogService
         Dictionary<string,string>? known = null, int knownMalAccount = 0, Dictionary<int,string>? knownMal = null)
     {
         var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
+        var startupMeasure = MisioFlixDiagnostics.Begin("startupProfileRead");
+        var profileReadStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         var stored = _startupCatalog.Read(StartupScope(origin, userId));
+        if (startupMeasure is long profileReadGen)
+            MisioFlixDiagnostics.Complete("startupProfileRead", profileReadGen, System.Diagnostics.Stopwatch.GetElapsedTime(profileReadStarted).TotalMilliseconds, false);
         if (stored is not null)
         {
             var allowed = await GetHomeLibrariesAsync(origin, auth, userId, cancel).ConfigureAwait(false);
@@ -268,11 +272,16 @@ public sealed partial class MisioFlixCatalogService
                     rows = AttachStartupHistory(profile,rows);
                     var roots = authorized.Where(x => x.Value.Type is "Movie" or "Series").Select(x => x.Key).ToHashSet();
                     var watchlist = _history.ReadWatchlist(Guid.Parse(userId)).Where(x => roots.Contains(x.Key)).ToDictionary(x => x.Key, x => x.Value);
+                    if (startupMeasure is long profileHitGen)
+                        MisioFlixDiagnostics.CountWork(profileHitGen, ("startupProfileHits", 1), ("startupProfileRows", rows.Length));
                     return StartupCatalogPacket(userId, rows, StartupGenres(rows), revision, watchlist, true, known, knownMalAccount, knownMal);
                 }
             }
         }
-        // Genuine cold start: retain 265's one shared heavy traversal, no MAL HTTP.
+        // No usable private projection: the authenticated light traversal
+        // can now consume the prepared shared technical rows and attach current personal state.
+        if (startupMeasure is long profileMissGen)
+            MisioFlixDiagnostics.CountWork(profileMissGen, ("startupProfileMisses", 1));
         var fresh = await ReadForAuthenticatedUserAsync(caller, cancel, light:true, includeWatchlist:true, includeStartupPersonal:true).ConfigureAwait(false);
         if (fresh.StartupProfile != Guid.Parse(userId) || fresh.StartupRows is null) throw new UnauthorizedAccessException("Startup profile changed");
         var projected = fresh.StartupRows;

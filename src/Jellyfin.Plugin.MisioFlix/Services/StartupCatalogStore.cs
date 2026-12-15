@@ -42,6 +42,17 @@ public sealed record StartupCatalogRow(string id, string[] library_ids, bool ani
             (Guid.TryParse(parent_series_id, out var storedParent) && storedParent != Guid.Empty &&
              Guid.TryParse(parent, out var actualParent) && storedParent == actualParent);
     }
+    // Caller has already matched the fresh authenticated item, visible views
+    // and current parent. Do not copy any old personal, MAL, genre or date data.
+    internal CatalogItem ProjectAuthorized(string currentId, string currentType, string currentParent,
+        List<string> currentGenres, int? currentMal, string currentDate, StartupPersonalState? currentPersonal) => new()
+    {
+        id = currentId, library_ids = library_ids.ToList(), anime = anime, type = currentType,
+        parent_series_id = anime && currentType == "Season" ? currentParent : string.Empty,
+        genres = currentGenres, mal_id = currentMal, date_added = currentDate, StartupPersonal = currentPersonal,
+        pl_audio = pl_audio, pl_subtitles = pl_subtitles, en_subtitles = en_subtitles,
+        other_audio = other_audio, other_subtitles = other_subtitles
+    };
     internal string Fingerprint() => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(this)));
 }
 internal sealed class StartupCatalogStore
@@ -57,6 +68,7 @@ internal sealed class StartupCatalogStore
         DateTimeOffset Started, StartupCatalogRow[] Rows);
     internal long Begin() { lock (Gate) return _generation; }
     internal bool CanWriteShared() => CatalogCacheLocation.CanWrite(_folder);
+    internal string Folder => _folder;
     private string PathFor(string scope) => Path.Combine(_folder, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scope))) + ".json");
     private Snapshot? ReadCore(string scope)
     {

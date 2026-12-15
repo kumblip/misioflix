@@ -1,5 +1,10 @@
 # MisioFlix — zmiany
 
+## 0.4.285.0 — podłączenie aktywnego katalogu startowego
+
+- Wspólny katalog dyskowy jest wykorzystywany również w autoryzowanym odczycie startowym i odświeżaniu z prywatną projekcją. Stan osobisty pozostaje bieżący, a NFO/MAL są weryfikowane jak wcześniej.
+- Awaryjny odczyt zachowuje tryb prywatnej projekcji. Rozróżnienie trafień profilu, gotowości wspólnego katalogu i wybranej lokalizacji w diagnostyce; ścieżka wyłącznie w logu serwera.
+
 ## 0.4.284.0 — gotowy katalog Home na dysku
 
 - Opcjonalna lokalizacja NVMe z kontrolą wolnego miejsca; wspólna pochodna projekcja katalogu i istniejący kompaktowy indeks NFO.

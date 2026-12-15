@@ -1,4 +1,4 @@
-# Gotowy katalog Home na dysku — 0.4.284.0
+# Gotowy katalog Home na dysku — 0.4.285.0
 
 Jellyfin pozostaje jedynym autorytatywnym źródłem biblioteki i uprawnień. MisioFlix zapisuje jeden wspólny pochodny katalog (maks. 8 MiB), bez danych osobistych, oraz istniejący kompaktowy indeks NFO (szacunkowy limit 4 MiB). Nie utrzymuje całego snapshotu w RAM, nie używa SWAP ani mmap. Przy odczycie kompaktowym nie gromadzi dodatkowo pełnych wyników parsera NFO.
 
@@ -26,3 +26,7 @@ Porównuj 283 i 284 przy tej samej bibliotece, urządzeniu i sieci. W każdym sc
 6. Sprawdź obecność pliku w montowaniu NVMe i porównaj zużycie RAM, CPU, czasy katalogu oraz liczby trafień. Nie zapełniaj produkcyjnego dysku; test niskiej przestrzeni jest jednostkowy.
 
 Diagnostyka: sharedHomeDiskRead, sharedHomePrepare, sharedHomeUpdate, sharedHomeReadyReads, sharedHomeUnavailableReads, sharedHomeRowsReused, sharedHomeRowsFallback, sharedHomeNfoChecks, sharedHomeRaceFallback, sharedHomePublished, sharedHomeDeferredOrFailed. CPU i RAM w raporcie dotyczą procesu Jellyfin w całej sesji, nie tylko rozgrzewki. Żaden wynik CI nie potwierdza limitu 2 s na rzeczywistym NAS.
+
+## Korekta 285: aktywny katalog startowy
+
+W 284 warunek !includeStartupPersonal wykluczał rzeczywisty zimny /catalog/startup i pełne /catalog/startup/refresh. Teraz oba korzystają ze wspólnej projekcji w ramach bieżącego autoryzowanego Items, a prywatny stan jest wyliczany wyłącznie z bieżącego JSON i historii użytkownika. Przy wyścigu zachowujemy żądanie danych osobistych również w odczycie awaryjnym. Gdy istniejący prywatny snapshot jest poprawny, pozostaje szybsza dotychczasowa ścieżka; nie ma powodu ponownie projektować wspólnych danych. Log podaje wybrany folder (administrator serwera). Raport diagnostyczny bez ścieżek rozróżnia startupProfileHits/Misses/Rows, sharedHomeAttempts, sharedHomeStartupAttempts, sharedHomeNotReady, sharedHomeMissingInvalidOrRevision, sharedHomeReadRaced oraz sharedHomePreferredStorage/DefaultStorage. Odczyt profilu ma osobną metrykę startupProfileRead. Brak trafień nie jest automatycznie awarią dysku, jeżeli trafiono w prywatny snapshot.

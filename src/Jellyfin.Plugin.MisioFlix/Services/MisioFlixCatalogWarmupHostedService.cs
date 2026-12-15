@@ -32,6 +32,9 @@ public sealed partial class MisioFlixCatalogService
     }
 
     internal static string SharedHomeLanguageRevision => _languageIndex.Revision;
+    internal string SharedHomeStorageFolder => _sharedHomeCatalog.Folder;
+    internal bool SharedHomePreferredStorage => string.Equals(System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(_sharedHomeCatalog.Folder)),
+        "misioflix-catalog-cache-v1", StringComparison.Ordinal);
     private StartupCatalogRow? ProjectSharedHomeRow(BaseItem item, LanguageIndexSnapshot languageSnapshot, long generation, StartupCatalogRow? previous = null)
     {
         var type = item switch { Movie => "Movie", Series => "Series", Season => "Season", _ => "" };
@@ -209,6 +212,7 @@ public sealed class MisioFlixCatalogWarmupHostedService : BackgroundService
             string? lastStamp = null, lastLanguage = null;
             var retryAfter = DateTimeOffset.MinValue;
             var failureCount = 0;
+            var storageLogged = false;
             while (!stoppingToken.IsCancellationRequested)
             {
                 if (Plugin.Instance?.Configuration is { Enabled: true, WebHomeEnabled: true })
@@ -226,6 +230,12 @@ public sealed class MisioFlixCatalogWarmupHostedService : BackgroundService
                         {
                             using var scope = _scopes.CreateScope();
                             var catalog = scope.ServiceProvider.GetRequiredService<MisioFlixCatalogService>();
+                            if (!storageLogged)
+                            {
+                                _logger.LogInformation("MisioFlix shared Home storage: {Folder}, preferred={Preferred}",
+                                    catalog.SharedHomeStorageFolder, catalog.SharedHomePreferredStorage);
+                                storageLogged = true;
+                            }
                             if (batch.Full)
                             {
                                 var result = await catalog.PrepareSharedHomeCatalogAsync(stoppingToken, Busy).ConfigureAwait(false);
