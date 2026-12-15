@@ -30,7 +30,7 @@ const tick=()=>new Promise(r=>setImmediate(r));
  let full=[],hydrations=0,hidden=0;
  const plan='a'.repeat(32);
  const wrow={section:{isConnected:true,hidden:true},refresh:{disabled:false},scroll:{replaceChildren(){}},job:0,expanded:false};
- const wctx={epoch:serial,isCurrent:x=>x===serial,watchlistShelf:wrow,
+ const wctx={epoch:serial,isCurrent:x=>x===serial,watchlistShelf:wrow,SHELF_LIMIT:10,
   requestUnshared:()=>{throw Error('unexpected speculative read');},
   loadWatchlist:()=>new Promise((resolve,reject)=>full.push({resolve,reject})),
   hideEmptyWatchlist:r=>{hidden++;r.section.hidden=true;},historyCardPage:async()=>{hydrations++;return {items:[]};},own:()=>({})};
