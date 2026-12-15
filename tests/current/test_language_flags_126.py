@@ -29,14 +29,31 @@ class LanguageFlags126(unittest.TestCase):
         self.assertIn('Source',self.service)
         self.assertNotIn('AnimeRoot)',self.service.split('public async Task<LanguageFlagBatch>')[1].split('private sealed class TrackAvailability')[0])
 
-    def test_access_and_pagination(self):
+    def test_access_before_read_only_index_lookup(self):
         self.assertRegex(self.controller,r'HttpGet\("api/language-flags"\)\]\s*\[Authorize\]')
-        self.assertIn('AuthenticatedUserAsync(caller, cancel)', self.service)
-        self.assertIn('requestedSet.Contains(id)',self.service)
-        self.assertIn('ParentId={id:N}&Recursive=true&IncludeItemTypes=Episode',self.service)
+        read=self.service.split('public async Task<LanguageFlagBatch> ReadLanguageFlagsForAuthenticatedUserAsync(',1)[1].split('private string LibraryAudioHint(',1)[0]
+        self.assertIn('AuthenticatedUserAsync(caller, cancel)',read)
+        self.assertIn('Distinct().Take(24)',read)
+        self.assertIn('&EnableUserData=false&Limit=24',read)
+        self.assertIn('requestedSet.Contains(id)',read)
+        self.assertLess(read.index('AuthenticatedUserAsync(caller, cancel)'),read.index('GetJsonAsync(origin,'))
+        self.assertLess(read.index('verified.RootElement'),read.index('snapshot.Items.TryGetValue'))
+        self.assertEqual(read.count('GetJsonAsync('),1)
+        self.assertIn('else output.Add(new LanguageFlagInfo(key, null, null, true))',read)
+        for forbidden in ('MediaSources','MediaStreams','IncludeItemTypes=Episode','SaveLanguageIndexUnderGateAsync','RefreshLanguageFlagsNativeAsync'):
+            self.assertNotIn(forbidden,read)
         self.assertIn('LanguageFlagsCache',self.service)
-        self.assertIn('verified.RootElement',self.service) # permission check precedes global cached flags
-        self.assertIn('maxEpisodes = 30000',self.service)
+        self.assertNotIn('CalculateLanguageFlagsAsync',self.service)
+
+    def test_native_index_aggregates_real_episode_streams(self):
+        refresh=self.service.split('internal async Task<LanguageFlagIndexStatus> RefreshLanguageFlagsNativeAsync(',1)[1].split('private sealed class TrackAvailability',1)[0]
+        self.assertIn('BaseItemKind.Episode',refresh)
+        self.assertIn('GetStaticMediaSources(item, false)',refresh)
+        self.assertIn('Parent(parentId).Merge(flags)',refresh)
+        self.assertIn('new[] { ep.SeasonId, seriesId }',refresh)
+        self.assertIn('incomplete.Contains(key) || !union.AudioClassificationComplete',refresh)
+        self.assertIn('if (items.Length > 50000',refresh)
+        self.assertNotIn('GetJsonAsync(',refresh)
 
     def test_independent_embedded_assets(self):
         for filename in ('language-flags.js','language-flags.css'):

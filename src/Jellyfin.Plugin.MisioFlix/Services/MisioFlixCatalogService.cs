@@ -1880,61 +1880,6 @@ public sealed partial class MisioFlixCatalogService
         return new LanguageFlagBatch(output, snapshot.Revision);
     }
 
-    private async Task<LanguageFlagInfo> CalculateLanguageFlagsAsync(Uri origin, string auth,
-        string userId, Guid id, string type, CancellationToken cancel)
-    {
-        var availability = new TrackAvailability();
-        var partial = false;
-        if (type is "Movie" or "Episode" or "Video")
-        {
-            using var detailed = await GetJsonAsync(origin,
-                $"Items/{id:N}?UserId={Uri.EscapeDataString(userId)}&Fields=MediaSources,MediaStreams",
-                auth, cancel).ConfigureAwait(false);
-            availability.AddItem(detailed.RootElement, LibraryAudioHint(id));
-            partial = !availability.AudioClassificationComplete;
-        }
-        else
-        {
-            // Aggregate actual episode streams. Do not decide the language of
-            // all episodes merely from the Series/Season's own name.
-            const int pageSize = 250;
-            const int maxEpisodes = 30000;
-            for (var offset = 0; offset < maxEpisodes; offset += pageSize)
-            {
-                using var page = await GetJsonAsync(origin,
-                    $"Items?UserId={Uri.EscapeDataString(userId)}" +
-                    $"&ParentId={id:N}&Recursive=true&IncludeItemTypes=Episode" +
-                    "&Fields=MediaSources,MediaStreams&EnableUserData=false" +
-                    $"&StartIndex={offset}&Limit={pageSize}",auth,cancel).ConfigureAwait(false);
-                var episodes=Get(page.RootElement,"Items");
-                if (episodes.ValueKind != JsonValueKind.Array) { partial=true; break; }
-                foreach (var episode in episodes.EnumerateArray())
-                {
-                    if (!Guid.TryParse(Text(Get(episode,"Id")),out var episodeId)) continue;
-                    var episodeFlags = new TrackAvailability();
-                    episodeFlags.AddItem(episode, LibraryAudioHint(episodeId));
-                    if (!episodeFlags.SawStreamInfo)
-                    {
-                        try
-                        {
-                            using var detail=await GetJsonAsync(origin,
-                                $"Items/{episodeId:N}?UserId={Uri.EscapeDataString(userId)}" +
-                                "&Fields=MediaSources,MediaStreams",auth,cancel).ConfigureAwait(false);
-                            episodeFlags.AddItem(detail.RootElement, LibraryAudioHint(episodeId));
-                        }
-                        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.BadRequest)
-                        { partial=true; }
-                    }
-                    availability.Merge(episodeFlags);
-                    if (!episodeFlags.AudioClassificationComplete) partial=true;
-                }
-                if (episodes.GetArrayLength() < pageSize) break;
-                if (offset+pageSize >= maxEpisodes) partial=true;
-            }
-        }
-        return new LanguageFlagInfo(id.ToString("N"), availability.Mode("pl"), availability.Mode("en"), partial, availability.OtherAudio, availability.OtherSubtitles);
-    }
-
     // The name comes from the real Jellyfin CollectionFolder(s) containing
     // this exact item. It is not inferred from the title, path or NFO.
     // Where multiple libraries disagree, do not force an audio language.
@@ -2062,7 +2007,6 @@ public sealed partial class MisioFlixCatalogService
         public bool? OtherAudio => _otherAudio || _enAudio ? true : null;
         public bool? OtherSubtitles => _otherSubs || _enSubs ? true : null;
         private bool _sawAudioTrack, _unclassifiedAudio;
-        public bool SawStreamInfo { get; private set; }
         // An empty stream list or undecipherable audio language is NOT
         // confirmation that Polish audio is absent.
         public bool AudioClassificationComplete => _sawAudioTrack && !_unclassifiedAudio;
@@ -2077,7 +2021,6 @@ public sealed partial class MisioFlixCatalogService
             _plAudio |= other._plAudio; _enAudio |= other._enAudio;
             _plSubs |= other._plSubs; _enSubs |= other._enSubs;
             _otherAudio |= other._otherAudio; _otherSubs |= other._otherSubs;
-            SawStreamInfo |= other.SawStreamInfo;
             _sawAudioTrack |= other._sawAudioTrack;
             _unclassifiedAudio |= other._unclassifiedAudio;
         }
@@ -2100,7 +2043,6 @@ public sealed partial class MisioFlixCatalogService
         private void AddStreams(JsonElement streams,string libraryHint)
         {
             if (streams.ValueKind!=JsonValueKind.Array) return;
-            SawStreamInfo=true;
             var audioTracks=streams.EnumerateArray().Where(e=>Text(Get(e,"Type"))=="Audio").ToArray();
             foreach (var stream in streams.EnumerateArray())
             {
