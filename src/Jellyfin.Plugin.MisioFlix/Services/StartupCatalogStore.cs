@@ -30,6 +30,7 @@ public sealed record StartupCatalogRow(string id, string[] library_ids, bool ani
 internal sealed class StartupCatalogStore
 {
     private const int MaxRows = 30000, MaxFiles = 32;
+    private const string SharedScope = "shared-home-v1";
     private const long MaxFileBytes = 8 * 1024 * 1024;
     private static readonly object Gate = new();
     private static long _generation;
@@ -57,30 +58,47 @@ internal sealed class StartupCatalogStore
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
     internal Snapshot? Read(string scope) { lock (Gate) return ReadCore(scope); }
-    internal void Save(long generation, Snapshot snapshot)
+    // Shared snapshots use a separate directory and never contain personal state.
+    // A snapshot is technical data only, not a permission grant.
+    internal Snapshot? ReadShared(string stamp, string languageRevision)
     {
-        if (snapshot.Rows.Length > MaxRows) return;
         lock (Gate)
         {
-            if (generation != _generation) return;
+            var value = ReadCore(SharedScope);
+            return value is not null && value.Views == stamp && value.LanguageRevision == languageRevision &&
+                value.Rows.All(row => row.personal is null) ? value : null;
+        }
+    }
+    internal bool SaveShared(long generation, string stamp, string languageRevision, DateTimeOffset started, StartupCatalogRow[] rows)
+    {
+        if (rows.Length > MaxRows || rows.Any(row => row is null || row.personal is not null)) return false;
+        return Save(generation, new Snapshot(2, SharedScope, stamp, languageRevision, started, rows));
+    }
+    internal bool Save(long generation, Snapshot snapshot)
+    {
+        if (snapshot.Rows.Length > MaxRows || (snapshot.Scope == SharedScope && snapshot.Rows.Any(row => row.personal is not null))) return false;
+        lock (Gate)
+        {
+            if (generation != _generation) return false;
             var old = ReadCore(snapshot.Scope);
-            if (old is not null && old.Started > snapshot.Started) return;
+            if (old is not null && old.Started > snapshot.Started) return false;
             var path = PathFor(snapshot.Scope); var tmp = path + ".tmp";
             try
             {
-                if (!CatalogCacheLocation.CanWrite(_folder)) return;
+                if (!CatalogCacheLocation.CanWrite(_folder)) return false;
                 Directory.CreateDirectory(_folder);
                 if (OperatingSystem.IsLinux()) File.SetUnixFileMode(_folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
                 using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
                 {
                     JsonSerializer.Serialize(stream, snapshot);
-                    if (stream.Length > MaxFileBytes) return;
+                    if (stream.Length > MaxFileBytes) return false;
                 }
                 if (OperatingSystem.IsLinux()) File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
                 File.Move(tmp, path, true);
                 foreach (var file in new DirectoryInfo(_folder).GetFiles("*.json").OrderByDescending(x => x.LastWriteTimeUtc).Skip(MaxFiles)) file.Delete();
+                return true;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
             finally { try { File.Delete(tmp); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } }
         }
     }

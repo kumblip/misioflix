@@ -42,6 +42,7 @@ public sealed partial class MisioFlixCatalogService
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly TechnicalNfoIndex _technicalNfoIndex;
     private readonly StartupCatalogStore _startupCatalog;
+    private readonly StartupCatalogStore _sharedHomeCatalog;
     private readonly string _homePreferencesPath;
     private static readonly SemaphoreSlim HomePreferencesGate = new(1, 1);
     private readonly string _hiddenResumePath;
@@ -66,6 +67,7 @@ public sealed partial class MisioFlixCatalogService
         // Separate JSON state, never the Jellyfin database, media or NFO files.
         var catalogCache = CatalogCacheLocation.ForDataPath(applicationPaths.DataPath);
         _startupCatalog = new StartupCatalogStore(Path.Combine(catalogCache, "startup-catalog-v1"));
+        _sharedHomeCatalog = new StartupCatalogStore(Path.Combine(catalogCache, "shared-home-v1"));
         _technicalNfoIndex = new TechnicalNfoIndex(Path.Combine(catalogCache, "technical-nfo-index.json"));
         _homePreferencesPath = Path.Combine(applicationPaths.DataPath, "misioflix", "home-preferences.json");
         _hiddenResumePath = Path.Combine(applicationPaths.DataPath, "misioflix", "hidden-resume.json");
@@ -3076,7 +3078,7 @@ public sealed partial class MisioFlixCatalogService
         {
             // Derived caches only. Do not delete the language index, MAL archive,
             // playback history, preferences, watchlist, credentials or media files.
-            if (full) { _technicalNfoIndex.Clear(); _startupCatalog.Clear(); }
+            if (full) { _technicalNfoIndex.Clear(); _startupCatalog.Clear(); _sharedHomeCatalog.Clear(); }
             else _technicalNfoIndex.DropMemory();
             ParsedNfoCache.Clear();
             SeasonProbes.Clear();

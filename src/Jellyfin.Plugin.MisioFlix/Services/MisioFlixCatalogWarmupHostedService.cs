@@ -1,5 +1,9 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
@@ -14,13 +18,31 @@ namespace Jellyfin.Plugin.MisioFlix.Services;
 
 public sealed partial class MisioFlixCatalogService
 {
-    // Only shared NFO facts, no user tokens, personal values or grants.
-    // Foreground requests still verify current access and file fingerprints.
-    internal async Task<int> WarmTechnicalCatalogAsync(CancellationToken cancel)
+    // Configuration affects classification; store only a hash, never paths or credentials.
+    private static string SharedHomeStamp()
+    {
+        var config = Plugin.Instance?.Configuration;
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            config?.LibraryPathsConfigured, config?.LibraryPathsRevision, config?.LibraryPaths,
+            config?.AnimeRoot, config?.AnimeOriginalRoot
+        })));
+    }
+
+    // One technical projection shared by all profiles, with no user tokens, grants,
+    // playback history or user data. It is not served to clients until a separately
+    // verified authorized consumption path is in place.
+    internal async Task<(int Rows, int Nfo, bool Saved)> PrepareSharedHomeCatalogAsync(CancellationToken cancel)
     {
         const int maxItems = 8192;
         cancel.ThrowIfCancellationRequested();
+        var started = DateTimeOffset.UtcNow;
+        var sharedGeneration = _sharedHomeCatalog.Begin();
         var generation = _technicalNfoIndex.Begin();
+        await EnsureLanguageIndexAsync(cancel).ConfigureAwait(false);
+        var languageSnapshot = _languageIndex;
+        var stamp = SharedHomeStamp();
+        var legacyClassification = Plugin.Instance?.Configuration?.LibraryPathsConfigured != true;
         var items = _library.GetItemList(new InternalItemsQuery
         {
             Recursive = true,
@@ -28,24 +50,45 @@ public sealed partial class MisioFlixCatalogService
             EnableTotalRecordCount = false,
             Limit = maxItems + 1
         });
-        if (items.Count > maxItems) return 0;
+        if (items.Count > maxItems) return (0, 0, false);
+        var rows = new List<StartupCatalogRow>(items.Count);
+        var seen = new HashSet<Guid>();
         var warmed = 0;
         var scanned = 0;
         foreach (var item in items)
         {
             cancel.ThrowIfCancellationRequested();
             if (++scanned % 32 == 0) await Task.Delay(20, cancel).ConfigureAwait(false);
-            if (Plugin.Instance?.Configuration is not { Enabled: true }) return warmed;
+            if (Plugin.Instance?.Configuration is not { Enabled: true, WebHomeEnabled: true }) return (rows.Count, warmed, false);
             var type = item switch { Movie => "Movie", Series => "Series", Season => "Season", _ => "" };
-            if (type.Length == 0) continue;
-            var membership = _library.GetCollectionFolders(item).Select(folder => folder.Id.ToString("N"));
-            if (AnimeSourceForLibraryMembership(membership, item.Path).Length == 0) continue;
-            if (ReadNfo(item.Path, type, copyGenres: false, technicalIndex: _technicalNfoIndex,
-                technicalGeneration: generation, technicalItem: item.Id, rememberParsed: false) is not null) warmed++;
+            if (type.Length == 0 || !seen.Add(item.Id)) continue;
+            var folders = _library.GetCollectionFolders(item).ToArray();
+            var membership = folders.Select(folder => folder.Id.ToString("N")).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            // The final classification must still use the caller's actual current
+            // /Views, since legacy view names may differ from native folder names.
+            var anime = AnimeSourceForLibraryMembership(membership, item.Path).Length != 0 ||
+                (legacyClassification && folders.Any(folder => folder.Name.Contains("anime", StringComparison.OrdinalIgnoreCase)));
+            if (!anime && type == "Season") continue;
+            var local = anime ? ReadNfo(item.Path, type, copyGenres: false, technicalIndex: _technicalNfoIndex,
+                technicalGeneration: generation, technicalItem: item.Id, rememberParsed: false) : null;
+            if (local is not null) warmed++;
+            var id = item.Id.ToString("N");
+            rows.Add(new StartupCatalogRow(id, membership, anime, type,
+                item is Season season ? season.SeriesId.ToString("N") : string.Empty,
+                anime ? local?.Genres.ToArray() ?? Array.Empty<string>() : item.Genres?.ToArray() ?? Array.Empty<string>(),
+                item.DateCreated.ToString("O", CultureInfo.InvariantCulture),
+                KnownPolishAudio(id, languageSnapshot), KnownSubtitles(id, "pl", languageSnapshot),
+                KnownSubtitles(id, "en", languageSnapshot), KnownOtherLanguage(id, false, languageSnapshot),
+                KnownOtherLanguage(id, true, languageSnapshot), local?.MalId));
         }
         cancel.ThrowIfCancellationRequested();
         _technicalNfoIndex.Flush(generation);
-        return warmed;
+        // Never replace a complete snapshot after a configuration/index change,
+        // reset, partial scan or cancellation.
+        if (stamp != SharedHomeStamp() || languageSnapshot.Revision != _languageIndex.Revision ||
+            Plugin.Instance?.Configuration is not { Enabled: true, WebHomeEnabled: true }) return (rows.Count, warmed, false);
+        var saved = _sharedHomeCatalog.SaveShared(sharedGeneration, stamp, languageSnapshot.Revision, started, rows.ToArray());
+        return (rows.Count, warmed, saved);
     }
 }
 
@@ -65,8 +108,9 @@ public sealed class MisioFlixCatalogWarmupHostedService : BackgroundService
             if (Plugin.Instance?.Configuration is not { Enabled: true, WebHomeEnabled: true }) return;
             using var scope = _scopes.CreateScope();
             var catalog = scope.ServiceProvider.GetRequiredService<MisioFlixCatalogService>();
-            var count = await catalog.WarmTechnicalCatalogAsync(stoppingToken).ConfigureAwait(false);
-            _logger.LogInformation("MisioFlix startup technical catalog warmup completed: {Count} NFO rows", count);
+            var result = await catalog.PrepareSharedHomeCatalogAsync(stoppingToken).ConfigureAwait(false);
+            _logger.LogInformation("MisioFlix shared Home catalog preparation: {Rows} media rows, {Nfo} NFO rows, persisted={Saved}",
+                result.Rows, result.Nfo, result.Saved);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
         catch (Exception ex) { _logger.LogWarning(ex, "MisioFlix startup technical catalog warmup failed; ordinary reads remain available"); }

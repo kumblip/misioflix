@@ -36,6 +36,22 @@ internal static class StartupCatalogFixtures
         Check(store.Read(snapshot.Scope)==null,"Reset raced old write");
         store.Save(store.Begin(),snapshot);File.WriteAllText(Directory.GetFiles(folder,"*.json").Single(),"invalid");
         Check(store.Read(snapshot.Scope)==null,"Corrupt file accepted");store.Clear();
-        Console.WriteLine("PASS 266: durable startup snapshots, isolation, change fingerprints, stale-write and reset guards");
+        var sharedFolder=Path.Combine(root,"shared-home-fixture");
+        var shared=new StartupCatalogStore(sharedFolder);
+        var sharedGen=shared.Begin();
+        Check(!shared.SaveShared(sharedGen,"cfg","lang",DateTimeOffset.UtcNow,new[]{row}),"Private state entered shared snapshot");
+        var publicRow=row with {personal=null};
+        Check(shared.SaveShared(sharedGen,"cfg","lang",DateTimeOffset.UtcNow,new[]{publicRow}),"Shared snapshot was not persisted");
+        var loaded=new StartupCatalogStore(sharedFolder).ReadShared("cfg","lang");
+        Check(loaded?.Rows.Single().Fingerprint()==publicRow.Fingerprint()&&loaded.Rows.Single().personal is null,"Shared snapshot failed round trip");
+        Check(shared.ReadShared("changed","lang") is null&&shared.ReadShared("cfg","changed") is null,"Stale shared revision accepted");
+        Check(!shared.SaveShared(sharedGen,"cfg","lang",DateTimeOffset.UtcNow,new StartupCatalogRow[30001]),"Oversized shared snapshot accepted");
+        shared.Clear();
+        Check(!shared.SaveShared(sharedGen,"cfg","lang",DateTimeOffset.UtcNow,new[]{publicRow})&&shared.ReadShared("cfg","lang") is null,"Reset raced shared write");
+        Check(shared.SaveShared(shared.Begin(),"cfg","lang",DateTimeOffset.UtcNow,new[]{publicRow}),"Shared rebuild failed");
+        File.WriteAllText(Directory.GetFiles(sharedFolder,"*.json").Single(),"invalid");
+        Check(shared.ReadShared("cfg","lang") is null,"Corrupt shared file accepted");
+        shared.Clear();
+        Console.WriteLine("PASS 266: durable startup snapshots, isolation, change fingerprints, stale-write and reset guards; shared Home disk snapshot");
     }
 }
