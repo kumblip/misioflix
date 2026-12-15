@@ -83,6 +83,26 @@ function verifyTitles(state,allowed,forbidden=[]){
    assert.ok(projection?.totalCount>=3,'forced full projections missing');
    console.log('MF_CLEAN_FULL_BUILD '+JSON.stringify({variant,samples,median:[...samples].sort((a,b)=>a-b)[1],projectionSeconds:projection.meanMs/1000,workCounts:diag.workCounts,fixtureRows:24}));
   }finally{await post(diagnostic+'/enable?enabled=false',undefined,admin.token);}
+  // Full derived-cache reset on this isolated fixture, not merely a fresh browser.
+  // Time the first authorized full response and the subsequent durability check separately.
+  const coldSamples=[];
+  for(let i=0;i<3;i++){
+   const reset=await post('/MisioFlix/api/performance-cache/reset',undefined,admin.token);assert.equal(reset.data.cleared,true);
+   await post(diagnostic+'/enable?enabled=true',undefined,admin.token);
+   try{
+    const first=await sync(admin,server,null,{startup:true,label:'comparison-empty-server-'+variant});
+    verifyTitles(first.state,['A','B']);assert.equal(first.reply.data.mode,'full');assert.equal(first.state.entries.size,24);
+    const confirmed=await sync(admin,server,first.state,{label:'comparison-confirm-durable-'+variant});
+    assert.equal(confirmed.reply.data.diskPersisted,true);verifyTitles(confirmed.state,['A','B']);assert.equal(confirmed.state.revision,first.state.revision);
+    const diag=(await req(diagnostic,{token:admin.token})).data;
+    const metric=name=>diag.metrics.find(x=>x.operation===name);
+    assert.ok(metric('unitedStartupNoSnapshot')?.totalCount>=1,'server cache was not empty');
+    const deferred=metric('unitedSaveDeferred')?.totalCount??0;
+    assert.equal(first.reply.data.diskPersisted,deferred===0,'incorrect first-response durability');
+    coldSamples.push({response:first.reply.seconds,confirm:confirmed.reply.seconds,initiallyDurable:first.reply.data.diskPersisted,deferred,completed:metric('unitedSaveDeferredCompleted')?.totalCount??0});
+   }finally{await post(diagnostic+'/enable?enabled=false',undefined,admin.token);}
+  }
+  console.log('MF_CLEAN_EMPTY_SERVER '+JSON.stringify({variant,samples:coldSamples,median:coldSamples.map(x=>x.response).sort((a,b)=>a-b)[1],fixtureRows:24}));
   await require('./live-home.cjs')({origin,username,password,server,admin,variant});return;
  }
  await post('/MisioFlix/api/home/preferences',{action:'genre-layout',genres:['Drama'],order:[genre,custom],customCarousels:[{...definition,sort:'community',ranges:{community_rating:[9,10]}}]},admin.token);

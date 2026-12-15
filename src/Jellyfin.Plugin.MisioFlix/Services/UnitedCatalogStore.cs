@@ -529,6 +529,7 @@ public sealed partial class UnitedCatalogStore
                     gate.Release();
                 }
             }
+            observe?.Invoke("unitedSaveDeferred",0);
             // Suppress inherited request AsyncLocals (including source traces).
             // A shutdown may lose this derived snapshot, not committed user data.
             if(ExecutionContext.IsFlowSuppressed())_ = Task.Run(Persist);
@@ -539,7 +540,6 @@ public sealed partial class UnitedCatalogStore
             Interlocked.Exchange(ref DeferredSaveActive,0);
             throw;
         }
-        observe?.Invoke("unitedSaveDeferred",0);
         return true;
     }
 
