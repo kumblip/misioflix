@@ -4549,12 +4549,17 @@
       get randomPool(){return randomPool??=(typeof retainedRecommendationPool==='function'&&typeof retainedOrder!=='undefined'?retainedRecommendationPool(pinKey,fullPool):randomizeRecommendations(fullPool));},
       set randomPool(value){randomPool=value;},
       get randomOrderPrepared(){return randomPool!==undefined;},
+      deferUnpreparedOrder(pool){
+        if(randomPool!==undefined||ordered!==undefined||this.renderedCards.size)return false;
+        fullPool=pool;base=undefined;return true;
+      },
       get ordered(){
         if(ordered!==undefined)return ordered;
         if(this.mode==='random'){
           const eligible=new Set(this.matching.map(item=>compactId(item.id)));
           return ordered=this.randomPool.filter(item=>eligible.has(compactId(item.id)));
         }
+        if(this.customFacts)return ordered=customOrdered(this.matching,this.mode,this.customFacts);
         return ordered=['recent','finish'].includes(this.mode)?[]:this.base;
       },
       set ordered(value){ordered=value;},
@@ -4569,7 +4574,7 @@
       if(changedHistoryMode){row.rail?.clear();row.renderedCards.clear();row.scroll.replaceChildren();}
       if(mode==='random')row.randomPool=randomizeRecommendations(row.randomPool);
       const eligible=new Set(row.matching.map(item=>compactId(item.id)));
-      row.ordered=mode==='random'?row.randomPool.filter(item=>eligible.has(compactId(item.id))):row.customFacts?customOrdered(row.base,mode,row.customFacts):mode==='recent'||mode==='finish'?[]:row.base;
+      row.ordered=mode==='random'?row.randomPool.filter(item=>eligible.has(compactId(item.id))):row.customFacts?customOrdered(row.matching,mode,row.customFacts):mode==='recent'||mode==='finish'?[]:row.base;
       row.offset=0;row.hasMore=row.ordered.length>0;row.needsLoad=true;
       row.mfSyncSort();
       void loadRecommendationPage(row,true);
@@ -4774,9 +4779,9 @@
         if(!matching.length)continue;
         let row=recommendationRows.get(id);const signature=JSON.stringify(definition);
         if(row&&row.customSignature!==signature){row.generation++;row.section.remove();row=null;}
-        if(row){const changed=row.customFacts!==facts;row.customFacts=facts;if(changed)row.matching=[];updateRecommendationRow(row,matching);}
-        else{row=recommendationShelf(definition.name,matching,matching,id);row.customSignature=signature;row.customFacts=facts;row.mode=(typeof homeViewSaved==='function'&&homeViewSaved()?.rails.get(id)?.mode)||definition.sort||'random';row.ordered=row.mode==='random'?row.randomPool:customOrdered(matching,row.mode,facts);row.hasMore=!!row.ordered.length;row.mfSyncSort?.();const edit=own('button','mf-home-button','✎');edit.type='button';edit.setAttribute('aria-label','Edytuj '+definition.name);edit.addEventListener('click',()=>{openGenrePicker(id);});row.finish?.parentNode?.insertBefore(edit,row.finish);row.customSort=own('select','mf-custom-sort');row.customSort.setAttribute('aria-label','Sortowanie '+definition.name);for(const [v,t] of customSortOptions){const opt=own('option','',t);opt.value=v;row.customSort.appendChild(opt);}row.customSort.value=row.mode;row.customSort.addEventListener('change',()=>row.mfSwap?.(row.customSort.value));row.finish?.parentNode?.insertBefore(row.customSort,row.finish);}
-        if(['finish','recent','oldest-played'].includes(definition.sort)&&row.mode===definition.sort&&!row.ordered.length){row.generation++;row.section.remove();continue;}
+        if(row){const changed=row.customFacts!==facts;row.customFacts=facts;if(changed)row.matching=[];updateRecommendationRow(row,matching,matching);}
+        else{row=recommendationShelf(definition.name,matching,matching,id);row.customSignature=signature;row.customFacts=facts;row.mode=(typeof homeViewSaved==='function'&&homeViewSaved()?.rails.get(id)?.mode)||definition.sort||'random';row.hasMore=matching.length>0;row.mfSyncSort?.();const edit=own('button','mf-home-button','✎');edit.type='button';edit.setAttribute('aria-label','Edytuj '+definition.name);edit.addEventListener('click',()=>{openGenrePicker(id);});row.finish?.parentNode?.insertBefore(edit,row.finish);row.customSort=own('select','mf-custom-sort');row.customSort.setAttribute('aria-label','Sortowanie '+definition.name);for(const [v,t] of customSortOptions){const opt=own('option','',t);opt.value=v;row.customSort.appendChild(opt);}row.customSort.value=row.mode;row.customSort.addEventListener('change',()=>row.mfSwap?.(row.customSort.value));row.finish?.parentNode?.insertBefore(row.customSort,row.finish);}
+        if(['finish','recent','oldest-played'].includes(definition.sort)&&row.mode===definition.sort&&!matching.some(item=>{const fact=facts.byId.get(compactId(item.id))||item;return definition.sort==='finish'?customFinish(fact)!==null:customDate(fact)!==null;})){row.generation++;row.section.remove();continue;}
         row.section.dataset.mfGenreKey=id;nextRows.set(id,row);continue;
       }
       if(!selected.length)continue;
@@ -4812,7 +4817,7 @@
       const heading=preset.genres.join(preset.matchAll?' + ':' / ');
       const id=preset.personalRowId||'proposal-'+index;
       let row=recommendationRows.get(id);
-      if(row)updateRecommendationRow(row,matching);
+      if(row)updateRecommendationRow(row,matching,preset.candidatePool);
       else row=recommendationShelf(heading,matching,preset.candidatePool,genrePinKey(preset));
       row.section.dataset.mfGenreKey=id;
       nextRows.set(id,row);
@@ -4857,7 +4862,7 @@
       for(const row of recommendationRows.values())if(row.needsLoad&&!row.busy)observer.observe(row.section);
     }else for(const row of recommendationRows.values())if(row.needsLoad&&!row.busy)void loadRecommendationPage(row,true);
   }finally{mfPerfEnd243?.();}}
-  function updateRecommendationRow(row,matching){
+  function updateRecommendationRow(row,matching,fullPool=matching){
     // Only the active authorized generation can validate a retained node.
     const unified=typeof unitedRuntime==='function'?unitedRuntime():null;
     const fresh=(id,entry)=>unified?.store.ready()&&!unified.dirty&&unified.views.card(id)===entry.item;
@@ -4867,6 +4872,10 @@
     row.rail?.clear();row.matching=matching;
     row.generation++; // invalidate ANY in-flight page before touching its state
     row.busy=false;row.needsLoad=true;setShelfSortBusy(row,false);
+    // No cards or orders exist yet: replace the source, not a materialized order.
+    if(row.deferUnpreparedOrder?.(fullPool)){
+      row.offset=0;row.hasMore=matching.length>0;row.section.hidden=false;row.scroll.scrollLeft=0;return;
+    }
     row.base=[...matching].sort((a,b)=>String(b.date_added||'').localeCompare(String(a.date_added||'')));
     const eligible=new Set(matching.map(item=>compactId(item.id)));
     if(row.customFacts||(typeof startupSyncApplying!=='undefined'&&startupSyncApplying)){
@@ -4973,7 +4982,7 @@
       const key=row.section?.dataset?.mfPin;
       // Do not generate an order for an untouched rail merely to leave Home.
       // Previously visible/retained orders still survive navigation.
-      const prior=typeof earlyProposalOrders!=='undefined'&&earlyProposalOrders.get(key)||retainedOrder?.orders.get(key);
+      const prior=(typeof earlyProposalOrders!=='undefined'&&earlyProposalOrders.get(key))||(retainedOrder?.identity===job.identity&&retainedOrder.scope===job.scope?retainedOrder.orders.get(key):null);
       const ids=row.randomOrderPrepared===false?prior:row.randomPool?.map(x=>compactId(x.id));
       if(!key||!ids?.length||total+ids.length>30000)continue;
       total+=ids.length;orders.set(key,ids);
