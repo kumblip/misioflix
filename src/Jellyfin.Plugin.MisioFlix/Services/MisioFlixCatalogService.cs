@@ -354,6 +354,7 @@ public sealed partial class MisioFlixCatalogService
                     if (Text(Get(json,"Type")) == "BoxSet")
                     {
                         united.AddNative(guid,json);
+                        united.RememberDecorationItem(guid,originalItem);
                         result.Add(new CatalogItem { id = guid.ToString("N"), type = "BoxSet", title = Text(Get(json,"Name")),
                             library_ids = libraryIds, date_added = Text(Get(json,"DateCreated")), genres = Strings(Get(json,"Genres")),
                             plot = Text(Get(json,"Overview")), has_image = HasPrimaryImage(json) });
@@ -388,6 +389,7 @@ public sealed partial class MisioFlixCatalogService
                     if (itemType is not ("Movie" or "Series" or "Season")) continue;
                     if (united.Native.Count >= UnitedCatalogStore.MaxRows) throw new InvalidOperationException("United row budget exceeded");
                     united.AddNative(guid,json);
+                    united.RememberDecorationItem(guid,originalItem);
                 }
                 if (watchlistMapping)
                 {
@@ -1365,7 +1367,7 @@ public sealed partial class MisioFlixCatalogService
                 cancel.ThrowIfCancellationRequested();
                 if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||!requested.Contains(id))continue;
                 if(Text(Get(item,"Type")) is not ("Movie" or "Series" or "Season"))continue;
-                if(_library.GetItemById(id) is not BaseItem local||united is null&&!NativeItemVisible(userId,local))continue;
+                if((united is null?_library.GetItemById(id):united.DecorationItem(_library,id)) is not BaseItem local||united is null&&!NativeItemVisible(userId,local))continue;
                 summaryItems[id]=(local,_history.ReadSearchSummary(userGuid,local));
             }
             var missing=summaryItems.Where(x=>x.Value.Summary is null).Select(x=>x.Key).ToArray();
@@ -1585,10 +1587,10 @@ public sealed partial class MisioFlixCatalogService
         }
         void Project(JsonElement item, Guid id)
         {
-            var local = _library.GetItemById(id);
-            if (local is null||united is null&&requestedIds is not null&&!NativeItemVisible(userId,local)) return;
             var type = Text(Get(item, "Type"));
             if (type != "Movie" && type != "Series") return;
+            var local = united is null ? _library.GetItemById(id) : united.DecorationItem(_library,id);
+            if (local is null||united is null&&requestedIds is not null&&!NativeItemVisible(userId,local)) return;
             var key = id.ToString("N");
             var anime = AnimeSourceForItem(_library, local).Length != 0;
             // Same independent NFO MAL identity as MakeHomeTile.
@@ -1611,7 +1613,9 @@ public sealed partial class MisioFlixCatalogService
         else
         {
             if (united.Profile != profileId) throw new UnauthorizedAccessException("United profile changed");
+            var projectionStarted=measure.HasValue?System.Diagnostics.Stopwatch.GetTimestamp():0;
             foreach (var (id,item) in united.Native) { cancel.ThrowIfCancellationRequested(); Project(item,id); }
+            if(measure.HasValue)projectionMs+=System.Diagnostics.Stopwatch.GetElapsedTime(projectionStarted).TotalMilliseconds;
         }
         if (measure is long projectionGen)
         {

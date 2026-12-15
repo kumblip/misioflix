@@ -291,13 +291,16 @@ public sealed partial class MisioFlixCatalogService
     }
     private string? UnitedExternalStamp(string uid,bool exceptManualWatchlist=false,bool exceptNativeRatings=false,bool exceptFamily=false,bool exceptLanguage=false,bool exceptMal=false)
         =>CaptureUnitedExternal(uid)?.Stamp(exceptManualWatchlist,exceptNativeRatings,exceptFamily,exceptLanguage,exceptMal);
-    private async Task<JsonDocument> ReadUnitedPageAsync(Uri origin,string path,string auth,CancellationToken cancel,UnitedInputPages input)
-    {
-        var page=input.Shared is { } shared
+    private async Task<JsonDocument> ReadUnitedPageRawAsync(Uri origin,string path,string auth,CancellationToken cancel,UnitedInputPages input)
+        =>input.Shared is { } shared
             ?(input.Take(path)??await shared.ReadAsync(path,p=>GetJsonAsync(origin,p,auth,cancel)).ConfigureAwait(false))
             :(input.Take(path)??await GetJsonAsync(origin,path,auth,cancel).ConfigureAwait(false));
+    private static JsonDocument TraceUnitedPage(string path,JsonDocument page)
+    {
         var items=Get(page.RootElement,"Items");if(items.ValueKind==JsonValueKind.Array)UnitedSourceTrace.Current?.Page(path,items);else UnitedSourceTrace.Current?.Invalidate();return page;
     }
+    private async Task<JsonDocument> ReadUnitedPageAsync(Uri origin,string path,string auth,CancellationToken cancel,UnitedInputPages input)
+        =>TraceUnitedPage(path,await ReadUnitedPageRawAsync(origin,path,auth,cancel,input).ConfigureAwait(false));
     // A cold validation record contains only server-private comparison inputs,
     // never a token or a permission grant. It is bound to the exact disk
     // revision by the store and rechecked with the current user's own session.

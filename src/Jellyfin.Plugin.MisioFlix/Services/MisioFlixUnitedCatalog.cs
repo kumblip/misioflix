@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Http;
 
 namespace Jellyfin.Plugin.MisioFlix.Services;
@@ -57,6 +58,29 @@ public sealed partial class MisioFlixCatalogService
         internal List<HomeLibrary> Views = new();
         internal readonly Dictionary<Guid,int> PendingUnknowns=new();
         internal Dictionary<Guid,JsonElement> Native = new();
+        // Only accepted native rows from this full projection. Not a shared
+        // cache, permission grant or replacement for the final live checks.
+        internal UnitedSourceClock.Stamp? DecorationClock;
+        private readonly Dictionary<Guid,BaseItem> decorationItems=new();
+        internal long DecorationHits,DecorationReads;
+        internal void RememberDecorationItem(Guid id,BaseItem item)
+        {
+            if(DecorationClock is {Active:true}&&Native.ContainsKey(id)&&item.Id==id)
+                decorationItems[id]=item;
+        }
+        internal void ForgetDecorationItem(Guid id)=>decorationItems.Remove(id);
+        internal BaseItem? DecorationItem(ILibraryManager library,Guid id)
+        {
+            if(DecorationClock is {Active:true} captured&&decorationItems.TryGetValue(id,out var item))
+            {
+                var current=UnitedSourceClock.Current(Profile);
+                if(current.Active&&current.Shared==captured.Shared&&current.Native==captured.Native)
+                {DecorationHits++;return item;}
+                decorationItems.Clear();
+            }
+            DecorationReads++;
+            return library.GetItemById(id);
+        }
         private long bytes;
         internal void AddNative(Guid id,JsonElement json)
         {
@@ -220,7 +244,7 @@ public sealed partial class MisioFlixCatalogService
         var before=beforeSources?.Stamp();input.Prepare(before);
         var coldBefore=UnitedColdStamp(uid,beforeSources);
         var coldPolicyBefore=await UnitedColdPolicyAsync(origin,auth,scope.Profile,ct).ConfigureAwait(false);
-        var capture=new UnitedCapture { Caller=caller,Authenticated=(origin,auth,uid),Profile=scope.Profile,Input=input };
+        var capture=new UnitedCapture { Caller=caller,Authenticated=(origin,auth,uid),Profile=scope.Profile,Input=input,DecorationClock=sourceEpoch };
         var connection=await _mal.ReadLocalConnectionAsync(uid,ct).ConfigureAwait(false);var linked=connection.MalUserId??0;
         // Exactly one full media projection. Other queries below obtain only
         // memberships/resume facts; they do not fetch another media catalogue.
@@ -243,51 +267,70 @@ public sealed partial class MisioFlixCatalogService
         // rather than fetching its cards again on every navigation.
         var shelfScopes=new Dictionary<string,List<string>>(StringComparer.Ordinal);
         var legacyLibraries=new HashSet<string>(StringComparer.Ordinal);
-        foreach(var view in views)
+        string ShelfPath(HomeLibrary view,int offset)=>$"Items?UserId={Uri.EscapeDataString(uid)}&ParentId={view.id}&Recursive=false&CollapseBoxSetItems=false&EnableImages=false&EnableUserData=false&EnableTotalRecordCount=false&SortBy=SortName&SortOrder=Ascending&StartIndex={offset}&Limit=400";
+        foreach(var wave in views.Chunk(input.Shared is null?3:1))
         {
-            ct.ThrowIfCancellationRequested();var direct=new HashSet<string>(StringComparer.Ordinal);var seen=new HashSet<Guid>();var offset=0;var incompatible=false;
-            while(true)
+            // The first native page for each independent library can be read in
+            // parallel. Take() runs before the first await in each call; trace,
+            // pagination and all source/capture mutations remain sequential.
+            var first=wave.Select(view=>ReadUnitedPageRawAsync(origin,ShelfPath(view,0),auth,ct,input)).ToArray();
+            try
             {
-                using var page=await ReadUnitedPageAsync(origin,$"Items?UserId={Uri.EscapeDataString(uid)}&ParentId={view.id}&Recursive=false&CollapseBoxSetItems=false&EnableImages=false&EnableUserData=false&EnableTotalRecordCount=false&SortBy=SortName&SortOrder=Ascending&StartIndex={offset}&Limit=400",auth,ct,input).ConfigureAwait(false);
-                var items=Get(page.RootElement,"Items");if(items.ValueKind!=JsonValueKind.Array)throw new HttpRequestException("Invalid United view membership");
-                var count=items.GetArrayLength();if(count==0)break;var seenBefore=seen.Count;
-                foreach(var item in items.EnumerateArray())
+                await Task.WhenAll(first).ConfigureAwait(false);
+                for(var viewIndex=0;viewIndex<wave.Length;viewIndex++)
                 {
-                    if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||!seen.Add(id))continue;
-                    var type=Text(Get(item,"Type"));var key=id.ToString("N");
-                    if(type=="Folder")type=AnimeFolderMediaType(_library.GetItemById(id)?.Path);
-                    if(view.category=="collections"?type!="BoxSet":type is not ("Movie" or "Series"))continue;
-                    if(!source.TryGetValue(key,out var row)||row.type!=type||view.category=="anime"&&!row.anime)
+                    var view=wave[viewIndex];
+                    ct.ThrowIfCancellationRequested();var direct=new HashSet<string>(StringComparer.Ordinal);var seen=new HashSet<Guid>();var offset=0;var incompatible=false;
+                    while(true)
                     {
-                        var extra=new UnitedCapture {Caller=caller,Authenticated=(origin,auth,uid),Profile=scope.Profile,Input=input};
-                        var scoped=await ReadForAuthenticatedUserAsync(caller,ct,libraryId:Guid.Parse(view.id),carouselFacts:true,united:extra,targetItem:id).ConfigureAwait(false);
-                        var replacement=scoped.items.FirstOrDefault(x=>SameGuid(x.id,id)&&x.type==type);
-                        if(replacement is null||!extra.Native.TryGetValue(id,out var native)||view.category=="anime"&&!replacement.anime){incompatible=true;continue;}
-                        replacement.id=key;replacement.library_ids=replacement.library_ids.Concat(row?.library_ids??new List<string>()).Append(view.id).Where(byView.ContainsKey).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x=>x,StringComparer.Ordinal).ToList();
-                        if(capture.Native.ContainsKey(id))capture.Native[id]=native;else capture.AddNative(id,native);
-                        source[key]=row=replacement;trace.Invalidate();
+                        using var page=offset==0?TraceUnitedPage(ShelfPath(view,0),first[viewIndex].Result):await ReadUnitedPageAsync(origin,ShelfPath(view,offset),auth,ct,input).ConfigureAwait(false);
+                        var items=Get(page.RootElement,"Items");if(items.ValueKind!=JsonValueKind.Array)throw new HttpRequestException("Invalid United view membership");
+                        var count=items.GetArrayLength();if(count==0)break;var seenBefore=seen.Count;
+                        foreach(var item in items.EnumerateArray())
+                        {
+                            if(!Guid.TryParse(Text(Get(item,"Id")),out var id)||!seen.Add(id))continue;
+                            var type=Text(Get(item,"Type"));var key=id.ToString("N");
+                            if(type=="Folder")type=AnimeFolderMediaType(_library.GetItemById(id)?.Path);
+                            if(view.category=="collections"?type!="BoxSet":type is not ("Movie" or "Series"))continue;
+                            if(!source.TryGetValue(key,out var row)||row.type!=type||view.category=="anime"&&!row.anime)
+                            {
+                                var extra=new UnitedCapture {Caller=caller,Authenticated=(origin,auth,uid),Profile=scope.Profile,Input=input};
+                                var scoped=await ReadForAuthenticatedUserAsync(caller,ct,libraryId:Guid.Parse(view.id),carouselFacts:true,united:extra,targetItem:id).ConfigureAwait(false);
+                                var replacement=scoped.items.FirstOrDefault(x=>SameGuid(x.id,id)&&x.type==type);
+                                if(replacement is null||!extra.Native.TryGetValue(id,out var native)||view.category=="anime"&&!replacement.anime){incompatible=true;continue;}
+                                replacement.id=key;replacement.library_ids=replacement.library_ids.Concat(row?.library_ids??new List<string>()).Append(view.id).Where(byView.ContainsKey).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x=>x,StringComparer.Ordinal).ToList();
+                                if(capture.Native.ContainsKey(id))capture.Native[id]=native;else capture.AddNative(id,native);
+                                capture.ForgetDecorationItem(id); // a newly scoped DTO must not reuse an older local object
+                                source[key]=row=replacement;trace.Invalidate();
+                            }
+                            // BoxSets may have no physical CollectionFolder mapping.
+                            if(row.type=="BoxSet"&&!row.library_ids.Contains(view.id))row.library_ids.Add(view.id);
+                            if(!row.library_ids.Contains(view.id,StringComparer.OrdinalIgnoreCase))
+                            {
+                                // The ID comes from the same authorized direct view. Avoid
+                                // reclassification of a non-anime row into anime without its NFO.
+                                if(view.category=="anime"&&!row.anime){incompatible=true;continue;}
+                                row.library_ids.Add(view.id);row.library_ids.Sort(StringComparer.Ordinal);
+                                trace.Invalidate(); // do not reuse a physical-membership proof for this extra direct scope
+                            }
+                            direct.Add(key);
+                        }
+                        if(seen.Count==seenBefore)throw new HttpRequestException("Repeated United membership page");offset=checked(offset+count);
                     }
-                    // BoxSets may have no physical CollectionFolder mapping.
-                    if(row.type=="BoxSet"&&!row.library_ids.Contains(view.id))row.library_ids.Add(view.id);
-                    if(!row.library_ids.Contains(view.id,StringComparer.OrdinalIgnoreCase))
+                    if(incompatible){legacyLibraries.Add(view.id);continue;}
+                    if(direct.Count==0&&view.category!="collections")
                     {
-                        // The ID comes from the same authorized direct view. Avoid
-                        // reclassification of a non-anime row into anime without its NFO.
-                        if(view.category=="anime"&&!row.anime){incompatible=true;continue;}
-                        row.library_ids.Add(view.id);row.library_ids.Sort(StringComparer.Ordinal);
-                        trace.Invalidate(); // do not reuse a physical-membership proof for this extra direct scope
+                        // Match the native recursive fallback for an empty direct shelf.
+                        foreach(var row in source.Values.Where(x=>x.type is "Movie" or "Series").Where(x=>Text(Get(capture.Native[Guid.Parse(x.id)],"Type")) is "Movie" or "Series").Where(x=>x.library_ids.Contains(view.id)&& (view.category=="movies"?x.type=="Movie":view.category=="series"?x.type=="Series":true)))direct.Add(row.id);
                     }
-                    direct.Add(key);
+                    foreach(var id in direct){if(!shelfScopes.TryGetValue(id,out var list))shelfScopes[id]=list=new();list.Add(view.id);}
                 }
-                if(seen.Count==seenBefore)throw new HttpRequestException("Repeated United membership page");offset=checked(offset+count);
             }
-            if(incompatible){legacyLibraries.Add(view.id);continue;}
-            if(direct.Count==0&&view.category!="collections")
+            finally
             {
-                // Match the native recursive fallback for an empty direct shelf.
-                foreach(var row in source.Values.Where(x=>x.type is "Movie" or "Series").Where(x=>Text(Get(capture.Native[Guid.Parse(x.id)],"Type")) is "Movie" or "Series").Where(x=>x.library_ids.Contains(view.id)&& (view.category=="movies"?x.type=="Movie":view.category=="series"?x.type=="Series":true)))direct.Add(row.id);
+                // Also dispose successful responses when another page in the wave fails.
+                foreach(var pending in first)if(pending.IsCompletedSuccessfully)pending.Result.Dispose();
             }
-            foreach(var id in direct){if(!shelfScopes.TryGetValue(id,out var list))shelfScopes[id]=list=new();list.Add(view.id);}
         }
         Phase("unitedProjectionShelves");
         var roots=source.Values.Where(x=>x.type is "Movie" or "Series").ToArray();
@@ -348,6 +391,8 @@ public sealed partial class MisioFlixCatalogService
                 if(localWatch.TryGetValue(season.id,out var seasonState)&&seasonState.round==0)localWatch[season.id]=seasonState with {watchStatus="started"};
         }
         Phase("unitedProjectionPending");
+        input.Work("unitedProjectionDecorationHits",capture.DecorationHits);
+        input.Work("unitedProjectionDecorationReads",capture.DecorationReads);
         var rows=new List<JsonElement>(source.Count);
         foreach(var row in source.Values)
         {

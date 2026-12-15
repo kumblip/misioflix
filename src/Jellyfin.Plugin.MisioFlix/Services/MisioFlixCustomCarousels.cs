@@ -142,7 +142,7 @@ public sealed partial class MisioFlixCatalogService
         var malArchive=united is null ? _malArchive.ReadWatchStatuses(uid) : united.Archive(_malArchive,uid);var linked=_mal.LinkedMalAccountId(uid);
         foreach(var row in catalog.items){
             cancel.ThrowIfCancellationRequested();
-            if(!Guid.TryParse(row.id,out var id) || _library.GetItemById(id) is not BaseItem item)continue;
+            if(!Guid.TryParse(row.id,out var id) || (united is null?_library.GetItemById(id):united.DecorationItem(_library,id)) is not BaseItem item)continue;
             if(item is not (Movie or Series or Season))continue;
             if(row.anime){
                 // Match the MAL identity used by the existing root poster. Unknown is not an unrated title.

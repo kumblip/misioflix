@@ -101,7 +101,7 @@ public sealed partial class MisioFlixCatalogService
         // Only local positive history and exact NFO mappings. No full catalogue or MAL network calls.
         foreach(var (id,row) in allowed){
             cancel.ThrowIfCancellationRequested();
-            if(_library.GetItemById(id) is not BaseItem item || AnimeSourceForItem(_library,item).Length==0)continue;
+            if((united is null?_library.GetItemById(id):united.DecorationItem(_library,id)) is not BaseItem item || AnimeSourceForItem(_library,item).Length==0)continue;
             if(item is not (Movie or Season))continue;
             var type=item is Movie?"Movie":"Season";
             var mid=ReadNfo(item.Path,type,true)?.MalId;
