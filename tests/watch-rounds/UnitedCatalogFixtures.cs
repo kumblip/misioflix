@@ -47,12 +47,31 @@ internal static class UnitedCatalogFixtures
         Check(globalPage is not null&&globalPage.HasMore&&globalPage.Rows.SequenceEqual(globalExpected.Take(11)),"global collections page");
         var physicalPage=store.ReadLatestLibraryPage(a,collections,10,default);
         Check(physicalPage is not null&&!physicalPage.HasMore&&physicalPage.Rows.SequenceEqual(globalExpected.Where(e=>{using var doc=JsonDocument.Parse(e.Json);return doc.RootElement.GetProperty("shelf_ids").EnumerateArray().Any(x=>x.GetString()==boxes);})),"physical collections page");
-        var genrePage=store.ReadProposalPage(a,genre,"random",10,rules,default);
-        var customPage=store.ReadProposalPage(a,custom,"latest",10,rules,default);
-        Check(genrePage is not null&&genrePage.Ids.Length==10&&genrePage.HasMore&&genrePage.Ids.Distinct().Count()==10,"random genre first page");
-        var rankedRoots=full.Changed.Where(e=>{using var doc=JsonDocument.Parse(e.Json);return doc.RootElement.GetProperty("type").GetString()=="Movie";}).OrderByDescending(e=>{using var doc=JsonDocument.Parse(e.Json);return doc.RootElement.GetProperty("date_added").GetString();},StringComparer.Ordinal).ThenBy(e=>e.Id,StringComparer.Ordinal).Take(10).Select(e=>e.Id);
-        Check(customPage is not null&&customPage.Ids.SequenceEqual(rankedRoots)&&customPage.HasMore,"custom latest first page");
-        Check(store.ReadProposalPage(a,custom,"random",10,rules,default) is null&&store.ReadProposalPage(a,genre,"random",10,JsonSerializer.SerializeToElement(new{}),default) is null&&store.ReadProposalPage(new(server,Guid.NewGuid()),genre,"random",10,rules,default) is null,"saved preference and profile guard");
+        // The canonical projection is now the sole source of proposal members.
+        // Verify both its packed and explicit encodings against all movie roots.
+        var ordered=full.Changed.Select(e=>e.Id).OrderBy(id=>id,StringComparer.Ordinal).ToArray();
+        var roots=full.Changed.Where(e=>{using var doc=JsonDocument.Parse(e.Json);return doc.RootElement.GetProperty("type").GetString()=="Movie";}).Select(e=>e.Id).OrderBy(id=>id,StringComparer.Ordinal).ToArray();
+        foreach(var key in new[]{genre,custom})
+        {
+            var raw=full.CarouselViews!.Single(v=>v.Key==key).MembersJson;
+            using var members=JsonDocument.Parse(raw);
+            string[] ids;
+            if(members.RootElement.ValueKind==JsonValueKind.Array)
+                ids=members.RootElement.EnumerateArray().Select(v=>v.GetString()!).ToArray();
+            else
+            {
+                var packed=members.RootElement.GetString()!;
+                Check(packed.StartsWith("b1:",StringComparison.Ordinal),"packed membership prefix");
+                var encoded=packed[3..].Replace('-','+').Replace('_','/');
+                var bits=Convert.FromBase64String(encoded.PadRight((encoded.Length+3)/4*4,'='));
+                Check(bits.Length==(ordered.Length+7)/8,"packed membership length");
+                ids=ordered.Where((id,i)=>(bits[i/8]&(1<<(i%8)))!=0).ToArray();
+            }
+            Check(ids.Distinct().Count()==n&&ids.OrderBy(id=>id,StringComparer.Ordinal).SequenceEqual(roots),"canonical genre/custom membership");
+            var dbPath=Path.Combine(directory,"united-page-fixture",UnitedCatalogStore.DatabaseName);
+            Check(Text(dbPath,$"SELECT members_json FROM profile_carousel_views WHERE profile='{a.Profile:N}' AND view_key='{key.Replace("'","''")}'")==raw,"persisted canonical membership");
+            Check(Count(dbPath,$"SELECT count(*) FROM profile_carousel_views WHERE profile='{Guid.NewGuid():N}'")==0,"unknown profile has no member views");
+        }
         var privatePage=store.ReadLatestLibraryPage(b,library,10,default);
         Check(privatePage is not null&&privatePage.Rows.All(e=>{using var row=JsonDocument.Parse(e.Json);return row.RootElement.GetProperty("rating").GetInt32()==9;}),"private profile");
         Check(store.ReadLatestLibraryPage(a,Guid.NewGuid(),10,default) is null&&store.ReadLatestLibraryPage(new(server,Guid.NewGuid()),library,10,default) is null&&store.ReadLatestLibraryPage(a,library,26,default) is null,"unknown scope and bounds");
