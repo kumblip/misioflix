@@ -478,7 +478,7 @@
         // A collapsed plan shelf only displays whether a list exists. An
         // unrelated rating/metadata edit need not read its entire ID index.
         // An expanded list still refreshes its current card data.
-        if(headerChanged||watchlistChanged||watchlistShelf?.expanded)void paintWatchlistShelf(true);
+        if(headerChanged||watchlistChanged||watchlistShelf?.expanded)void paintWatchlistShelf();
         // Resume IDs are in the header, but visible cards can also change
         // independently (rating/title/metadata). Reuse the canonical adapter.
         if(headerChanged||[...resumeData.items,...resumeData.hidden].some(x=>affected.has(compactId(x.item?.id))))void loadResume(epoch);
@@ -597,7 +597,7 @@
       }
       return data;
     } catch(error) {
-      if(!signal?.aborted&&sameRequestSession()&&!(error.message==='HTTP 409'&&(path.includes('&unitedPage=true')||path.startsWith('/home/recommendation-cards?carouselKey='))))globalThis.window?.MisioFlixDiagnosticSession?.apiError();
+      if(!signal?.aborted&&sameRequestSession()&&!(error.message==='HTTP 409'&&path.includes('&unitedPage=true')))globalThis.window?.MisioFlixDiagnosticSession?.apiError();
       throw error;
     } finally { headerEnd?.();window.clearTimeout(timeout);signal?.removeEventListener('abort',cancel); }
   }
@@ -734,13 +734,9 @@
     img.onload=img.onerror=null;img.remove();posterOrigins.delete(img);
     removeSharedPoster(origin.url);sharedPosters.set(origin.url,{img,bytes,at:Date.now()});sharedPosterBytes+=bytes;sharedPosterOffers++;pruneSharedPosters();
   }
-  function shareDiscardedPosters(root,preferFirst=false){
+  function shareDiscardedPosters(root){
     if(!root||root.isConnected)return;
-    const images=root.querySelectorAll('.mf-home-cover');
-    // The existing bounded pool evicts oldest offers first. During a cold
-    // handoff, offer trailing images first so the leading tiles survive.
-    if(preferFirst){for(let i=images.length-1;i>=0;i--)offerSharedPoster(images[i]);}
-    else for(const img of images)offerSharedPoster(img);
+    for(const img of root.querySelectorAll('.mf-home-cover'))offerSharedPoster(img);
   }
   function hasSharedPoster(url){if(!sharedPosterIdentity()||!sharedPosters.size)return false;pruneSharedPosters();return sharedPosters.has(url);}
   function takeSharedPoster(url){
@@ -1945,7 +1941,7 @@
     const toggle=own('button','mf-home-button mf-home-watchlist-toggle','Pokaż');toggle.type='button';toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls','mf-home-watchlist-content');
     const controls=own('div','mf-home-actions mf-home-watchlist-controls');controls.hidden=true;
     const all=own('button','mf-home-button','Wszystkie');all.type='button';all.addEventListener('click',openWatchlist);
-    const refresh=own('button','mf-home-button','Odśwież');refresh.type='button';refresh.addEventListener('click',()=>void refreshUnitedThen(()=>paintWatchlistShelf(true)));
+    const refresh=own('button','mf-home-button','Odśwież');refresh.type='button';refresh.addEventListener('click',()=>void refreshUnitedThen(()=>paintWatchlistShelf()));
     const {prev,next}=shelfArrows('Do obejrzenia');
     append(controls,all,refresh,prev,next);append(tools,controls);
     const titleGroup=own('div','mf-home-watchlist-title-group');append(titleGroup,title,toggle);append(head,titleGroup,tools);
@@ -1954,7 +1950,7 @@
     const row={section,scroll,refresh,toggle,controls,job:0,expanded:false};watchlistShelf=row;
     toggle.addEventListener('click',()=>{
       setWatchlistExpanded(row,!row.expanded);
-      if(row.expanded)void paintWatchlistShelf(true);
+      if(row.expanded)void paintWatchlistShelf();
       else{row.job++;row.refresh.disabled=false;scroll.replaceChildren();}
     });return section;
   }
@@ -1965,7 +1961,7 @@
   function hideEmptyWatchlist(row){
     setWatchlistExpanded(row,false);row.scroll.replaceChildren();row.section.hidden=true;
   }
-  async function paintWatchlistShelf(force=false){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.paintWatchlistShelf');try{
+  async function paintWatchlistShelf(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.paintWatchlistShelf');try{
     const row=watchlistShelf;if(!row?.section.isConnected||globalThis.window?.MisioFlixPlayerActive?.())return;
     const serial=epoch,job=++row.job;row.refresh.disabled=true;
     const alive=()=>isCurrent(serial)&&watchlistShelf===row&&row.section.isConnected&&job===row.job&&!globalThis.window?.MisioFlixPlayerActive?.();
@@ -6248,7 +6244,7 @@
       schedulePendingMalCount();
 
 
-      if(homeRoot?.isConnected&&isCurrent(epoch))void paintWatchlistShelf(true);
+      if(homeRoot?.isConnected&&isCurrent(epoch))void paintWatchlistShelf();
       if(activeSearch?.kind==='watchlist')activeSearch.reload?.(true);
       if(homeRoot?.isConnected&&isCurrent(epoch)){if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();}
       if(homeRoot?.isConnected&&isCurrent(epoch))refreshLibraryWatchFilter();
@@ -6274,7 +6270,7 @@
     startupSyncMutation++;
     schedulePendingMalCount();
 
-    if(homeRoot?.isConnected&&isCurrent(epoch))void paintWatchlistShelf(true);
+    if(homeRoot?.isConnected&&isCurrent(epoch))void paintWatchlistShelf();
     if(activeSearch?.kind==='watchlist')activeSearch.reload?.(true);
   });
   // mal-cards-updated only signals DOM decoration (including new posters).

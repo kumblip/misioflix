@@ -334,18 +334,6 @@ public sealed class MisioFlixController : ControllerBase
         catch(IOException){return StatusCode(503,new{error="Lista niedostępna"});}
         catch(HttpRequestException){return StatusCode(502);}
     }
-    [HttpGet("api/home/watchlist/ready")]
-    [Authorize]
-    public async Task<IActionResult> HomeWatchlistReady(CancellationToken cancel)
-    {
-        if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
-        Response.Headers.CacheControl = "private, no-store";
-        try { return Ok(await _catalog.ReadReadyWatchlistAsync(Request, cancel).ConfigureAwait(false)); }
-        catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested) { return new EmptyResult(); }
-        catch (UnauthorizedAccessException) { return Forbid(); }
-        catch (Exception ex) when (ex is IOException or JsonException or InvalidOperationException or HttpRequestException)
-        { return Ok(new { ready = false }); }
-    }
     public sealed record WatchlistEdit(bool Planned);
     [HttpPost("api/home/watchlist/{id:guid}")]
     [Authorize]
@@ -511,23 +499,9 @@ public sealed class MisioFlixController : ControllerBase
     [HttpGet("api/home/recommendation-cards")]
     [MisioFlixMeasure("recommendationCards")]
     [Authorize]
-    public async Task<IActionResult> HomeRecommendationCards([FromQuery] string? ids, CancellationToken cancel,
-        [FromQuery] string? carouselKey = null, [FromQuery] string mode = "random", [FromQuery] int limit = 10)
+    public async Task<IActionResult> HomeRecommendationCards([FromQuery] string? ids, CancellationToken cancel)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
-        if(carouselKey is not null)
-        {
-            Response.Headers.CacheControl="private, no-store";
-            if(!string.IsNullOrEmpty(ids)||carouselKey.Length is <1 or >2000||mode is not ("random" or "latest")||limit is <1 or >25)return BadRequest();
-            try
-            {
-                var page=await _catalog.ReadUnitedProposalPageAsync(Request,carouselKey,mode,limit,cancel).ConfigureAwait(false);
-                return page is null?Conflict():Ok(page);
-            }
-            catch(UnauthorizedAccessException){return Unauthorized();}
-            catch(HttpRequestException){return StatusCode(502);}
-            catch(InvalidOperationException){return StatusCode(503);}
-        }
         if (string.IsNullOrWhiteSpace(ids) || ids.Length > 1024 ||
             ids.Split(',', StringSplitOptions.RemoveEmptyEntries).Length > 25)
             return BadRequest(new { error = "Zbyt wiele identyfikatorów kart" });

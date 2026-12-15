@@ -3052,30 +3052,6 @@ public sealed partial class MisioFlixCatalogService
         return new { historyRoots = history.Count, watchlistEntries = watchlist.Count };
     }
 
-    public async Task<object> ReadReadyWatchlistAsync(HttpRequest caller, CancellationToken cancel)
-    {
-        var (_, _, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
-        var uid = Guid.Parse(userId);
-        var gate = WatchlistImportGates.GetOrAdd(uid, _ => new SemaphoreSlim(1, 1));
-        if (!await gate.WaitAsync(0, cancel).ConfigureAwait(false)) return new { ready = false };
-        try
-        {
-            var linked = _mal.LinkedMalAccountId(userId);
-            var archive = _malArchive.ReadWatchStatuses(userId, watchlistOnly: true);
-            var account = archive?.MalUserId ?? linked;
-            if (account <= 0 && _mal.LinkedMalAccountId(userId) == linked) return new { ready = true, items = _history.ReadWatchlist(uid) };
-            if (account <= 0) return new { ready = false };
-            var observations = _history.ReadWatchlistObservations(uid, account, archive?.ReadStartedAtUtc ?? DateTimeOffset.MinValue);
-            var input = WatchlistInput(archive, observations);
-            if (!WatchlistImports.TryGetValue(uid, out var previous) || previous.Account != account || previous.Input != input.Signature ||
-                DateTimeOffset.UtcNow - previous.Checked >= TimeSpan.FromHours(24) || _mal.LinkedMalAccountId(userId) != linked)
-                return new { ready = false };
-            // IDs are private saved list entries; card hydration freshly authorizes media.
-            return new { ready = true, items = _history.ReadWatchlist(uid) };
-        }
-        finally { gate.Release(); }
-    }
-
     public async Task<Dictionary<Guid,DateTimeOffset>> ReadWatchlistAsync(HttpRequest caller,CancellationToken cancel)
     {
         var (_,_,userId)=await AuthenticatedUserAsync(caller,cancel).ConfigureAwait(false);

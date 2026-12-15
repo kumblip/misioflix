@@ -136,33 +136,6 @@ public sealed partial class MisioFlixCatalogService
         return new(view?.id??"collections",view?.name??"Kolekcje","latest",0,page.HasMore,cards.Take(limit).ToList(),Math.Min(cards.Count,limit));
     }
 
-    public async Task<HomeShelfResponse?> ReadUnitedProposalPageAsync(HttpRequest caller,string key,string mode,int limit,CancellationToken cancel)
-    {
-        JsonElement? authenticated=null;
-        var (origin,auth,uid)=await AuthenticatedUserAsync(caller,cancel,me=>authenticated=me.Clone()).ConfigureAwait(false);
-        var profile=Guid.Parse(uid);var policy=authenticated is { } me?UnitedStartupPolicy(me,profile):null;
-        if(policy is null||!policy.Value.Unrestricted)return null;
-        var clock=UnitedSourceClock.Current(profile);var ticket=UnitedSourceClock.Ticket(profile);
-        if(!clock.Active||Plugin.Instance?.Configuration.Enabled!=true)return null;
-        using var info=await GetJsonAsync(origin,"System/Info/Public",auth,cancel).ConfigureAwait(false);
-        if(!Guid.TryParse(Text(Get(info.RootElement,"Id")),out var server)||server==Guid.Empty)return null;
-        var scope=new UnitedCatalogScope(server,profile);var store=UnitedStore();var rules=ReadUnitedCarouselRules(profile);
-        var page=store.ReadProposalPage(scope,key,mode,limit,rules,cancel);if(page is null)return null;
-        var views=await GetHomeLibrariesAsync(origin,auth,uid,cancel).ConfigureAwait(false);
-        if(page.Libraries.Deserialize<HomeLibrary[]>() is not { } saved||!views.SequenceEqual(saved)||page.LanguageRevision!=_languageIndex.Revision||page.MalAccount!=_mal.LinkedMalAccountId(uid))return null;
-        // Reuse the native authorized recommendation-card reader, including
-        // live collection badges, NFO and personal rating. No saved card can
-        // escape without a fresh native permission check.
-        var cards=await ReadHomeRecommendationCardsAsync(caller,string.Join(',',page.Ids),cancel).ConfigureAwait(false);
-        if(!cards.Select(x=>x.id).SequenceEqual(page.Ids,StringComparer.Ordinal)||cards.Any(x=>x.type is not ("Movie" or "Series")))return null;
-        var finalPolicy=await UnitedStartupPolicyAsync(origin,auth,profile,cancel).ConfigureAwait(false);
-        if(finalPolicy!=policy||UnitedSourceClock.Current(profile)!=clock||UnitedSourceClock.Ticket(profile)!=ticket||
-            caller.Headers.Authorization.ToString()!=auth||page.MalAccount!=_mal.LinkedMalAccountId(uid)||
-            page.LanguageRevision!=_languageIndex.Revision||Plugin.Instance?.Configuration.Enabled!=true||
-            !JsonElement.DeepEquals(rules,ReadUnitedCarouselRules(profile))||!store.IsDurable(scope,page.Revision))return null;
-        return new(key,"",mode,0,page.HasMore,cards,cards.Count);
-    }
-
     private async Task<bool> VerifyUnitedStartupAccessAsync(HttpRequest caller,Uri origin,string auth,string uid,UnitedCatalogScope scope,UnitedPatchBaseline baseline,string? evidenceJson,CancellationToken cancel,Action<string,double>? observe=null,JsonElement? authenticatedUser=null,long? diagnostic=null)
     {
         var phase="unitedStartupPolicy";var phaseStarted=System.Diagnostics.Stopwatch.GetTimestamp();

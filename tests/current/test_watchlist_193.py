@@ -19,7 +19,7 @@ class Watchlist193(unittest.TestCase):
   self.assertIn('RememberWatchlistStatus(user,account,malId,entry.status)',K)
   self.assertEqual(M.count("new CustomEvent('misioflix-watchlist-mal-changed'"),2)
  def test_collapsed_lazy_shelf(self):
-  for x in ('expanded:false','controls.hidden=true','scroll.hidden=true','!row.expanded','row.job++','if(row.expanded)void paintWatchlistShelf(true)','aria-expanded'):
+  for x in ('expanded:false','controls.hidden=true','scroll.hidden=true','!row.expanded','row.job++','if(row.expanded)void paintWatchlistShelf()','aria-expanded'):
    self.assertIn(x,J)
  def test_no_placeholder_and_scoped_landscape(self):
   css=(ROOT/'Web/theme.css').read_text()

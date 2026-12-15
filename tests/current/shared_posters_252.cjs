@@ -31,17 +31,12 @@ for(const memory of [undefined,2]){
  ctx.document.hidden=true;api.clearSharedPosters();api.trackPoster(img,url);api.offerSharedPoster(img);assert.equal(api.takeSharedPoster(url),null);
  ctx.document.hidden=false;token('new');assert.equal(api.takeSharedPoster(url),null);
 }
-// Three completed ten-tile rails exceed the existing low-memory budget.
-// Cold handoff offers trailing rails and tiles first, retaining the leading
-// ten without increasing the count or pixel budget.
+// Actual discarded rail follows the same bounded FIFO pool as other views.
 for(const memory of [2,8]){
- const {api}=fixture(memory);
- const rails=Array.from({length:3},(_,r)=>Array.from({length:10},(_,i)=>image('/Items/'+(r*10+i)+'/Images/Primary')));
- for(const rail of rails)for(const img of rail)api.trackPoster(img,img.url);
- for(let i=rails.length-1;i>=0;i--)api.shareDiscardedPosters({isConnected:false,querySelectorAll:()=>rails[i]},true);
+ const {api}=fixture(memory),images=Array.from({length:30},(_,i)=>image('/Items/'+i+'/Images/Primary'));
+ for(const img of images)api.trackPoster(img,img.url);
+ api.shareDiscardedPosters({isConnected:false,querySelectorAll:()=>images});
  assert.equal(api.sharedPosterStats().size,memory===2?12:24);
- assert(api.sharedPosterStats().estimatedBytes<=(memory===2?12:24)*1024*1024);
- for(const img of rails[0])assert.equal(api.takeSharedPoster(img.url),img,'leading rail must retain its exact image node');
- assert.equal(api.takeSharedPoster(rails[2][9].url),null);
+ assert.equal(api.takeSharedPoster(images[0].url),null);assert.equal(api.takeSharedPoster(images[29].url),images[29]);
 }
 console.log('PASS 252: shared image URL, transfer, account/epoch isolation, TTL, count and pixel budget, bad images and visibility');

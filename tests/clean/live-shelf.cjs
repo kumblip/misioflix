@@ -87,21 +87,19 @@ function verifyTitles(state,allowed,forbidden=[]){
  }
  const adapter=V.create(u);
  const shelf=(lib,limit)=>'/MisioFlix/api/home/shelf?libraryId='+compact(lib.Id)+'&mode=latest&startIndex=0&limit='+limit+'&unitedPage=true';
- const proposal=(key,mode='random',limit=10)=>'/MisioFlix/api/home/recommendation-cards?carouselKey='+encodeURIComponent(key)+'&mode='+mode+'&limit='+limit;
+ const proposalCards=ids=>'/MisioFlix/api/home/recommendation-cards?ids='+ids.join(',');
  const genreIds=u.materialized(genre),customIds=u.materialized(custom,definition);
  assert.ok(genreIds?.length>=10&&customIds?.length>=10,'saved proposal members');
- const earlyGenre=await req(proposal(genre),{token:admin.token}),earlyCustom=await req(proposal(custom,'latest'),{token:admin.token});
- assert.equal(earlyGenre.data.items.length,10);assert.equal(new Set(earlyGenre.data.items.map(x=>x.id)).size,10);
- assert.ok(earlyGenre.data.items.every(x=>genreIds.includes(x.id)));assert.equal(earlyGenre.data.hasMore,genreIds.length>10);
- const expectedCustom=customIds.map(k=>u.get(k)).sort((a,b)=>String(b.date_added||'').localeCompare(String(a.date_added||''))||(a.id<b.id?-1:a.id>b.id?1:0)).slice(0,10).map(r=>r.id);
- assert.deepEqual(earlyCustom.data.items.map(x=>x.id),expectedCustom);
- for(const page of [earlyGenre,earlyCustom])for(const card of page.data.items){
-  const expected=adapter.card(card.id);for(const field of Object.keys(expected))assert.deepEqual(card[field]??null,expected[field]??null,'proposal card '+field);
+ const selectedGenre=genreIds.slice(0,10),selectedCustom=customIds.map(k=>u.get(k)).sort((a,b)=>String(b.date_added||'').localeCompare(String(a.date_added||''))||(a.id<b.id?-1:a.id>b.id?1:0)).slice(0,10).map(r=>r.id);
+ for(const ids of [selectedGenre,selectedCustom]){
+  const page=await req(proposalCards(ids),{token:admin.token});
+  assert.deepEqual(page.data.map(x=>x.id),ids);
+  for(const card of page.data){const expected=adapter.card(card.id);for(const field of Object.keys(expected))assert.deepEqual(card[field]??null,expected[field]??null,'proposal card '+field);}
  }
- await req(proposal('custom:'+'d'.repeat(32)),{token:admin.token,accept:[409]});
- await req(proposal(genre,'random',26),{token:admin.token,accept:[400]});
- await req(proposal(genre),{accept:[401,403]});
- console.log('MF_CLEAN_LIVE_PROPOSALS '+JSON.stringify({genre:earlyGenre.seconds,custom:earlyCustom.seconds,rows:earlyGenre.data.items.length,genreBytes:earlyGenre.bytes,customBytes:earlyCustom.bytes}));
+ await req(proposalCards(Array(26).fill(genreIds[0])),{token:admin.token,accept:[400]});
+ await req(proposalCards(selectedGenre),{accept:[401,403]});
+ await req('/MisioFlix/api/home/recommendation-cards?carouselKey='+encodeURIComponent(genre),{token:admin.token,accept:[400]});
+ console.log('MF_CLEAN_LIVE_PROPOSALS '+JSON.stringify({genre:genreIds.length,custom:customIds.length,canonicalMembers:true,nativeCards:true}));
  const results=[];
  for(const lib of [a,b]){
   const expected=adapter.read('/home/shelf?libraryId='+compact(lib.Id)+'&mode=latest&startIndex=0&limit=10');
@@ -163,7 +161,7 @@ function verifyTitles(state,allowed,forbidden=[]){
  const denied=await req(shelf(b,10),{token:limited.token,accept:[403,409]});
  assert.ok(!denied.data?.items);
  await req(shelf(a,10),{token:limited.token,accept:[409]});
- await req(proposal(genre),{token:limited.token,accept:[409]});
+ const restrictedProposal=await req(proposalCards([permitted,forbidden]),{token:limited.token});assert.deepEqual(restrictedProposal.data.map(x=>compact(x.id)),[permitted]);
  console.log('MF_CLEAN_LIVE_SHELF '+JSON.stringify({results,restrictedDenied:true,fullRows:initial.state.entries.size}));
  // Create collections only after ordinary movie pages were checked: their
  // existing collection badges deliberately require the normal fallback.
@@ -220,7 +218,7 @@ function verifyTitles(state,allowed,forbidden=[]){
  await req('/MisioFlix/api'+boxPath+'&unitedPage=true',{token:limited.token,accept:[409]});
  await req('/MisioFlix/api'+boxPath+'&unitedPage=true',{accept:[401,403]});
  console.log('MF_CLEAN_LIVE_COLLECTIONS '+JSON.stringify({seconds:boxPage.seconds,rows:boxPage.data.items.length,bytes:boxPage.bytes}));
- // Native resume and the ready list are existing authenticated lightweight
+ // Native resume and the watchlist are existing authenticated
  // endpoints. The 1-second movie fixture has no resumable playback.
  const nativeResume=await req('/MisioFlix/api/home/resume',{token:admin.token});
  assert.deepEqual(nativeResume.data,boxAdapter.read('/home/resume'));
@@ -229,16 +227,17 @@ function verifyTitles(state,allowed,forbidden=[]){
  const plannedId=compact(list[5].Id);
  const edit=await post('/MisioFlix/api/home/watchlist/'+plannedId,{planned:true},admin.token);
  assert.equal(edit.data.planned,true);
- const readyPath='/MisioFlix/api/home/watchlist/ready';
- const readyList=await req(readyPath,{token:admin.token});
- assert.equal(readyList.data.ready,true);assert.deepEqual(Object.keys(readyList.data.items).map(compact),[plannedId]);assert.match(readyList.cache,/no-store/);
- const otherList=await req(readyPath,{token:limited.token});assert.equal(otherList.data.ready,true);assert.deepEqual(Object.keys(otherList.data.items),[]);
- await req(readyPath,{accept:[401,403]});
+ const watchlistPath='/MisioFlix/api/home/watchlist';
+ const nativeList=await req(watchlistPath,{token:admin.token});
+ assert.deepEqual(Object.keys(nativeList.data).map(compact),[plannedId]);assert.match(nativeList.cache,/no-store/);
+ const otherList=await req(watchlistPath,{token:limited.token});assert.deepEqual(Object.keys(otherList.data),[]);
+ await req(watchlistPath,{accept:[401,403]});
+ await req(watchlistPath+'/ready',{token:admin.token,accept:[404]});
  const withPlan=await sync(admin,server,null,{fresh:true,label:'planned'});
  const planStore=U.create({getSession:()=>({server,profile:admin.id,session:'ci-plan'}),transport:async()=>withPlan.reply.data});await planStore.open();
  const actualPlan=V.create(planStore).read('/home/watchlist');
- assert.deepEqual(Object.keys(actualPlan),[plannedId]);assert.equal(Date.parse(actualPlan[plannedId]),Date.parse(Object.values(readyList.data.items)[0]));
- console.log('MF_CLEAN_LIVE_STARTUP_PRIVATE '+JSON.stringify({resumeSeconds:nativeResume.seconds,resumeRows:nativeResume.data.items.length,readySeconds:readyList.seconds,plannedRows:Object.keys(actualPlan).length,isolated:true}));
+ assert.deepEqual(Object.keys(actualPlan),[plannedId]);assert.equal(Date.parse(actualPlan[plannedId]),Date.parse(Object.values(nativeList.data)[0]));
+ console.log('MF_CLEAN_LIVE_STARTUP_PRIVATE '+JSON.stringify({resumeSeconds:nativeResume.seconds,resumeRows:nativeResume.data.items.length,watchlistSeconds:nativeList.seconds,plannedRows:Object.keys(actualPlan).length,isolated:true}));
  // Verify actual server deltas after a private change, not just a synthetic packet.
  const secondBefore=await sync(limited,server,null,{fresh:true,label:'private-before'});
  const changedId=compact(list[6].Id);

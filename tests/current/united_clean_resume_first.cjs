@@ -39,7 +39,7 @@ const tick=()=>new Promise(r=>setImmediate(r));
  full[0].resolve([plan]);await task;assert.equal(wrow.section.hidden,false);assert.equal(hydrations,0);
  task=wctx.paintWatchlistShelf();full[1].resolve([]);await task;assert.equal(wrow.section.hidden,true);assert.equal(hidden,1);
  const stale=wctx.paintWatchlistShelf(),current=wctx.paintWatchlistShelf();full[3].resolve([]);await current;full[2].resolve([plan]);await stale;assert.equal(wrow.section.hidden,true);
- task=wctx.paintWatchlistShelf(true);full[4].resolve([plan]);await task;assert.equal(wrow.section.hidden,false);assert.equal(hydrations,0);
+ task=wctx.paintWatchlistShelf();full[4].resolve([plan]);await task;assert.equal(wrow.section.hidden,false);assert.equal(hydrations,0);
  wrow.expanded=true;task=wctx.paintWatchlistShelf();full[5].resolve([plan]);await task;assert.equal(hydrations,1);
  console.log('PASS United Clean watchlist: canonical heading, no speculative read, stale response guard and on-demand hydration');
 })().catch(e=>{console.error(e);process.exitCode=1;});

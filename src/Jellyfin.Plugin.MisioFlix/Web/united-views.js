@@ -5,7 +5,7 @@
   const required=['media','cards','collections','search','watch','history','finish','flags','mal','watchlist','resume','localWatchSummary'];
   const guid=x=>/^[a-f0-9]{32}$/.test(x||''),id=x=>String(x||'').replace(/-/g,'').toLowerCase();
   const root=r=>r.type==='Movie'||r.type==='Series',native=r=>r.nativeType===r.type;
-  const paths=new Set(['/home/libraries','/home/recommendation-cards','/home/library-cards','/home/shelf','/home/shelves','/home/collections','/home/recommendation-watch-status','/home/history-index','/home/carousel-facts','/home/finish-facts','/home/watchlist','/home/watchlist/ready','/home/resume','/mal/connection/local','/home/pending-mal','/resume/active','/language-flags/revision','/language-flags']);
+  const paths=new Set(['/home/libraries','/home/recommendation-cards','/home/library-cards','/home/shelf','/home/shelves','/home/collections','/home/recommendation-watch-status','/home/history-index','/home/carousel-facts','/home/finish-facts','/home/watchlist','/home/resume','/mal/connection/local','/home/pending-mal','/resume/active','/language-flags/revision','/language-flags']);
   function supports(path,method){const key=path.split('?')[0];return method==='GET'&&(paths.has(key)||key==='/local-watch'&&new URLSearchParams(path.split('?')[1]||'').get('summaryOnly')==='true')||method==='POST'&&key==='/catalog/shelf-access';}
   function create(store){
     let memoRevision='',memo=new Map();
@@ -118,7 +118,6 @@
         case '/home/carousel-facts':return {items:rows('facts',r=>!!r.facts).map(r=>r.facts),planned:Object.keys(watchlist())};
         case '/home/finish-facts':return {items:rows('finish',finishEligible).map(r=>r.facts)};
         case '/home/watchlist':return watchlist();
-        case '/home/watchlist/ready':return {ready:true,items:watchlist()};
         case '/home/resume':return resume();
         case '/mal/connection/local':return header().malConnection;
         case '/language-flags':return flags(ids.slice(0,80));
