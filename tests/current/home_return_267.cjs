@@ -52,6 +52,6 @@ test('remember position reads geometry once per visible rail and preserves ancho
  const sections=[make('above',-180,100),make('hidden',0,100,false),make('zero',0,0),make('anchor',10,100),make('later',110,80)];
  ctx.homeRoot={isConnected:true,querySelectorAll:()=>sections};ctx.window={scrollY:240};ctx.homeViewport=()=>({node:ctx.window,top:20});
  const saved=ctx.rememberHomePosition();assert.equal(saved.key,'anchor');assert.equal(saved.offset,-10);assert.equal(saved.y,240);
- assert.deepEqual([...saved.heights],[['above',100],['anchor',100],['later',80]]);
+ assert.deepEqual(Array.from(saved.heights,([key,height])=>[key,height]),[['above',100],['anchor',100],['later',80]]);
  assert.deepEqual([...counts],[['above',1],['zero',1],['anchor',1],['later',1]]);
 });
