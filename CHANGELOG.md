@@ -1,5 +1,10 @@
 # MisioFlix — zmiany
 
+## 0.4.288.0 — mniej pracy NAS bez dodatkowych mechanizmów
+
+- Usunięta spekulacyjna rozgrzewka globalnego indeksu statusów oglądania i jej timery. Aktualne statusy kart pozostają bez zmian; filtry, sortowania i inne funkcje wymagające pełnego indeksu nadal pobierają go na żądanie z istniejącym współdzieleniem i unieważnianiem.
+- Odświeżanie katalogu nadal ustępuje bieżącym zapytaniom statusów. Brak zmian serwera, uprawnień, NFO i katalogu dyskowego.
+
 ## 0.4.287.0 — lżejszy zwykły odczyt katalogu startowego
 
 - Przy trafieniu w prywatny snapshot pierwsze otwarcie Home pobiera autoryzowane techniczne wiersze bez agregowania UserData dla całej biblioteki. Karty i filtry nadal odczytują bieżący stan osobisty; pełna walidacja/delta i odczyt awaryjny zachowują dotychczasowe dane osobiste.

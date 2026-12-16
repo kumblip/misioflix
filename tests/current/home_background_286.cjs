@@ -15,11 +15,12 @@ test('optional sync never overrides a busy rail after six seconds or at its dead
  const x=setup();x.c.recommendationRows.set('r',{busy:true});x.c.scheduleStartupSync(1);x.time(7000);await x.run();assert.equal(x.requests.length,0);assert.equal(x.timers.length,1);
  x.time(31000);await x.run();assert.equal(x.requests.length,0);assert.equal(x.timers.length,0);assert.equal(x.job.scheduled,false);assert.equal(x.c.adaptiveMetrics.startupSyncSkipped,1);
 });
-test('watch warmup and catalog refresh serialize; explicit foreground work is not gated',async()=>{
- const x=setup();x.c.scheduleStartupSync(1);const pending=x.run();assert.equal(x.requests.length,1);assert.equal(x.job.running,true);
- x.c.scheduleWatchWarmup(1);x.c.scheduleWatchWarmup(1);assert.equal(x.timers.length,1);await x.run();assert.equal(x.watchReads(),0);
- x.requests[0].reject(Error('test'));await pending;assert.equal(x.job.running,false);await x.run();assert.equal(x.watchReads(),1);
- const y=setup();y.c.scheduleWatchWarmup(1);await y.run();y.c.scheduleStartupSync(1);await y.run();assert.equal(y.requests.length,0);y.c.watchIndexPending=null;const later=y.run();assert.equal(y.requests.length,1);y.requests[0].reject(Error('test'));await later;
+test('catalog refresh waits for a status query explicitly requested by the user',async()=>{
+ const x=setup();x.c.watchIndexPending=Promise.resolve();x.c.scheduleStartupSync(1);await x.run();assert.equal(x.requests.length,0);assert.equal(x.timers.length,1);
+ x.c.watchIndexPending=null;const pending=x.run();assert.equal(x.requests.length,1);assert.equal(x.job.running,true);
+ x.requests[0].reject(Error('test'));await pending;assert.equal(x.job.running,false);
+ assert.equal(x.watchReads(),0);
+ assert.ok(!source.includes('scheduleWatchWarmup'));
 });
 test('abandoned navigation and save-data stop scheduled work',async()=>{
  const x=setup();x.c.scheduleStartupSync(1);x.c.navigator.connection.saveData=true;await x.run();assert.equal(x.requests.length,0);assert.equal(x.job.scheduled,false);

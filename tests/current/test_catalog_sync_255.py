@@ -17,8 +17,11 @@ class CatalogSync255(unittest.TestCase):
   self.assertIn("request('/catalog/sync','POST'",body);self.assertIn('if(!alive())throw',body);self.assertIn('mergeOwnCatalogDelta(raw,known)',body);self.assertIn('deleteOwnCatalogSnapshot(key)',body)
   self.assertIn("statusRead=needsWatch?readWatchIndex",HOME);self.assertIn("request('/home/library-cards?",HOME)
  def test_watch_index_wired_to_surfaces(self):
-  self.assertGreaterEqual(HOME.count("readWatchIndex('/home/recommendation-watch-status')"),5)
-  self.assertNotIn('scheduleWatchWarmup(serial);scheduleCatalogWarmup(serial)',HOME)
+  self.assertEqual(HOME.count("readWatchIndex('/home/recommendation-watch-status')"),4)
+  self.assertNotIn('scheduleWatchWarmup',HOME)
+  self.assertIn("const pending=readWatchIndex('/home/recommendation-watch-status')",HOME)
+  self.assertIn("filters.watch==='all'?null:readWatchIndex",HOME)
+  self.assertIn("statusRead=needsWatch?readWatchIndex",HOME)
   self.assertIn("void Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady]).then(",HOME)
   self.assertIn('clearWatchForChange();',HOME);self.assertIn('WATCH_INDEX_TTL=300000',HOME)
 if __name__=='__main__':unittest.main()
