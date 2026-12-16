@@ -1,5 +1,10 @@
 # MisioFlix — zmiany
 
+## 0.4.289.0 — przywrócenie płynnego filtrowania statusów
+
+- Cofnięto zmianę wykonawczą 288: automatyczne przygotowywanie współdzielonego indeksu statusów oglądania po załadowaniu widocznych karuzel jest potrzebne, aby pierwsze przełączenie filtra nie wymuszało pełnego odczytu. Przywrócono dokładne zachowanie i testy 287 (odroczenie przy zajętym UI, współdzielenie, częściowe aktualizacje, TTL, izolacja użytkowników).
+- Bez dodatkowych zmian w kodzie wykonawczym, katalogu dyskowym, API, NFO lub autoryzacji.
+
 ## 0.4.288.0 — mniej pracy NAS bez dodatkowych mechanizmów
 
 - Usunięta spekulacyjna rozgrzewka globalnego indeksu statusów oglądania i jej timery. Aktualne statusy kart pozostają bez zmian; filtry, sortowania i inne funkcje wymagające pełnego indeksu nadal pobierają go na żądanie z istniejącym współdzieleniem i unieważnianiem.

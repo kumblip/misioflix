@@ -527,7 +527,7 @@
   }
   const WATCH_INDEX_TTL=300000; // revalidate at most after five minutes, not an eviction timer
   let watchIndex=null,watchIndexPending=null,watchIndexGeneration=0,watchIndexIdentity='',watchIndexDirty=new Set();
-  const watchIndexMetrics={hits:0,misses:0,joined:0,invalidations:0,partialReads:0,partialRows:0,partialFallbacks:0};
+  const watchIndexMetrics={hits:0,misses:0,joined:0,invalidations:0,warmed:0,partialReads:0,partialRows:0,partialFallbacks:0};
   const watchIndexControls=new Set();
   function invalidateWatchIndex(abortPending=false){
     if(abortPending)for(const controller of watchIndexControls)controller.abort();
@@ -588,6 +588,24 @@
       !!watchIndexPending||!!recommendationWatchPending||!!startupCatalogJob?.running||
       (recommendationInitialized&&!recommendationCatalogReady)||
       [...rows.values(),...recommendationRows.values()].some(row=>row.busy||row.retainedRefreshBusy);
+  }
+  let watchWarmupJob=null;
+  function scheduleWatchWarmup(serial){
+    const identity=registryIdentity();if(!identity||navigator.connection?.saveData)return;
+    if(watchWarmupJob?.serial===serial&&watchWarmupJob.identity===identity)return;
+    const job={serial,identity,attempts:0};watchWarmupJob=job;
+    const finish=()=>{if(watchWarmupJob===job)watchWarmupJob=null;};
+    const run=()=>{
+      if(watchWarmupJob!==job)return;
+      if(!isCurrent(serial)||identity!==registryIdentity()||document.hidden||navigator.connection?.saveData||!homeRoot?.isConnected||globalThis.window?.MisioFlixPlayerActive?.()||watchIndexFresh()||watchIndexPending){finish();return;}
+      if(homeBackgroundBusy()){
+        adaptiveMetrics.warmupDeferred++;
+        if(++job.attempts<10)setTimeout(run,Math.max(500,adaptiveDelay()+20));else finish();
+        return;
+      }
+      finish();watchIndexMetrics.warmed++;if(typeof refreshRecommendationWatchStatuses==='function')void refreshRecommendationWatchStatuses(true);else void readWatchIndex('/home/recommendation-watch-status').catch(()=>{});
+    };
+    setTimeout(run,600);
   }
   function clearWatchForChange(detail){
     if(detail)markWatchIndexDirty(detail);else invalidateWatchIndex();recommendationWatchSnapshot=null;recommendationWatchPending=null;libraryFilterIndex=null;
@@ -5355,7 +5373,7 @@
     const run=async()=>{
       if(!startupAlive(job)||navigator.connection?.saveData){job.scheduled=false;return;}
       if(activeSearch){job.scheduled=false;return;}
-      // Wait for foreground work and any explicitly requested status read. If Home stays
+      // Wait for foreground work and the optional watch warmup. If Home stays
       // busy, abandon this speculative attempt rather than forcing a scan.
       if(homeBackgroundBusy()){
         adaptiveMetrics.startupSyncDeferred++;
@@ -5391,7 +5409,7 @@
           if(changed){
             if(invalidated.ids.size)invalidateHomeCards(invalidated.ids);
             for(const change of personalChanges.values())for(const lib of change.libraries)affectedLibraries.add(lib);
-            if(invalidated.watch.length){markWatchIndexDirty({complete:true,rows:invalidated.watch});recommendationWatchSnapshot=null;recommendationWatchPending=null;if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();}
+            if(invalidated.watch.length){markWatchIndexDirty({complete:true,rows:invalidated.watch});recommendationWatchSnapshot=null;recommendationWatchPending=null;if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();else scheduleWatchWarmup(serial);}
             const data=normalizeCatalogResponse({items:[...next.values()].map(x=>x.technical),genres:reply.genres,languageRevision:reply.languageRevision});
             saveStartupClient(job,data);libraryFilterIndex=null;
             startupSyncApplying=true;
@@ -5408,7 +5426,7 @@
           // Archived MAL data has changed; only visible decorations have been
           // patched by mal.js. Refresh status-dependent filters if they are active.
           recommendationWatchSnapshot=null;recommendationWatchPending=null;
-          if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();
+          if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();else scheduleWatchWarmup(serial);
           if(libraryFilters.watch!=='all')refreshLibraryWatchFilter();
           if(recommendationPresets.some(p=>p.definition))invalidateCustomCarouselFacts();
         }
@@ -5437,7 +5455,7 @@
     if(watch.length){
       markWatchIndexDirty({complete:true,rows:watch});recommendationWatchSnapshot=null;recommendationWatchPending=null;libraryFilterIndex=null;
       historyIndexCache=null;carouselFactsCache=null;clearFinishFacts();
-      if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();
+      if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();else scheduleWatchWarmup(job.serial);
       }
     if(libraryChoicesReady)refreshStartupLibraryRows(affectedLibraries);
     if(recommendationInitialized&&(rendered||custom)){
@@ -6445,6 +6463,7 @@
       librariesReadyPromise=loadLibraries(serial).catch(()=>{});
       if(savedView?.mode==='libraries')homeRoot.querySelector('.mf-home-content-mode-toggle')?.mfRestoreMode?.('libraries');
       // Full search catalogs and the global watch index are fetched on demand.
+      // The shared watch index is also prepared after visible foreground work.
       // Search warmup only hydrates a fresh local snapshot (no server request).
       const startup=beginStartupWatchlist(serial);
       const resumeReady=loadResume(serial),watchlistReady=paintWatchlistShelf(),proposalsReady=savedView?.mode==='libraries'?Promise.resolve():prepareRecommendations(serial);
@@ -6454,14 +6473,14 @@
         if(isCurrent(serial)&&homePreferencesReady)scheduleCatalogWarmup(serial);
       });
       void Promise.allSettled([librariesReadyPromise,resumeReady,watchlistReady,proposalsReady]).then(()=>{
-        if(isCurrent(serial)&&homePreferencesReady){startupMountComplete=serial;scheduleStartupSync(serial);}
+        if(isCurrent(serial)&&homePreferencesReady){startupMountComplete=serial;scheduleWatchWarmup(serial);scheduleStartupSync(serial);}
       });
     }finally{mounting=false;}
   }finally{mfPerfEnd243?.();}}
   function unmountHome(){
     if(homeRoot)rememberHomeView();
     homePositionPending=null;if(homePositionFrame)cancelAnimationFrame(homePositionFrame);homePositionFrame=0;
-    cancelStartupSync(true);homeAccessPending?.controller?.abort();homeAccessPending=null;retainedShelfAccess=null;
+    cancelStartupSync(true);homeAccessPending?.controller?.abort();homeAccessPending=null;retainedShelfAccess=null;watchWarmupJob=null;
     if(startupWatchlist?.cache&&watchlistCache===startupWatchlist.cache&&(!watchlistCache.ids||watchlistCache.promise))watchlistCache=null;
     finishStartupWatchlist(startupWatchlist);
     clearWatchlistRemove();closeLegend();
@@ -6594,7 +6613,7 @@
       watchlistCache=null;
       if(homeRoot?.isConnected&&isCurrent(epoch))void paintWatchlistShelf(true);
       if(activeSearch?.kind==='watchlist')activeSearch.reload?.(true);
-      if(homeRoot?.isConnected&&isCurrent(epoch)){if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();}
+      if(homeRoot?.isConnected&&isCurrent(epoch)){if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();else scheduleWatchWarmup(epoch);}
       if(homeRoot?.isConnected&&isCurrent(epoch))refreshLibraryWatchFilter();
     }
   });
@@ -6606,7 +6625,7 @@
     startupSyncMutation++;
     clearWatchForChange();
     schedulePendingMalCount();
-    if(homeRoot?.isConnected&&isCurrent(epoch)){if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();}
+    if(homeRoot?.isConnected&&isCurrent(epoch)){if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();else scheduleWatchWarmup(epoch);}
       if(homeRoot?.isConnected&&isCurrent(epoch))refreshLibraryWatchFilter();
   });
   window.addEventListener('misioflix-watchlist-mal-changed',()=>{
@@ -6634,7 +6653,7 @@
       }
       globalThis.window?.MisioFlixPaintSearchHistory?.();
     }
-    if(homeRoot?.isConnected&&isCurrent(epoch)){if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();}
+    if(homeRoot?.isConnected&&isCurrent(epoch)){if(recommendationWatchMode!=='all')void refreshRecommendationWatchStatuses();else scheduleWatchWarmup(epoch);}
       if(homeRoot?.isConnected&&isCurrent(epoch))refreshLibraryWatchFilter();
   });
   function invalidateCustomCarouselFacts(){carouselFactsCache=null;clearFinishFacts();if(homeRoot?.isConnected&&isCurrent(epoch)&&recommendationInitialized&&recommendationPresets.some(p=>p.definition))paintRecommendationSets();}

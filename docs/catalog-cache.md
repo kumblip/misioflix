@@ -46,3 +46,7 @@ Nowy GET `/catalog/startup?technicalOnly=true` jest używany przy braku zachowan
 ## 288 — indeks statusów tylko na żądanie
 
 Usunięto scheduleWatchWarmup i jej timery. Globalny indeks statusów nie jest pobierany spekulacyjnie przy montażu Home, zmianie danych MAL ani edycji statusu przy nieaktywnym filtrze. Istniejące odczyty na żądanie, TTL, współdzielenie, częściowe aktualizacje i unieważnianie pozostają. Widoczne karty nadal mają własne autoryzowane statusy. Pierwsze jawne użycie filtra może oczekiwać na odczyt, jeśli indeks nie jest dostępny. W raporcie 286 odczyt recommendationWatchStatus trwał 1687,76 ms, ale nie można przypisać go jednoznacznie do spekulacji, bo sesja obejmowała również filtry. Nie zakładamy oszczędności 1,69 s na krytycznej ścieżce startu; testować liczbę odczytów i CPU w identycznych sesjach bez filtrowania.
+
+## 289 — przywrócenie automatycznej rozgrzewki (korekta 288)
+
+Wymaganie płynności pierwszego przełączenia filtrów statusu w propozycjach i bibliotekach ma pierwszeństwo przed redukcją spekulacyjnych odczytów. Przywrócono dokładną implementację home.js i odpowiadające testy z 287. Rozgrzewka jest odraczana do ukończenia pracy widocznych karuzel, unika konkurencji z odświeżaniem katalogu, nie pobiera ponownie aktualnego indeksu i korzysta z istniejących częściowych aktualizacji. Nie zmieniono TTL ani zasad dostępu. Sekcja 288 opisuje wycofane zachowanie historyczne, nie aktualne działanie.
