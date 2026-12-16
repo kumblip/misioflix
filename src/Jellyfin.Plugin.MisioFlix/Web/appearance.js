@@ -367,6 +367,37 @@
 
 
     const row=(text,control)=>{const l=el('label','mf-ap-field');l.append(el('span','',text),control);return l;};
+    // Native range controls can emit input as soon as a finger touches the
+    // track, before the browser decides whether the gesture is a scroll.
+    // Keep that provisional value out of the profile/history/preview until
+    // a horizontal drag or a short intentional tap is confirmed.
+    function bindSliderGesture(n,update,end){
+      let touch=null;
+      const matches=e=>touch&&e.pointerId===touch.id;
+      const accept=()=>{if(touch){if(n.value===touch.value)return;touch.value=n.value;}update();};
+      const direction=e=>{
+        if(!matches(e)||touch.axis)return;
+        const x=Math.abs(e.clientX-touch.x),y=Math.abs(e.clientY-touch.y);
+        if(Math.max(x,y)<7)return;
+        touch.axis=x>y*1.35?'horizontal':'vertical';
+        if(touch.axis==='vertical')n.value=touch.value;
+      };
+      const abandon=()=>{if(touch)n.value=touch.value;touch=null;};
+      n.addEventListener('pointerdown',e=>{
+        abandon();
+        if(e.pointerType==='touch')touch={id:e.pointerId,x:e.clientX,y:e.clientY,value:n.value,axis:''};
+      });
+      n.addEventListener('pointermove',e=>{if(!matches(e))return;direction(e);if(touch.axis==='horizontal')accept();});
+      n.addEventListener('input',()=>{if(!touch||touch.axis==='horizontal')accept();else if(touch.axis==='vertical')n.value=touch.value;});
+      n.addEventListener('pointerup',e=>{
+        if(matches(e)){direction(e);if(touch.axis!=='vertical')accept();abandon();}
+        end();
+      });
+      n.addEventListener('pointercancel',e=>{if(matches(e))abandon();end();});
+      n.addEventListener('keydown',abandon);
+      n.addEventListener('blur',()=>{abandon();end();});
+      for(const event of ['change','keyup'])n.addEventListener(event,end);
+    }
     // Each control owns its full-width slider. Label, visibility, related
     // choices, value and reset share the heading, never the range input's row.
     function slider(label,k,{leading=null,extra=null,enabled=true}={}){
@@ -377,8 +408,8 @@
       reset.title='Przywróć domyślną wartość: '+label;reset.setAttribute('aria-label',reset.title);
       tools.append(out,reset);head.append(main,tools);wrap.append(head,n);
       const choosePreview=()=>{if(opened===GEOMETRY_PANEL&&gapPreview!==(k==='shelfGap')){gapPreview=k==='shelfGap';refreshPreview();}};
-      n.addEventListener('focus',choosePreview);n.addEventListener('input',()=>{choosePreview();set(k,Number(n.value),n);out.textContent=n.value+'%';});
-      for(const event of ['change','blur','pointerup','pointercancel','keyup'])n.addEventListener(event,finishGesture);
+      n.addEventListener('focus',choosePreview);
+      bindSliderGesture(n,()=>{choosePreview();set(k,Number(n.value),n);out.textContent=n.value+'%';},finishGesture);
       return wrap;
     }
     function toggle(k){const b=button(MARKS[k],()=>{set('show'+k,!get()['show'+k]);render();});b.classList.toggle('mf-ap-on',get()['show'+k]);b.setAttribute('aria-pressed',String(get()['show'+k]));b.title=(get()['show'+k]?'Ukryj: ':'Pokaż: ')+MARKS[k];return b;}

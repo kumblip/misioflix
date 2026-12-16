@@ -65,6 +65,12 @@ with sync_playwright() as p:
    rect=slider.evaluate("""e=>{const r=e.getBoundingClientRect(),p=e.closest('.mf-ap-slider'),b=p.getBoundingClientRect(),h=p.querySelector('.mf-ap-slider-head').getBoundingClientRect();return {width:r.width,container:b.width,top:r.top,headBottom:h.bottom}}""")
    assert abs(rect['width']-rect['container'])<2 and rect['top']>=rect['headBottom'],(v,rect)
   check_range_layout(slider)
+  assert abs(slider.bounding_box()['height']-18)<1
+  # The editor's real range must not write a provisional touch input during a vertical scroll,
+  # including a native pointercancel. The actual device scrolling is also a manual check.
+  slider.evaluate("""e=>{const before=e.value,emit=(name,x,y)=>e.dispatchEvent(new PointerEvent(name,{pointerType:'touch',pointerId:17,clientX:x,clientY:y,bubbles:true}));emit('pointerdown',10,10);e.value=145;e.dispatchEvent(new Event('input',{bubbles:true}));emit('pointermove',12,35);emit('pointercancel',12,35);if(e.value!==before)throw Error('vertical swipe changed slider');}""")
+  assert slider.input_value()=='100'
+  assert page.locator('.mf-ap-status').inner_text().startswith('Aktywny:')
   page.locator('summary').get_by_text('Tytuł, opis i nagłówki',exact=True).click()
   for name,label in [('Tytuł','tytułu'),('Opis','opisu')]:
    marker=page.locator('.mf-ap-marker').filter(has=page.get_by_role('button',name=name,exact=True))

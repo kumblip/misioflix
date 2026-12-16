@@ -1,5 +1,11 @@
 # MisioFlix — zmiany
 
+## 0.4.300.0 — bezpieczne przewijanie personalizacji
+
+- Wyraźniejsze separatory między regulacjami, więcej wolnego miejsca wokół suwaków i mniejszy pionowy obszar aktywny (18 zamiast 30 px).
+- Dotknięcie suwaka nie zapisuje wstępnej wartości podczas przewijania. Ruch pionowy i anulowanie przywracają ostatnią zaakceptowaną wartość; celowy ruch poziomy i krótkie dotknięcie nadal działają. Zachowano natywny suwak, klawiaturę, mysz oraz historię zmian.
+- Zmiana ograniczona do otwartego edytora, bez dodatkowych żądań API, zmian profilu i obciążenia Home.
+
 ## 0.4.299.0 — czytelniejsza personalizacja
 
 - Nazwa, wartość i reset regulacji w nagłówku, suwak na pełnej szerokości poniżej. Cienkie separatory między regulacjami, większe pola dotykowe i widoczny fokus klawiatury.
