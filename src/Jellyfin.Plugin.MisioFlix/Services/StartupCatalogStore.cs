@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -78,11 +79,16 @@ internal sealed class StartupCatalogStore
             if (!file.Exists || file.Length > MaxFileBytes) return null;
             using var stream = file.OpenRead();
             var doc = JsonSerializer.Deserialize<Snapshot>(stream);
-            if (doc?.Schema != 2 || doc.Scope != scope || doc.Rows is null || doc.Rows.Length > MaxRows ||
-                doc.Rows.Any(row => row is null || !Guid.TryParse(row.id, out _) || row.library_ids is null || row.genres is null ||
-                    row.library_ids.Any(id => !Guid.TryParse(id, out _)) || row.genres.Any(g => g is null) ||
-                    row.type is not ("Movie" or "Series" or "Season")) ||
-                doc.Rows.Select(row => Guid.Parse(row.id)).Distinct().Count() != doc.Rows.Length) return null;
+            if (doc?.Schema != 2 || doc.Scope != scope || doc.Rows is null || doc.Rows.Length > MaxRows) return null;
+            // Validate and deduplicate in one pass, without a second GUID parse.
+            var seen = new HashSet<Guid>(doc.Rows.Length);
+            foreach (var row in doc.Rows)
+            {
+                if (row is null || !Guid.TryParse(row.id, out var id) || !seen.Add(id) ||
+                    row.library_ids is null || row.genres is null || row.type is not ("Movie" or "Series" or "Season")) return null;
+                foreach (var library in row.library_ids) if (!Guid.TryParse(library, out _)) return null;
+                foreach (var genre in row.genres) if (genre is null) return null;
+            }
             return doc;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
@@ -141,5 +147,27 @@ internal sealed class StartupCatalogStore
             foreach (var file in Directory.EnumerateFiles(_folder, "*.json")) File.Delete(file);
         }
     }
-    internal static Dictionary<string,string> Versions(IEnumerable<StartupCatalogRow> rows) => rows.ToDictionary(row => row.id, row => row.Fingerprint(), StringComparer.Ordinal);
+    // Keep the exact existing JSON/SHA256 protocol, but reuse a request-local
+    // writer and byte buffer rather than allocating serialized and hash arrays
+    // for every row. No shared mutable state or retained personal data.
+    internal static Dictionary<TKey,string> Versions<T,TKey>(IEnumerable<T> rows, Func<T,TKey> key,
+        IEqualityComparer<TKey>? comparer = null) where TKey : notnull
+    {
+        var result = new Dictionary<TKey,string>(comparer);
+        var buffer = new ArrayBufferWriter<byte>(1024);
+        using var writer = new Utf8JsonWriter(buffer);
+        Span<byte> digest = stackalloc byte[32];
+        foreach (var row in rows)
+        {
+            buffer.Clear();
+            writer.Reset(buffer);
+            JsonSerializer.Serialize(writer, row);
+            writer.Flush();
+            SHA256.HashData(buffer.WrittenSpan, digest);
+            result.Add(key(row), Convert.ToHexString(digest));
+        }
+        return result;
+    }
+    internal static Dictionary<string,string> Versions(IEnumerable<StartupCatalogRow> rows) =>
+        Versions(rows, row => row.id, StringComparer.Ordinal);
 }

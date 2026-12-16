@@ -27,6 +27,29 @@ internal static class StartupCatalogFixtures
         store.Save(generation,snapshot with {Scope="server|user-B",Rows=new[]{row with {personal=personalB}}});
         Check(store.Read(snapshot.Scope)?.Rows[0].personal==personalA && store.Read("server|user-B")?.Rows[0].personal==personalB,"Private rating, playback and rounds crossed profiles");
         Check(row.Fingerprint()!=(row with {personal=personalB}).Fingerprint(),"Personal-only change did not alter fingerprint");
+        var hashRows = new[]{row, row with {id=Guid.NewGuid().ToString("N"), genres=new[]{"Żółć", "日本語", new string('x', 8192), "<>&\""}, personal=null},
+            row with {id=Guid.NewGuid().ToString("N"), personal=personalB}, row with {id=Guid.NewGuid().ToString("N"), genres=Array.Empty<string>()}};
+        var hashes = StartupCatalogStore.Versions(hashRows);
+        Check(hashRows.All(value=>hashes[value.id]==value.Fingerprint()),"Reused JSON writer changed catalog fingerprints");
+        // Use the identical generic MAL shape without requiring the server service in this fixture.
+        var malRows = new[]{new {mal_id=1,status="watching",score=7,episodes_watched=(int?)1,times_rewatched=(int?)null,is_rewatching=(bool?)false},
+            new {mal_id=2,status="completed",score=9,episodes_watched=(int?)24,times_rewatched=(int?)2,is_rewatching=(bool?)null}};
+        var malHashes=StartupCatalogStore.Versions(malRows, value=>value.mal_id);
+        Check(malRows.All(value=>malHashes[value.mal_id]==Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(value)))),"Reused writer changed MAL fingerprints");
+        Check(StartupCatalogStore.Versions(Array.Empty<StartupCatalogRow>()).Count==0,"Empty catalog versions");
+        // Verify allocation change on a representative whole-library hash batch,
+        // warmed before measurement; not a wall-clock performance assertion.
+        var many=Enumerable.Range(0,2000).Select(i=>row with {id=i.ToString("x32")}).ToArray();
+        _=StartupCatalogStore.Versions(many);_=many.ToDictionary(value=>value.id,value=>value.Fingerprint(),StringComparer.Ordinal);
+        var allocated=GC.GetAllocatedBytesForCurrentThread();
+        var legacy=many.ToDictionary(value=>value.id,value=>value.Fingerprint(),StringComparer.Ordinal);
+        var legacyBytes=GC.GetAllocatedBytesForCurrentThread()-allocated;
+        allocated=GC.GetAllocatedBytesForCurrentThread();
+        var optimized=StartupCatalogStore.Versions(many);
+        var optimizedBytes=GC.GetAllocatedBytesForCurrentThread()-allocated;
+        Check(legacy.All(pair=>optimized[pair.Key]==pair.Value),"Batch fingerprints changed");
+        Check(optimizedBytes<legacyBytes,"Reused writer did not reduce allocations");
+        Console.WriteLine($"PASS 292: 2000 catalog fingerprints allocate {legacyBytes} -> {optimizedBytes} bytes");
         var changed=row with {mal_id=43};
         Check(row.Fingerprint()!=changed.Fingerprint(),"Changed MAL mapping not detected");
         store.Save(generation,snapshot with {Started=snapshot.Started.AddSeconds(1),Rows=new[]{changed}});
@@ -36,6 +59,13 @@ internal static class StartupCatalogFixtures
         Check(store.Read(snapshot.Scope)==null,"Reset raced old write");
         store.Save(store.Begin(),snapshot);File.WriteAllText(Directory.GetFiles(folder,"*.json").Single(),"invalid");
         Check(store.Read(snapshot.Scope)==null,"Corrupt file accepted");store.Clear();
+        var validationGen=store.Begin();
+        Check(store.Save(validationGen,snapshot with {Rows=new[]{row,row with {id=Guid.Parse(row.id).ToString("D")}}}),"Duplicate fixture write failed");
+        Check(store.Read(snapshot.Scope)==null,"Alternate-format duplicate GUID accepted");store.Clear();
+        Check(store.Save(store.Begin(),snapshot with {Rows=new[]{row with {library_ids=new[]{"invalid"}}}}),"Bad library fixture write failed");
+        Check(store.Read(snapshot.Scope)==null,"Invalid library GUID accepted");store.Clear();
+        Check(store.Save(store.Begin(),snapshot with {Rows=new[]{row with {genres=new string[]{null!}}}}),"Bad genre fixture write failed");
+        Check(store.Read(snapshot.Scope)==null,"Null genre accepted");store.Clear();
         var sharedFolder=Path.Combine(root,"shared-home-fixture");
         var shared=new StartupCatalogStore(sharedFolder);
         var sharedGen=shared.Begin();

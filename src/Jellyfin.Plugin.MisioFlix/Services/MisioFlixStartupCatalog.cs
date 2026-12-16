@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -51,10 +50,17 @@ public sealed partial class MisioFlixCatalogService
             else if (Guid.TryParse(row.parent_series_id,out var root)) itemRoots.TryAdd(id,root);
         }
         var summaries = _history.ReadStartupSummaries(user,itemRoots);
-        return rows.Select(row => row.personal is { } personal && Guid.TryParse(row.id,out var id) && summaries.TryGetValue(id,out var summary)
-            ? row with { personal = personal with { localState = summary.State, completedCount = summary.Count, round = summary.Round,
-                hasLocalActivity = summary.HasLocalActivity, malPending = summary.MalPending, malStatus = summary.MalStatus } }
-            : row).ToArray();
+        // Both callers supply a new request-owned array. Avoid copying it and
+        // allocating an additional catalog row when its summary is unchanged.
+        for (var i = 0; i < rows.Length; i++)
+        {
+            var row = rows[i];
+            if (row.personal is not { } personal || !Guid.TryParse(row.id,out var id) || !summaries.TryGetValue(id,out var summary)) continue;
+            var updated = personal with { localState = summary.State, completedCount = summary.Count, round = summary.Round,
+                hasLocalActivity = summary.HasLocalActivity, malPending = summary.MalPending, malStatus = summary.MalStatus };
+            if (updated != personal) rows[i] = row with { personal = updated };
+        }
+        return rows;
     }
 
     // The existing durable, account-keyed archive is the MAL startup store.
@@ -71,7 +77,7 @@ public sealed partial class MisioFlixCatalogService
             int? rewatches = archive.RewatchCounts.TryGetValue(x.Key,out var count) ? count : null;
             return new MalEntry(x.Key, x.Value, archive.Scores.GetValueOrDefault(x.Key), progress?.Episodes, rewatches, progress?.Rewatching);
         });
-        var versions = entries.ToDictionary(x => x.Key, x => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(x.Value))));
+        var versions = StartupCatalogStore.Versions(entries.Values, entry => entry.mal_id);
         var full = known is null || knownAccount != account;
         var changed = entries.Where(x => full || !known!.TryGetValue(x.Key,out var hash) || hash != versions[x.Key]).ToDictionary(x => x.Key, x => x.Value);
         var removed = full ? Array.Empty<int>() : known!.Keys.Where(x => !entries.ContainsKey(x)).ToArray();
@@ -246,7 +252,8 @@ public sealed partial class MisioFlixCatalogService
         {
             var allowed = await GetHomeLibrariesAsync(origin, auth, userId, cancel).ConfigureAwait(false);
             var revision = _languageIndex.Revision;
-            if (stored.Views == StartupViews(allowed) && stored.LanguageRevision == revision)
+            var views = StartupViews(allowed);
+            if (stored.Views == views && stored.LanguageRevision == revision)
             {
                 // Fresh user-scoped traversal, no metadata/NFO/membership reconstruction.
                 // IDs and types alone are not persisted permission decisions.
@@ -292,7 +299,7 @@ public sealed partial class MisioFlixCatalogService
                 var rows = stored.Rows.Where(row => authorized.TryGetValue(Guid.Parse(row.id), out var item) && item.Type == row.type &&
                     row.library_ids.All(id => Guid.TryParse(id, out var view) && allowedViews.Contains(view)) &&
                     (row.type != "Season" || (Guid.TryParse(row.parent_series_id, out var parent) && Guid.TryParse(item.Parent, out var currentParent) && parent == currentParent && authorized.ContainsKey(parent)))).Select(row => row with { personal = authorized[Guid.Parse(row.id)].Personal }).ToArray();
-                if (revision == _languageIndex.Revision && stored.Views == StartupViews(allowed))
+                if (revision == _languageIndex.Revision && stored.Views == views)
                 {
                     if (includePersonal) rows = AttachStartupHistory(profile,rows);
                     var roots = authorized.Where(x => x.Value.Type is "Movie" or "Series").Select(x => x.Key).ToHashSet();

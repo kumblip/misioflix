@@ -62,3 +62,14 @@ class SharedHomeFinal(unittest.TestCase):
   self.assertIn('startupRestoreAccepted++',H)
   self.assertIn('startupProfileTechnicalReads',D)
   self.assertIn('startupProfilePersonalReads',D)
+
+ def test_allocation_reduction_preserves_catalog_protocol_and_fresh_reads(self):
+  self.assertIn('new HashSet<Guid>(doc.Rows.Length)',STORE)
+  self.assertIn('!seen.Add(id)',STORE)
+  self.assertIn('new ArrayBufferWriter<byte>(1024)',STORE)
+  self.assertIn('writer.Reset(buffer)',STORE)
+  self.assertIn('SHA256.HashData(buffer.WrittenSpan, digest)',STORE)
+  self.assertIn('StartupCatalogStore.Versions(entries.Values, entry => entry.mal_id)',S)
+  self.assertIn('if (updated != personal) rows[i]',S)
+  self.assertIn('old.Started > snapshot.Started',STORE)
+  self.assertIn('File.Move(tmp, path, true)',STORE)

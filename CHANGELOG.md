@@ -1,5 +1,11 @@
 # MisioFlix — zmiany
 
+## 0.4.292.0 — mniej alokacji NAS
+
+- Wspólny bufor i writer JSON tylko na czas pojedynczego obliczania wersji katalogu lub MAL; identyczne SHA256 i format odpowiedzi, bez dodatkowego cache.
+- Jednoprzebiegowa walidacja zapisu katalogu bez podwójnego parsowania GUID; zachowane wszystkie kontrole. Wzbogacanie świeżych wierszy historią bez kopiowania całej tablicy i bez zastępowania niezmienionego wiersza.
+- Zachowane atomowe zapisy i ochrona przed starszym zapisem, autoryzacja, rozgrzewka filtrów, czasy aktualizacji i kod klienta.
+
 ## 0.4.291.0 — lżejsze przywracanie widoku Home
 
 - Odczyt geometrii każdej widocznej karuzeli tylko raz przy zapisywaniu pozycji przewijania. Zachowane wysokości, kotwica i przywracanie pozycji.
