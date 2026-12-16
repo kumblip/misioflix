@@ -8,7 +8,9 @@ class Diagnostics141(unittest.TestCase):
         self.assertIn('[Authorize(Policy = Policies.RequiresElevation)]',code)
         self.assertIn('private, no-store',code)
         self.assertNotIn('[AllowAnonymous]',code)
-        self.assertEqual(code.count('[HttpPost('),2)
+        self.assertEqual(code.count('[HttpPost('),3)
+        for action in ('enable','reset','memory-maintenance'):
+            self.assertIn(f'[HttpPost("{action}")]',code)
     def test_bounded_opt_in_aggregate(self):
         code=(ROOT/'Services/MisioFlixDiagnostics.cs').read_text()
         for phrase in ['Capacity = 256','private static bool _enabled;', 'generation != _generation', 'queue.Dequeue()', 'Allowed.Contains(operation)', 'RequestAborted.IsCancellationRequested']:

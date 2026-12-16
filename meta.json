@@ -1,7 +1,7 @@
 {
   "guid": "97d15b37-b868-492b-83da-eb67b16a0d44",
   "name": "MisioFlix",
-  "description": "MisioFlix 0.4.293: mniej pracy podczas odtwarzania, trwałe ponawianie NFO i diagnostyka pamięci",
+  "description": "MisioFlix 0.4.294: selektywna konserwacja pamięci podczas bezczynności",
   "overview": "Native Jellyfin 12.4 skin, native cards, NFO anime overlays and personalized ratings",
   "owner": "kumblip",
   "category": "General",
