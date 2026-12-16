@@ -4030,3 +4030,37 @@ html.misioflix-skin .mf-home-shelf-scroll > .mf-shelf-virtual-spacer{
   box-sizing:border-box!important;margin:0!important;padding:0!important;border:0!important;
   align-self:flex-start!important;scroll-snap-align:none!important;pointer-events:none!important;
 }
+
+/* v0.4.298: reserve the widest label in its own grid cell without measuring
+   text in JS or altering the switch state. Hidden tracks remove their column
+   and gap in both the phone Home and the appearance preview. */
+html.misioflix-skin .mf-home-switches :is(.mf-home-audio-toggle,.mf-home-subtitles-toggle,.mf-home-watch-toggle,.mf-home-content-mode-toggle){
+  display:inline-grid;
+  grid-template-columns:var(--mf-home-switch-grid-columns,max-content max-content);
+  grid-template-rows:auto;
+}
+html.misioflix-skin .mf-home-switches .mf-home-content-mode-toggle{
+  grid-template-columns:var(--mf-home-content-grid-columns,max-content max-content max-content);
+}
+html.misioflix-skin .mf-home-switches :is(.mf-home-audio-toggle,.mf-home-subtitles-toggle,.mf-home-watch-toggle,.mf-home-content-mode-toggle) > .mf-home-libraries-track{grid-row:1;grid-column:1}
+html.misioflix-skin .mf-home-switches :is(.mf-home-audio-toggle,.mf-home-subtitles-toggle,.mf-home-watch-toggle,.mf-home-content-mode-toggle) > .mf-home-libraries-label,
+html.misioflix-skin .mf-home-switches :is(.mf-home-audio-toggle,.mf-home-subtitles-toggle,.mf-home-watch-toggle,.mf-home-content-mode-toggle)::after,
+html.misioflix-skin .mf-home-switches .mf-home-content-mode-toggle::before{
+  grid-row:1;grid-column:-2/-1;justify-self:start;white-space:nowrap;
+}
+html.misioflix-skin .mf-home-switches :is(.mf-home-audio-toggle,.mf-home-subtitles-toggle,.mf-home-watch-toggle,.mf-home-content-mode-toggle)::after,
+html.misioflix-skin .mf-home-switches .mf-home-content-mode-toggle::before{
+  visibility:hidden;pointer-events:none;
+}
+html.misioflix-skin .mf-home-switches .mf-home-audio-toggle::after{content:"🔊 Wszystkie"}
+html.misioflix-skin .mf-home-switches .mf-home-subtitles-toggle::after{
+  content:"Wszystkie";
+  /* The visible CC badge is 22px wide, plus .36em at its own 9px font. */
+  padding-inline-start:calc(22px + 3.24px);
+}
+html.misioflix-skin .mf-home-switches .mf-home-watch-toggle::after{content:"🚦 Nierozpoczęte"}
+html.misioflix-skin .mf-home-switches .mf-home-content-mode-toggle::after{content:"Propozycje"}
+html.misioflix-skin .mf-home-switches .mf-home-content-mode-toggle::before{content:"Biblioteki"}
+html.misioflix-skin .mf-home-switches .mf-home-content-mode-toggle > .mf-home-content-mode-icon{
+  grid-row:1;grid-column:-3/-2;inline-size:1.15em;text-align:center;
+}

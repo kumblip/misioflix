@@ -1,5 +1,10 @@
 # MisioFlix — zmiany
 
+## 0.4.298.0 — stabilna szerokość przełączników Home
+
+- Audio, Napisy, Status oraz Propozycje/Biblioteki rezerwują szerokość najszerszej etykiety, niezależnie od aktualnego stanu, na wszystkich urządzeniach. Zachowany układ zawijania i kompaktowy wariant bez graficznego toru na telefonie, również w podglądzie personalizacji.
+- Wyłącznie CSS: bez pomiarów JavaScript, dodatkowych zapytań API, zmian kolorów, filtrów i obsługi kliknięć.
+
 ## 0.4.297.0 — mobilne przełączniki Home
 
 - Dwie niezależne opcje w personalizacji telefonu pionowo i poziomo: zawijanie przycisków Home do kolejnych rzędów i ukrycie wyłącznie lewego graficznego toru przełącznika. Wspólne dla Bibliotek i Propozycji w danym widoku aktywnego szablonu.

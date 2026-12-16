@@ -52,7 +52,10 @@
     const scope='html'+'.misioflix-skin'.repeat(8)+(preview?' #mf-appearance-preview':' .mf-home-0412'),bar=scope+' .mf-home-switches';
     const rules=[];
     if(s.wrap)rules.push(bar+'{flex-flow:row wrap!important;overflow:visible!important;align-content:flex-start!important}');
-    if(s.hideTrack)rules.push(bar+' .mf-home-libraries-toggle > .mf-home-libraries-track{display:none!important}');
+    if(s.hideTrack){
+      rules.push(bar+'{--mf-home-switch-grid-columns:max-content;--mf-home-content-grid-columns:max-content max-content}');
+      rules.push(bar+' .mf-home-libraries-toggle > .mf-home-libraries-track{display:none!important}');
+    }
     if(preview)rules.push(bar+'{margin-top:0!important}');
     return rules.join('\n');
   }
