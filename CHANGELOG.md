@@ -1,5 +1,11 @@
 # MisioFlix — zmiany
 
+## 0.4.301.0 — trzy tryby anime w Propozycjach
+
+- Z anime → Bez anime → Tylko anime → Z anime. Wspólna paleta zielony/niebieski/pomarańczowy, trzy pozycje toru i stała szerokość odpowiadająca etykiecie Tylko anime, również na telefonie bez toru i w podglądzie personalizacji.
+- Filtr obejmuje zwykłe i własne karuzele, popouty oraz podgląd własnej karuzeli; przecina się z pozostałymi filtrami i używa dotychczasowej klasyfikacji katalogu oraz ID bibliotek anime. Zachowanie stanu przy powrocie na Home i domyślnie Z anime.
+- Bez dodatkowych żądań klasyfikacji ani zmian serwera, indeksu, danych MAL lub zapisanych szablonów.
+
 ## 0.4.300.0 — bezpieczne przewijanie personalizacji
 
 - Wyraźniejsze separatory między regulacjami, więcej wolnego miejsca wokół suwaków i mniejszy pionowy obszar aktywny (18 zamiast 30 px).

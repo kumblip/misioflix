@@ -68,7 +68,7 @@
   let recommendationRows = new Map();
   let recommendationInitialized = false;
   let recommendationCatalogGeneration=0;
-  let recommendationIncludeAnime = true;
+  let recommendationAnimeMode = 'all';
   let recommendationAudioMode = 'default'; // Inherit each carousel's saved audio selection.
   let recommendationSubtitlesMode = 'default'; // Inherit each carousel's saved subtitle selection.
   let recommendationWatchMode = 'all';
@@ -1646,7 +1646,7 @@
     }
     return true;
   }
-  function customFiltered(def,facts){return recommendationCandidates.filter(item=>recommendationIncludeAnime||!recommendationIsAnime(item)).filter(item=>recommendationHasRequestedAudio(item)&&recommendationHasRequestedSubtitles(item)&&recommendationHasRequestedWatchStatus(item)&&customDefinitionMatches(def,item,facts,recommendationGenresById.get(compactId(item.id)),recommendationIsAnime(item)));}
+  function customFiltered(def,facts){return recommendationCandidates.filter(item=>recommendationAnimeMode==='all'||recommendationIsAnime(item)===(recommendationAnimeMode==='only')).filter(item=>recommendationHasRequestedAudio(item)&&recommendationHasRequestedSubtitles(item)&&recommendationHasRequestedWatchStatus(item)&&customDefinitionMatches(def,item,facts,recommendationGenresById.get(compactId(item.id)),recommendationIsAnime(item)));}
   function customKey(){return 'custom:'+Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');}
   function customEditor(host,definition,onSave){
     const d=JSON.parse(JSON.stringify(definition||{key:customKey(),name:'',kinds:['movie','series','anime'],status:'all',libraries:[],genres:{and:[],or:[],not:[]},ranges:{},sort:'random',episodeScope:'series'}));
@@ -4292,20 +4292,26 @@
     control.appendChild(button);
     return control;
   }
-  // v0.4.108: this filter is personal and presentation-only, never affects MAL,
-  // administrator-defined genre rules. Default ON on each Home mount.
+  // Three personal display modes. The authorized catalogue already contains
+  // anime classification, including the live anime library IDs.
   function recommendationAnimeToggle(){
     const control=own('div','mf-home-libraries-control mf-home-anime-control mf-home-proposal-filter-control');
-    const button=own('button','mf-home-libraries-toggle mf-home-anime-toggle');
-    button.type='button';button.setAttribute('role','switch');
-    button.setAttribute('aria-checked',String(recommendationIncludeAnime));
-    button.setAttribute('aria-label','Uwzględnij anime w propozycjach');
+    const button=own('button','mf-home-libraries-toggle mf-home-anime-toggle');button.type='button';
     const track=own('span','mf-home-libraries-track');track.setAttribute('aria-hidden','true');
-    const label=own('span','mf-home-libraries-label','Uwzględnij anime');
-    append(button,track,label);
+    const label=own('span','mf-home-libraries-label');append(button,track,label);
+    const titles={all:'Z anime',without:'Bez anime',only:'Tylko anime'};
+    function showState(){
+      const mode=recommendationAnimeMode;
+      button.dataset.mfAnimeMode=mode;
+      button.setAttribute('aria-pressed',String(mode!=='all'));
+      button.setAttribute('aria-label','Anime w propozycjach: '+titles[mode]+'. Kliknij, aby zmienić filtr.');
+      button.title='Z anime → Bez anime → Tylko anime → Z anime';
+      label.textContent=titles[mode];
+    }
+    showState();
     button.addEventListener('click',()=>{
-      recommendationIncludeAnime=!recommendationIncludeAnime;
-      button.setAttribute('aria-checked',String(recommendationIncludeAnime));
+      recommendationAnimeMode=recommendationAnimeMode==='all'?'without':recommendationAnimeMode==='without'?'only':'all';
+      showState();
       const diagEnd=globalThis.window?.MisioFlixDiagnosticSession?.start('filterChange');
       if(recommendationInitialized&&recommendationCandidates.length)paintRecommendationSets();
       diagEnd?.();
@@ -4819,7 +4825,7 @@
     // Evaluate all personal filters once, not once per configured preset.
     const isAnime=item=>globalThis.MisioFlixCatalogRules.isAnime(item,recommendationAnimeIds);
     const eligible=new Set(recommendationCandidates.filter(item=>{
-      if(!recommendationIncludeAnime&&isAnime(item))return false;
+      if(recommendationAnimeMode!=='all'&&isAnime(item)!==(recommendationAnimeMode==='only'))return false;
       if(!recommendationHasRequestedAudio(item))return false;
       if(!recommendationHasRequestedSubtitles(item))return false;
       if(!recommendationHasRequestedWatchStatus(item))return false;
@@ -5011,7 +5017,7 @@
       if(row.isGenre&&row.renderedCards?.size&&count+row.renderedCards.size+(row.ordered?.length||0)<=30000){saved.ids=[...row.renderedCards.keys()];saved.order=row.ordered.map(x=>compactId(x.id));saved.offset=row.offset;count+=saved.ids.length+saved.order.length;}
       rails.set(key,saved);
     }
-    retainedView={identity:registryIdentity(),scope:catalogFullKey('proposals'),mode:homeRoot.querySelector('.mf-home-content-mode-toggle')?.dataset.mfHomeMode||'recommendations',anime:recommendationIncludeAnime,audio:recommendationAudioMode,subtitles:recommendationSubtitlesMode,watch:recommendationWatchMode,libraryFilters:{...libraryFilters},rails,position:rememberHomePosition(),mutation:startupSyncMutation};
+    retainedView={identity:registryIdentity(),scope:catalogFullKey('proposals'),mode:homeRoot.querySelector('.mf-home-content-mode-toggle')?.dataset.mfHomeMode||'recommendations',anime:recommendationAnimeMode,audio:recommendationAudioMode,subtitles:recommendationSubtitlesMode,watch:recommendationWatchMode,libraryFilters:{...libraryFilters},rails,position:rememberHomePosition(),mutation:startupSyncMutation};
   }
   function homeViewSaved(){return typeof registryIdentity==='function'&&retainedView?.identity===registryIdentity()&&retainedView.scope===catalogFullKey('proposals')?retainedView:null;}
   function restoreRailView(row){const saved=homeViewSaved()?.rails.get(row.section?.dataset?.mfPin);if(saved){row.mode=saved.mode||row.mode;row.syncScroll=saved.scroll;row.retainedRail=saved;return true;}return false;}
@@ -6458,7 +6464,7 @@
       homeRoot.appendChild(resumeShelf());
       homeRoot.appendChild(makeWatchlistShelf());
       const savedView=homeViewSaved();homePositionPending=savedView?.position?{serial,position:savedView.position}:null;
-      recommendationIncludeAnime=savedView?.anime??true;
+      recommendationAnimeMode=savedView?.anime==='only'?'only':savedView?.anime==='without'||savedView?.anime===false?'without':'all';
       recommendationAudioMode=savedView?.audio||'default';
       recommendationSubtitlesMode=savedView?.subtitles||'default';
       recommendationWatchMode=savedView?.watch||'all';resetRecommendationWatchStatuses();

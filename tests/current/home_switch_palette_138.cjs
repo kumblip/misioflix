@@ -12,11 +12,12 @@ const stateColors=[
   [".mf-home-audio-toggle[data-mf-audio-mode=\"default\"]",'green'],
   [".mf-home-subtitles-toggle[data-mf-subtitles-mode=\"default\"]",'green'],
   [".mf-home-content-mode-toggle[data-mf-home-mode=\"recommendations\"]",'green'],
-  [".mf-home-anime-toggle[aria-checked=\"true\"]",'green'],
+  [".mf-home-anime-toggle[data-mf-anime-mode=\"all\"]",'green'],
   [".mf-home-audio-toggle[data-mf-audio-mode=\"pl\"]",'blue'],
   [".mf-home-subtitles-toggle[data-mf-subtitles-mode=\"all\"]",'purple'],
   [".mf-home-content-mode-toggle[data-mf-home-mode=\"libraries\"]",'blue'],
-  [".mf-home-anime-toggle[aria-checked=\"false\"]",'blue'],
+  [".mf-home-anime-toggle[data-mf-anime-mode=\"without\"]",'blue'],
+  [".mf-home-anime-toggle[data-mf-anime-mode=\"only\"]",'orange'],
   [".mf-home-audio-toggle[data-mf-audio-mode=\"original\"]",'orange'],
   [".mf-home-subtitles-toggle[data-mf-subtitles-mode=\"pl\"]",'blue'],
   [".mf-home-audio-toggle[data-mf-audio-mode=\"all\"]",'purple'],
@@ -71,10 +72,15 @@ assert.equal(knob('default').transform,'translateX(42px)');
 assert.equal(knob('other').transform,'translateX(14px)');
 assert.equal(knob('all','(max-width:560px)').transform,'translateX(0)');
 assert.equal(knob('default','(max-width:560px)').transform,'translateX(34px)');
-assert.match(home,/let recommendationIncludeAnime = true/);
+for(const [state,wide,narrow] of [['all',28,26],['without',14,13],['only',0,0]]){
+  const selector='html.misioflix-skin .mf-home-switches .mf-home-anime-toggle[data-mf-anime-mode="'+state+'"] .mf-home-libraries-track::after';
+  assert.equal(lastRule(selector).transform,wide?'translateX('+wide+'px)':'translateX(0)');
+  assert.equal(lastRule(selector,'(max-width:560px)').transform,narrow?'translateX('+narrow+'px)':'translateX(0)');
+}
+assert.match(home,/let recommendationAnimeMode = 'all'/);
 assert.match(home,/let recommendationAudioMode = 'default'/);
 assert.match(home,/let recommendationSubtitlesMode = 'default'/);
-assert.match(home,/recommendationIncludeAnime=savedView\?\.anime\?\?true;/);
+assert.match(home,/recommendationAnimeMode=savedView\?\.anime==='only'\?'only':savedView\?\.anime==='without'\|\|savedView\?\.anime===false\?'without':'all';/);
 assert.match(home,/recommendationAudioMode=savedView\?\.audio\|\|'default';/);
 assert.match(home,/recommendationSubtitlesMode=savedView\?\.subtitles\|\|'default';/);
 console.log('PASS v0.4.139: default green thumbs RIGHT, full button row LEFT, palette unchanged');

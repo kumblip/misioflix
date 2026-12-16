@@ -84,10 +84,10 @@ class ProposalSets108(unittest.TestCase):
         mount=HOME.split('  function mount(host){',1)[1].split('  function unmountHome(){',1)[0]
         self.assertIn("const switches=own('div','mf-home-switches')",mount)
         self.assertIn('append(switches,homeContentModeToggle(),recommendationAnimeToggle())',mount)
-        self.assertIn('recommendationIncludeAnime=savedView?.anime??true',mount)
+        self.assertIn("recommendationAnimeMode=savedView?.anime==='only'?'only':savedView?.anime==='without'||savedView?.anime===false?'without':'all';",mount)
         self.assertIn('display:flex;flex-flow:row nowrap',CSS)
         self.assertIn('overflow-x:auto',CSS)
-        self.assertIn("button.setAttribute('aria-checked',String(recommendationIncludeAnime))",HOME.split('function recommendationAnimeToggle(){',1)[1].split('function randomizeRecommendations(',1)[0])
+        self.assertIn("button.dataset.mfAnimeMode=mode",HOME.split('function recommendationAnimeToggle(){',1)[1].split('function randomizeRecommendations(',1)[0])
         shelf=HOME.split('  function recommendationShelf(',1)[1].split('  async function loadRecommendationPage(',1)[0]
         self.assertIn("mode:'random'",shelf)
         self.assertIn('ordered:randomPool.filter(',shelf)
@@ -95,7 +95,7 @@ class ProposalSets108(unittest.TestCase):
         self.assertIn("connectShelfSort(row,swap)",shelf)
         self.assertIn("row.mode==='random'",HOME.replace("syncShelfSort(row)","row.mode==='random'"))
         self.assertIn('genresMatch(genres,preset.matchAll?{and:selected}:{or:selected})',HOME)
-        self.assertIn('if(!recommendationIncludeAnime&&isAnime(item))return false',HOME)
+        self.assertIn("if(recommendationAnimeMode!=='all'&&isAnime(item)!==(recommendationAnimeMode==='only'))return false",HOME)
         self.assertIn('SHELF_LIMIT',HOME.split('async function loadRecommendationPage(',1)[1].split('function paintRecommendationSets(',1)[0])
         self.assertIn("card.querySelector('.mf-home-card-desc')?.remove()",HOME)
 

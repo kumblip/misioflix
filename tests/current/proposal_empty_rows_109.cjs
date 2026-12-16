@@ -25,7 +25,7 @@ const ctx={
   homeRoot:{isConnected:true,querySelector:q=>q==='#mf-home-recommendations'?area:null},
   recommendationAudioMode:'all',recommendationHasRequestedAudio:()=>true,
   recommendationSubtitlesMode:'all',recommendationWatchMode:'all',recommendationHasRequestedWatchStatus:()=>true,recommendationHasRequestedSubtitles:()=>true,
-  recommendationInitialized:true,recommendationIncludeAnime:false,
+  recommendationInitialized:true,recommendationAnimeMode:'without',
   recommendationPresets:[{genres:['Isekai'],normalizedGenres:['isekai'],matchAll:false,allLibraries:true,excludedLibraryIds:[]}],
   recommendationCandidates:[{id:'a'.repeat(32),anime:true,type:'Series',genres:['Isekai']}],
   recommendationSeasonGenres:new Map(),recommendationRows:new Map(),recommendationObserver:null,

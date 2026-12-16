@@ -20,7 +20,7 @@ const area=new El(),seen=[];
 const ctx={
   librariesCache:[{id:animeId,category:'anime',name:'Anime PL'},
                   {id:mediaId,category:'series',name:'Seriale PL'}],
-  recommendationIncludeAnime:true,recommendationAudioMode:'pl',recommendationSubtitlesMode:'all',recommendationWatchMode:'all',recommendationHasRequestedWatchStatus:()=>true,
+  recommendationAnimeMode:'all',recommendationAudioMode:'pl',recommendationSubtitlesMode:'all',recommendationWatchMode:'all',recommendationHasRequestedWatchStatus:()=>true,
   recommendationInitialized:true,
   recommendationCandidates:[
     {id:id(1),anime:false,library_ids:[animeId],type:'Series',genres:['Isekai'],pl_audio:true},
@@ -55,13 +55,20 @@ const animeToggle=ctx.recommendationAnimeToggle().children[0];
 ctx.paintRecommendationSets();
 assert.deepEqual(Array.from(ctx.recommendationRows.values())[0].matching.map(i=>i.id),[id(1),id(2),id(3)]);
 animeToggle.listeners.click();
-assert.equal(animeToggle.attrs['aria-checked'],'false');
+assert.equal(animeToggle.dataset.mfAnimeMode,'without');
 assert.deepEqual(Array.from(ctx.recommendationRows.values())[0].matching.map(i=>i.id),[id(3)],'the misclassified Anime PL ID must be filtered out');
 const audioToggle=ctx.recommendationAudioToggle().children[0];
 audioToggle.listeners.click(); // PL -> non-PL, with anime hidden
 assert.equal(audioToggle.dataset.mfAudioMode,'original');
 assert.equal(ctx.recommendationRows.size,0,'the non-PL anime must remain hidden');
 animeToggle.listeners.click();
-assert.equal(animeToggle.attrs['aria-checked'],'true');
+assert.equal(animeToggle.dataset.mfAnimeMode,'only');
 assert.deepEqual(Array.from(ctx.recommendationRows.values())[0].matching.map(i=>i.id),[id(4)],'anime comes back only when requested');
-console.log('PASS: anime exclusion based on live library ID + independent Polish/non-Polish audio');
+animeToggle.listeners.click();
+assert.equal(animeToggle.dataset.mfAnimeMode,'all');
+assert.deepEqual(Array.from(ctx.recommendationRows.values())[0].matching.map(i=>i.id),[id(4)]);
+audioToggle.listeners.click(); // non-PL -> all
+animeToggle.listeners.click(); // all -> without
+animeToggle.listeners.click(); // without -> only
+assert.deepEqual(Array.from(ctx.recommendationRows.values())[0].matching.map(i=>i.id),[id(1),id(2),id(4)],'only anime includes misclassified catalogue rows via library IDs');
+console.log('PASS: three anime states based on live library ID + independent Polish/non-Polish audio');

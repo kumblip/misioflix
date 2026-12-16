@@ -326,7 +326,7 @@
     }
     function makeSwitchPreview(){
       const wrap=el('div','mf-ap-home-switch-preview'),bar=el('div','mf-home-switches');wrap.append(bar);bar.setAttribute('aria-label','Przykładowe przełączniki');
-      const samples=[['content-mode','💡','Propozycje','mfHomeMode','recommendations'],['anime','','Uwzględnij anime','checked','true'],['audio','','🔊 niePL','mfAudioMode','original'],['subtitles','','niePL','mfSubtitlesMode','other'],['watch','','🚦 Zakończone','mfWatchMode','completed']];
+      const samples=[['content-mode','💡','Propozycje','mfHomeMode','recommendations'],['anime','','Z anime','mfAnimeMode','all'],['audio','','🔊 niePL','mfAudioMode','original'],['subtitles','','niePL','mfSubtitlesMode','other'],['watch','','🚦 Zakończone','mfWatchMode','completed']];
       for(const [kind,icon,label,key,value] of samples){
         const control=el('div','mf-home-libraries-control'),b=el('button','mf-home-libraries-toggle mf-home-'+kind+'-toggle'),track=el('span','mf-home-libraries-track');
         b.type='button';b.tabIndex=-1;track.setAttribute('aria-hidden','true');if(key==='checked')b.setAttribute('aria-checked',value);else b.dataset[key]=value;

@@ -23,7 +23,7 @@ const ctx={
   homeRoot:{querySelector:q=>q==='#mf-home-recommendations'?area:null},
   recommendationAudioMode:'all',recommendationHasRequestedAudio:()=>true,
   recommendationSubtitlesMode:'all',recommendationWatchMode:'all',recommendationHasRequestedWatchStatus:()=>true,recommendationHasRequestedSubtitles:()=>true,
-  recommendationInitialized:true,recommendationIncludeAnime:true,
+  recommendationInitialized:true,recommendationAnimeMode:'all',
   recommendationPresets:[
     {genres:['Akcja','Komedia'],matchAll:true},
     {genres:['Akcja','Horror'],matchAll:false},
@@ -68,17 +68,33 @@ const t1=src.indexOf('  function recommendationAnimeToggle(){');
 const t2=src.indexOf('  function randomizeRecommendations(',t1);
 vm.runInContext(src.slice(src.indexOf('  function proposalTrackMatches('),src.indexOf('  function genreLanguageMap(')),ctx);
 vm.runInContext(src.slice(t1,t2),ctx);
+// The navigation snapshot carries the enum, including legacy boolean values.
+const restore=src.match(/recommendationAnimeMode=savedView\?\.anime[^;]+;/)[0];
+for(const [savedView,expected] of [[undefined,'all'],[{anime:true},'all'],[{anime:false},'without'],[{anime:'all'},'all'],[{anime:'without'},'without'],[{anime:'only'},'only'],[{anime:'invalid'},'all']]){
+  assert.equal(vm.runInNewContext('let recommendationAnimeMode;'+restore+'recommendationAnimeMode',{savedView}),expected);
+}
+assert(src.includes('anime:recommendationAnimeMode,audio:recommendationAudioMode'));
 const switcher=ctx.recommendationAnimeToggle().children[0];
-assert.equal(switcher.attrs['aria-checked'],'true');
+assert.equal(switcher.dataset.mfAnimeMode,'all');
+assert.equal(switcher.children[1].textContent,'Z anime');
 switcher.listeners.click();
-assert.equal(switcher.attrs['aria-checked'],'false');
+assert.equal(switcher.dataset.mfAnimeMode,'without');
+assert.equal(switcher.children[1].textContent,'Bez anime');
 assert.equal(ctx.recommendationRows.size,2);
 assert.deepEqual(Array.from(ctx.recommendationRows.values(),x=>x.matching.map(y=>y.id)),[[id(4)],[id(2),id(4)]]);
 switcher.listeners.click();
-assert.equal(switcher.attrs['aria-checked'],'true');
+assert.equal(switcher.dataset.mfAnimeMode,'only');
+assert.equal(switcher.children[1].textContent,'Tylko anime');
+assert(switcher.attrs['aria-label'].includes('Tylko anime'));
+assert.equal(switcher.attrs['aria-pressed'],'true');
+assert.equal(ctx.recommendationRows.size,3);
+assert.deepEqual(Array.from(ctx.recommendationRows.values(),x=>x.matching.map(y=>y.id)),[[id(1)],[id(1),id(5)],[id(1)]]);
+switcher.listeners.click();
+assert.equal(switcher.dataset.mfAnimeMode,'all');
+assert.equal(switcher.children[1].textContent,'Z anime');
 assert.equal(ctx.recommendationRows.size,3);
 assert.deepEqual(Array.from(ctx.recommendationRows.values(),x=>x.matching.map(y=>y.id)),[[id(1),id(4)],[id(1),id(2),id(4),id(5)],[id(1)]]);
-assert.equal(hydrated.length,8);
+assert.equal(hydrated.length,10);
 assert.equal(created.length,4,"only the row that disappeared is created again");
 assert.deepEqual(created.slice(0,3).map(x=>x.genre),['Akcja + Komedia','Akcja / Horror','Akcja + Fantasy']);
 assert(!created.some(x=>x.genre.includes('Propozycja')));
@@ -94,4 +110,4 @@ assert.equal(shelf.mode,'random');
 assert.equal(shelf.ordered.length,83);
 assert.equal(shelf.offset,0);
 assert(shelf.shuffle.className.includes('mf-home-view-active'));
-console.log('PASS v0.4.108: AND/OR across independent proposal sets; toggle anime ON/OFF; inherited season genres; default unlimited random, latest optional');
+console.log('PASS v0.4.108: AND/OR across independent proposal sets; cycle all/without/only anime; inherited season genres; default unlimited random, latest optional');
