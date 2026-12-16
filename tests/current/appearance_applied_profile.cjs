@@ -8,7 +8,7 @@ function expected(v,p){const s=a.normalize(p);return cats.map(c=>a.cssFor(v,c,a.
 let uid='first',token='first-token',style,changes=0;const requests=[],events=new Map();
 const window={innerWidth:1528,innerHeight:682,ApiClient:{getCurrentUserId:()=>uid,accessToken:()=>token},
  addEventListener:(name,fn)=>events.set(name,fn),dispatchEvent:e=>{if(e.type==='misioflix-appearance-changed')changes++;else events.get(e.type)?.(e);}};
-const document={readyState:'complete',createElement:()=>({textContent:''}),head:{append:n=>{style=n;}}};
+const document={readyState:'complete',hidden:false,addEventListener:()=>{},createElement:()=>({textContent:''}),head:{append:n=>{style=n;}}};
 const context={window,document,Event,AbortController,setTimeout:()=>1,clearTimeout:()=>{},setInterval:()=>1,
  fetch:(url,opts)=>new Promise(resolve=>requests.push({url,opts,reply:p=>resolve({ok:true,json:async()=>({appearance:p})})}))};
 const drain=()=>new Promise(resolve=>setImmediate(resolve));

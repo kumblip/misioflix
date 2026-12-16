@@ -188,14 +188,61 @@
   const button=(text,fn)=>{const b=el('button','mf-home-button',text);b.type='button';b.addEventListener('click',fn);return b;};
   const select=(options,value,fn)=>{const n=el('select','mf-ap-select');for(const [k,t] of Object.entries(options)){const o=el('option','',t);o.value=k;n.append(o);}n.value=value;n.addEventListener('change',()=>fn(n.value));return n;};
   const api=()=>window.ApiClient||window.ConnectionManager?.getApiClient?.();
-  const account=()=>{const a=api();const uid=a?.getCurrentUserId?.();const token=typeof a?.accessToken==='function'?a.accessToken():a?.accessToken;return uid&&token?{key:String(uid)+':'+token,token}:null;};
+  const account=()=>{try{const a=api(),uid=a?.getCurrentUserId?.(),token=typeof a?.accessToken==='function'?a.accessToken():a?.accessToken,server=typeof a?.serverId==='function'?a.serverId():a?.serverId;
+    if(!uid||typeof token!=='string'||!token)return null;
+    const compact=x=>String(x||'').replace(/-/g,'').toLowerCase(),sid=compact(server),user=compact(uid);
+    const sharedKey=/^[a-f0-9]{32}$/.test(sid)&&/^[a-f0-9]{32}$/.test(user)?JSON.stringify([sid,user,token]):'';
+    return {key:JSON.stringify([String(server||''),String(uid),token]),sharedKey,token};
+  }catch{return null;}};
   const currentView=()=>viewFor(window.innerWidth,window.innerHeight);
-  let state=fresh(),session='',ready=false,loading=null,editor=null,style=null,lastView='',failedAt=0;
+  let state=fresh(),session='',generation=0,ready=false,loading=null,saving=null,editor=null,style=null,lastView='',lastCssKey='',failedAt=0;
+  const sessionCurrent=(key,serial)=>generation===serial&&session===key&&account()?.key===key;
   function styleNode(){if(!style){style=el('style');style.id='mf-appearance-rules';document.head.append(style);}return style;}
-  function apply(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('appearance.apply');try{const v=currentView();lastView=v;styleNode().textContent=Object.keys(CATS).map(c=>cssFor(v,c,settings(state,v,c))).concat(cssFor(v,'library',settings(state,v,'library'),false,true)).join('\n');window.dispatchEvent(new Event('misioflix-appearance-changed'));}finally{mfPerfEnd243?.();}}
+  function apply(){
+    const v=currentView(),active=state.templates.find(t=>t.id===state.active[v])?.views?.[v]||{};
+    // Only the active view's effective overrides affect the stylesheet.
+    const key=v+':'+canonical(active);lastView=v;
+    if(style&&lastCssKey===key)return;
+    const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('appearance.apply');
+    try{styleNode().textContent=Object.keys(CATS).map(c=>cssFor(v,c,settings(state,v,c))).concat(cssFor(v,'library',settings(state,v,'library'),false,true)).join('\n');lastCssKey=key;window.dispatchEvent(new Event('misioflix-appearance-changed'));}finally{mfPerfEnd243?.();}
+  }
   async function req(a,payload){const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);try{const r=await fetch('/MisioFlix/api/home/preferences',{method:payload?'POST':'GET',cache:'no-store',headers:{Authorization:`MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-appearance", Version="0.4.240", Token="${a.token.replace(/["\r\n]/g,'')}"`,...(payload?{'Content-Type':'application/json'}:{})},...(payload?{body:JSON.stringify(payload)}:{}),signal:controller.signal});if(!r.ok)throw Error('HTTP '+r.status);return await r.json();}finally{clearTimeout(timeout);}}
-  async function sync(force=false){const a=account(),key=a?.key||'';if(key!==session){editor?.close();session=key;state=fresh();ready=false;loading=null;failedAt=0;apply();}else if(lastView!==currentView())apply();if(!a||ready&&!force)return ready;if(loading)return loading;if(!force&&Date.now()-failedAt<10000)return false;const job=req(a).then(data=>{if(account()?.key!==key)return false;state=normalize(data.appearance);ready=true;apply();return true;}).catch(()=>{failedAt=Date.now();return false;}).finally(()=>{if(loading===job)loading=null;});loading=job;return job;}
-  async function save(next){const a=account();if(!a||a.key!==session)throw Error('Zmieniono profil');const payload=normalize(next);const data=await req(a,{action:'appearance',appearance:payload});if(account()?.key!==a.key)throw Error('Zmieniono profil');const verified=normalize(data.appearance);if(canonical(verified)!==canonical(payload))throw Error('Serwer nie potwierdził zapisu');state=verified;ready=true;apply();}
+  async function sync(force=false){
+    const a=account(),key=a?.key||'';
+    if(key!==session){
+      editor?.close();session=key;generation++;state=fresh();ready=false;loading=null;saving=null;failedAt=0;
+      apply();
+    }else if(lastView!==currentView())apply();
+    if(!a||ready&&!force)return ready;
+    if(!force&&document.hidden)return false;
+    const serial=generation;
+    // Do not open an editor from a read that raced a save on the same profile.
+    if(saving){try{await saving;}catch{}return sessionCurrent(key,serial)?sync(force):false;}
+    if(loading)return loading;
+    if(!force&&Date.now()-failedAt<10000)return false;
+    // Only appearance may join an already running Home read. Home is never
+    // delayed by this module; explicit editor refreshes always read directly.
+    const shared=!force&&a.sharedKey?window.MisioFlixPendingHomePreferences?.(a.sharedKey):null;
+    const current=()=>loading===job&&sessionCurrent(key,serial);
+    const read=shared?shared.catch(error=>{if(!current()||document.hidden)throw error;return req(a);}):req(a);
+    const job=read.then(data=>{
+      if(!current())return false;
+      state=normalize(data.appearance);ready=true;failedAt=0;apply();return true;
+    }).catch(()=>{if(current())failedAt=Date.now();return false;}).finally(()=>{if(loading===job)loading=null;});
+    loading=job;return job;
+  }
+  async function save(next){
+    const a=account(),serial=generation;
+    if(!a||!sessionCurrent(a.key,serial)||saving)throw Error('Zmieniono profil lub trwa zapis');
+    const payload=normalize(next);loading=null;
+    const job=req(a,{action:'appearance',appearance:payload}).then(data=>{
+      if(!sessionCurrent(a.key,serial)||saving!==job)throw Error('Zmieniono profil');
+      const verified=normalize(data.appearance);
+      if(canonical(verified)!==canonical(payload))throw Error('Serwer nie potwierdził zapisu');
+      state=verified;ready=true;failedAt=0;apply();
+    });
+    saving=job;try{await job;}finally{if(saving===job)saving=null;}
+  }
   function sampleData(i){const image=[...document.querySelectorAll('.mf-home-0412 .mf-home-cover')][i%2];return {title:i%2?'Przykładowy serial':'Przykładowe anime',type:'Series',anime:!(i%2),year:2024,seasons:2,episodes:24,userRating:8,malRating:9,memberCollectionCount:3,genres:['Akcja','Fantasy','Komedia','Dramat','Magia'],description:'Przykładowy opis produkcji. Zobacz, jak zmienia się tekst, wielkość oznaczeń oraz proporcje plakatu.',previewImage:image?.src,flags:i%2?{pl:'both',en:'audio'}:{pl:'audio',en:'subtitles'},roundState:i%2?'rewatching':'watched',pending:!(i%2),full:i%2?'1×':'2×',rewatch:i%2?'':'1↻'};}
   // Native Jellyfin owns the real card DOM. Use a read-only representative
   // skeleton, with the exact same overlay adapter as client.js, never fake IDs.
@@ -211,13 +258,13 @@
   async function open(){if(editor)return;const ok=await sync(true);if(editor)return;if(!ok){window.alert('Nie można odczytać personalizacji profilu. Spróbuj ponownie.');return;}const opener=document.activeElement;let working=clone(state),original=clone(state);const edits=history(10);let view=currentView(),cat='libraryRail',id=working.active[view],busy=false,dirty=false,opened='',gapPreview=true;const phoneOnly=view.startsWith('phone');
     const overlay=el('div','mf-ap-overlay');const dlg=el('section','mf-ap-dialog');dlg.setAttribute('role','dialog');dlg.setAttribute('aria-modal','true');dlg.setAttribute('aria-label','Personalizacja');overlay.append(dlg);document.body.append(overlay);
     const header=el('div','mf-ap-header'),title=el('strong','','Personalizacja'),status=el('small','mf-ap-status'),controls=el('div','mf-ap-top'),workspace=el('div','mf-ap-workspace'),preview=el('div','mf-ap-preview'),pane=el('div','mf-ap-settings'),footer=el('div','mf-ap-footer'),previewStyle=el('style');preview.id='mf-appearance-preview';preview.setAttribute('aria-label','Podgląd wyglądu');const previewTitle=el('div','mf-ap-preview-title','Podgląd • przykładowe dane'),previewGrid=el('div','mf-ap-preview-grid');let renderedCategory='';const previewFrame=el('div','mf-ap-preview-frame'),previewTools=window.MisioFlixAppearanceToolbar();previewTools.classList.add('mf-ap-preview-tools');previewTools.inert=true;const previewSizer=el('div','mf-ap-preview-sizer'),previewStack=el('div','mf-ap-preview-stack'),firstShelf=el('section','mf-ap-preview-shelf'),secondShelf=el('section','mf-ap-preview-shelf'),sampleHeading=el('h2','mf-ap-sample-heading'),secondHeading=el('h2','mf-ap-sample-heading'),secondGrid=el('div','mf-ap-preview-grid'),gapInfo=el('small','mf-ap-gap-info');const sampleHeader=el('div','mf-home-shelf-heading mf-home-shelf-history-heading mf-home-standard-heading'),secondHeader=sampleHeader.cloneNode();sampleHeader.append(sampleHeading,previewTools);secondHeader.append(secondHeading,previewTools.cloneNode(true));secondShelf.append(secondHeader,secondGrid);firstShelf.append(sampleHeader,previewGrid);previewStack.append(firstShelf,secondShelf);previewSizer.append(previewStack);previewFrame.append(previewSizer);preview.append(previewTitle,gapInfo,previewFrame,previewStyle);workspace.append(preview,pane);dlg.append(header,controls,workspace,status,footer);
-    let gesture=null,armed=null;
+    let gesture=null,armed=null,resizeObserver=null;
     const snapshot=()=>({working:clone(working),view,cat,id});
     function updateStatus(){dirty=canonical(normalize(working))!==canonical(normalize(original));const chosen=tpl()?.name||'Domyślne';status.textContent=dirty?'Niezapisane zmiany • '+chosen:'Aktywny: '+chosen;const u=footer.querySelector('[data-mf-undo]'),r=footer.querySelector('[data-mf-redo]');if(u)u.disabled=busy||!edits.canUndo;if(r)r.disabled=busy||!edits.canRedo;}
     function change(fn,group=null){if(busy)return false;disarmConfirm();const before=snapshot();fn();const after=snapshot();if(JSON.stringify(before)===JSON.stringify(after))return false;if(!group||gesture!==group)edits.record(before);gesture=group;updateStatus();return true;}
     function finishGesture(){gesture=null;}
     function restore(which){if(busy)return;disarmConfirm();finishGesture();const value=edits[which](snapshot());if(!value)return;working=value.working;view=value.view;cat=value.cat;id=value.id;render();}
-    function close(){if(busy)return;overlay.remove();document.removeEventListener('keydown',key);editor=null;opener?.focus?.();}
+    function close(){if(busy)return;resizeObserver?.disconnect();resizeObserver=null;overlay.remove();document.removeEventListener('keydown',key,true);editor=null;opener?.focus?.();}
     function disarmConfirm(){if(!armed)return;const {button:btn,label}=armed;armed=null;btn.textContent=label;updateStatus();}
     function confirmAction(trigger,btn,action,message){
       if(busy)return;
@@ -227,7 +274,7 @@
     function requestExit(trigger){const btn=trigger===overlay?footer.querySelector('[data-mf-exit]'):trigger;if(!btn)return;confirmAction(trigger,btn,close,dirty?'Na pewno wyjść? Niezapisane zmiany zostaną odrzucone.':'Na pewno wyjść z personalizacji?');}
     function confirmedButton(label,action,message){const btn=button(label,()=>confirmAction(btn,btn,action,message));return btn;}
     function cancelOnOther(e){if(!armed)return;const same=armed.trigger===overlay?e.target===overlay:armed.trigger.contains(e.target);if(!same)disarmConfirm();}
-    function key(e){if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();requestExit(footer.querySelector('[data-mf-exit]'));return;}if(armed&&!(e.target===armed.trigger&&['Enter',' ','Spacebar'].includes(e.key)))disarmConfirm();}
+    function key(e){if(!overlay.isConnected)return;if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();requestExit(footer.querySelector('[data-mf-exit]'));return;}if(armed&&!(e.target===armed.trigger&&['Enter',' ','Spacebar'].includes(e.key)))disarmConfirm();}
     document.addEventListener('keydown',key,true);editor={close:()=>{busy=false;close();}};
     const cross=button('✕',()=>requestExit(cross));cross.dataset.mfExitTrigger='1';header.append(title,cross);
     // Capture before the target handler, including taps on inactive controls,
@@ -307,9 +354,14 @@
       panel('Przywracanie domyślnych',p=>{p.append(button('Reset tej kategorii',()=>{change(()=>{if(tpl())delete tpl().views[view]?.[cat];});render();}),button('Reset ustawień tego widoku',()=>{change(()=>{if(tpl())delete tpl().views[view];});render();}),button('Użyj domyślnych dla tego widoku',()=>{change(()=>{id='default';activate(working,view,id);});render();}),button('Domyślne we wszystkich widokach',()=>{change(()=>{for(const v of Object.keys(VIEWS))activate(working,v,'default');id='default';});render();}));});
       const undo=button('Cofnij',()=>restore('undo')),redo=button('Ponów',()=>restore('redo')),saveButton=button('Zapisz',()=>void persist()),exitButton=button('Wyjdź',()=>requestExit(exitButton));undo.dataset.mfUndo='1';redo.dataset.mfRedo='1';saveButton.dataset.mfSave='1';exitButton.dataset.mfExit='1';footer.append(confirmedButton('Domyślne',()=>{change(()=>{if(tpl())delete tpl().views[view]?.[cat];});render();},'Na pewno przywrócić domyślne ustawienia tej kategorii?'),confirmedButton('Przywróć',restoreSaved,'Na pewno przywrócić ostatnio zapisane ustawienia?'),undo,redo,saveButton,exitButton);disarmConfirm();updateStatus();pane.scrollTop=y;refreshPreview();}
 
-    render();const ro=new ResizeObserver(entries=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('appearance.ResizeObserver.1',entries);try{if(!overlay.isConnected){ro.disconnect();return;}refreshPreview();}finally{mfPerfEnd243?.();}});ro.observe(preview);header.querySelector('button').focus();
+    render();resizeObserver=new ResizeObserver(entries=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('appearance.ResizeObserver.1',entries);try{if(!overlay.isConnected)return;refreshPreview();}finally{mfPerfEnd243?.();}});resizeObserver.observe(preview);header.querySelector('button').focus();
   }
   window.MisioFlixAppearance={open};
-  function start(){apply();void sync();window.addEventListener('resize',()=>{if(lastView!==currentView())apply();});window.addEventListener('hashchange',()=>{editor?.close();void sync();});window.addEventListener('pageshow',()=>void sync());setInterval(()=>void sync(),2500);}
+  function start(){
+    void sync();window.addEventListener('resize',()=>{if(lastView!==currentView())apply();});
+    window.addEventListener('hashchange',()=>{editor?.close();void sync();});window.addEventListener('pageshow',()=>void sync());
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)void sync();});
+    setInterval(()=>{if(!document.hidden)void sync();},2500);
+  }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
 })();

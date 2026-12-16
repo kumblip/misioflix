@@ -1,5 +1,12 @@
 # MisioFlix — zmiany
 
+## 0.4.296.0 — bezpieczna, lżejsza personalizacja
+
+- Jeden styl dla niezmienionych ustawień aktywnego widoku; bez przebudowy CSS po identycznym odczycie, edycji nieaktywnego szablonu lub przejściu między kontami o identycznym wyglądzie.
+- Ochrona odczytu i zapisu profilu przed starszymi odpowiedziami po zmianie serwera lub konta, również A/B/A. Brak cyklicznych prób odczytu w ukrytej karcie; aktualizacja po powrocie.
+- Personalizacja może dołączyć wyłącznie do już rozpoczętego, uwierzytelnionego GET preferencji Home w aktywnym montażu. Home nigdy nie czeka na personalizację, nie zmienia limitu czasu i nie korzysta z nowego cache; ręczne odczyty i zapisy pozostają niezależne.
+- Poprawiono usuwanie nasłuchu Escape oraz rozłączanie obserwatora podglądu po zamknięciu edytora. Zachowano wszystkie szablony, ustawienia, selektory CSS i reguły układu.
+
 ## 0.4.292.0 — mniej alokacji NAS
 
 - Wspólny bufor i writer JSON tylko na czas pojedynczego obliczania wersji katalogu lub MAL; identyczne SHA256 i format odpowiedzi, bez dodatkowego cache.
