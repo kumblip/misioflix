@@ -3778,14 +3778,25 @@ html.misioflix-skin .mf-ap-preview-grid .mf-home-card{box-shadow:none;pointer-ev
 html.misioflix-skin .mf-ap-preview-grid .mf-home-card-body{min-height:0;padding:5px;gap:3px}
 html.misioflix-skin .mf-ap-settings{overflow-y:auto;min-width:0;min-height:0;overscroll-behavior:contain;display:flex;flex-direction:column;gap:5px;scrollbar-width:thin;padding-right:3px}
 html.misioflix-skin .mf-ap-panel{border:1px solid #684b62;border-radius:7px;background:#302133;flex:0 0 auto;min-width:0}
-html.misioflix-skin .mf-ap-panel summary{cursor:pointer;padding:7px 8px;font-size:12px;font-weight:600;user-select:none}
-html.misioflix-skin .mf-ap-panel-inner{padding:3px 7px 7px;display:grid;gap:6px;min-width:0}
-html.misioflix-skin .mf-ap-slider{display:grid;grid-template-columns:minmax(0,1fr) minmax(55px,1fr) 34px 26px;gap:4px;align-items:center;font-size:11px;min-width:0}
-html.misioflix-skin .mf-ap-slider input{width:100%;min-width:0;accent-color:#c891b9;margin:0;height:22px;touch-action:pan-y}
-html.misioflix-skin .mf-ap-slider output{text-align:right;font-variant-numeric:tabular-nums}
-html.misioflix-skin .mf-ap-marker{display:grid;grid-template-columns:minmax(100px,1fr) minmax(0,1.3fr);gap:4px;align-items:center}
-html.misioflix-skin .mf-ap-marker .mf-ap-slider{grid-template-columns:minmax(40px,1fr) 34px 26px}
-html.misioflix-skin .mf-ap-marker .mf-ap-slider>span:first-child{display:none}
+html.misioflix-skin .mf-ap-panel summary{cursor:pointer;padding:8px;font-size:13px;font-weight:600;user-select:none;overflow-wrap:anywhere}
+html.misioflix-skin .mf-ap-panel-inner{padding:3px 8px 8px;display:grid;gap:4px;min-width:0}
+html.misioflix-skin .mf-ap-setting{padding:5px 0;min-width:0}
+html.misioflix-skin .mf-ap-panel-inner > .mf-ap-setting + .mf-ap-setting{border-top:1px solid rgba(220,177,208,.20);padding-top:8px}
+html.misioflix-skin .mf-ap-slider{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;min-width:0;font-size:12px}
+html.misioflix-skin .mf-ap-slider-head,html.misioflix-skin .mf-ap-slider-main{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+html.misioflix-skin .mf-ap-slider-head{justify-content:space-between}
+html.misioflix-skin .mf-ap-slider-main{flex:1 1 auto}
+html.misioflix-skin .mf-ap-slider-name{font-weight:550;overflow-wrap:anywhere;min-width:0}
+html.misioflix-skin .mf-ap-slider-tools{display:flex;align-items:center;gap:5px;flex:0 0 auto;margin-inline-start:auto}
+html.misioflix-skin .mf-ap-slider output{text-align:right;font-variant-numeric:tabular-nums;min-width:3.3em}
+html.misioflix-skin .mf-ap-slider input{display:block;width:100%;min-width:0;box-sizing:border-box;accent-color:#c891b9;margin:0;height:30px;touch-action:pan-y}
+html.misioflix-skin .mf-ap-slider-main .mf-ap-field{flex:0 1 auto;flex-wrap:wrap;gap:4px;font-size:12px}
+html.misioflix-skin .mf-ap-slider-main .mf-ap-select{flex:0 1 auto;min-width:46px}
+html.misioflix-skin .mf-ap-choice{display:grid;gap:5px}
+html.misioflix-skin .mf-ap-settings .mf-ap-field{font-size:12px}
+html.misioflix-skin .mf-ap-dialog .mf-ap-settings .mf-home-button{font-size:12px;line-height:1.3;min-height:32px;padding:4px 8px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+html.misioflix-skin .mf-ap-settings .mf-ap-select{min-height:32px;font-size:12px}
+html.misioflix-skin .mf-ap-settings :is(input,select,button,summary):focus-visible{outline:2px solid #f4c5df;outline-offset:1px}
 html.misioflix-skin .mf-ap-on{background:#31553e!important;border-color:#71bd8b!important}
 html.misioflix-skin .mf-ap-footer{justify-content:flex-end}
 html.misioflix-skin .mf-ap-footer button:last-child{background:#31553e;border-color:#71bd8b;font-weight:bold}

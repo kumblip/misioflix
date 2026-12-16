@@ -25,7 +25,7 @@ with sync_playwright() as p:
   assert native.locator('.mf-native-stats').inner_text()==page.locator('#live .mf-native-stats').inner_text()
   ratio=grid.locator('.cardScalable').first.evaluate('e=>{const r=e.getBoundingClientRect();return r.height/r.width}')
   assert abs(ratio-1.5)<.06,(w,ratio)
-  page.locator('summary').get_by_text('Oznaczenia i liczniki',exact=True).click()
+  page.locator('summary').get_by_text('Oznaczenia i liczniki na plakatach',exact=True).click()
   slider=page.get_by_role('slider',name='Wielkość liczników',exact=True)
   slider.evaluate('(e)=>{e.value=137;e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}))}')
   assert native.locator('.mf-native-stat-season').evaluate('e=>getComputedStyle(e).zoom')=='1.37'
@@ -33,7 +33,7 @@ with sync_playwright() as p:
   page.get_by_role('button',name='Moja ocena MAL',exact=True).click()
   assert grid.locator('.mf-native-stat[title="Moja ocena MAL"]').first.evaluate('e=>getComputedStyle(e).display')=='none'
   assert native.locator('.mf-native-stat[title="Moja ocena Jellyfin"]').evaluate('e=>getComputedStyle(e).display')!='none'
-  category.select_option('libraryPopup');page.locator('summary').get_by_text('Wygląd popoutu',exact=True).click()
+  category.select_option('libraryPopup');page.locator('summary').get_by_text('Okno popoutu — rozmiar i tło',exact=True).click()
   stack=page.locator('.mf-ap-preview-stack');before=stack.evaluate('e=>e.getBoundingClientRect().width');frame=page.locator('.mf-ap-preview-frame');frameBefore=frame.evaluate('e=>e.getBoundingClientRect().width')
   page.get_by_role('slider',name='Szerokość okna',exact=True).evaluate('(e)=>{e.value=75;e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}))}')
   after=stack.evaluate('e=>e.getBoundingClientRect().width');assert .72<after/before<.78,(w,before,after)

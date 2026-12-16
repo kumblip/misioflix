@@ -58,7 +58,20 @@ with sync_playwright() as p:
   for name in ['theme.css','language-flags.css']:page.add_style_tag(path=str(WEB/name))
   page.evaluate('''() => {window.ApiClient={getCurrentUserId:()=> 'a'.repeat(32),accessToken:()=> 'token'};window.saved=null;window.fetch=async (url,opts)=>{if(opts.method==='POST')window.saved=JSON.parse(opts.body).appearance;return {ok:true,json:async()=>({appearance:window.saved})}};}''')
   page.add_script_tag(path=str(WEB/'marks.js'));page.add_script_tag(content=home);page.add_script_tag(path=str(WEB/'appearance.js'));page.evaluate('window.MisioFlixAppearance.open()');page.wait_for_selector('.mf-ap-dialog')
-  page.locator('summary').get_by_text('Orientacja i wielkość',exact=True).click()
+  page.locator('summary').get_by_text('Kafelki — rozmiar i orientacja',exact=True).click()
+  slider=page.get_by_role('slider',name='Wielkość kafelka',exact=True)
+  # Full-width sliders, with the value and reset in the header, not beside the range.
+  def check_range_layout(slider):
+   rect=slider.evaluate("""e=>{const r=e.getBoundingClientRect(),p=e.closest('.mf-ap-slider'),b=p.getBoundingClientRect(),h=p.querySelector('.mf-ap-slider-head').getBoundingClientRect();return {width:r.width,container:b.width,top:r.top,headBottom:h.bottom}}""")
+   assert abs(rect['width']-rect['container'])<2 and rect['top']>=rect['headBottom'],(v,rect)
+  check_range_layout(slider)
+  page.locator('summary').get_by_text('Tytuł, opis i nagłówki',exact=True).click()
+  for name,label in [('Tytuł','tytułu'),('Opis','opisu')]:
+   marker=page.locator('.mf-ap-marker').filter(has=page.get_by_role('button',name=name,exact=True))
+   assert marker.locator('.mf-ap-slider-head').get_by_role('combobox',name='Liczba linii '+label).count()==1
+   check_range_layout(marker.get_by_role('slider'))
+  assert page.locator('details[open] .mf-ap-setting').nth(1).evaluate("e=>getComputedStyle(e).borderTopWidth")=='1px'
+  page.locator('summary').get_by_text('Kafelki — rozmiar i orientacja',exact=True).click()
   slider=page.get_by_role('slider',name='Wielkość kafelka',exact=True)
   def width():return page.locator('.mf-ap-preview-grid .mf-home-card').first.evaluate('e=>e.getBoundingClientRect().width')
   def resize(value):slider.evaluate('(e,v)=>{e.value=v;e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}))}',value)

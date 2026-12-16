@@ -68,7 +68,7 @@ with sync_playwright() as p:
   # Actual appearance editor + same real toolbar in both scopes. Normalize only the fitting zoom of the preview frame.
   page.evaluate('MisioFlixAppearance.open()');page.wait_for_selector('.mf-ap-dialog');cat=page.locator('.mf-ap-top select').nth(1)
   for kind,category in [('library','libraryRail'),('proposal','proposalRail')]:
-   cat.select_option(category);page.locator('.mf-ap-panel>summary').get_by_text('Przyciski',exact=True).click() if not page.get_by_role('slider',name='Wielkość sortowania i strzałek').is_visible() else None
+   cat.select_option(category);page.locator('.mf-ap-panel>summary').get_by_text('Przyciski na kafelkach i nawigacja karuzel',exact=True).click() if not page.get_by_role('slider',name='Wielkość sortowania i strzałek').is_visible() else None
    slider=page.get_by_role('slider',name='Wielkość sortowania i strzałek',exact=True)
    for scale in [100,73,95,137]:
     slider.evaluate('(e,v)=>{e.value=v;e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}))}',scale)

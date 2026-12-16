@@ -1,5 +1,11 @@
 # MisioFlix — zmiany
 
+## 0.4.299.0 — czytelniejsza personalizacja
+
+- Nazwa, wartość i reset regulacji w nagłówku, suwak na pełnej szerokości poniżej. Cienkie separatory między regulacjami, większe pola dotykowe i widoczny fokus klawiatury.
+- Liczba linii obok przełączników Tytuł i Opis, liczba gatunków obok przełącznika Gatunki. Szczegółowe nazwy paneli i regulacji; zachowane działanie podglądu odstępów między karuzelami.
+- Wyłącznie edytor: bez zmian ustawień profilu, renderowania strony głównej, zapisu, API, cache i mechanizmu nakładania personalizacji.
+
 ## 0.4.298.0 — stabilna szerokość przełączników Home
 
 - Audio, Napisy, Status oraz Propozycje/Biblioteki rezerwują szerokość najszerszej etykiety, niezależnie od aktualnego stanu, na wszystkich urządzeniach. Zachowany układ zawijania i kompaktowy wariant bez graficznego toru na telefonie, również w podglądzie personalizacji.
