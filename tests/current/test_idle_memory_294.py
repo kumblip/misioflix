@@ -31,4 +31,9 @@ class IdleMemory294(unittest.TestCase):
   ui=(R/'Web/configPage.html').read_text()
   self.assertIn('Zleć porządkowanie przy bezczynności',ui)
   self.assertIn('AutoTrimIdleMemory=selected',ui)
+  request=ui.split("const memoryMaintenance=",1)[1].split("function show(data)",1)[0]
+  self.assertIn("Authorization:'MediaBrowser",request)
+  self.assertIn('Token="',request)
+  self.assertIn('fetch(url,{method,headers,cache:',request)
+  self.assertNotIn("'X-Emby-Token':token",request)
   self.assertIn('AutoTrimIdleMemory { get; set; } = true;', (R/'Configuration/PluginConfiguration.cs').read_text())

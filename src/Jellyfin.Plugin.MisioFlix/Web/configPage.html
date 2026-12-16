@@ -299,8 +299,10 @@
     const token=typeof ApiClient?.accessToken==='function'?ApiClient.accessToken():ApiClient?.accessToken;
     if(!token)throw Error('Brak aktywnego tokenu Jellyfin.');
     const url=typeof ApiClient?.getUrl==='function'?ApiClient.getUrl(path):'/'+path;
-    const r=await fetch(url,{method,headers:{'X-Emby-Token':token},cache:'no-store'});
-    if(!r.ok)throw Error('HTTP '+r.status);return await r.json();
+    const headers={Authorization:'MediaBrowser Client="MisioFlix", Device="Jellyfin Web", DeviceId="misioflix-memory-maintenance", Version="1", Token="'+String(token).replace(/["\r\n]/g,'')+'"'};
+    const r=await fetch(url,{method,headers,cache:'no-store'});
+    if(!r.ok)throw Error('HTTP '+r.status+(r.status===401||r.status===403?' — wymagane uprawnienia administratora':''));
+    return await r.json();
    }
    function show(data){
     auto.checked=(data.automatic??data.Automatic)!==false;
