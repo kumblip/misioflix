@@ -8,7 +8,7 @@ const root=path.join(__dirname,'../..');
 const source=fs.readFileSync(path.join(root,'src/Jellyfin.Plugin.MisioFlix/Web/home.js'),'utf8');
 const css=fs.readFileSync(path.join(root,'src/Jellyfin.Plugin.MisioFlix/Web/theme.css'),'utf8');
 const start=source.indexOf('  function homeContentModeToggle(){');
-const end=source.indexOf('  // v0.4.108: this filter',start);
+const end=source.indexOf('  function recommendationAnimeToggle(){',start);
 assert(start>=0&&end>start,'test uses the new actual Home toggle');
 const mount=source.slice(source.indexOf('  function mount(host){'),source.indexOf('  function unmountHome(){'));
 assert(mount.indexOf('homeRoot.appendChild(resumeShelf())')<mount.indexOf('homeContentModeToggle()'));
