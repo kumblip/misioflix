@@ -1,5 +1,10 @@
 # MisioFlix — zmiany
 
+## 0.4.287.0 — lżejszy zwykły odczyt katalogu startowego
+
+- Przy trafieniu w prywatny snapshot pierwsze otwarcie Home pobiera autoryzowane techniczne wiersze bez agregowania UserData dla całej biblioteki. Karty i filtry nadal odczytują bieżący stan osobisty; pełna walidacja/delta i odczyt awaryjny zachowują dotychczasowe dane osobiste.
+- Rozróżnienie technicznych i osobistych odczytów profilu oraz powodów odrzucenia zachowanego katalogu klienta. Bez zmian katalogu dyskowego, NFO i zasad dostępu.
+
 ## 0.4.286.0 — optymalizacja zwykłego startu i powrotu na Home
 
 - Mniej wywołań stronicowanego API przy aktualnej weryfikacji dostępu i prywatnym katalogu startowym (800 zamiast 400).

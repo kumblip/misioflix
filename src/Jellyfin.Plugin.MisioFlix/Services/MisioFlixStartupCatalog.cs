@@ -86,16 +86,17 @@ public sealed partial class MisioFlixCatalogService
     }
 
     private object StartupCatalogPacket(string userId, StartupCatalogRow[] rows, GenreSets genres, string languageRevision,
-        Dictionary<Guid,DateTimeOffset>? watchlist, bool snapshot, Dictionary<string,string>? known, int knownMalAccount, Dictionary<int,string>? knownMal)
+        Dictionary<Guid,DateTimeOffset>? watchlist, bool snapshot, Dictionary<string,string>? known, int knownMalAccount, Dictionary<int,string>? knownMal,
+        bool personalIncluded = true)
     {
         var profile = Guid.Parse(userId).ToString("N");
         var versions = StartupCatalogStore.Versions(rows);
         var mal = StartupMal(userId, knownMalAccount, knownMal);
-        if (known is null) return new { profile, items = rows, genres, languageRevision, watchlist, versions, snapshot, mal };
+        if (known is null) return new { profile, items = rows, genres, languageRevision, watchlist, versions, snapshot, personalIncluded, mal };
         var changed = rows.Where(row => !known.TryGetValue(row.id, out var hash) || hash != versions[row.id]).ToArray();
         var removed = known.Keys.Where(id => !versions.ContainsKey(id)).ToArray();
         return new { profile, unchanged = changed.Length == 0 && removed.Length == 0, count = rows.Length, changed, removed,
-            versions = changed.ToDictionary(row => row.id, row => versions[row.id]), genres, languageRevision, watchlist, snapshot, mal };
+            versions = changed.ToDictionary(row => row.id, row => versions[row.id]), genres, languageRevision, watchlist, snapshot, personalIncluded, mal };
     }
 
     // A view-bound, fresh access check without NFO, history, fingerprints,
@@ -233,7 +234,7 @@ public sealed partial class MisioFlixCatalogService
     }
 
     public async Task<object> ReadStartupCatalogAsync(HttpRequest caller, CancellationToken cancel,
-        Dictionary<string,string>? known = null, int knownMalAccount = 0, Dictionary<int,string>? knownMal = null)
+        Dictionary<string,string>? known = null, int knownMalAccount = 0, Dictionary<int,string>? knownMal = null, bool technicalOnly = false)
     {
         var (origin, auth, userId) = await AuthenticatedUserAsync(caller, cancel).ConfigureAwait(false);
         var startupMeasure = MisioFlixDiagnostics.Begin("startupProfileRead");
@@ -249,9 +250,12 @@ public sealed partial class MisioFlixCatalogService
             {
                 // Fresh user-scoped traversal, no metadata/NFO/membership reconstruction.
                 // IDs and types alone are not persisted permission decisions.
-                // The same fresh traversal also verifies personal native state;
-                // never return a saved score/progress if the current read lacks it.
-                var storedById = stored.Rows.ToDictionary(row => Guid.Parse(row.id));
+                // Initial Home only needs the technical pool. Its live cards and
+                // status filters read personal state independently. Explicit opt-in
+                // may omit UserData; legacy and delta callers still get current state.
+                var includePersonal = !technicalOnly || known is not null;
+                var storedById = includePersonal ? stored.Rows.ToDictionary(row => Guid.Parse(row.id)) : null;
+                var nativeFields = includePersonal ? "ParentId,RecursiveItemCount&EnableUserData=true" : "ParentId&EnableUserData=false";
                 var profile = Guid.Parse(userId);
                 var authorized = new Dictionary<Guid,(string Type,string Parent,StartupPersonalState? Personal)>();
                 var start = 0;
@@ -260,7 +264,7 @@ public sealed partial class MisioFlixCatalogService
                 {
                     cancel.ThrowIfCancellationRequested();
                     var pageStarted = startupMeasure.HasValue ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-                    using var doc = await GetJsonAsync(origin, $"Items?UserId={Uri.EscapeDataString(userId)}&Recursive=true&IncludeItemTypes=Movie,Series,Season&Fields=ParentId,RecursiveItemCount&EnableUserData=true&EnableImages=false&EnableTotalRecordCount=false&SortBy=SortName&SortOrder=Ascending&StartIndex={start}&Limit={WarmCatalogPageSize}", auth, cancel).ConfigureAwait(false);
+                    using var doc = await GetJsonAsync(origin, $"Items?UserId={Uri.EscapeDataString(userId)}&Recursive=true&IncludeItemTypes=Movie,Series,Season&Fields={nativeFields}&EnableImages=false&EnableTotalRecordCount=false&SortBy=SortName&SortOrder=Ascending&StartIndex={start}&Limit={WarmCatalogPageSize}", auth, cancel).ConfigureAwait(false);
                     if (startupMeasure.HasValue) { profilePages++; profileQueryMs += System.Diagnostics.Stopwatch.GetElapsedTime(pageStarted).TotalMilliseconds; }
                     var items = Get(doc.RootElement, "Items");
                     if (items.ValueKind != JsonValueKind.Array) throw new HttpRequestException("Invalid authorized catalog");
@@ -271,7 +275,7 @@ public sealed partial class MisioFlixCatalogService
                         if (!Guid.TryParse(Text(Get(item, "Id")), out var id) || authorized.ContainsKey(id)) continue;
                         var type = Text(Get(item, "Type"));
                         StartupPersonalState? personal = null;
-                        if (storedById.TryGetValue(id, out var saved) && type == saved.type)
+                        if (includePersonal && storedById!.TryGetValue(id, out var saved) && type == saved.type)
                             personal = ReadStartupNative(item, saved.anime);
                         authorized.Add(id, (type, NormalizeCatalogGuid(Get(item,"SeriesId"),Get(item,"ParentId")), personal));
                     }
@@ -281,7 +285,8 @@ public sealed partial class MisioFlixCatalogService
                 if (startupMeasure is long queryGen)
                 {
                     MisioFlixDiagnostics.Complete("startupProfileQuery", queryGen, profileQueryMs, false);
-                    MisioFlixDiagnostics.CountWork(queryGen, ("startupProfilePages", profilePages), ("startupProfileAuthorizedRows", authorized.Count));
+                    MisioFlixDiagnostics.CountWork(queryGen, ("startupProfilePages", profilePages), ("startupProfileAuthorizedRows", authorized.Count),
+                        ("startupProfileTechnicalReads", includePersonal ? 0 : 1), ("startupProfilePersonalReads", includePersonal ? 1 : 0));
                 }
                 var allowedViews = allowed.Select(x => Guid.Parse(x.id)).ToHashSet();
                 var rows = stored.Rows.Where(row => authorized.TryGetValue(Guid.Parse(row.id), out var item) && item.Type == row.type &&
@@ -289,12 +294,12 @@ public sealed partial class MisioFlixCatalogService
                     (row.type != "Season" || (Guid.TryParse(row.parent_series_id, out var parent) && Guid.TryParse(item.Parent, out var currentParent) && parent == currentParent && authorized.ContainsKey(parent)))).Select(row => row with { personal = authorized[Guid.Parse(row.id)].Personal }).ToArray();
                 if (revision == _languageIndex.Revision && stored.Views == StartupViews(allowed))
                 {
-                    rows = AttachStartupHistory(profile,rows);
+                    if (includePersonal) rows = AttachStartupHistory(profile,rows);
                     var roots = authorized.Where(x => x.Value.Type is "Movie" or "Series").Select(x => x.Key).ToHashSet();
                     var watchlist = _history.ReadWatchlist(Guid.Parse(userId)).Where(x => roots.Contains(x.Key)).ToDictionary(x => x.Key, x => x.Value);
                     if (startupMeasure is long profileHitGen)
                         MisioFlixDiagnostics.CountWork(profileHitGen, ("startupProfileHits", 1), ("startupProfileRows", rows.Length));
-                    return StartupCatalogPacket(userId, rows, StartupGenres(rows), revision, watchlist, true, known, knownMalAccount, knownMal);
+                    return StartupCatalogPacket(userId, rows, StartupGenres(rows), revision, watchlist, true, known, knownMalAccount, knownMal, personalIncluded: includePersonal);
                 }
             }
         }

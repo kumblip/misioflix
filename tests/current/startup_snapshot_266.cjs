@@ -67,3 +67,12 @@ test('season personal change invalidates only its root',()=>{
  const change={...a,personal:{...personal,round:3}};const next=c.mergeStartupCatalog(base,{changed:[change],versions:{[a.id]:h('c')},removed:[],count:2});
  const affected=c.startupPersonalChanges(base,next,[change]);assert.equal(affected.size,1);assert.equal(affected.get(id(7)).type,'Series');assert.equal(affected.get(id(7)).watch,true);
 });
+
+test('technical-only initial baseline stays unknown, full personal delta is accepted and invalidates affected cards',()=>{
+ const c=context(),a={...row(1),personal:null},b={...row(2),personal:null},base=c.startupVersionMap([a,b],{[a.id]:h('a'),[b.id]:h('b')});
+ assert.equal(base.get(a.id).technical.personal,undefined);assert.equal(base.get(a.id).row.personal,null);
+ const changed={...a,personal},next=c.mergeStartupCatalog(base,{changed:[changed],versions:{[a.id]:h('c')},removed:[],count:2});
+ assert.equal(next.get(a.id).technical,base.get(a.id).technical);
+ assert.equal(next.get(a.id).row.personal.rating,8);assert.equal(base.get(a.id).row.personal,null);
+ assert.equal(c.startupPersonalChanges(base,next,[changed]).get(a.id).watch,true);
+});

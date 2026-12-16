@@ -47,3 +47,18 @@ class SharedHomeFinal(unittest.TestCase):
     self.assertIn(term,b)
   for key in ('startupAccessQuery','startupProfileQuery','startupAccessPages','startupProfilePages','sharedHomeNfo','sharedNfoCompactHits','sharedNfoXmlReads'):
    self.assertIn(key,D)
+ def test_technical_startup_omits_personal_only_when_explicit_and_saved(self):
+  b=S.split('public async Task<object> ReadStartupCatalogAsync',1)[1].split('public async Task<object> RefreshStartupMalAsync',1)[0]
+  for term in ('bool technicalOnly = false','if (stored is not null)','var includePersonal = !technicalOnly || known is not null','ParentId&EnableUserData=false','ParentId,RecursiveItemCount&EnableUserData=true','if (includePersonal && storedById!','personal = authorized[Guid.Parse(row.id)].Personal','if (includePersonal) rows = AttachStartupHistory','personalIncluded: includePersonal','fresh.StartupProfile'):
+   self.assertIn(term,b)
+  for term in ('AuthenticatedUserAsync','GetHomeLibrariesAsync','authorized.TryGetValue','allowedViews.Contains(view)','parent == currentParent','revision == _languageIndex.Revision'):
+   self.assertIn(term,b)
+  self.assertIn('light:true, includeWatchlist:true, includeStartupPersonal:true',b)
+  A=(ROOT/'Controllers/MisioFlixController.cs').read_text()
+  H=(ROOT/'Web/home.js').read_text()
+  self.assertIn('[FromQuery] bool technicalOnly = false',A)
+  self.assertIn('technicalOnly: technicalOnly',A)
+  self.assertIn("request('/catalog/startup?technicalOnly=true','GET'",H)
+  self.assertIn('startupRestoreAccepted++',H)
+  self.assertIn('startupProfileTechnicalReads',D)
+  self.assertIn('startupProfilePersonalReads',D)

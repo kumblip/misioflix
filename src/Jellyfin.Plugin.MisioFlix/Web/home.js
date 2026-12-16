@@ -14,7 +14,7 @@
   const RANDOM_LIMIT = 5;
   // Adaptive speculation only: never change the visible render window, card
   // styling, priority reads or the bilateral minimum data buffer.
-  const adaptiveMetrics={longTasks:0,slowPaints:0,slowReads:0,dataConstrained:0,posterDeferred:0,warmupDeferred:0,startupSyncDeferred:0,startupSyncSkipped:0,longFrames:0,railConstrained:0,railResumed:0,cpuHoldActivations:0,cpuHoldExtendedMs:0,posterSrcAssignments:0,posterPoolInvalidated:0};
+  const adaptiveMetrics={longTasks:0,slowPaints:0,slowReads:0,dataConstrained:0,posterDeferred:0,warmupDeferred:0,startupSyncDeferred:0,startupSyncSkipped:0,startupRestoreAttempts:0,startupRestoreAccepted:0,startupRestoreNoBaseline:0,startupRestoreDenied:0,startupRestoreRevisionMismatch:0,startupRestoreMalMismatch:0,startupRestoreRegistryMismatch:0,startupRetainedSaved:0,startupRetainedOversize:0,startupTechnicalPackets:0,longFrames:0,railConstrained:0,railResumed:0,cpuHoldActivations:0,cpuHoldExtendedMs:0,posterSrcAssignments:0,posterPoolInvalidated:0};
   let adaptiveCpuUntil=0,adaptiveNetUntil=0,adaptiveLastLong=-Infinity,adaptiveObserver=null,adaptiveFrameObserver=null;
   function extendCpuHold(now,ms){const before=Math.max(now,adaptiveCpuUntil),until=Math.max(before,now+ms);if(until>before){if(adaptiveCpuUntil<=now)adaptiveMetrics.cpuHoldActivations++;adaptiveMetrics.cpuHoldExtendedMs+=until-before;adaptiveCpuUntil=until;}}
   function adaptiveNoteCpu(duration,kind='longtask'){
@@ -617,7 +617,7 @@
     const sameRequestSession=()=>requestToken===currentToken()&&diagOwner===owner&&requestIdentity===registryIdentity();
     if(diagOwner!==requestToken)throw Error('Zmieniono sesję Jellyfin');
     const adaptiveStarted=performance.now();
-    const diagEnd = (['/catalog','/catalog/sync'].includes(path.split('?')[0])||path==='/catalog/startup'||path==='/catalog/startup/validate') ? globalThis.window?.MisioFlixDiagnosticSession?.start('catalog','unknown') : null;
+    const diagEnd = (['/catalog','/catalog/sync','/catalog/startup','/catalog/startup/validate'].includes(path.split('?')[0])) ? globalThis.window?.MisioFlixDiagnosticSession?.start('catalog','unknown') : null;
     const control = new AbortController();
     const timeout = window.setTimeout(() => control.abort(), timeoutMs);
     const cancel=()=>control.abort();
@@ -5287,10 +5287,12 @@
         const mutation=startupSyncMutation;
         let raw;
         if(previous){
+          adaptiveMetrics.startupRestoreAttempts++;
           const pendingAccess=currentHomeAccess(serial,previous);
           const access=await (pendingAccess||verifyStartupAccess(previous,identity,job.controller.signal));
           if(startupCatalogJob!==job||identity!==registryIdentity()||!isCurrent(serial)||scope!==catalogFullKey('proposals'))throw Error('Zmieniono sesję Jellyfin');
           if(access?.allowed===true&&access.languageRevision===previous.data.languageRevision&&access.malAccount===previous.malAccount&&accessMatchesRegistry(access,ownRegistryCurrent()?.rows)){
+            adaptiveMetrics.startupRestoreAccepted++;
             job.rows=previous.rows;job.data=previous.data;job.profileBound=true;job.accessRestored=true;job.validated=true;job.validatedAt=Date.now();job.fullAt=previous.fullAt||0;job.syncAt=previous.syncAt||0;job.checkedMutation=previous.checkedMutation;
             job.recheck=!!access.newRoots||!job.fullAt||Date.now()-job.fullAt>=STARTUP_RECHECK_MS||job.checkedMutation!==startupSyncMutation;
             catalogCache.set(scope,Promise.resolve(job.data));retainedStartup=null;
@@ -5299,12 +5301,20 @@
             if(startupMountComplete===serial)setTimeout(()=>{if(startupCatalogJob===job)scheduleStartupSync(serial);},0);
             return job.data;
           }
+          if(access?.allowed!==true)adaptiveMetrics.startupRestoreDenied++;
+          else if(access.languageRevision!==previous.data.languageRevision)adaptiveMetrics.startupRestoreRevisionMismatch++;
+          else if(access.malAccount!==previous.malAccount)adaptiveMetrics.startupRestoreMalMismatch++;
+          else adaptiveMetrics.startupRestoreRegistryMismatch++;
           try{raw=await request('/catalog/startup/validate','POST',{known:Object.fromEntries([...previous.rows].map(([id,value])=>[id,value.hash])),recheckCatalog:false,knownMalAccount:job.malAccount,knownMal:job.malVersions},90000,job.controller.signal);}
           catch(error){if(!/^HTTP (400|404|405|413)$/.test(error.message))throw error;raw=await request('/catalog/startup','GET',undefined,90000,job.controller.signal);}
-        }else raw=await request('/catalog/startup','GET',undefined,90000,job.controller.signal);
+        }else{
+          adaptiveMetrics.startupRestoreNoBaseline++;
+          raw=await request('/catalog/startup?technicalOnly=true','GET',undefined,90000,job.controller.signal);
+        }
         if(startupCatalogJob!==job||identity!==registryIdentity()||!isCurrent(serial)||scope!==catalogFullKey('proposals'))throw Error('Zmieniono sesję Jellyfin');
         if(!startupProfileMatches(raw,currentUserId(),!!previous))throw Error('Nieprawidłowy profil katalogu startowego');
         job.profileBound=raw.profile!==undefined;
+        if(raw.personalIncluded===false)adaptiveMetrics.startupTechnicalPackets++;
         if(previous&&Array.isArray(raw.changed)&&raw.unchanged===true&&(raw.count!==previous.rows.size||raw.changed.length||!Array.isArray(raw.removed)||raw.removed.length))throw Error('Niepełna walidacja katalogu');
         job.rows=previous&&Array.isArray(raw.changed)?mergeStartupCatalog(previous.rows,raw):startupVersionMap(raw.items,raw.versions);
         job.recheck=raw.snapshot===true;job.fullAt=job.recheck?0:Date.now();job.checkedMutation=mutation;
@@ -5466,7 +5476,11 @@
   function cancelStartupSync(preserve=false){
     const job=startupCatalogJob;startupCatalogJob=null;
     if(job){clearTimeout(job.timer);job.controller.abort();}
-    if(preserve&&retainableStartup(job,registryIdentity(),catalogFullKey('proposals'))&&2*JSON.stringify([...job.rows.values()].map(x=>x.row)).length+job.rows.size*512<=STARTUP_MEMORY_BYTES){
+    const retainable=preserve&&retainableStartup(job,registryIdentity(),catalogFullKey('proposals'));
+    const withinBudget=retainable&&2*JSON.stringify([...job.rows.values()].map(x=>x.row)).length+job.rows.size*512<=STARTUP_MEMORY_BYTES;
+    if(retainable&&!withinBudget)adaptiveMetrics.startupRetainedOversize++;
+    if(withinBudget){
+      adaptiveMetrics.startupRetainedSaved++;
       rememberHomeOrder(job);retainedStartup={identity:job.identity,scope:job.scope,rows:job.rows,data:job.data,validatedAt:job.validatedAt,retainedAt:Date.now(),profileBound:job.profileBound,malVersions:job.malVersions,malAccount:job.malAccount,fullAt:job.fullAt||0,syncAt:job.syncAt||0,checkedMutation:job.checkedMutation};
       retireRecommendationReads();
     }else if(!preserve){clearRetainedHome();clearRecommendationCardCache();}

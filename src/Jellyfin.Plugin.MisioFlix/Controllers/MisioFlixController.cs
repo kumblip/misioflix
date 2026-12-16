@@ -672,11 +672,11 @@ public sealed class MisioFlixController : ControllerBase
     [HttpGet("api/catalog/startup")]
     [Authorize]
     [MisioFlixMeasure("catalog")]
-    public async Task<IActionResult> StartupCatalog(CancellationToken cancel)
+    public async Task<IActionResult> StartupCatalog(CancellationToken cancel, [FromQuery] bool technicalOnly = false)
     {
         if (Plugin.Instance?.Configuration.Enabled != true) return NotFound();
         Response.Headers.CacheControl = "private, no-store";
-        try { return Ok(await _catalog.ReadStartupCatalogAsync(Request, cancel).ConfigureAwait(false)); }
+        try { return Ok(await _catalog.ReadStartupCatalogAsync(Request, cancel, technicalOnly: technicalOnly).ConfigureAwait(false)); }
         catch (UnauthorizedAccessException) { return Unauthorized(); }
         catch (HttpRequestException) { return StatusCode(502); }
     }
