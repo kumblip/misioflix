@@ -24,6 +24,7 @@ try {
  CombinedCatalogFixtures.Verify();
  TechnicalIndexFixtures.Verify(dir);
  StartupCatalogFixtures.Verify(dir);
+ MisioFlixCatalogService.VerifyHomeSwitchAppearance();
  using (var oldCarousels=System.Text.Json.JsonDocument.Parse("""
  [{"key":"custom:0123456789abcdef0123456789abcdef","name":"Old","sort":"community","hidden":true,"ranges":{"community_rating":[7,10],"rating":[8,10],"year":[2020,null]},"genres":{"and":["fantasy"]}},{"name":"New","sort":"rating-high","ranges":{"rating":[5,9]}}]
  """))

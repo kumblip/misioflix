@@ -42,7 +42,16 @@ public sealed partial class MisioFlixCatalogService
             {
                 if (!views.Contains(view.Name, StringComparer.Ordinal) || view.Value.ValueKind != JsonValueKind.Object) throw new ArgumentException("Nieprawidłowy widok");
                 foreach (var category in view.Value.EnumerateObject())
+                {
+                    if (category.Name == "homeSwitches")
+                    {
+                        if (view.Name is not ("phonePortrait" or "phoneLandscape") || category.Value.ValueKind != JsonValueKind.Object ||
+                            category.Value.EnumerateObject().Any(field => field.Name is not ("wrap" or "hideTrack") || field.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)))
+                            throw new ArgumentException("Nieprawidłowe ustawienia przełączników strony głównej");
+                        continue;
+                    }
                     if (!categories.Contains(category.Name, StringComparer.Ordinal) || !IsConfig(category.Value)) throw new ArgumentException("Nieprawidłowe ustawienia wyglądu");
+                }
             }
         }
         foreach (var view in active.EnumerateObject())

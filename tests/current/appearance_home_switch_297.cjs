@@ -1,0 +1,52 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=require.resolve('../../src/Jellyfin.Plugin.MisioFlix/Web/appearance.js'),a=require(source);
+const id='a'.repeat(32),other='b'.repeat(32),portrait='phonePortrait',landscape='phoneLandscape';
+const state=a.normalize({templates:[
+  {id,name:'Telefon',views:{[portrait]:{homeSwitches:{wrap:true,hideTrack:true,unknown:true},libraryRail:{tile:125}},[landscape]:{homeSwitches:{hideTrack:true,wrap:false}},desktop:{homeSwitches:{wrap:true}}}},
+  {id:other,name:'Inny',views:{[portrait]:{homeSwitches:{wrap:'true',hideTrack:false}}}}
+],active:{[portrait]:id,[landscape]:id,desktop:id}});
+assert.deepEqual(state.templates[0].views[portrait].homeSwitches,{wrap:true,hideTrack:true});
+assert.deepEqual(state.templates[0].views[landscape].homeSwitches,{hideTrack:true});
+assert.equal(state.templates[0].views.desktop,undefined);
+assert.equal(state.templates[1].views[portrait],undefined);
+assert.deepEqual(a.homeSwitchSettings(state,portrait),{wrap:true,hideTrack:true});
+assert.deepEqual(a.homeSwitchSettings(state,landscape),{wrap:false,hideTrack:true});
+assert.deepEqual(a.homeSwitchSettings(state,'desktop'),{wrap:false,hideTrack:false});
+assert.deepEqual(a.homeSwitchSettings(a.normalize(null),portrait),{wrap:false,hideTrack:false});
+assert.equal(a.homeSwitchCss(portrait,a.homeSwitchSettings(a.normalize(null),portrait)),'');
+const css=a.homeSwitchCss(portrait,a.homeSwitchSettings(state,portrait));
+assert(css.includes('.mf-home-0412 .mf-home-switches{flex-flow:row wrap!important;overflow:visible!important'));
+assert(css.includes('.mf-home-libraries-toggle > .mf-home-libraries-track{display:none!important}'));
+assert(!/background|border-color|color:|pointer-events|opacity|visibility/.test(css),'never replace button colors or interaction');
+assert(!a.homeSwitchCss(landscape,a.homeSwitchSettings(state,landscape)).includes('flex-flow'));
+assert(!a.homeSwitchCss(portrait,{wrap:true,hideTrack:false}).includes('display:none'));
+assert.equal(a.homeSwitchCss('tablet',{wrap:true,hideTrack:true}),'');
+assert.equal(a.homeSwitchCss('desktop',{wrap:true,hideTrack:true}),'');
+const preview=a.homeSwitchCss(portrait,a.homeSwitchSettings(state,portrait),true);
+assert(preview.includes('#mf-appearance-preview .mf-home-switches'));
+assert(!preview.includes('.mf-home-0412'));
+assert.equal(a.settings(state,portrait,'libraryRail').tile,125);
+assert(a.copyCategory(state,portrait,'libraryRail',id,landscape,'proposalRail',id));
+assert.deepEqual(a.homeSwitchSettings(state,landscape),{wrap:false,hideTrack:true},'copying card categories does not modify shared Home settings');
+assert(a.activate(state,portrait,other));assert.equal(a.homeSwitchCss(portrait,a.homeSwitchSettings(state,portrait)),'');
+assert(a.activate(state,portrait,id));
+const remote=JSON.parse(JSON.stringify(state));
+let style;const events=new Map(),requests=[];
+const window={innerWidth:390,innerHeight:844,ApiClient:{getCurrentUserId:()=>id,accessToken:()=>'token'},addEventListener:(name,fn)=>events.set(name,fn),dispatchEvent:e=>events.get(e.type)?.(e)};
+const document={hidden:false,readyState:'complete',createElement:()=>({textContent:''}),head:{append:n=>style=n},addEventListener:()=>{}};
+const code=fs.readFileSync(source,'utf8');
+const ctx={window,document,Event,AbortController,setTimeout:()=>1,clearTimeout(){},setInterval:()=>1,fetch:async(url,opts)=>{requests.push(opts.method);return {ok:true,json:async()=>({appearance:remote})};}};
+(async()=>{
+ vm.runInNewContext(code,ctx);await new Promise(r=>setImmediate(r));
+ assert.equal(requests.length,1);assert(style.textContent.includes(css),'active phone template applied to live stylesheet');
+ window.innerWidth=844;window.innerHeight=390;window.dispatchEvent(new Event('resize'));
+ assert(style.textContent.includes(a.homeSwitchCss(landscape,a.homeSwitchSettings(state,landscape))));
+ assert(!style.textContent.includes('.mf-home-switches{flex-flow:row wrap'),'portrait setting never leaks to landscape');
+ window.innerWidth=1440;window.innerHeight=900;window.dispatchEvent(new Event('resize'));
+ assert(!style.textContent.includes('.mf-home-switches{flex-flow:row wrap'));
+ assert(!style.textContent.includes('.mf-home-libraries-toggle > .mf-home-libraries-track{display:none'));
+ assert.equal(requests.length,1,'CSS-only resize, no extra preference read');
+ assert(code.includes("panel(HOME_SWITCH_PANEL")&&code.includes("toggleHomeSwitch(k)")&&code.includes("previewStyle.textContent=homeSwitchCss(view,getHomeSwitches(),true)"));
+ console.log('PASS 297: independent phone views/templates, sparse settings, live and preview CSS, existing category copy, unchanged desktop, no extra API, only graphic track hidden');
+})().catch(e=>{console.error(e);process.exitCode=1;});

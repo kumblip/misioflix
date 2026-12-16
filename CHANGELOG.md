@@ -1,5 +1,11 @@
 # MisioFlix — zmiany
 
+## 0.4.297.0 — mobilne przełączniki Home
+
+- Dwie niezależne opcje w personalizacji telefonu pionowo i poziomo: zawijanie przycisków Home do kolejnych rzędów i ukrycie wyłącznie lewego graficznego toru przełącznika. Wspólne dla Bibliotek i Propozycji w danym widoku aktywnego szablonu.
+- Podgląd w edytorze, zapis i cofanie zmian przez istniejący mechanizm szablonów; domyślnie zachowany dotychczasowy układ. Bez zmian kolorów, etykiet, obsługi kliknięć, filtrów, zapytań API i widoków tabletu/komputera.
+- Walidacja dwóch pól logicznych po stronie serwera i testy regresji CSS, niezależnych widoków oraz starszych konfiguracji.
+
 ## 0.4.296.0 — bezpieczna, lżejsza personalizacja
 
 - Jeden styl dla niezmienionych ustawień aktywnego widoku; bez przebudowy CSS po identycznym odczycie, edycji nieaktywnego szablonu lub przejściu między kontami o identycznym wyglądzie.
