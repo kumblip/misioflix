@@ -19,7 +19,7 @@ class LibrariesVisibility106(unittest.TestCase):
         self.assertIn('resumeReady=loadResume(serial)',mount)
 
     def test_switch_is_button_with_default_off_state(self):
-        toggle=HOME.split('  function homeContentModeToggle(){',1)[1].split('  // v0.4.108: this filter',1)[0]
+        toggle=HOME.split('  function homeContentModeToggle(){',1)[1].split('  function recommendationAnimeToggle(){',1)[0]
         self.assertIn("button.setAttribute('role','switch')",toggle)
         self.assertIn("button.setAttribute('aria-checked','true')",toggle)
         self.assertIn("button.dataset.mfHomeMode='recommendations'",toggle)
