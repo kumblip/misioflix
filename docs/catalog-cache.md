@@ -50,3 +50,7 @@ Usunięto scheduleWatchWarmup i jej timery. Globalny indeks statusów nie jest p
 ## 289 — przywrócenie automatycznej rozgrzewki (korekta 288)
 
 Wymaganie płynności pierwszego przełączenia filtrów statusu w propozycjach i bibliotekach ma pierwszeństwo przed redukcją spekulacyjnych odczytów. Przywrócono dokładną implementację home.js i odpowiadające testy z 287. Rozgrzewka jest odraczana do ukończenia pracy widocznych karuzel, unika konkurencji z odświeżaniem katalogu, nie pobiera ponownie aktualnego indeksu i korzysta z istniejących częściowych aktualizacji. Nie zmieniono TTL ani zasad dostępu. Sekcja 288 opisuje wycofane zachowanie historyczne, nie aktualne działanie.
+
+## 290 — odrzucanie zbędnej pracy
+
+Unieważnienie całego indeksu lub częściowe oznaczenie zmienionych korzeni anuluje wszystkie już nieaktualne żądania indeksu. Kontrola generacji nadal odrzuca spóźnione odpowiedzi; nie zmienia się TTL ani zaplanowana rozgrzewka. watchIndex.aborted liczy sygnały anulowania, nie potwierdzone oszczędności CPU serwera. Przy recheckCatalog=false istniejący endpoint refresh nie konsumuje known: klient wysyła pusty obiekt zamiast tysięcy hashy. Przy true bez zmian. Diagnostyka sieci rozdziela catalog/startup, catalog/startup/validate, catalog/startup/refresh, catalog/access, home/watchlist/ready, home/startup-mal i home/startup-mal/refresh bez zapisywania URL z parametrami. Raport 289 wykazał 7,26 s dla zbiorczej grupy catalog, lecz nie identyfikuje trasy. Nie usunięto żadnej rozgrzewki, nie zmieniono importu MAL, nie dodano indeksów.

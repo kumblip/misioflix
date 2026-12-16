@@ -527,11 +527,14 @@
   }
   const WATCH_INDEX_TTL=300000; // revalidate at most after five minutes, not an eviction timer
   let watchIndex=null,watchIndexPending=null,watchIndexGeneration=0,watchIndexIdentity='',watchIndexDirty=new Set();
-  const watchIndexMetrics={hits:0,misses:0,joined:0,invalidations:0,warmed:0,partialReads:0,partialRows:0,partialFallbacks:0};
+  const watchIndexMetrics={hits:0,misses:0,joined:0,invalidations:0,warmed:0,partialReads:0,partialRows:0,partialFallbacks:0,aborted:0};
   const watchIndexControls=new Set();
-  function invalidateWatchIndex(abortPending=false){
-    if(abortPending)for(const controller of watchIndexControls)controller.abort();
+  function cancelWatchIndexReads(){
+    for(const controller of watchIndexControls)if(!controller.signal.aborted){watchIndexMetrics.aborted++;controller.abort();}
+  }
+  function invalidateWatchIndex(){
     watchIndex=null;watchIndexPending=null;watchIndexDirty.clear();watchIndexGeneration++;watchIndexMetrics.invalidations++;
+    cancelWatchIndexReads();
   }
   function markWatchIndexDirty(detail){
     const changes=detail?.rows;
@@ -541,8 +544,9 @@
     for(const id of roots)watchIndexDirty.add(id);
     if(watchIndexDirty.size>80){invalidateWatchIndex();return;}
     watchIndexPending=null;watchIndexGeneration++;
+    cancelWatchIndexReads();
   }
-  function watchIndexScope(){const identity=registryIdentity();if(identity!==watchIndexIdentity){invalidateWatchIndex(true);watchIndexIdentity=identity;}return identity;}
+  function watchIndexScope(){const identity=registryIdentity();if(identity!==watchIndexIdentity){invalidateWatchIndex();watchIndexIdentity=identity;}return identity;}
   function watchIndexFresh(){const identity=watchIndexScope();return !!identity&&!!watchIndex&&Date.now()-watchIndex.at<WATCH_INDEX_TTL&&!watchIndexDirty.size;}
   function readWatchIndex(path){
     const identity=watchIndexScope();
@@ -5385,7 +5389,12 @@
         if(!job.rows&&!job.malVersions){const local=await request('/home/startup-mal','GET',undefined,5000,job.controller.signal);if(!startupAlive(job))return;acceptStartupMal(job,local);}
         const input={knownMalAccount:job.malAccount,knownMal:job.malVersions};
         const path=job.rows?'/catalog/startup/refresh':'/home/startup-mal/refresh';
-        if(job.rows){input.known=Object.fromEntries([...job.rows].map(([id,value])=>[id,value.hash]));input.recheckCatalog=job.recheck||job.checkedMutation!==startupSyncMutation||!job.fullAt||Date.now()-job.fullAt>=STARTUP_RECHECK_MS;}
+        if(job.rows){
+          input.recheckCatalog=job.recheck||job.checkedMutation!==startupSyncMutation||!job.fullAt||Date.now()-job.fullAt>=STARTUP_RECHECK_MS;
+          // The MAL-only branch does not consume catalog hashes. Keep the
+          // required object, but avoid building and posting thousands of entries.
+          input.known=input.recheckCatalog?Object.fromEntries([...job.rows].map(([id,value])=>[id,value.hash])):{};
+        }
         const mutation=startupSyncMutation;
         const reply=await request(path,'POST',input,90000,job.controller.signal);
         if(!startupAlive(job))return;
@@ -6503,7 +6512,7 @@
   function reconcile(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('home.reconcile');try{
     const token=currentToken();
     const identityNow=registryIdentity(),identityChanged=homeCacheIdentity!==identityNow;
-    if(identityChanged){homeCacheIdentity=identityNow;ownMemoryScope(identityNow);clearRetainedHome();clearSharedMetadata();clearSharedPosters();clearRecommendationCardCache();watchlistCache=null;invalidateWatchIndex(true);catalogCache.clear();catalogFetchedAt.clear();}
+    if(identityChanged){homeCacheIdentity=identityNow;ownMemoryScope(identityNow);clearRetainedHome();clearSharedMetadata();clearSharedPosters();clearRecommendationCardCache();watchlistCache=null;invalidateWatchIndex();catalogCache.clear();catalogFetchedAt.clear();}
     if(globalThis.window?.MisioFlixPlayerActive?.())return;
     const visible=homeRoute() && Boolean(token);
     const host=visible ? (document.querySelector('#indexPage') || document.querySelector('.homePage') || document.querySelector('main')) : null;
@@ -6731,7 +6740,7 @@
     },true);
     document.addEventListener('play',event=>{if(event.target?.tagName==='VIDEO')watchlistCache=null;},true);
     window.addEventListener('hashchange',()=>{
-      if(/^#\/?(?:video|playback|player)(?:[?/#&]|$)/i.test(window.location.hash||'')){watchlistCache=null;invalidateWatchIndex(true);}
+      if(/^#\/?(?:video|playback|player)(?:[?/#&]|$)/i.test(window.location.hash||'')){watchlistCache=null;invalidateWatchIndex();}
       // Once the user leaves the library a future cold load may retry once.
       if(!mixedRoute()){
         if(mixedRecoveryCheck){window.clearTimeout(mixedRecoveryCheck);mixedRecoveryCheck=0;}

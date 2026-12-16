@@ -1,5 +1,11 @@
 # MisioFlix — zmiany
 
+## 0.4.290.0 — mniej porzuconej pracy i dokładniejsze pomiary
+
+- Anulowanie odczytów globalnego indeksu statusów, których wynik został już unieważniony; zachowane przygotowanie statusów, częściowe aktualizacje, TTL i kontrola generacji.
+- Odświeżanie tylko MAL/Watchlist nie wysyła nieużywanych skrótów całego katalogu. Pełne odświeżenie nadal wysyła wszystkie skróty.
+- Osobne grupy pomiarowe dla startup, validate, refresh, access, watchlist/ready i startup-mal. Brak zmian serwera lub uprawnień.
+
 ## 0.4.289.0 — przywrócenie płynnego filtrowania statusów
 
 - Cofnięto zmianę wykonawczą 288: automatyczne przygotowywanie współdzielonego indeksu statusów oglądania po załadowaniu widocznych karuzel jest potrzebne, aby pierwsze przełączenie filtra nie wymuszało pełnego odczytu. Przywrócono dokładne zachowanie i testy 287 (odroczenie przy zajętym UI, współdzielenie, częściowe aktualizacje, TTL, izolacja użytkowników).

@@ -3,6 +3,9 @@ const {createBrowserSampler,resourceKind,routeKind}=require('../../src/Jellyfin.
 const base='https://private-host.invalid/web/';
 assert.equal(routeKind('#/list?parentId=SECRET'),'library');
 assert.equal(resourceKind('https://private-host.invalid/MisioFlix/api/overlays?ids=SECRET&token=TOKEN',base,'fetch'),'mf:overlays');
+for(const endpoint of ['catalog/startup','catalog/startup/validate','catalog/startup/refresh','catalog/access','home/watchlist/ready','home/startup-mal','home/startup-mal/refresh']){
+ assert.equal(resourceKind('https://private-host.invalid/MisioFlix/api/'+endpoint+'?token=TOKEN&ids=SECRET',base,'fetch'),'mf:'+endpoint);
+}
 assert.equal(resourceKind('https://private-host.invalid/MisioFlix/api/resume/active?token=TOKEN',base,'fetch'),'mf:resume/active');
 assert.equal(resourceKind('https://private-host.invalid/MisioFlix/api/resume?includeRemoved=true',base,'fetch'),'mf:resume');
 assert.equal(resourceKind('https://private-host.invalid/Users/SECRET/Items?api_key=TOKEN',base,'fetch'),'jf:items');
