@@ -28,7 +28,8 @@ class SeasonsAndLibraryProposals(unittest.TestCase):
         self.assertIn('linkedSeasons',SERVICE)
         self.assertIn('MissingSeasonCount',SERVICE)
     def test_protected_deletion_on_missing_media(self):
-        self.assertIn('managedItemIds.Any(id => !scannedIds.Contains(id))', SERVICE)
+        self.assertIn('var missingManaged = managedItemIds.Count(id => !scannedIds.Contains(id))', SERVICE)
+        self.assertIn('if (missingManaged > 0) canRemove = false;', SERVICE)
         self.assertIn('if (canRemove)',SERVICE)
         self.assertIn('if (configured?.LibraryPathsConfigured == true)',SERVICE)
         self.assertIn('!Directory.Exists(root)', SERVICE)
