@@ -2710,7 +2710,7 @@
     if(startup){
       // A warm server can return an already reconciled private list immediately.
       // On a cold server this probe only checks the import stamp; it never maps.
-      void request('/home/watchlist/ready','GET',undefined,5000,job.controller.signal).then(reply=>{
+      void request('/home/watchlist/ready','GET',undefined,5000).then(reply=>{
         if(startup===startupWatchlistForCatalog()&&reply?.ready===true&&reply.items&&typeof reply.items==='object'&&!Array.isArray(reply.items)){
           startup.earlyReady=true;finishStartupWatchlist(startup,reply.items);
         }
@@ -5289,7 +5289,7 @@
     if(startupCatalogJob?.controller)startupCatalogJob.controller.abort();
     startupCatalogJob=job;
     if(startup){clearTimeout(startup.timer);startup.timer=window.setTimeout(()=>finishStartupWatchlist(startup),12000);
-      void request('/home/watchlist/ready','GET',undefined,5000).then(reply=>{
+      void request('/home/watchlist/ready','GET',undefined,5000,job.controller.signal).then(reply=>{
         if(startup===startupWatchlistForCatalog()&&reply?.ready===true&&reply.items&&typeof reply.items==='object'&&!Array.isArray(reply.items)){
           startup.earlyReady=true;finishStartupWatchlist(startup,reply.items);
         }

@@ -78,5 +78,9 @@ test('technical-only initial baseline stays unknown, full personal delta is acce
 });
 
 test('ready watchlist probe follows the existing startup abort signal',()=>{
- assert.ok(home.includes("request('/home/watchlist/ready','GET',undefined,5000,job.controller.signal)"));
+ const legacy=home.slice(home.indexOf('  async function fetchCurrentCatalog('),home.indexOf('  async function getCatalogForSearch('));
+ const startup=home.slice(home.indexOf('  async function getStartupRecommendationCatalog('),home.indexOf('  function acceptStartupMal('));
+ assert.ok(legacy.includes("request('/home/watchlist/ready','GET',undefined,5000)"));
+ assert.ok(!legacy.includes('job.controller.signal'));
+ assert.ok(startup.includes("request('/home/watchlist/ready','GET',undefined,5000,job.controller.signal)"));
 });
