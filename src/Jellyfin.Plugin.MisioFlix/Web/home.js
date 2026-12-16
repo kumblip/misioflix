@@ -6766,7 +6766,7 @@
     window.addEventListener('pageshow',schedule);
     window.addEventListener('misioflix-player-returned',()=>{watchlistCache=null;schedule();if(homeRoot?.isConnected&&isCurrent(epoch))void paintWatchlistShelf();});
     document.addEventListener('viewshow',schedule);
-    const observer=new (window.MisioFlixBodyObserver||MutationObserver)(mutations=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('home.MutationObserver.4',mutations);try{
+    const observer=new (window.MisioFlixBodyObserver||MutationObserver)(mutations=>{if(window.MisioFlixPresentationPaused?.())return;const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('home.MutationObserver.4',mutations);try{
       // The native error boundary is outside MisioFlix's home route. Only
       // inspect it on /mixed; do not alter a functioning scroll component.
       if(mixedRoute())checkMixedScrollerError();

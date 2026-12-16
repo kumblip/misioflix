@@ -1037,12 +1037,17 @@
   }
   window.MisioFlixPlayerActive=()=>/^#\/?(?:video|playback|player)(?:[?/#&]|$)/i.test(window.location?.hash||'')||playerIsVisible();
   let previouslyPlaying=false;
+  // Cheap presentation-only gate; client observer remains awake to detect native
+  // overlay entry/exit even when Jellyfin does not change its hash.
+  window.MisioFlixPresentationPaused=()=>previouslyPlaying||/^#\/?(?:video|playback|player)(?:[?/#&]|$)/i.test(window.location?.hash||'');
   function syncPlayerSkin(){
     const visible=playerIsVisible();
     const playing=/^#\/?(?:video|playback|player)(?:[?/#&]|$)/i.test(window.location?.hash||'')||visible;
     document.documentElement.classList.toggle('misioflix-skin',!visible);
-    if(previouslyPlaying&&!playing)window.dispatchEvent(new Event('misioflix-player-returned'));
-    previouslyPlaying=playing;return playing;
+    const returned=previouslyPlaying&&!playing;
+    previouslyPlaying=playing;
+    if(returned)window.dispatchEvent(new Event('misioflix-player-returned'));
+    return playing;
   }
   function decorate(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('client.decorate');try{
     pending=false;

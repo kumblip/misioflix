@@ -29,6 +29,9 @@ public static class MisioFlixDiagnostics
     private static object? _finalProcess;
     private static readonly TimeSpan Limit = TimeSpan.FromHours(1);
     private static double _cpuStartMs;
+    private static long _allocatedStart;
+    private static readonly List<object> ProcessSamples = new();
+    private static readonly TimeSpan ProcessSampleInterval = TimeSpan.FromSeconds(30);
     private static int[] _gcStart = new int[3];
     private static readonly HashSet<string> Allowed = new(StringComparer.Ordinal)
         { "catalog", "catalogAuthorization", "catalogViews", "catalogQuery", "catalogProjection", "catalogFingerprint", "startupProfileRead", "startupProfileQuery", "startupAccessQuery", "sharedHomeNfo", "sharedHomeDiskRead", "sharedHomePrepare", "sharedHomeUpdate", "shelf", "shelves", "recommendationCards", "libraryCards", "resume", "libraries", "collections", "viewingHistory", "pendingMal", "carouselFacts", "finishFacts", "viewingStatistics", "localWatch", "overlays", "languageFlags", "languageRevision", "preferences", "watchlist", "watchlistArchive", "watchlistMapping", "watchlistMappingQuery", "watchlistMappingMembership", "watchlistMappingNfo", "watchlistIndexReuse", "watchlistIndexBuild", "watchlistIndexDelta", "ratingOffers", "historyIndex", "recommendationWatchStatus", "recommendationWatchResume", "recommendationWatchQuery", "recommendationWatchProjection", "nativeResume", "actualResume", "itemRating", "malStatus", "malResolve", "malItem", "itemDetails" };
@@ -55,22 +58,31 @@ public static class MisioFlixDiagnostics
     {
         if (!_enabled) return;
         _finalProcess = ProcessSnapshot();
+        if (_finalProcess is not null) ProcessSamples.Add(_finalProcess);
         _enabled = false; _generation++; _stoppedUtc = DateTimeOffset.UtcNow; _stopReason = reason;
         _expiry?.Dispose(); _expiry = null;
     }
     private static void ResetLocked()
     {
         _expiry?.Dispose(); _expiry = null; _finalProcess = null; _startedUtc = _stoppedUtc = null; _stopReason = null;
-        _generation++; _errors = 0; Samples.Clear(); Counts.Clear(); Errors.Clear(); Canceled.Clear(); TotalMs.Clear(); WorkCounts.Clear();
+        _generation++; _errors = 0; Samples.Clear(); Counts.Clear(); Errors.Clear(); Canceled.Clear(); TotalMs.Clear(); WorkCounts.Clear(); ProcessSamples.Clear();
         _started = _enabled ? Stopwatch.GetTimestamp() : 0;
         if (_enabled)
         {
             _cpuStartMs = -1;
             try { using var process = Process.GetCurrentProcess(); _cpuStartMs = process.TotalProcessorTime.TotalMilliseconds; } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
             _gcStart = Enumerable.Range(0, 3).Select(GC.CollectionCount).ToArray();
+            _allocatedStart = GC.GetTotalAllocatedBytes(false);
             _startedUtc = DateTimeOffset.UtcNow;
             var generation = _generation;
-            _expiry = new System.Threading.Timer(_ => { lock (Gate) { if (_enabled && generation == _generation) StopLocked("time-limit"); } }, null, Limit, System.Threading.Timeout.InfiniteTimeSpan);
+            if (ProcessSnapshot() is { } initial) ProcessSamples.Add(initial);
+            // Reuse the diagnostic expiry timer. No sampling or forced GC outside
+            // an explicitly enabled capture; at most 121 snapshots per hour.
+            _expiry = new System.Threading.Timer(_ => { lock (Gate) {
+                if (!_enabled || generation != _generation) return;
+                ExpireLocked();
+                if (_enabled && ProcessSamples.Count < 120 && ProcessSnapshot() is { } sample) ProcessSamples.Add(sample);
+            } }, null, ProcessSampleInterval, ProcessSampleInterval);
         }
     }
     private static object? ProcessSnapshot()
@@ -87,6 +99,9 @@ public static class MisioFlixDiagnostics
             logicalCores = Environment.ProcessorCount, workingSetBytes = process.WorkingSet64,
             privateMemoryBytes = process.PrivateMemorySize64, managedBytes = GC.GetTotalMemory(false),
             gcHeapBytes = gc.HeapSizeBytes, gcFragmentedBytes = gc.FragmentedBytes,
+            gcCommittedBytes = gc.TotalCommittedBytes, gcMemoryLoadBytes = gc.MemoryLoadBytes,
+            gcAvailableMemoryBytes = gc.TotalAvailableMemoryBytes,
+            allocatedBytesSinceStart = Math.Max(0, GC.GetTotalAllocatedBytes(false) - _allocatedStart),
             gcCollections = Enumerable.Range(0,3).Select(i => GC.CollectionCount(i) - _gcStart[i]).ToArray(),
             threadPoolThreads = System.Threading.ThreadPool.ThreadCount,
             threadPoolPendingWork = System.Threading.ThreadPool.PendingWorkItemCount };
@@ -138,6 +153,7 @@ public static class MisioFlixDiagnostics
     private static object SnapshotLocked()
     {
         return new { enabled = _enabled, startedUtc = _startedUtc, stoppedUtc = _stoppedUtc, stopReason = _stopReason, sampleCapacityPerMetric = Capacity, apiErrors = _errors, process = _enabled ? ProcessSnapshot() : _finalProcess,
+            processSamples = ProcessSamples.ToArray(), processSampleIntervalMs = ProcessSampleInterval.TotalMilliseconds,
             workCounts = new Dictionary<string, long>(WorkCounts),
             operations = Allowed.OrderBy(x => x).Select(operation => new { operation, success = Counts.GetValueOrDefault(operation), errors = Errors.GetValueOrDefault(operation), canceled = Canceled.GetValueOrDefault(operation), totalSuccessMs = TotalMs.GetValueOrDefault(operation) }).ToArray(),
             metrics = Samples.OrderBy(pair => pair.Key).Select(pair => {

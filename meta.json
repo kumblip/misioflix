@@ -1,11 +1,11 @@
 {
   "guid": "97d15b37-b868-492b-83da-eb67b16a0d44",
   "name": "MisioFlix",
-  "description": "MisioFlix 0.4.292: mniej alokacji serwera bez zmiany funkcjonalności",
+  "description": "MisioFlix 0.4.293: mniej pracy podczas odtwarzania, trwałe ponawianie NFO i diagnostyka pamięci",
   "overview": "Native Jellyfin 12.4 skin, native cards, NFO anime overlays and personalized ratings",
   "owner": "kumblip",
   "category": "General",
-  "version": "0.4.292.0",
+  "version": "0.4.293.0",
   "targetAbi": "12.4.0.0",
   "status": "Active",
   "autoUpdate": false,

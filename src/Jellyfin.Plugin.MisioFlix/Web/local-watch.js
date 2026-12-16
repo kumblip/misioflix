@@ -403,7 +403,7 @@
     });
   };
   function init(){
-    const observer=new (window.MisioFlixBodyObserver||MutationObserver)(records=>{const end=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('local-watch.MutationObserver.1',records);try{noteMutations(records);}finally{end?.();}});observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-id','data-mf-overlay-ready','data-mf-detail-id','data-played','data-mf-local-id','data-mf-item-id']});
+    const observer=new (window.MisioFlixBodyObserver||MutationObserver)(records=>{if(window.MisioFlixPresentationPaused?.()&&same(identity(),owner))return;const end=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('local-watch.MutationObserver.1',records);try{noteMutations(records);}finally{end?.();}});observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-id','data-mf-overlay-ready','data-mf-detail-id','data-played','data-mf-local-id','data-mf-item-id']});
     window.addEventListener('hashchange',event=>{
       for(const node of document.querySelectorAll('[data-mf-local-watch],[data-mf-local-episode-watch]')){
         node.removeAttribute('data-mf-local-watch');node.removeAttribute('data-mf-local-episode-watch');

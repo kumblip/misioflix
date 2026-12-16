@@ -48,6 +48,7 @@ public sealed class MisioFlixNfoCollectionsService : BackgroundService
         public int Schema { get; set; } = 1;
         public DateTimeOffset? LastFullParseUtc { get; set; }
         public DateTimeOffset? LastSuccessfulSyncUtc { get; set; }
+        public DateTimeOffset? LastAutomaticAttemptUtc { get; set; }
         public HashSet<string> CreatedBoxSetIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, List<string>> ManagedMembers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, NfoSnapshot> NfoCache { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -159,8 +160,12 @@ public sealed class MisioFlixNfoCollectionsService : BackgroundService
             {
                 var now = DateTimeOffset.UtcNow;
                 if (!MisioFlixMaintenanceSchedule.IsDue(ledger.LastSuccessfulSyncUtc ?? ledger.LastFullParseUtc, now) ||
-                    !MisioFlixMaintenanceSchedule.RetryAllowed(_lastAutomaticAttemptUtc, now)) return Status;
+                    !MisioFlixMaintenanceSchedule.RetryAllowed(_lastAutomaticAttemptUtc ?? ledger.LastAutomaticAttemptUtc, now)) return Status;
                 _lastAutomaticAttemptUtc = now;
+                // Persist the attempt BEFORE expensive work, including incomplete
+                // scans and process restarts. Manual sync still bypasses this gate.
+                ledger.LastAutomaticAttemptUtc = now;
+                await SaveLedgerAsync(ledger, cancellationToken).ConfigureAwait(false);
             }
             lock (_statusLock) _last = _last with { Running = true, Error = null };
             // A manual or due scheduled run checks file metadata. Reparse periodically
@@ -168,6 +173,8 @@ public sealed class MisioFlixNfoCollectionsService : BackgroundService
             var fullParse = !ledger.LastFullParseUtc.HasValue ||
                 DateTimeOffset.UtcNow - ledger.LastFullParseUtc.Value >= TimeSpan.FromHours(24);
             var scanned = 0;
+            var unresolvedLibraries = 0;
+            var missingRequiredNfo = 0;
             var nfoFound = 0;
             var parsedNfo = 0;
             var invalidNfo = 0;
@@ -309,7 +316,7 @@ public sealed class MisioFlixNfoCollectionsService : BackgroundService
                     canRemove = false;
                     _logger.LogWarning(ex, "Cannot resolve media {Id} to a Jellyfin library", item.Id);
                 }
-                if (itemLibraries.Count == 0) canRemove = false;
+                if (itemLibraries.Count == 0) { canRemove = false; unresolvedLibraries++; }
                 if (nfo is null)
                 {
                     // Never interpret a missing/unresolved NFO as evidence
@@ -321,7 +328,7 @@ public sealed class MisioFlixNfoCollectionsService : BackgroundService
                     // proven and must NEVER authorize pruning old memberships.
                     if (item.GetBaseItemKind() != BaseItemKind.Folder ||
                         mediaFolder is null || !Directory.Exists(mediaFolder) ||
-                        ledger.NfoCache.ContainsKey(id) || managedItemIds.Contains(id)) canRemove = false;
+                        ledger.NfoCache.ContainsKey(id) || managedItemIds.Contains(id)) { canRemove = false; missingRequiredNfo++; }
                     foreach (var lib in itemLibraries) lib.MissingNfo++;
                     if (isMovie && movieWithoutNfo.Count < 20)
                         movieWithoutNfo.Add(item.Name ?? id);
@@ -393,7 +400,8 @@ public sealed class MisioFlixNfoCollectionsService : BackgroundService
 
             // A missing previously-managed item is not proof of removal: a media
             // volume may be absent or Jellyfin may still be rescanning it.
-            if (managedItemIds.Any(id => !scannedIds.Contains(id))) canRemove = false;
+            var missingManaged = managedItemIds.Count(id => !scannedIds.Contains(id));
+            if (missingManaged > 0) canRemove = false;
             if (perLibrary.Values.Any(lib => !lib.Complete)) canRemove = false;
 
             var existing = _library.GetItemList(new InternalItemsQuery
@@ -657,6 +665,9 @@ public sealed class MisioFlixNfoCollectionsService : BackgroundService
             var status = new NfoCollectionSyncStatus(false, DateTimeOffset.UtcNow,
                 scanned, nfoFound, desired.Count, created, added, error, removed, deleted, ordered);
             lock (_statusLock) _last = status;
+            if (!canRemove || invalidNfo > 0)
+                _logger.LogInformation("MisioFlix NFO sync incomplete: missing required NFO={MissingNfo}, unresolved library memberships={Unresolved}, missing configured roots={Roots}, missing managed items={Managed}, incomplete libraries={Libraries}, invalid NFO/operations={Invalid}, pruning allowed={CanRemove}; last success={LastSuccess}; last automatic attempt={LastAttempt}",
+                    missingRequiredNfo, unresolvedLibraries, missingConfiguredLibraries.Count, missingManaged, perLibrary.Values.Count(lib => !lib.Complete), invalidNfo, canRemove, ledger.LastSuccessfulSyncUtc, ledger.LastAutomaticAttemptUtc);
             _logger.LogInformation("MisioFlix NFO sets: {Scanned} media, {Created} created, {Added} added, {Removed} removed, {Deleted} empty BoxSets deleted, {Ordered} sorted",
                 scanned, created, added, removed, deleted, ordered);
             return status;

@@ -1071,7 +1071,7 @@
   function schedule(partial=false){if(partial!==true)fullMalTick=true;if(timer)return;timer=window.setTimeout(tick,180);}
   function init(){
     if(observing)return;observing=true;
-    const mo=new (window.MisioFlixBodyObserver||MutationObserver)(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('mal.MutationObserver.1',changes);try{
+    const mo=new (window.MisioFlixBodyObserver||MutationObserver)(changes=>{if(window.MisioFlixPresentationPaused?.()){fullMalTick=true;dirtyMalCards.clear();return;}const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('mal.MutationObserver.1',changes);try{
       // Own modal/form updates are not Jellyfin navigation.
       const relevant=changes.filter(c=>c.type==='childList' &&
         !(c.target?.nodeType===1 && c.target.closest('.mf-mal-detail-panel, .mf-mal-modal-overlay')));

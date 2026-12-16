@@ -1176,7 +1176,7 @@
     schedule();
     window.addEventListener('misioflix-player-returned',()=>{schedule();refreshViewingHistory();});
     initRatingOffers();
-    observer=new (window.MisioFlixBodyObserver||MutationObserver)(changes=>{const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('details.MutationObserver.2',changes);try{
+    observer=new (window.MisioFlixBodyObserver||MutationObserver)(changes=>{if(window.MisioFlixPresentationPaused?.())return;const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.observerStart?.('details.MutationObserver.2',changes);try{
       // Ignore image/style/class changes to avoid observer-triggered re-layout.
       if(changes.some(change=>change.type==='childList'))schedule();
     }finally{mfPerfEnd243?.();}});
