@@ -12,6 +12,7 @@ using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
+using MediaBrowser.Model.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -186,9 +187,62 @@ public sealed class MisioFlixCatalogWarmupHostedService : BackgroundService
     private readonly ILibraryManager _library;
     private readonly ISessionManager _sessions;
     private readonly ILogger<MisioFlixCatalogWarmupHostedService> _logger;
+    private readonly ITaskManager _tasks;
+    private readonly MisioFlixNfoCollectionsService _nfo;
     public MisioFlixCatalogWarmupHostedService(IServiceScopeFactory scopes, ILibraryManager library,
-        ISessionManager sessions, ILogger<MisioFlixCatalogWarmupHostedService> logger)
-    { _scopes = scopes; _library = library; _sessions = sessions; _logger = logger; }
+        ISessionManager sessions, ITaskManager tasks, MisioFlixNfoCollectionsService nfo, ILogger<MisioFlixCatalogWarmupHostedService> logger)
+    { _scopes = scopes; _library = library; _sessions = sessions; _tasks = tasks; _nfo = nfo; _logger = logger; }
+
+    private sealed record MemoryTrimResult(DateTimeOffset LastRunUtc, int RemovedNfo, int RemovedSeasons,
+        long WorkingSetBefore, long WorkingSetAfter, long ManagedBefore, long ManagedAfter);
+    private static volatile MemoryTrimResult? _lastMemoryTrim;
+    private static int _memoryRequested;
+    internal static object MemoryMaintenanceState() => new { queued = Volatile.Read(ref _memoryRequested) != 0,
+        automatic = Plugin.Instance?.Configuration.AutoTrimIdleMemory == true, last = _lastMemoryTrim };
+    internal static object RequestMemoryMaintenance()
+    {
+        Interlocked.Exchange(ref _memoryRequested, 1);
+        return MemoryMaintenanceState();
+    }
+    private bool MemoryBusy()
+    {
+        var cutoff = DateTime.UtcNow.AddMinutes(-5);
+        // Native sessions on every device, including paused video. No new tracker.
+        return Busy() || _library.IsScanRunning || _nfo.IsBusy ||
+            (Plugin.Instance?.Configuration.WebHomeEnabled == true && !Changes.IsReady) ||
+            _tasks.ScheduledTasks.Any(task => task.State != TaskState.Idle) ||
+            _sessions.Sessions.Any(session => session.NowPlayingItem is not null ||
+                session.LastActivityDate > cutoff || session.LastPlaybackCheckIn > cutoff);
+    }
+    private void TryMemoryMaintenance(CancellationToken cancel, ref DateTimeOffset nextCheck, ref DateTimeOffset nextManualCheck)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var config = Plugin.Instance?.Configuration;
+        var requested = Volatile.Read(ref _memoryRequested) != 0;
+        if (config?.Enabled != true || (!(config.AutoTrimIdleMemory && now >= nextCheck) && !(requested && now >= nextManualCheck))) return;
+        nextCheck = now.AddMinutes(15);
+        nextManualCheck = now.AddSeconds(30);
+        try
+        {
+            if (MemoryBusy()) return;
+            // A manual request is a coalesced request for the next safe idle window,
+            // not permission to interrupt playback or ignore the expiry limit.
+            var manual = Interlocked.Exchange(ref _memoryRequested, 0) != 0;
+            using var process = System.Diagnostics.Process.GetCurrentProcess();
+            var before = process.WorkingSet64;
+            var managedBefore = GC.GetTotalMemory(false);
+            var removed = MisioFlixCatalogService.TrimIdleMetadata(MemoryBusy, cancel);
+            process.Refresh();
+            var result = new MemoryTrimResult(DateTimeOffset.UtcNow, removed.Nfo, removed.Seasons,
+                before, process.WorkingSet64, managedBefore, GC.GetTotalMemory(false));
+            _lastMemoryTrim = result;
+            if (manual || removed.Nfo != 0 || removed.Seasons != 0)
+                _logger.LogInformation("MisioFlix idle memory maintenance: expired NFO={Nfo}, season probes={Seasons}, working set before/after={Before}/{After} bytes, managed before/after={ManagedBefore}/{ManagedAfter} bytes; no forced GC",
+                    result.RemovedNfo, result.RemovedSeasons, result.WorkingSetBefore, result.WorkingSetAfter, result.ManagedBefore, result.ManagedAfter);
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
+        catch (Exception ex) { _logger.LogWarning(ex, "MisioFlix idle memory maintenance skipped/failed"); }
+    }
 
     private bool Busy() => ResetPause || _sessions.Sessions.Any(session => session.NowPlayingItem is not null);
     private void OnChanged(object? sender, ItemChangeEventArgs args)
@@ -213,6 +267,8 @@ public sealed class MisioFlixCatalogWarmupHostedService : BackgroundService
             var retryAfter = DateTimeOffset.MinValue;
             var failureCount = 0;
             var storageLogged = false;
+            var nextMemoryCheck = DateTimeOffset.UtcNow.AddMinutes(15);
+            var nextManualMemoryCheck = DateTimeOffset.MinValue;
             while (!stoppingToken.IsCancellationRequested)
             {
                 if (Plugin.Instance?.Configuration is { Enabled: true, WebHomeEnabled: true })
@@ -267,6 +323,7 @@ public sealed class MisioFlixCatalogWarmupHostedService : BackgroundService
                     }
                 }
                 else { Changes.RequestFull(); lastStamp = null; lastLanguage = null; }
+                TryMemoryMaintenance(stoppingToken, ref nextMemoryCheck, ref nextManualMemoryCheck);
                 await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken).ConfigureAwait(false);
             }
         }

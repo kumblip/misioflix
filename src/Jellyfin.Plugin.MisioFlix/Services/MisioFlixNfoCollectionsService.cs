@@ -73,6 +73,8 @@ public sealed class MisioFlixNfoCollectionsService : BackgroundService
         _statePath = Path.Combine(paths.DataPath, "misioflix", "collections", "nfo-collections-state.json");
     }
 
+    internal bool IsBusy => _runGate.CurrentCount == 0;
+
     public NfoCollectionSyncStatus Status
     {
         get { lock (_statusLock) return _last; }

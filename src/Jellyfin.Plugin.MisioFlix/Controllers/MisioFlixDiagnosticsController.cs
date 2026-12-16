@@ -36,6 +36,11 @@ public sealed class MisioFlixDiagnosticsController : ControllerBase
         catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested) { return new EmptyResult(); }
     }
 
+    [HttpGet("memory-maintenance")]
+    public IActionResult MemoryMaintenance() { Response.Headers.CacheControl = "private, no-store"; return Ok(MisioFlixCatalogWarmupHostedService.MemoryMaintenanceState()); }
+    [HttpPost("memory-maintenance")]
+    public IActionResult QueueMemoryMaintenance() { Response.Headers.CacheControl = "private, no-store"; return Ok(MisioFlixCatalogWarmupHostedService.RequestMemoryMaintenance()); }
+
     [HttpGet]
     public IActionResult Read() { Response.Headers.CacheControl = "private, no-store"; return Ok(MisioFlixDiagnostics.Snapshot()); }
     [HttpPost("enable")]

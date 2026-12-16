@@ -2586,7 +2586,10 @@ public sealed partial class MisioFlixCatalogService
 
     // Cache only successful exact-file season-number probes, including a negative
     // match. Recheck the file metadata every time; no directory or MAL-ID cache.
-    private sealed record SeasonProbe(DateTime ModifiedUtc, long Length, bool IsFirst);
+    private sealed record SeasonProbe(DateTime ModifiedUtc, long Length, bool IsFirst)
+    {
+        internal long LastUsed = Environment.TickCount64;
+    }
     private static readonly ConcurrentDictionary<string, SeasonProbe> SeasonProbes = new(
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
@@ -2609,9 +2612,15 @@ public sealed partial class MisioFlixCatalogService
                 var stamp = info.LastWriteTimeUtc;
                 bool first;
                 if (ParsedNfoCache.TryGetValue(path, out var parsed) && parsed.Length == length && parsed.ModifiedUtc == stamp && parsed.CreatedUtc == info.CreationTimeUtc)
+                {
+                    Interlocked.Exchange(ref parsed.LastUsed, Environment.TickCount64);
                     first = parsed.IsExactFirstSeason;
+                }
                 else if (SeasonProbes.TryGetValue(path, out var probe) && probe.Length == length && probe.ModifiedUtc == stamp)
+                {
+                    Interlocked.Exchange(ref probe.LastUsed, Environment.TickCount64);
                     first = probe.IsFirst;
+                }
                 else
                 {
                     var settings = new XmlReaderSettings { DtdProcessing= DtdProcessing.Prohibit,
@@ -3051,6 +3060,7 @@ public sealed partial class MisioFlixCatalogService
                 if (ParsedNfoCache.TryGetValue(file, out var cached) &&
                     cached.Length == length && cached.ModifiedUtc == stamp && cached.CreatedUtc == created)
                 {
+                    Interlocked.Exchange(ref cached.LastUsed, Environment.TickCount64);
                     if (work is not null) work.ParsedHits++;
                     RememberCompact(cached.Parsed);
                     if (requireMalId && !cached.Parsed.MalId.HasValue) continue;
@@ -3172,6 +3182,25 @@ public sealed partial class MisioFlixCatalogService
         if (!DateTime.TryParseExact(raw, "yyyy-MM-dd", CultureInfo.InvariantCulture,
                 DateTimeStyles.None, out var date)) return (null, "");
         return (date.Year, date.Month switch { <= 3 => "winter", <= 6 => "spring", <= 9 => "summer", _ => "autumn" });
+    }
+
+    // Only reproducible, expired detail metadata. No file reads, catalog rebuild,
+    // permission change, forced GC, or invalidation of hot/compact indexes.
+    internal static (int Nfo, int Seasons) TrimIdleMetadata(Func<bool> busy, CancellationToken cancel)
+    {
+        var cutoff = Environment.TickCount64 - (long)TimeSpan.FromHours(1).TotalMilliseconds;
+        int nfo = 0, seasons = 0, checkedEntries = 0;
+        foreach (var pair in ParsedNfoCache)
+        {
+            if ((checkedEntries++ & 127) == 0) { cancel.ThrowIfCancellationRequested(); if (busy()) return (nfo, seasons); }
+            if (Volatile.Read(ref pair.Value.LastUsed) <= cutoff && ParsedNfoCache.TryRemove(pair)) nfo++;
+        }
+        foreach (var pair in SeasonProbes)
+        {
+            if ((checkedEntries++ & 127) == 0) { cancel.ThrowIfCancellationRequested(); if (busy()) return (nfo, seasons); }
+            if (Volatile.Read(ref pair.Value.LastUsed) <= cutoff && SeasonProbes.TryRemove(pair)) seasons++;
+        }
+        return (nfo, seasons);
     }
 
     public async Task ResetPerformanceCachesAsync(HttpRequest caller, CancellationToken cancel, bool full = true)
@@ -3491,7 +3520,10 @@ public sealed partial class MisioFlixCatalogService
             .Select(x => x.GetString() ?? string.Empty).Where(x => x.Length > 0).ToList();
     }
 
-    private sealed record NfoCacheEntry(DateTime ModifiedUtc, long Length, LocalNfo Parsed, bool IsExactFirstSeason, DateTime CreatedUtc);
+    private sealed record NfoCacheEntry(DateTime ModifiedUtc, long Length, LocalNfo Parsed, bool IsExactFirstSeason, DateTime CreatedUtc)
+    {
+        internal long LastUsed = Environment.TickCount64;
+    }
     private sealed record LocalNfo(string OriginalTitle, string DisplayTitle, string Year, string Plot, string Kind, List<string> Genres, double? Rating, int? MalId, int? SeasonNumber, bool AnimeTag, int? AirYear, string AirSeason);
 }
 
