@@ -34,3 +34,24 @@ test('all loaded shelf pages survive time; grouped access is fresh, scoped and f
  const collection=makeRow('random','collections');ctx.rememberInitialShelf(collection,{items:[{id:other,type:'BoxSet'}],hasMore:false},'random',0);
  ctx.epoch=3;setAllow(true);const restored=makeRow('random','collections');assert.equal(await ctx.restoreRetainedShelf(restored),true);assert.equal(restored.rail.items[0].id,other);
 });
+
+test('personal-only changes reuse the already compared technical object without serializing again',()=>{
+ const {ctx,id,row}=fixture();
+ let serialized=0;const technical={...row,toJSON(){serialized++;return row;}};
+ const old={row:{...row,personal:{rating:3}},technical,hash:'old'},next={row:{...row,personal:{rating:7}},technical,hash:'new'};
+ const changes=ctx.changedStartupRecords(new Map([[id,old]]),new Map([[id,next]]));
+ assert.equal(serialized,0);assert.deepEqual([...changes.ids],[id]);assert.equal(changes.watch.length,0);
+ const distinct={...next,technical:{...row},hash:'different'};
+ assert.equal(ctx.changedStartupRecords(new Map([[id,old]]),new Map([[id,distinct]])).watch.length,0);
+ const moved={...distinct,technical:{...row,library_ids:['d'.repeat(32)]}};
+ assert.equal(ctx.changedStartupRecords(new Map([[id,old]]),new Map([[id,moved]])).watch.length,1);
+});
+test('remember position reads geometry once per visible rail and preserves anchor and heights',()=>{
+ const {ctx}=fixture(),counts=new Map();
+ const make=(key,top,height,visible=true)=>({dataset:{mfPin:key},getClientRects:()=>visible?[{}]:[],getBoundingClientRect(){counts.set(key,(counts.get(key)||0)+1);return {top,height,bottom:top+height};}});
+ const sections=[make('above',-180,100),make('hidden',0,100,false),make('zero',0,0),make('anchor',10,100),make('later',110,80)];
+ ctx.homeRoot={isConnected:true,querySelectorAll:()=>sections};ctx.window={scrollY:240};ctx.homeViewport=()=>({node:ctx.window,top:20});
+ const saved=ctx.rememberHomePosition();assert.equal(saved.key,'anchor');assert.equal(saved.offset,-10);assert.equal(saved.y,240);
+ assert.deepEqual([...saved.heights],[['above',100],['anchor',100],['later',80]]);
+ assert.deepEqual([...counts],[['above',1],['zero',1],['anchor',1],['later',1]]);
+});

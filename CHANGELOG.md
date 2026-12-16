@@ -1,5 +1,11 @@
 # MisioFlix — zmiany
 
+## 0.4.291.0 — lżejsze przywracanie widoku Home
+
+- Odczyt geometrii każdej widocznej karuzeli tylko raz przy zapisywaniu pozycji przewijania. Zachowane wysokości, kotwica i przywracanie pozycji.
+- Porównanie już współdzielonych technicznych obiektów bez ponownej serializacji JSON; różne obiekty nadal przechodzą pełne porównanie. Zachowane reguły aktualizacji statusów i kart.
+- Anulowanie porzuconego odczytu gotowej Watchlist z istniejącym sygnałem katalogu. Bez zmian mechanizmów serwera, filtrów, rozgrzewki lub autoryzacji.
+
 ## 0.4.290.0 — mniej porzuconej pracy i dokładniejsze pomiary
 
 - Anulowanie odczytów globalnego indeksu statusów, których wynik został już unieważniony; zachowane przygotowanie statusów, częściowe aktualizacje, TTL i kontrola generacji.

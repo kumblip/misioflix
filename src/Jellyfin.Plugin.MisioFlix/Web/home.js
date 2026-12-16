@@ -2710,7 +2710,7 @@
     if(startup){
       // A warm server can return an already reconciled private list immediately.
       // On a cold server this probe only checks the import stamp; it never maps.
-      void request('/home/watchlist/ready','GET',undefined,5000).then(reply=>{
+      void request('/home/watchlist/ready','GET',undefined,5000,job.controller.signal).then(reply=>{
         if(startup===startupWatchlistForCatalog()&&reply?.ready===true&&reply.items&&typeof reply.items==='object'&&!Array.isArray(reply.items)){
           startup.earlyReady=true;finishStartupWatchlist(startup,reply.items);
         }
@@ -4965,10 +4965,16 @@
   }
   function rememberHomePosition(){
     if(!homeRoot?.isConnected)return null;const v=homeViewport();
-    const sections=[...homeRoot.querySelectorAll("#mf-home-rows > [data-mf-pin],#mf-home-recommendations > [data-mf-pin]")].filter(n=>n.getClientRects().length&&n.getBoundingClientRect().height>0);
-    const heights=new Map(sections.map(n=>[n.dataset.mfPin,n.getBoundingClientRect().height]));
-    const anchor=sections.find(n=>n.getBoundingClientRect().bottom>v.top);
-    return {key:anchor?.dataset.mfPin||null,offset:anchor?anchor.getBoundingClientRect().top-v.top:0,y:v.node===window?window.scrollY:v.node.scrollTop,heights};
+    // All geometry is read before any writes, once per visible rail.
+    const heights=new Map();let anchor=null;
+    for(const section of homeRoot.querySelectorAll("#mf-home-rows > [data-mf-pin],#mf-home-recommendations > [data-mf-pin]")){
+      if(!section.getClientRects().length)continue;
+      const rect=section.getBoundingClientRect();if(!(rect.height>0))continue;
+      const key=section.dataset.mfPin;
+      heights.set(key,rect.height);
+      if(!anchor&&rect.bottom>v.top)anchor={key,top:rect.top};
+    }
+    return {key:anchor?.key||null,offset:anchor?anchor.top-v.top:0,y:v.node===window?window.scrollY:v.node.scrollTop,heights};
   }
   function restoreHomePositionSoon(){
     if(!homePositionPending||homePositionFrame)return;
@@ -5084,7 +5090,10 @@
         ids.add(root);
         const other=b.get(id);
         const watchFields=['nativeKnown','nativeStatus','nativePlayCount','positionTicks','lastPlayed','localState','completedCount','round','hasLocalActivity','malPending','malStatus'];
-        if(!other||JSON.stringify(value.technical)!==JSON.stringify(other.technical)||watchFields.some(key=>row.personal?.[key]!==other.row.personal?.[key]))
+        // mergeStartupCatalog already preserves the technical object for an
+        // equal projection. Only a genuinely different reference needs a
+        // structural comparison (e.g. a complete validation response).
+        if(!other||(value.technical!==other.technical&&JSON.stringify(value.technical)!==JSON.stringify(other.technical))||watchFields.some(key=>row.personal?.[key]!==other.row.personal?.[key]))
           watch.set(root,{id:root,type:row.type==='Season'?'Series':row.type});
       }
       for(const lib of row.library_ids)libs.add(compactId(lib));
@@ -5223,7 +5232,7 @@
     for(const id of reply.removed){if(!validId(id)||removed.has(id)||!next.has(id)||changed.has(id))throw Error('Nieprawidłowe usunięcie katalogu');removed.add(id);next.delete(id);}
     for(const [id,value] of changed){
       const old=next.get(id);if(old?.hash===value.hash)continue;
-      if(old&&JSON.stringify(old.technical)===JSON.stringify(value.technical))value.technical=old.technical;
+      if(old&&(old.technical===value.technical||JSON.stringify(old.technical)===JSON.stringify(value.technical)))value.technical=old.technical;
       next.set(id,value);
     }
     if(next.size!==reply.count)throw Error('Niepełna aktualizacja katalogu');
@@ -5250,7 +5259,7 @@
     const watchFields=['nativeKnown','nativeStatus','nativePlayCount','positionTicks','lastPlayed','localState','completedCount','round','hasLocalActivity','malPending','malStatus'];
     for(const row of changed){
       const a=base.get(row.id)?.row,b=next.get(row.id)?.row;
-      if(!a||!b||JSON.stringify(a.personal??null)===JSON.stringify(b.personal??null))continue;
+      if(!a||!b||a.personal===b.personal||JSON.stringify(a.personal??null)===JSON.stringify(b.personal??null))continue;
       const root=b.type==='Season'?compactId(b.parent_series_id):compactId(b.id);
       if(!validId(root))continue;
       const prev=ids.get(root)||{id:root,type:b.type==='Season'?'Series':b.type,watch:false,libraries:new Set()};

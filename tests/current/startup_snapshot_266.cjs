@@ -76,3 +76,7 @@ test('technical-only initial baseline stays unknown, full personal delta is acce
  assert.equal(next.get(a.id).row.personal.rating,8);assert.equal(base.get(a.id).row.personal,null);
  assert.equal(c.startupPersonalChanges(base,next,[changed]).get(a.id).watch,true);
 });
+
+test('ready watchlist probe follows the existing startup abort signal',()=>{
+ assert.ok(home.includes("request('/home/watchlist/ready','GET',undefined,5000,job.controller.signal)"));
+});
