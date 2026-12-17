@@ -1,5 +1,10 @@
 # MisioFlix — zmiany
 
+## 0.4.303.0 — powrót z odtwarzacza na Home
+
+- Natywna strzałka Wstecz podczas odtwarzania przechodzi bezpośrednio na stronę główną MisioFlix, niezależnie od typu filmu/odcinka. Bez zapytań o aktualny odcinek lub sezon, historii przeglądarki, przeładowania i wymuszania zatrzymania odtwarzania.
+- Zachowane przywracanie pozycji Home; ochrona przed podwójnym kliknięciem i natywne zamknięcie odtwarzacza, jeśli jego nakładka jest już na Home. Zaktualizowana nazwa opcji modułu. Niezależny moduł śledzenia następnego odcinka pozostaje bez zmian.
+
 ## 0.4.302.0 — emotki chibi filtra anime
 
 - Trzy oryginalne rysunki: główka chibi, przekreślona główka i wesoła główka. Małe ikonki obok etykiet Z anime, Bez anime i Tylko anime, również w podglądzie personalizacji i wariancie bez toru.
