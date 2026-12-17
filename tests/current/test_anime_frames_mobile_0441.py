@@ -31,9 +31,10 @@ class AnimeFramesMobile0441(unittest.TestCase):
         self.assertIn("card.setAttribute('data-mf-watch',state)",MAL)
         self.assertIn("if(overlayChanged)window.dispatchEvent(new Event('misioflix-mal-cards-updated'))",MAL)
     def test_details_seasons_similar_and_native_all_get_same_three_colors(self):
-        for status,color in [('unwatched','#f4a5ce'),('started','#e6a23c'),('watched','#45b879')]:
+        for status,key,color in [('unwatched','pink','#f4a5ce'),('started','gold','#e6a23c'),('watched','green','#45b879')]:
             self.assertIn(f'.card[data-mf-anime="1"][data-mf-watch="{status}"]',CSS)
-            self.assertIn(f'--mf-mal-card-border:{color}',CSS)
+            self.assertIn(f'--mf-mal-card-border:var(--mf-frame-{key})',CSS)
+            self.assertIn(f'--mf-frame-{key}:{color}',CSS)
         self.assertIn('.cardScalable::after',CSS)
         self.assertIn('pointer-events:none',CSS)
         self.assertIn('content:none',CSS) # Unknown is never faked as watched.

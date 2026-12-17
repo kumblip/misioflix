@@ -31,7 +31,7 @@ class Finale176(unittest.TestCase):
         c=(SRC/'Services/MisioFlixCatalogService.cs').read_text()
         self.assertIn('_history.IsLocallyWatched(Guid.Parse(userId),media)',c)
     def test_episode_edges_and_separate_mal(self):
-        for state,left,bottom in [('unwatched','#f4a5ce','transparent'),('started','#e6a23c','transparent'),('watched','#45b879','transparent'),('rewatch-waiting','#45b879','#f4a5ce'),('rewatching','#45b879','#e6a23c')]:
+        for state,left,bottom in [('unwatched','var(--mf-frame-pink)','transparent'),('started','var(--mf-frame-gold)','transparent'),('watched','var(--mf-frame-green)','transparent'),('rewatch-waiting','var(--mf-frame-rewatch-waiting-first)','var(--mf-frame-rewatch-waiting-second)'),('rewatching','var(--mf-frame-rewatching-first)','var(--mf-frame-rewatching-second)')]:
             self.assertIn(f'[data-mf-round-state="{state}"]{{--mf-episode-left:{left};--mf-episode-bottom:{bottom}}}',CSS)
         self.assertIn('left / 4px 100% no-repeat',CSS)
         self.assertIn('bottom / 100% 4px no-repeat',CSS)

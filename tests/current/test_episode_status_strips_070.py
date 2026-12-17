@@ -15,20 +15,23 @@ class StatusStrips070(unittest.TestCase):
         self.assertEqual(json.loads((ROOT/'meta.json').read_text())['version'],CURRENT_RELEASE)
     def test_colors_are_only_on_left_except_mixed_bottom(self):
         for css,key in [(MAL,'mal')]:
-            for state,color in [('unwatched','#f4a5ce'),('started','#e6a23c'),('watched','#45b879'),('mixed','#45b879')]:
+            for state,color in [('unwatched','pink'),('started','gold'),('watched','green'),('mixed','mal-mixed-second')]:
                 self.assertIn(f'[data-mf-{key}-episode-watch="{state}"]',css)
-                self.assertIn(f'--mf-{key}-episode-left:{color}',css)
+                self.assertIn(f'[data-mf-{key}-episode-watch="{state}"] {{' + f'--mf-{key}-episode-left:var(--mf-frame-{color})' + '}',css)
             block=css[css.index('/* v0.4.70'):css.index('/* v0.4.6',css.index('/* v0.4.70')+5)]
             self.assertIn('width:4px;',block)
             self.assertIn('height:4px;',block)
+            self.assertIn('background:var(--mf-frame-mal-mixed-first)',block)
+            self.assertIn('--mf-frame-mal-mixed-first:var(--mf-frame-gold)',LOCAL)
+            self.assertIn('--mf-frame-mal-mixed-second:var(--mf-frame-green)',LOCAL)
             self.assertIn('pointer-events:none',block)
             self.assertIn('background:none!important',block)
             self.assertNotIn('mask-composite:exclude',block)
             self.assertNotIn('padding:2px',block)
     def test_local_episode_strips(self):
-        for state,color in [('unwatched','#f4a5ce'),('started','#e6a23c'),('watched','#45b879')]:
+        for state,color in [('unwatched','pink'),('started','gold'),('watched','green')]:
             self.assertIn(f'[data-mf-local-episode-watch="{state}"]',LOCAL)
-            self.assertIn(f'--mf-local-border:{color}',LOCAL)
+            self.assertIn(f'--mf-local-border:var(--mf-frame-{color})',LOCAL)
         self.assertIn('width:4px;z-index:5;pointer-events:none',LOCAL)
     def test_mal_read_only_series_support(self):
         segment=MALJS[MALJS.index('const malEpisodeIndexes=new Map();'):MALJS.index('function saveIndexEntry(')]

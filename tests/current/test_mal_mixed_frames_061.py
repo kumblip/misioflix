@@ -42,7 +42,11 @@ class MALGoldGreenFrame061(unittest.TestCase):
         self.assertNotIn("request('/update'",MAL[MAL.index('async function refreshMalResume'):MAL.index('const clearCache=')])
     def test_css_scoped_to_mal_only_and_poster_only(self):
         self.assertIn('[data-mf-mal-frame="mixed"]',CSS)
-        self.assertIn('linear-gradient(90deg,#e6a23c 0 50%,#45b879 50% 100%)',CSS)
+        theme = (SRC/'Web/theme.css').read_text('utf8')
+        self.assertIn('--mf-mal-mixed-frame:var(--mf-frame-mal-mixed)',CSS)
+        self.assertIn('--mf-frame-mal-mixed:linear-gradient(90deg,var(--mf-frame-mal-mixed-first) 0 50%,var(--mf-frame-mal-mixed-second) 50% 100%)',theme)
+        self.assertIn('--mf-frame-mal-mixed-first:var(--mf-frame-gold)',theme)
+        self.assertIn('--mf-frame-mal-mixed-second:var(--mf-frame-green)',theme)
         self.assertIn('[data-mf-watch="watched"][data-mf-mal-frame="mixed"]', (SRC/'Web/theme.css').read_text('utf8'))
         self.assertNotIn('.mf-home-poster[data-mf-mal-id]',CSS)
         self.assertIn('.card[data-mf-anime="1"]',CSS)

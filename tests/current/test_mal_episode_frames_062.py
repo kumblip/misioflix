@@ -28,9 +28,9 @@ class MalEpisodeFrames062(unittest.TestCase):
         self.assertNotIn('POST',section)
         self.assertNotIn('mf-simkl-',section)
     def test_every_state_and_only_season_episode_rows(self):
-        for state,color in [('unwatched','#f4a5ce'),('started','#e6a23c'),('watched','#45b879'),('mixed','--mf-mal-episode-left:#45b879')]:
+        for state,color in [('unwatched','pink'),('started','gold'),('watched','green'),('mixed','mal-mixed-second')]:
             self.assertIn(f'data-mf-mal-episode-watch="{state}"',CSS)
-            self.assertIn(color,CSS)
+            self.assertIn(f'data-mf-mal-episode-watch="{state}"] {{--mf-mal-episode-left:var(--mf-frame-{color})' + '}',CSS)
         self.assertIn('.mf-detail-series-sections .mf-mal-episode-row',CSS)
         self.assertIn('pointer-events:none',CSS)
         self.assertIn('width:4px',CSS)
