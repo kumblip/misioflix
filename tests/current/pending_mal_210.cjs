@@ -8,7 +8,7 @@ const update=vm.runInNewContext(pick+'\nupdatePendingMalBadge',{discoveryRefs:{f
 update({connected:true,count:3,unknown:2});assert.equal(button.dataset.mfPendingCount,'3');assert.equal(button.attrs['aria-label'],'Aktualizuj MAL-a (3)');assert.match(button.title,/2/);
 update({connected:true,count:0,unknown:0});assert.equal(button.dataset.mfPendingCount,'0');
 update({connected:false,count:0});assert.equal(button.dataset.mfPendingCount,undefined);
-assert(css.includes('outline:4px solid #d38bff'));
+assert(css.includes('outline:4px solid var(--mf-frame-purple)'));assert(css.includes('--mf-frame-purple:#d38bff'));
 assert(server.includes('if(item is not (Movie or Season))continue;'));assert(server.includes('AuthorizedViewingRows(origin,auth,uid,ids,cancel)'));assert(server.includes('AnimeSourceForItem(_library,item).Length==0'));assert(server.includes('if(remote is null){unknown++;continue;}'));assert(server.includes('siblings.Length==1'));assert(server.includes('siblings.Count(x=>ReadNfo')); 
 assert(js.includes('onSaved:()=>void reload()'));assert(js.includes('matches.slice(shown,shown+24)'));
 console.log('PASS pending MAL: badge, authorized exact scopes, unknown exclusion, refresh and stronger outline');

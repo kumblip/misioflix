@@ -23,6 +23,10 @@ assert.equal(classify(id,{anime:true,localState:'started'},()=> 'unwatched'),'st
 assert.equal(classify(id,{anime:true,localState:'watched'},()=> 'started'),'watched');
 assert.equal(classify(id,{anime:true},()=> 'started'),'started');
 const css=fs.readFileSync(dir+'theme.css','utf8');
-assert.match(css,/data-mf-round-state="on_hold"[^\n]*#93939d[^\n]*#e6a23c/);
-assert.match(css,/data-mf-round-state="dropped"[^\n]*#e04444[^\n]*#e6a23c/);
+assert.match(css,/data-mf-round-state="on_hold"[^\n]*--mf-episode-left:var\(--mf-frame-hold-first\)[^\n]*--mf-episode-bottom:var\(--mf-frame-hold-second\)/);
+assert.match(css,/--mf-frame-hold-first:var\(--mf-frame-gray\)/);
+assert.match(css,/--mf-frame-hold-second:var\(--mf-frame-gold\)/);
+assert.match(css,/data-mf-round-state="dropped"[^\n]*--mf-episode-left:var\(--mf-frame-dropped-first\)[^\n]*--mf-episode-bottom:var\(--mf-frame-dropped-second\)/);
+assert.match(css,/--mf-frame-dropped-first:var\(--mf-frame-red\)/);
+assert.match(css,/--mf-frame-dropped-second:var\(--mf-frame-gold\)/);
 console.log('PASS 177: pause/drop frames, independent counts and pending, resume, recommendation classification');

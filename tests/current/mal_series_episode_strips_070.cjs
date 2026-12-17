@@ -70,8 +70,8 @@ async function runCase(name,episodes,rows,expected,resuming=[]){
  const malcss=fs.readFileSync(path.join(dir,'mal-frames.css'),'utf8');
  for(const [source,prefix] of [[malcss,'mal']]){
   assert(source.includes('episode-row[data-mf-'+prefix+'-episode-watch="mixed"] > .mf-'+prefix+'-episode-frame::after'));
-  assert(source.includes('background:#e6a23c;border-radius:0 0 12px 12px'));
-  assert(source.includes('--mf-'+prefix+'-episode-left:#45b879'));
+  assert(source.includes('background:var(--mf-frame-mal-mixed-first);border-radius:0 0 12px 12px'));
+  assert(source.includes('--mf-'+prefix+'-episode-left:var(--mf-frame-mal-mixed-second)'));
   assert(source.includes('width:4px'));
   assert(source.includes('height:4px'));
  }

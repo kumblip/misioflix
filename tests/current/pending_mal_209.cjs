@@ -45,7 +45,7 @@ async function main(){
   assert(server.includes('editorId=parent.Id;editorType="Series"'));
   assert(server.includes('if(remote is null){unknown++;continue;}'));
   assert(server.includes('comparison.reasons.Length==0'));
-  assert(css.includes('outline:4px solid #d38bff'));
+  assert(css.includes('outline:4px solid var(--mf-frame-purple)'));assert(css.includes('--mf-frame-purple:#d38bff'));
   console.log('PASS 209/218 pending MAL: authenticated report contract, exact scope links, unknown exclusion, paging, empty/disconnected states, stronger outline');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
