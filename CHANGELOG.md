@@ -1,5 +1,10 @@
 # MisioFlix — zmiany
 
+## 0.4.302.0 — emotki chibi filtra anime
+
+- Trzy oryginalne rysunki: główka chibi, przekreślona główka i wesoła główka. Małe ikonki obok etykiet Z anime, Bez anime i Tylko anime, również w podglądzie personalizacji i wariancie bez toru.
+- Wektory osadzone w CSS, bez dodatkowych żądań, zmian JavaScript, klasyfikacji lub działania filtrów. Stała szerokość przycisku uwzględnia szerokość ikony i odstęp.
+
 ## 0.4.301.0 — trzy tryby anime w Propozycjach
 
 - Z anime → Bez anime → Tylko anime → Z anime. Wspólna paleta zielony/niebieski/pomarańczowy, trzy pozycje toru i stała szerokość odpowiadająca etykiecie Tylko anime, również na telefonie bez toru i w podglądzie personalizacji.
