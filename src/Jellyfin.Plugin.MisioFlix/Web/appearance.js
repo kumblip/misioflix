@@ -2,7 +2,9 @@
 (() => {
   'use strict';
   const VIEWS={phonePortrait:'Telefon pionowo',phoneLandscape:'Telefon poziomo',tablet:'Tablet',desktop:'Komputer'};
-  const CATS={libraryRail:'Karuzele bibliotek',libraryPopup:'Popouty bibliotek',proposalRail:'Karuzele propozycji',proposalPopup:'Popouty propozycji',library:'Biblioteki'};
+  const CATS={libraryRail:'Karuzele bibliotek',libraryPopup:'Popouty bibliotek',proposalRail:'Karuzele propozycji',proposalPopup:'Popouty propozycji',library:'Biblioteki',searchPopup:'Wyszukiwarki'};
+  // Hide only the editor choice: the fallback still needs its saved appearance.
+  const availableCategories=own=>Object.fromEntries(Object.entries(CATS).filter(([c])=>!own||c!=='libraryPopup'));
   const HOME_SWITCH_PANEL='Przełączniki strony głównej';
   const GEOMETRY_PANEL='Kafelki — odstępy i zaokrąglenia';
   // One sparse palette per template, independent of device/category geometry.
@@ -71,7 +73,7 @@
   };}
   function activate(state,view,id){if(!Object.hasOwn(VIEWS,view)||!(id==='default'||state.templates.some(t=>t.id===id)))return false;state.active[view]=id;return true;}
   function viewFor(w,h){return w<600?(h>=w?'phonePortrait':'phoneLandscape'):h<600&&w<1024?'phoneLandscape':w<1024?'tablet':'desktop';}
-  function defaults(view,cat){const small=view==='phonePortrait'||view==='phoneLandscape';return {orientation:'vertical',roundMode:'full',sizecounts:100,sizenavigation:100,tile:100,gap:100,rowGap:100,padding:100,radius:100,heading:100,outer:100,shelfGap:100,popupWidth:100,popupRadius:100,frame:100,malFrame:100,malOffset:100,popupOpacity:100,titleLines:2,descriptionLines:4,genreCount:3,...Object.fromEntries(Object.keys(MARKS).flatMap(k=>[...(!COUNTS.includes(k)&&!NAV.includes(k)?[['size'+k,100]]:[]),['show'+k,!(k==='description'&&(small||cat==='proposalRail'))]]))};}
+  function defaults(view,cat){const small=view==='phonePortrait'||view==='phoneLandscape',search=cat==='searchPopup';return {orientation:'vertical',roundMode:'full',sizecounts:100,sizenavigation:100,tile:100,gap:100,rowGap:100,padding:100,radius:100,heading:100,outer:100,shelfGap:100,popupWidth:100,popupRadius:100,frame:100,malFrame:100,malOffset:100,popupOpacity:100,titleLines:search&&view==='phonePortrait'?1:2,descriptionLines:search&&view==='phonePortrait'?6:4,genreCount:3,...Object.fromEntries(Object.keys(MARKS).flatMap(k=>[...(!COUNTS.includes(k)&&!NAV.includes(k)?[['size'+k,100]]:[]),['show'+k,!(k==='description'&&!search&&(small||cat==='proposalRail'))]]))};}
   function cleanConfig(raw){const result={};for(const [k,v] of Object.entries(raw||{})){if(k==='roundMode'&&ROUND_MODES.includes(v))result[k]=v;else if(k==='orientation'&&['vertical','horizontal'].includes(v))result[k]=v;else if(k.startsWith('show')&&Object.hasOwn(MARKS,k.slice(4))&&typeof v==='boolean')result[k]=v;else if((SCALES.includes(k)||Object.hasOwn(LIMITS,k)||k.startsWith('size')&&Object.hasOwn(MARKS,k.slice(4)))&&Number.isInteger(v)){const [min,max]=LIMITS[k]||[50,200];result[k]=clamp(v,min,max);}}
     // Old audio/subtitle preferences cannot generally be mapped to languages.
     // Preserve a common value only, otherwise use the language defaults.
@@ -128,10 +130,10 @@
   function dimensions(v,c,s){
     const phone=v==='phonePortrait',horizontal=!phone&&s.orientation==='horizontal';
     const kind=c==='library'?'library':c.endsWith('Popup')?'popup':'rail';
-    const base=CARD_BASE[v][kind],gap=Math.round((v.startsWith('phone')?8:12)*s.gap/100);
-    const rowGap=Math.round((phone?12:24)*s.rowGap/100),px=Math.round(base*(horizontal?1.55:1)*s.tile/100);
+    const search=c==='searchPopup',base=search&&!phone?162:CARD_BASE[v][kind],gap=Math.round((search?(phone?8:16):v.startsWith('phone')?8:12)*s.gap/100);
+    const rowGap=Math.round((search?(phone?8:16):phone?12:24)*s.rowGap/100),px=Math.round(base*(horizontal?1.55:1)*s.tile/100);
     const width=phone?`min(100%,max(1px,calc((100% - ${2*gap}px) / 3 * ${s.tile/100})))`:`min(100%,${px}px)`;
-    return {phone,horizontal,gap,rowGap,px,width,ratio:horizontal?'16/9':'2/3'};
+    return {phone,horizontal,gap,rowGap,px,width,ratio:horizontal?'16/9':'2/3',...(search?{adaptive:true}:{})};
   }
   // Match repeat(auto-fill, min(100%, trackSize)) and the native flex
   // fallback. The count is for the full library, never the editor viewport.
@@ -173,21 +175,24 @@
   // Both layouts consume the same track width; the preview uses the same rules.
   function layoutRules(d,rail,native,preview){
     const width=d.width;
-    const container=`${native?(preview?'display:grid!important;':''):rail?'display:flex!important;flex-flow:row nowrap!important;':'display:grid!important;'}grid-template-columns:repeat(auto-fill,${width})!important;column-gap:${d.gap}px!important;row-gap:${d.rowGap}px!important;align-items:start!important;justify-content:${preview?'safe center':'start'}!important;${native?'flex-wrap:wrap!important;':''}min-height:0!important;`;
+    const container=`${native?(preview?'display:grid!important;':''):rail?'display:flex!important;flex-flow:row nowrap!important;':'display:grid!important;'}grid-template-columns:repeat(auto-fill,${d.adaptive?`minmax(${width},1fr)`:width})!important;column-gap:${d.gap}px!important;row-gap:${d.rowGap}px!important;align-items:start!important;justify-content:${preview?'safe center':'start'}!important;${native?'flex-wrap:wrap!important;':''}min-height:0!important;`;
     const tile=`zoom:1!important;--mf-shelf-card-width:${width};box-sizing:border-box!important;flex:${rail||native?'0 0 '+width:'none'}!important;width:${rail?width:'100%'}!important;max-width:${rail?width:'100%'}!important;min-width:0!important;height:auto!important;align-self:start!important;${native?'margin:0!important;padding:0!important;':preview?'overflow:visible!important;':''}`;
     return {container,tile};
   }
-  const scopes={libraryRail:'.mf-home-0412 .mf-home-shelf[data-mf-library]',proposalRail:'.mf-home-0412 .mf-home-genre-shelf',libraryPopup:'.mf-home-recommendation-dialog[aria-label^="Przefiltrowana biblioteka:"]',proposalPopup:'.mf-home-recommendation-dialog[aria-label^="Wszystkie propozycje:"]',library:'.mf-native-library-route .itemsContainer:has(> .card[data-mf-card="1"])'};
+  const scopes={libraryRail:'.mf-home-0412 .mf-home-shelf[data-mf-library]',proposalRail:'.mf-home-0412 .mf-home-genre-shelf',libraryPopup:'.mf-home-recommendation-dialog[aria-label^="Przefiltrowana biblioteka:"]',proposalPopup:'.mf-home-recommendation-dialog[aria-label^="Wszystkie propozycje:"]',searchPopup:'.mf-home-search-dialog[data-mf-search-kind]',library:'.mf-native-library-route .itemsContainer:has(> .card[data-mf-card="1"])'};
   // Match the native and Home renderers without replacing DOM or handlers.
   const selectors={kind:'.mf-home-kind,.mf-native-kind',year:'.mf-home-year,.mf-native-year',seasons:'.mf-home-stat[title="Sezony"],.mf-native-stat-season,.mf-home-stat[title^="Season "]',episodes:'.mf-home-stat[title="Odcinki"],.mf-native-stat-episodes',personal:'.mf-home-stat[title="Moja ocena Jellyfin"],.mf-native-stat[title="Moja ocena Jellyfin"]',malRating:'.mf-home-mal-score,.mf-native-stat[title="Moja ocena MAL"]',collection:'.mf-home-member-collection,.mf-native-collection-member,.mf-home-collection-count',flagPl:'.mf-language-flags-item[data-language="pl"]',flagOther:'.mf-language-flags-item[data-language]:not([data-language="pl"])',genres:'.mf-home-genre,.mf-native-genre',play:'.mf-home-native-play,.mf-native-detail-play',info:'.mf-home-card-info-button,.mf-native-info-button',title:'.mf-home-card-title,.cardText-first',description:'.mf-home-card-desc,.mf-native-description',arrows:'.mf-home-nav',sort:'.mf-home-shuffle,.mf-home-latest,.mf-home-recent,.mf-home-finish,.mf-custom-sort',scrollbar:'.mf-home-shelf-scroll'};
-  function cssFor(v,c,s,preview=false,ownLibrary=false){const d=dimensions(v,c,s),native=c==='library'&&!ownLibrary,rail=c.endsWith('Rail'),popup=c.endsWith('Popup');
+  function cssFor(v,c,s,preview=false,ownLibrary=false){const d=dimensions(v,c,s),native=c==='library'&&!ownLibrary,rail=c.endsWith('Rail'),popup=c.endsWith('Popup'),search=c==='searchPopup';
     // Older desktop library text rules include a long structural selector.
     const root='html'+'.misioflix-skin'.repeat(8);
     const scope=ownLibrary?root+' .mf-own-library-root':preview?root+' #mf-appearance-preview':native?root+'.mf-native-library-route.mf-native-library-route '+scopes.library.split(' ').slice(1).join(' ')+':where(:not(#mf-appearance-preview *))':root+' '+scopes[c];
-    const grid=ownLibrary?scope+' .mf-own-library-grid':preview?scope+' .mf-ap-preview-grid':native?scope:scope+(rail?' .mf-home-shelf-scroll.mf-native-play-container':' .mf-home-recommendation-grid');
+    const grid=ownLibrary?scope+' .mf-own-library-grid':preview?scope+' .mf-ap-preview-grid':native?scope:scope+(rail?' .mf-home-shelf-scroll.mf-native-play-container':search?' .mf-home-search-grid':' .mf-home-recommendation-grid');
     const card=grid+' > '+(native?'.card':'.mf-home-card.mf-home-card');
     const rules=[];const add=(sel,body)=>rules.push(`${sel}{${body}}`);const inScope=(sel)=>sel.split(',').map(x=>scope+' '+x).join(',');
     const base=defaults(v,c),changed=k=>s[k]!==base[k]||s._explicit?.includes(k);
+    // Until a search category is customized, keep its existing styling intact
+    // and avoid adding any search rules to the live stylesheet.
+    if(search&&!preview&&!Object.keys(base).some(changed))return '';
     // Both Home rail renderers must obey the same effective text settings,
     // including defaults that were not stored as explicit overrides.
     const homeText=!native; const sharedText=k=>k==='description'||k==='title';
@@ -204,9 +209,9 @@
     if(native&&(preview||d.phone||d.horizontal||changed('orientation'))){add(inScope('.cardScalable'),`aspect-ratio:${d.ratio}!important;height:auto!important`);add(inScope('.cardPadder'),`height:0!important;min-height:0!important;aspect-ratio:auto!important;padding:0 0 ${d.horizontal?56.25:150}% 0!important`);add(inScope('.cardImageContainer'),`background-size:${d.horizontal?'contain':'cover'}!important;background-repeat:no-repeat!important;background-position:center!important`);}
     // Direct baseline sizes replace the former whole-card .85 zoom. Keep
     // user marker scales independent of tile width and preview viewport.
-    const small=v.startsWith('phone'),homePlay=small?30:v==='tablet'?25.5:28.9;
+    const small=v.startsWith('phone'),homePlay=small?30:search?34:v==='tablet'?25.5:28.9;
     if(!native){
-      add(inScope('.mf-home-card-title'),`font-size:${small?10.5:11.05}px!important;line-height:1.3!important`);
+      add(inScope('.mf-home-card-title'),`font-size:${small?10.5:search?13:11.05}px!important;line-height:1.3!important`);
       add(inScope('.mf-home-card-info-button'),`width:${small?19:21.25}px!important;min-width:${small?19:21.25}px!important;height:${small?19:21.25}px!important;flex-basis:${small?19:21.25}px!important;font-size:${small?11:12.75}px!important`);
       add(inScope('.mf-home-kind,.mf-home-year'),`font-size:${small?10:10.2}px!important;padding:2px 4px!important`);
       add(inScope('.mf-home-stat,.mf-home-mal-score'),`font-size:${small?10:10.2}px!important;line-height:1.1!important`);
@@ -265,7 +270,7 @@
     if(homeText&&s.showdescription){
       // Do not reserve space for missing metadata. Match the library rail's
       // desktop text scale in proposals, using final CSS pixels.
-      add(inScope('.mf-home-card-desc'),`font-size:${v.startsWith('phone')?11:rail?14:10.2}px!important;line-height:1.45!important;margin:0!important`);
+      add(inScope('.mf-home-card-desc'),`font-size:${v.startsWith('phone')?11:rail?14:search?12:10.2}px!important;line-height:1.45!important;margin:0!important`);
       add(inScope('.mf-home-card-desc:empty'),'display:none!important');
       if(rail)add(inScope('.mf-home-card-body'),'gap:3px!important');
     }
@@ -288,7 +293,7 @@
     add(scope,`--mf-frame-width:${2*s.frame/100}px;--mf-frame-pending-width:${Math.max(2,4*s.malFrame/100)}px;--mf-frame-pending-offset:${s.malOffset/100}px`);
     return rules.join('\n');
   }
-  if(typeof module!=='undefined'&&module.exports){module.exports={viewFor,defaults,normalize,settings,dimensions,previewGeometry,fullRowPreview,rowCapacity,gridPadding,libraryRowCapacity,libraryCountText,homeSidePadding,layoutRules,cssFor,history,activate,nextRoundMode,copyCategory,homeSwitchSettings,homeSwitchCss,FRAME_GROUPS,FRAME_SIDES,FRAME_STATES,framePanel,hexColor,cleanFrameColors,frameColors,frameColorCss};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={availableCategories,viewFor,defaults,normalize,settings,dimensions,previewGeometry,fullRowPreview,rowCapacity,gridPadding,libraryRowCapacity,libraryCountText,homeSidePadding,layoutRules,cssFor,history,activate,nextRoundMode,copyCategory,homeSwitchSettings,homeSwitchCss,FRAME_GROUPS,FRAME_SIDES,FRAME_STATES,framePanel,hexColor,cleanFrameColors,frameColors,frameColorCss};return;}
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
   const button=(text,fn)=>{const b=el('button','mf-home-button',text);b.type='button';b.addEventListener('click',fn);return b;};
   const select=(options,value,fn)=>{const n=el('select','mf-ap-select');for(const [k,t] of Object.entries(options)){const o=el('option','',t);o.value=k;n.append(o);}n.value=value;n.addEventListener('change',()=>fn(n.value));return n;};
@@ -523,7 +528,7 @@
       return {width:width-2*homeSidePadding(width),basePadding:0,approximate:true};
     }
     function libraryPreviewCount(s,metrics=libraryPreviewMetrics(s)){return libraryCountText(libraryRowCapacity(view,s,metrics.width,metrics.basePadding),metrics.approximate);}
-    function refreshPreview(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('appearance.refreshPreview');try{if(framePanel(opened)){refreshFramePreview();return;}if(framePreview)framePreview.hidden=true;previewFrame.hidden=false;if(phoneView(view)&&opened===HOME_SWITCH_PANEL){refreshSwitchPreview();return;}if(switchPreview)switchPreview.hidden=true;firstShelf.hidden=false;const s=get(),rail=cat.endsWith('Rail'),fullRow=fullRowPreview(opened),two=rail&&opened===GEOMETRY_PANEL&&gapPreview;previewStyle.textContent=cssFor(view,cat,s,true)+'\n'+frameColorCss(working,view,id,true);if(renderedCategory!==cat){renderedCategory=cat;const native=cat==='library',images=[...document.querySelectorAll('.mf-home-0412 .mf-home-cover')].slice(0,2);for(const [grid,offset] of [[previewGrid,0],[secondGrid,1]]){grid.classList.toggle('itemsContainer',native);grid.replaceChildren(...Array.from({length:rail?12:18},(_,i)=>exampleCard(i+offset,native,images)));}}preview.dataset.view=view;preview.dataset.category=cat;const phone=view.startsWith('phone'),libraryMetrics=cat==='library'?libraryPreviewMetrics(s):null;previewTitle.textContent=`Podgląd • ${opened||VIEWS[view]} • Kafelki ${s.tile}%`+(libraryMetrics?' • '+libraryPreviewCount(s,libraryMetrics):'');previewTools.hidden=!rail;secondShelf.hidden=!two;gapInfo.hidden=!two;gapInfo.textContent=`Odstęp karuzel: ${(32*s.shelfGap/100).toLocaleString('pl-PL',{maximumFractionDigits:2})} px · fragmenty karuzel`;sampleHeading.textContent=cat==='libraryRail'?'Anime ENG':cat==='proposalRail'?'Fantasy':cat==='libraryPopup'?'Przefiltrowana biblioteka':cat==='proposalPopup'?'Wszystkie propozycje':'Filmy PL';secondHeading.textContent=cat==='libraryRail'?'Seriale PL':'Akcja';previewFrame.dataset.phone=String(phone);previewFrame.style.background='#120a14';previewStack.style.background=cat.endsWith('Popup')?`rgba(31,19,32,${s.popupOpacity/100})`:'transparent';previewStack.style.borderRadius=cat.endsWith('Popup')?`${18*s.popupRadius/100}px`:'0';
+    function refreshPreview(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('appearance.refreshPreview');try{if(framePanel(opened)){refreshFramePreview();return;}if(framePreview)framePreview.hidden=true;previewFrame.hidden=false;if(phoneView(view)&&opened===HOME_SWITCH_PANEL){refreshSwitchPreview();return;}if(switchPreview)switchPreview.hidden=true;firstShelf.hidden=false;const s=get(),rail=cat.endsWith('Rail'),fullRow=fullRowPreview(opened),two=rail&&opened===GEOMETRY_PANEL&&gapPreview;previewStyle.textContent=cssFor(view,cat,s,true)+'\n'+frameColorCss(working,view,id,true);if(renderedCategory!==cat){renderedCategory=cat;const native=cat==='library',images=[...document.querySelectorAll('.mf-home-0412 .mf-home-cover')].slice(0,2);for(const [grid,offset] of [[previewGrid,0],[secondGrid,1]]){grid.classList.toggle('itemsContainer',native);grid.replaceChildren(...Array.from({length:rail?12:18},(_,i)=>exampleCard(i+offset,native,images)));}}preview.dataset.view=view;preview.dataset.category=cat;const phone=view.startsWith('phone'),libraryMetrics=cat==='library'?libraryPreviewMetrics(s):null;previewTitle.textContent=`Podgląd • ${opened||VIEWS[view]} • Kafelki ${s.tile}%`+(libraryMetrics?' • '+libraryPreviewCount(s,libraryMetrics):'');previewTools.hidden=!rail;secondShelf.hidden=!two;gapInfo.hidden=!two;gapInfo.textContent=`Odstęp karuzel: ${(32*s.shelfGap/100).toLocaleString('pl-PL',{maximumFractionDigits:2})} px · fragmenty karuzel`;sampleHeading.textContent=cat==='libraryRail'?'Anime ENG':cat==='proposalRail'?'Fantasy':cat==='libraryPopup'?'Przefiltrowana biblioteka':cat==='proposalPopup'?'Wszystkie propozycje':cat==='searchPopup'?'Wyszukiwarka anime':'Filmy PL';secondHeading.textContent=cat==='libraryRail'?'Seriale PL':'Akcja';previewFrame.dataset.phone=String(phone);previewFrame.style.background='#120a14';previewStack.style.background=cat.endsWith('Popup')?`rgba(31,19,32,${s.popupOpacity/100})`:'transparent';previewStack.style.borderRadius=cat.endsWith('Popup')?`${18*s.popupRadius/100}px`:'0';
       const w=Math.max(80,preview.clientWidth-14),h=Math.max(60,preview.clientHeight-previewTitle.offsetHeight-(two?gapInfo.offsetHeight+5:0)-16);const actual=currentView()===view;const ref=rail||phone||fullRow?(actual?window.innerWidth:simulatedViewportWidth(view)):w;
       // Match the actual rail's content width, not the outer window or the editor.
       // Hidden/missing rails use the same Home padding breakpoints as the live page.
@@ -676,7 +681,7 @@
       summary.addEventListener('click',event=>{event.preventDefault();details.open=!details.open;selectPanel();});
       details.addEventListener('toggle',selectPanel);pane.append(details);
     }
-    function render(){draftFrame=null;const rail=cat.endsWith('Rail');if(rail&&opened==='Tytuł, opis i nagłówki')opened='Tytuł i opis kafelków';else if(!rail&&opened==='Tytuł i opis kafelków')opened='Tytuł, opis i nagłówki';else if(!rail&&opened==='Nagłówek i nawigacja karuzeli'){opened='';previewFocus='';}disarmConfirm();const y=pane.scrollTop;controls.replaceChildren();pane.replaceChildren();footer.replaceChildren();const allowed=Object.fromEntries(Object.entries(VIEWS).filter(([v])=>!phoneOnly||v.startsWith('phone')));controls.append(row('Widok',select(allowed,view,v=>{finishGesture();view=v;id=working.active[v];render();})),row('Kategoria',select(CATS,cat,c=>{finishGesture();cat=c;render();})),row('Szablon',select({default:'Domyślne',...Object.fromEntries(working.templates.map(t=>[t.id,t.name]))},id,v=>{change(()=>{id=v;activate(working,view,id);});render();})));const tools=el('div','mf-ap-tools');tools.append(button('+ Nowy',()=>{const name=named('Nazwa nowego szablonu');if(name){change(()=>{if(create(name,null))activate(working,view,id);});render();}}),button('Kopiuj',()=>{const t=tpl(),name=named('Nazwa kopii',t);if(name){change(()=>{if(create(name,t))activate(working,view,id);});render();}}),button('Zmień nazwę',()=>{const t=tpl();if(!t)return;const name=named('Nowa nazwa',t);if(name){change(()=>{t.name=name;});render();}}),button('Usuń',()=>{if(!tpl()||!window.confirm('Usunąć ten szablon?'))return;change(()=>{working.templates=working.templates.filter(t=>t.id!==id);for(const v of Object.keys(VIEWS))if(working.active[v]===id)working.active[v]='default';id=working.active[view];});render();}),button(working.active[view]===id?'Aktywny ✓':'Użyj dla widoku',()=>{change(()=>activate(working,view,id));render();}));controls.append(tools);
+    function render(){draftFrame=null;const categories=availableCategories(window.MisioFlixOwnLibrariesEnabled?.()===true);if(!Object.hasOwn(categories,cat))cat='library';const rail=cat.endsWith('Rail');if(rail&&opened==='Tytuł, opis i nagłówki')opened='Tytuł i opis kafelków';else if(!rail&&opened==='Tytuł i opis kafelków')opened='Tytuł, opis i nagłówki';else if(!rail&&opened==='Nagłówek i nawigacja karuzeli'){opened='';previewFocus='';}disarmConfirm();const y=pane.scrollTop;controls.replaceChildren();pane.replaceChildren();footer.replaceChildren();const allowed=Object.fromEntries(Object.entries(VIEWS).filter(([v])=>!phoneOnly||v.startsWith('phone')));controls.append(row('Widok',select(allowed,view,v=>{finishGesture();view=v;id=working.active[v];render();})),row('Kategoria',select(categories,cat,c=>{finishGesture();cat=c;render();})),row('Szablon',select({default:'Domyślne',...Object.fromEntries(working.templates.map(t=>[t.id,t.name]))},id,v=>{change(()=>{id=v;activate(working,view,id);});render();})));const tools=el('div','mf-ap-tools');tools.append(button('+ Nowy',()=>{const name=named('Nazwa nowego szablonu');if(name){change(()=>{if(create(name,null))activate(working,view,id);});render();}}),button('Kopiuj',()=>{const t=tpl(),name=named('Nazwa kopii',t);if(name){change(()=>{if(create(name,t))activate(working,view,id);});render();}}),button('Zmień nazwę',()=>{const t=tpl();if(!t)return;const name=named('Nowa nazwa',t);if(name){change(()=>{t.name=name;});render();}}),button('Usuń',()=>{if(!tpl()||!window.confirm('Usunąć ten szablon?'))return;change(()=>{working.templates=working.templates.filter(t=>t.id!==id);for(const v of Object.keys(VIEWS))if(working.active[v]===id)working.active[v]='default';id=working.active[view];});render();}),button(working.active[view]===id?'Aktywny ✓':'Użyj dla widoku',()=>{change(()=>activate(working,view,id));render();}));controls.append(tools);
       if(phoneView(view))panel(HOME_SWITCH_PANEL,p=>{
         p.append(el('small','','Wspólne dla Bibliotek i Propozycji w wybranym widoku telefonu.'));
         for(const [k,label] of [['wrap','Zawijaj do kolejnych rzędów'],['hideTrack','Ukryj graficzny przełącznik z lewej']]){
@@ -694,9 +699,9 @@
       if(cat.endsWith('Rail'))panel('Nagłówek i nawigacja karuzeli',p=>{p.append(slider('Rozmiar nagłówka karuzeli','heading'),grouped(NAV,'Wielkość sortowania i strzałek','sizenavigation'),marker('scrollbar'));});
       panel(FRAME_PANEL,paletteControls);
       panel(FRAME_SIZE_PANEL,p=>{p.append(slider('Grubość ramki statusu','frame'),slider('Grubość obrysu MAL','malFrame'),slider('Odstęp obrysu MAL od plakatu','malOffset'),el('small','','Obrys MAL zawsze widoczny, jeśli potrzebna jest aktualizacja.'));});
-      if(cat.endsWith('Popup'))panel('Okno popoutu — rozmiar i tło',p=>p.append(slider('Szerokość okna','popupWidth'),slider('Zaokrąglenie rogów okna','popupRadius'),slider('Krycie tła okna','popupOpacity')));
+      if(cat.endsWith('Popup'))panel(cat==='searchPopup'?'Okno wyszukiwarki — rozmiar i tło':'Okno popoutu — rozmiar i tło',p=>p.append(slider('Szerokość okna','popupWidth'),slider('Zaokrąglenie rogów okna','popupRadius'),slider('Krycie tła okna','popupOpacity')));
       panel('Kopiowanie wyglądu do innej kategorii lub widoku',p=>{
-        const targetView=select(allowed,view,()=>updateCopy()),targetCat=select(CATS,cat,()=>updateCopy());
+        const targetView=select(allowed,view,()=>updateCopy()),targetCat=select(categories,cat,()=>updateCopy());
         const note=el('small'),copy=button('Kopiuj tę kategorię',async()=>{
           const toView=targetView.value,toCat=targetCat.value,fromView=view,fromCat=cat,fromId=id;
           if(copy.disabled||busy)return;

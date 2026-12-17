@@ -1,0 +1,38 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs');
+const base='../../src/Jellyfin.Plugin.MisioFlix/';
+const a=require(base+'Web/appearance.js');
+const source=fs.readFileSync(require.resolve(base+'Web/appearance.js'),'utf8');
+const home=fs.readFileSync(require.resolve(base+'Web/home.js'),'utf8');
+const server=fs.readFileSync(require('node:path').resolve(__dirname,base+'Services/MisioFlixAppearance.cs'),'utf8');
+assert.equal(a.availableCategories(false).libraryPopup,'Popouty bibliotek');
+assert.equal(a.availableCategories(true).libraryPopup,undefined);
+assert.equal(a.availableCategories(true).searchPopup,'Wyszukiwarki');
+const id='a'.repeat(32);
+const saved={templates:[{id,name:'Mój wygląd',views:{desktop:{libraryPopup:{tile:91},searchPopup:{tile:83,popupRadius:90}}}}],active:{desktop:id}};
+const state=a.normalize(saved);
+assert.equal(a.settings(state,'desktop','libraryPopup').tile,91);
+assert.equal(a.settings(state,'desktop','searchPopup').tile,83);
+assert.equal(a.settings(state,'desktop','library').tile,100);
+assert(a.copyCategory(state,'desktop','searchPopup',id,'tablet','searchPopup',id));
+assert.equal(a.settings(state,'tablet','searchPopup').tile,83);
+for(const v of ['desktop','tablet','phonePortrait','phoneLandscape']){
+ const d=a.defaults(v,'searchPopup');
+ assert.equal(a.cssFor(v,'searchPopup',d),'','no legacy search CSS changed until configured');
+ const css=a.cssFor(v,'searchPopup',{...d,tile:75,orientation:'horizontal',popupRadius:80});
+ assert(css.includes('.mf-home-search-dialog[data-mf-search-kind] .mf-home-search-grid'));
+ assert(css.includes('grid-template-columns:repeat(auto-fill,minmax('));
+ assert(css.includes('border-radius:14.4px!important'));
+ assert(!css.includes('.mf-home-recommendation-dialog'));
+ const p=a.cssFor(v,'searchPopup',d,true);
+ assert(p.includes('#mf-appearance-preview .mf-ap-preview-grid'));
+ const full=a.previewGeometry(v,'searchPopup',d,650,450,1400,true);
+ assert.equal(full.logical,1400);
+ assert.equal(full.z,642/1400);
+ assert(a.rowCapacity(v,'searchPopup',{...d,tile:75},900)>a.rowCapacity(v,'searchPopup',{...d,tile:150},900));
+}
+assert(source.includes('select(categories,cat'));
+assert(home.includes('dialog.dataset.mfSearchKind=kind'));
+assert(home.includes('window.MisioFlixOwnLibrariesEnabled=ownLibrariesEnabled'));
+assert(server.includes('"library", "searchPopup"'));
+console.log('PASS 310: independent search category, saved fallback retained, hidden when own libraries enabled, default stylesheet untouched, scoped responsive grid, copy and server allowlist');

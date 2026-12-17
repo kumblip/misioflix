@@ -3401,6 +3401,7 @@
   }
   function createSearchModal(kind){
     const {overlay,dialog,header,close,main}=createListingShell(kind==='anime'?'Wyszukiwarka anime':'Wyszukiwarka filmów i seriali',{dialogClass:kind==='media'?'mf-local-media-search':''});
+    dialog.dataset.mfSearchKind=kind;
     const tool=own('div','mf-home-search-toolbar');
     const searchWrap=own('div','mf-home-search-input-wrap');
     const input=own('input','mf-home-search-input');
@@ -6736,6 +6737,7 @@
       return state.watchSnapshot.get(compactId(id))||null;
     };
     window.MisioFlixPendingHomePreferences=pendingHomePreferences;
+    window.MisioFlixOwnLibrariesEnabled=ownLibrariesEnabled;
     window.MisioFlixAppearanceCard=renderCard;
     window.MisioFlixAppearanceToolbar=()=>shelfToolbar({label:"Podgląd",mode:"latest"}).tools;
     window.MisioFlixNativeCardResume=nativeCardResume;

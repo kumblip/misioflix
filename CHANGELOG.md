@@ -1,5 +1,10 @@
 # MisioFlix — zmiany
 
+## 0.4.310.0 — personalizacja wyszukiwarek i uporządkowanie kategorii
+
+- Wyszukiwarki anime oraz filmów i seriali otrzymują wspólną, niezależną kategorię wyglądu z podglądem pełnego rzędu i ustawieniami okna. Bez własnych ustawień zachowują dotychczasowe style.
+- Popouty bibliotek są ukrywane w edytorze, gdy włączono biblioteki MisioFlixa; ich zapisane ustawienia i obsługa awaryjna pozostają. Bez nowych zapytań API, zmian paginacji ani przetwarzania katalogu.
+
 ## 0.4.309.0 — pełna szerokość rzędu przy regulacji wielkości kafelków
 
 - Wyłącznie w sekcji Kafelki — rozmiar i orientacja podgląd pokazuje całkowitą szerokość wybranej biblioteki, karuzeli lub popoutu, dopasowaną do panelu. Zmiana wielkości i orientacji kafelków pokazuje, ile zmieści się w całym rzędzie, bez zmiany skali podglądu. Pozostałe sekcje zachowują czytelne zbliżenie.
@@ -165,3 +170,4 @@
 Wydanie przywraca kod 0.4.268.0 z nowym numerem wersji. Szczegóły: [0.4.268.0](CHANGELOG_v0.4.268.md). Informacje o mechanizmie kopii: [0.4.187.0](CHANGELOG_v0.4.187_BACKUPY.md).
 
 Pełne historyczne changelogi i instrukcje instalacji są nadal dostępne w [archiwalnym drzewie Git](https://github.com/kumblip/misioflix/tree/a30f4852e8d4daab3abd5ec4f7cc6a02e4f73f66), historii commitów, tagach i [opublikowanych wydaniach](https://github.com/kumblip/misioflix/releases). Nie usunięto żadnego wydania ani tagu.
+

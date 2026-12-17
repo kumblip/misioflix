@@ -11,7 +11,7 @@ public sealed partial class MisioFlixCatalogService
         if (input is not JsonElement root || root.ValueKind != JsonValueKind.Object || root.GetRawText().Length > 110000)
             throw new ArgumentException("Nieprawidłowa personalizacja");
         string[] views = ["phonePortrait", "phoneLandscape", "tablet", "desktop"];
-        string[] categories = ["libraryRail", "libraryPopup", "proposalRail", "proposalPopup", "library"];
+        string[] categories = ["libraryRail", "libraryPopup", "proposalRail", "proposalPopup", "library", "searchPopup"];
         string[] marks = ["kind", "year", "seasons", "episodes", "personal", "malRating", "rounds", "rewatches", "collection", "audio", "subtitles", "flagPl", "flagOther", "genres", "play", "info", "title", "description", "arrows", "sort", "scrollbar"];
         string[] scales = ["sizecounts", "sizenavigation", "tile", "gap", "rowGap", "padding", "radius", "heading", "outer", "shelfGap", "popupWidth", "popupRadius", "frame", "malFrame", "malOffset", "popupOpacity"];
         string[] frameColorKeys = ["unwatched", "started", "watched", "waitingFirst", "waitingSecond",
@@ -78,3 +78,4 @@ public sealed partial class MisioFlixCatalogService
         return root.Clone();
     }
 }
+
