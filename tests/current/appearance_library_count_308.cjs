@@ -18,7 +18,7 @@ assert.equal(a.homeSidePadding(390),11);assert.equal(a.homeSidePadding(844),16);
 assert.equal(a.libraryCountText(3,false),'3 kafelki w rzędzie');
 assert.equal(a.libraryCountText(1,true),'ok. 1 kafelek w rzędzie');
 assert.equal(a.libraryCountText(12,false),'12 kafelków w rzędzie');
-const start=source.indexOf('    function libraryPreviewCount(s){'),end=source.indexOf('    function refreshPreview(){',start);
+const start=source.indexOf('    function libraryPreviewMetrics(s){'),end=source.indexOf('    function refreshPreview(){',start);
 assert(start>=0&&end>start);
 const node=(width,pad=0,own=false)=>({clientWidth:width,getClientRects:()=>width?[{}]:[],paddingLeft:pad,paddingRight:pad,classList:{contains:()=>own}});
 let grids=[],home=null,actual='desktop',queries=0;
@@ -36,5 +36,5 @@ assert.equal(ctx.libraryPreviewCount({...original,tile:80}),'8 kafelków w rzęd
 assert.equal(ctx.libraryPreviewCount({...original,outer:100,_explicit:['outer']}),'6 kafelków w rzędzie');
 grids=[];home=node(1437,40);assert.equal(ctx.libraryPreviewCount(original),'ok. 6 kafelków w rzędzie');
 ctx.view='tablet';const before=queries;assert.equal(ctx.libraryPreviewCount(a.defaults('tablet','library')),'ok. 5 kafelków w rzędzie');assert.equal(queries,before,'other views do not inspect live grid');
-assert(source.includes("cat==='library'?' • '+libraryPreviewCount(s):''"),'only full library uses the capacity label');
+assert(source.includes("libraryMetrics?' • '+libraryPreviewCount(s,libraryMetrics):''"),'only full library uses the capacity label');
 console.log('PASS 308: full-width library capacity, phone percentage widths, gaps, orientation, outer padding, real grid vs approximate viewport, other views, no carousel count');

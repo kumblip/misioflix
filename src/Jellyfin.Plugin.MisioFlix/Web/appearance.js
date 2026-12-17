@@ -138,12 +138,14 @@
   const hasOuterOverride=s=>s.outer!==100||s._explicit?.includes('outer');
   const simulatedViewportWidth=v=>({phonePortrait:390,phoneLandscape:844,tablet:768,desktop:1440})[v];
   const homeSidePadding=width=>width<=560?11:width<=920?16:Math.min(55,Math.max(16,width*.029));
-  function libraryRowCapacity(v,s,gridWidth,defaultPadding=0){
-    const padding=hasOuterOverride(s)?16*s.outer/100:defaultPadding;
-    const available=Math.max(1,gridWidth-padding),d=dimensions(v,'library',s);
+  const gridPadding=(s,defaultPadding=0)=>hasOuterOverride(s)?16*s.outer/100:defaultPadding;
+  function rowCapacity(v,c,s,gridWidth,padding=0){
+    const available=Math.max(1,gridWidth-padding),d=dimensions(v,c,s);
     const track=Math.min(available,Math.max(1,d.phone?(available-2*d.gap)/3*s.tile/100:d.px));
     return Math.max(1,Math.floor((available+d.gap)/(track+d.gap)+1e-8));
   }
+  function libraryRowCapacity(v,s,gridWidth,defaultPadding=0){return rowCapacity(v,'library',s,gridWidth,gridPadding(s,defaultPadding));}
+  const fullRowPreview=opened=>opened==='Kafelki — rozmiar i orientacja';
   function libraryCountText(count,approximate){
     const unit=count===1?'kafelek':count%10>=2&&count%10<=4&&!(count%100>=12&&count%100<=14)?'kafelki':'kafelków';
     return (approximate?'ok. ':'')+count+' '+unit+' w rzędzie';
@@ -152,9 +154,13 @@
   // sizing). Tablet/desktop show a readable fragment of the real list instead
   // of squeezing its entire width into the editor. Scale is independent of
   // the edited tile size so a larger tile really becomes larger on screen.
-  function previewGeometry(v,c,s,w,h,referenceWidth){
+  function previewGeometry(v,c,s,w,h,referenceWidth,fullRow=false){
     const phone=v.startsWith('phone'),rail=c.endsWith('Rail'),popup=c.endsWith('Popup'),base=dimensions(v,c,defaults(v,c));
     const available=Math.max(1,w-8),reference=Math.max(80,referenceWidth);
+    // In size/orientation mode, preserve the entire reference width. A tall
+    // row can scroll vertically; horizontal fit must not depend on tile size.
+    if(fullRow){const logical=reference,popupLogical=popup?Math.max(1,Math.min(logical,Math.min(1540,logical)*s.popupWidth/100)):logical;
+      return {z:Math.min(1,available/reference),logical,popupLogical};}
     const cardW=base.phone?Math.max(1,(reference-4-2*base.gap)/3):base.px;
     const targetH=phone?cardW*2.15+64:cardW*1.5+115;
     const z=phone?Math.min(1,available/reference,Math.max(.10,(h-12)/targetH)):
@@ -282,7 +288,7 @@
     add(scope,`--mf-frame-width:${2*s.frame/100}px;--mf-frame-pending-width:${Math.max(2,4*s.malFrame/100)}px;--mf-frame-pending-offset:${s.malOffset/100}px`);
     return rules.join('\n');
   }
-  if(typeof module!=='undefined'&&module.exports){module.exports={viewFor,defaults,normalize,settings,dimensions,previewGeometry,libraryRowCapacity,libraryCountText,homeSidePadding,layoutRules,cssFor,history,activate,nextRoundMode,copyCategory,homeSwitchSettings,homeSwitchCss,FRAME_GROUPS,FRAME_SIDES,FRAME_STATES,framePanel,hexColor,cleanFrameColors,frameColors,frameColorCss};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={viewFor,defaults,normalize,settings,dimensions,previewGeometry,fullRowPreview,rowCapacity,gridPadding,libraryRowCapacity,libraryCountText,homeSidePadding,layoutRules,cssFor,history,activate,nextRoundMode,copyCategory,homeSwitchSettings,homeSwitchCss,FRAME_GROUPS,FRAME_SIDES,FRAME_STATES,framePanel,hexColor,cleanFrameColors,frameColors,frameColorCss};return;}
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
   const button=(text,fn)=>{const b=el('button','mf-home-button',text);b.type='button';b.addEventListener('click',fn);return b;};
   const select=(options,value,fn)=>{const n=el('select','mf-ap-select');for(const [k,t] of Object.entries(options)){const o=el('option','',t);o.value=k;n.append(o);}n.value=value;n.addEventListener('change',()=>fn(n.value));return n;};
@@ -349,7 +355,7 @@
     });
     saving=job;try{await job;}finally{if(saving===job)saving=null;}
   }
-  function sampleData(i){const image=[...document.querySelectorAll('.mf-home-0412 .mf-home-cover')][i%2];return {title:i%2?'Przykładowy serial':'Przykładowe anime',type:'Series',anime:!(i%2),year:2024,seasons:2,episodes:24,userRating:8,malRating:9,memberCollectionCount:3,genres:['Akcja','Fantasy','Komedia','Dramat','Magia'],description:'Przykładowy opis produkcji. Zobacz, jak zmienia się tekst, wielkość oznaczeń oraz proporcje plakatu.',previewImage:image?.src,flags:i%2?{pl:'both',en:'audio'}:{pl:'audio',en:'subtitles'},roundState:i%2?'rewatching':'watched',pending:!(i%2),full:i%2?'1×':'2×',rewatch:i%2?'':'1↻'};}
+  function sampleData(i,images){const image=images[i%2];return {title:i%2?'Przykładowy serial':'Przykładowe anime',type:'Series',anime:!(i%2),year:2024,seasons:2,episodes:24,userRating:8,malRating:9,memberCollectionCount:3,genres:['Akcja','Fantasy','Komedia','Dramat','Magia'],description:'Przykładowy opis produkcji. Zobacz, jak zmienia się tekst, wielkość oznaczeń oraz proporcje plakatu.',previewImage:image?.src,flags:i%2?{pl:'both',en:'audio'}:{pl:'audio',en:'subtitles'},roundState:i%2?'rewatching':'watched',pending:!(i%2),full:i%2?'1×':'2×',rewatch:i%2?'':'1↻'};}
   // Native Jellyfin owns the real card DOM. Use a read-only representative
   // skeleton, with the exact same overlay adapter as client.js, never fake IDs.
   function nativeExample(sample){const m=globalThis.MisioFlixMarks,card=el('article','card'),box=el('div','cardBox'),surface=el('div','cardScalable mf-detail-play-surface'),pad=el('div','cardPadder'),image=el('div','cardImageContainer'),overlay=el('div','mf-native-overlay');
@@ -360,7 +366,7 @@
     const flags=m.flagRow(document,sample.flags);flags.dataset.mfPreviewFlags='1';const play=m.playControl(el,el('button'),{cls:'mf-native-detail-play mf-detail-added-play cardOverlayButton cardOverlayFab-primary itemAction paper-icon-button-light',native:false});play.dataset.mfPlayFull=sample.full;if(sample.rewatch)play.dataset.mfPlayRewatch=sample.rewatch;
     surface.append(pad,image,overlay,flags,play);const title=el('div','cardText-first',m.titleText(sample.title)),info=m.infoControl(el,{cls:'mf-native-info-button',label:'Informacje: '+sample.title,hint:'Pełna nazwa, plakat, gatunki i opis'});box.append(surface,title,m.cardDescription(el,{tag:'div',cls:'mf-native-description',value:sample.description,mode:'native'}),info);card.append(box);card.inert=true;return card;
   }
-  function exampleCard(i,native){const sample=sampleData(i);return native?nativeExample(sample):window.MisioFlixAppearanceCard(sample,true);}
+  function exampleCard(i,native,images){const sample=sampleData(i,images);return native?nativeExample(sample):window.MisioFlixAppearanceCard(sample,true);}
   async function open(){if(editor)return;const ok=await sync(true);if(editor)return;if(!ok){window.alert('Nie można odczytać personalizacji profilu. Spróbuj ponownie.');return;}const opener=document.activeElement;let working=clone(state),original=clone(state);const edits=history(10);let view=currentView(),cat='libraryRail',id=working.active[view],busy=false,dirty=false,opened='',gapPreview=false;const phoneOnly=view.startsWith('phone');
     const overlay=el('div','mf-ap-overlay');const dlg=el('section','mf-ap-dialog');dlg.setAttribute('role','dialog');dlg.setAttribute('aria-modal','true');dlg.setAttribute('aria-label','Personalizacja');overlay.append(dlg);document.body.append(overlay);
     const header=el('div','mf-ap-header'),title=el('strong','','Personalizacja'),status=el('small','mf-ap-status'),controls=el('div','mf-ap-top'),workspace=el('div','mf-ap-workspace'),preview=el('div','mf-ap-preview'),pane=el('div','mf-ap-settings'),footer=el('div','mf-ap-footer'),previewStyle=el('style');preview.id='mf-appearance-preview';preview.setAttribute('aria-label','Podgląd wyglądu');const previewTitle=el('div','mf-ap-preview-title','Podgląd • przykładowe dane'),previewGrid=el('div','mf-ap-preview-grid');let renderedCategory='';const previewFrame=el('div','mf-ap-preview-frame'),previewTools=window.MisioFlixAppearanceToolbar();previewTools.classList.add('mf-ap-preview-tools');previewTools.inert=true;const previewSizer=el('div','mf-ap-preview-sizer'),previewStack=el('div','mf-ap-preview-stack'),firstShelf=el('section','mf-ap-preview-shelf'),secondShelf=el('section','mf-ap-preview-shelf'),sampleHeading=el('h2','mf-ap-sample-heading'),secondHeading=el('h2','mf-ap-sample-heading'),secondGrid=el('div','mf-ap-preview-grid'),gapInfo=el('small','mf-ap-gap-info');const sampleHeader=el('div','mf-home-shelf-heading mf-home-shelf-history-heading mf-home-standard-heading'),secondHeader=sampleHeader.cloneNode();sampleHeader.append(sampleHeading,previewTools);secondHeader.append(secondHeading,previewTools.cloneNode(true));secondShelf.append(secondHeader,secondGrid);firstShelf.append(sampleHeader,previewGrid);previewStack.append(firstShelf,secondShelf);previewSizer.append(previewStack);previewFrame.append(previewSizer);preview.append(previewTitle,gapInfo,previewFrame,previewStyle);workspace.append(preview,pane);dlg.append(header,controls,workspace,status,footer);
@@ -497,7 +503,7 @@
       if(r.top<bounds.top+5)previewFrame.scrollTop+=r.top-bounds.top-5;
       else if(r.bottom>bounds.bottom-5)previewFrame.scrollTop+=r.bottom-bounds.bottom+5;
     }
-    function libraryPreviewCount(s){
+    function libraryPreviewMetrics(s){
       const actual=currentView()===view;
       const paddingOf=node=>{const style=getComputedStyle(node);return (parseFloat(style.paddingLeft)||0)+(parseFloat(style.paddingRight)||0);};
       if(actual){
@@ -508,23 +514,46 @@
           const applied=settings(state,view,'library'),liveOverride=hasOuterOverride(applied);
           const basePadding=liveOverride?0:paddingOf(live);
           const approximate=Boolean(liveOverride&&!hasOuterOverride(s)&&!live.classList.contains('mf-own-library-grid'));
-          return libraryCountText(libraryRowCapacity(view,s,live.clientWidth,basePadding),approximate);
+          return {width:live.clientWidth,basePadding,approximate};
         }
         const home=document.querySelector('.mf-home-0412');
-        if(home?.clientWidth>0&&home.getClientRects().length)return libraryCountText(libraryRowCapacity(view,s,home.clientWidth-paddingOf(home)),true);
+        if(home?.clientWidth>0&&home.getClientRects().length)return {width:home.clientWidth-paddingOf(home),basePadding:0,approximate:true};
       }
       const width=actual?(document.documentElement.clientWidth||window.innerWidth):simulatedViewportWidth(view);
-      return libraryCountText(libraryRowCapacity(view,s,width-2*homeSidePadding(width)),true);
+      return {width:width-2*homeSidePadding(width),basePadding:0,approximate:true};
     }
-    function refreshPreview(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('appearance.refreshPreview');try{if(framePanel(opened)){refreshFramePreview();return;}if(framePreview)framePreview.hidden=true;previewFrame.hidden=false;if(phoneView(view)&&opened===HOME_SWITCH_PANEL){refreshSwitchPreview();return;}if(switchPreview)switchPreview.hidden=true;firstShelf.hidden=false;const s=get(),rail=cat.endsWith('Rail'),two=rail&&opened===GEOMETRY_PANEL&&gapPreview;previewStyle.textContent=cssFor(view,cat,s,true)+'\n'+frameColorCss(working,view,id,true);if(renderedCategory!==cat){renderedCategory=cat;const native=cat==='library';for(const [grid,offset] of [[previewGrid,0],[secondGrid,1]]){grid.classList.toggle('itemsContainer',native);grid.replaceChildren(...Array.from({length:cat.endsWith('Rail')?12:18},(_,i)=>exampleCard(i+offset,native)));}}preview.dataset.view=view;preview.dataset.category=cat;const phone=view.startsWith('phone');previewTitle.textContent=`Podgląd • ${opened||VIEWS[view]} • Kafelki ${s.tile}%`+(cat==='library'?' • '+libraryPreviewCount(s):'');previewTools.hidden=!rail;secondShelf.hidden=!two;gapInfo.hidden=!two;gapInfo.textContent=`Odstęp karuzel: ${(32*s.shelfGap/100).toLocaleString('pl-PL',{maximumFractionDigits:2})} px · fragmenty karuzel`;sampleHeading.textContent=cat==='libraryRail'?'Anime ENG':cat==='proposalRail'?'Fantasy':cat==='libraryPopup'?'Przefiltrowana biblioteka':cat==='proposalPopup'?'Wszystkie propozycje':'Filmy PL';secondHeading.textContent=cat==='libraryRail'?'Seriale PL':'Akcja';previewFrame.dataset.phone=String(phone);previewFrame.style.background='#120a14';previewStack.style.background=cat.endsWith('Popup')?`rgba(31,19,32,${s.popupOpacity/100})`:'transparent';previewStack.style.borderRadius=cat.endsWith('Popup')?`${18*s.popupRadius/100}px`:'0';
-      const w=Math.max(80,preview.clientWidth-14),h=Math.max(60,preview.clientHeight-previewTitle.offsetHeight-(two?gapInfo.offsetHeight+5:0)-16);const actual=currentView()===view;const ref=rail||phone?(actual?window.innerWidth:simulatedViewportWidth(view)):w;
+    function libraryPreviewCount(s,metrics=libraryPreviewMetrics(s)){return libraryCountText(libraryRowCapacity(view,s,metrics.width,metrics.basePadding),metrics.approximate);}
+    function refreshPreview(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('appearance.refreshPreview');try{if(framePanel(opened)){refreshFramePreview();return;}if(framePreview)framePreview.hidden=true;previewFrame.hidden=false;if(phoneView(view)&&opened===HOME_SWITCH_PANEL){refreshSwitchPreview();return;}if(switchPreview)switchPreview.hidden=true;firstShelf.hidden=false;const s=get(),rail=cat.endsWith('Rail'),fullRow=fullRowPreview(opened),two=rail&&opened===GEOMETRY_PANEL&&gapPreview;previewStyle.textContent=cssFor(view,cat,s,true)+'\n'+frameColorCss(working,view,id,true);if(renderedCategory!==cat){renderedCategory=cat;const native=cat==='library',images=[...document.querySelectorAll('.mf-home-0412 .mf-home-cover')].slice(0,2);for(const [grid,offset] of [[previewGrid,0],[secondGrid,1]]){grid.classList.toggle('itemsContainer',native);grid.replaceChildren(...Array.from({length:rail?12:18},(_,i)=>exampleCard(i+offset,native,images)));}}preview.dataset.view=view;preview.dataset.category=cat;const phone=view.startsWith('phone'),libraryMetrics=cat==='library'?libraryPreviewMetrics(s):null;previewTitle.textContent=`Podgląd • ${opened||VIEWS[view]} • Kafelki ${s.tile}%`+(libraryMetrics?' • '+libraryPreviewCount(s,libraryMetrics):'');previewTools.hidden=!rail;secondShelf.hidden=!two;gapInfo.hidden=!two;gapInfo.textContent=`Odstęp karuzel: ${(32*s.shelfGap/100).toLocaleString('pl-PL',{maximumFractionDigits:2})} px · fragmenty karuzel`;sampleHeading.textContent=cat==='libraryRail'?'Anime ENG':cat==='proposalRail'?'Fantasy':cat==='libraryPopup'?'Przefiltrowana biblioteka':cat==='proposalPopup'?'Wszystkie propozycje':'Filmy PL';secondHeading.textContent=cat==='libraryRail'?'Seriale PL':'Akcja';previewFrame.dataset.phone=String(phone);previewFrame.style.background='#120a14';previewStack.style.background=cat.endsWith('Popup')?`rgba(31,19,32,${s.popupOpacity/100})`:'transparent';previewStack.style.borderRadius=cat.endsWith('Popup')?`${18*s.popupRadius/100}px`:'0';
+      const w=Math.max(80,preview.clientWidth-14),h=Math.max(60,preview.clientHeight-previewTitle.offsetHeight-(two?gapInfo.offsetHeight+5:0)-16);const actual=currentView()===view;const ref=rail||phone||fullRow?(actual?window.innerWidth:simulatedViewportWidth(view)):w;
       // Match the actual rail's content width, not the outer window or the editor.
       // Hidden/missing rails use the same Home padding breakpoints as the live page.
       const liveHeading=rail&&actual?[...document.querySelectorAll(scopes[cat]+' .mf-home-standard-heading')].find(el=>el.getBoundingClientRect().width>0):null;
       const liveWidth=liveHeading?.getBoundingClientRect().width||0;
       const railWidth=liveWidth>0?liveWidth:ref-2*homeSidePadding(ref);
-      const referenceWidth=Math.max(80,rail?railWidth:phone?ref-12:w);
-      const {z,logical,popupLogical}=previewGeometry(view,cat,s,w,h,referenceWidth);
+      // Only the size/orientation section fits a complete row across the pane.
+      // All other sections retain the existing readable detail scale.
+      const liveRail=fullRow&&liveHeading?.closest('.mf-home-shelf')?.querySelector('.mf-home-shelf-scroll');
+      const referenceWidth=Math.max(80,rail?(liveRail?.clientWidth||railWidth):fullRow&&libraryMetrics?libraryMetrics.width:fullRow&&cat.endsWith('Popup')?ref-(ref<=680?0:32):phone?ref-12:w);
+      const {z,logical,popupLogical}=previewGeometry(view,cat,s,w,h,referenceWidth,fullRow);
+      if(fullRow){
+        // Use the live list's horizontal padding (or the known default).
+        // Popout width includes the modal body's padding and border.
+        let basePadding=rail?4:libraryMetrics?.basePadding||0;
+        if(liveRail&&!hasOuterOverride(settings(state,view,cat))){const st=getComputedStyle(liveRail);basePadding=(parseFloat(st.paddingLeft)||0)+(parseFloat(st.paddingRight)||0);}
+        const padding=gridPadding(s,basePadding)+(cat.endsWith('Popup')?(ref<=680?26:46):0);
+        previewGrid.style.setProperty('padding-inline',padding/2+'px','important');
+        previewGrid.style.setProperty('justify-content','start','important');
+        previewGrid.scrollLeft=0;
+        // A wide screen or very small tile may need more than the usual 12
+        // samples. Extend only when necessary; reuse them throughout editing.
+        const needed=rowCapacity(view,cat,s,popupLogical,padding)+1;
+        if(previewGrid.children.length<needed){
+          const images=[...document.querySelectorAll('.mf-home-0412 .mf-home-cover')].slice(0,2),native=cat==='library';
+          for(let i=previewGrid.children.length;i<needed;i++)previewGrid.append(exampleCard(i,native,images));
+        }
+      }else{
+        previewGrid.style.removeProperty('padding-inline');previewGrid.style.removeProperty('justify-content');
+      }
       previewFrame.style.width=phone?`${Math.max(1,logical*z+8)}px`:'100%';previewFrame.style.borderRadius=phone?'10px':'0';// Fit only after layout: CSS zoom changes intrinsic text metrics at small
       // scales, so the same logical toolbar could wrap differently in the editor.
       previewStack.dataset.scale=String(z);previewStack.style.transform=`scale(${z})`;previewStack.style.width=`${popupLogical}px`;previewSizer.style.width=`${popupLogical*z}px`;

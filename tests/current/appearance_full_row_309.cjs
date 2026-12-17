@@ -1,0 +1,35 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs');
+const base='../../src/Jellyfin.Plugin.MisioFlix/Web/';
+const a=require(base+'appearance.js'),source=fs.readFileSync(require.resolve(base+'appearance.js'),'utf8');
+const metric=(v,c,w,h,ref,extra={},full=true)=>a.previewGeometry(v,c,{...a.defaults(v,c),...extra},w,h,ref,full);
+for(const c of ['libraryRail','proposalRail','library','libraryPopup','proposalPopup'])for(const v of ['desktop','tablet','phonePortrait','phoneLandscape']){
+ const ref=v==='desktop'?1400:v==='tablet'?736:v==='phonePortrait'?364:812,w=650,h=450;
+ const full=metric(v,c,w,h,ref),scaled=metric(v,c,w,h,ref,{tile:77,orientation:'horizontal'});
+ assert.equal(full.logical,ref);assert.equal(full.z,Math.min(1,(w-8)/ref));
+ assert.deepEqual(full,scaled,'size and orientation must not refit the zoom');
+ assert.deepEqual(full,metric(v,c,w,100,ref),'height does not crop the full width');
+ assert(full.popupLogical*full.z<=w-8+.0001,'fits horizontally');
+}
+const desktop=metric('desktop','libraryRail',650,440,1400),close=metric('desktop','libraryRail',650,440,1400,{},false);
+assert.equal(desktop.logical,1400);assert(desktop.z<.5);
+assert.equal(close.logical,642);assert.equal(close.z,1);
+const library=metric('desktop','library',650,440,1400);
+assert.deepEqual(library,desktop,'library uses full real width too');
+const popup=metric('desktop','libraryPopup',650,440,1400,{popupWidth:75});
+assert.equal(popup.popupLogical,1050);assert.equal(popup.z,desktop.z);
+assert(a.fullRowPreview('Kafelki — rozmiar i orientacja'));
+for(const name of ['', 'Kafelki — odstępy i zaokrąglenia','Tytuł i opis kafelków','Nagłówek i nawigacja karuzeli','Kolory ramek statusu oglądania'])assert(!a.fullRowPreview(name));
+const s={...a.defaults('desktop','libraryRail'),tile:77},wide=a.rowCapacity('desktop','libraryRail',s,1400,4);
+assert(wide>close.logical/(a.dimensions('desktop','libraryRail',s).px+a.dimensions('desktop','libraryRail',s).gap));
+const bigger={...s,tile:60};
+assert(a.rowCapacity('desktop','libraryRail',bigger,3840,4)>12,'large display needs additional samples');
+assert.equal(a.gridPadding({...s,outer:100,_explicit:['outer']},4),16);assert.equal(a.gridPadding(s,4),4);
+assert(source.includes('fullRow=fullRowPreview(opened)'));
+assert(source.includes('previewGeometry(view,cat,s,w,h,referenceWidth,fullRow)'));
+assert(source.includes('fullRow&&libraryMetrics?libraryMetrics.width'));
+assert(source.includes("previewGrid.style.setProperty('justify-content','start','important')"));
+assert(source.includes("previewGrid.style.removeProperty('justify-content')"));
+assert(source.includes('const needed=rowCapacity(view,cat,s,popupLogical,padding)+1'));
+assert(source.includes('if(previewGrid.children.length<needed)'));
+console.log('PASS 309: full width across all five categories, stable fit through tile/orientation changes, close-up isolated, actual library reference and wide-display sample count');

@@ -1,5 +1,10 @@
 # MisioFlix — zmiany
 
+## 0.4.309.0 — pełna szerokość rzędu przy regulacji wielkości kafelków
+
+- Wyłącznie w sekcji Kafelki — rozmiar i orientacja podgląd pokazuje całkowitą szerokość wybranej biblioteki, karuzeli lub popoutu, dopasowaną do panelu. Zmiana wielkości i orientacji kafelków pokazuje, ile zmieści się w całym rzędzie, bez zmiany skali podglądu. Pozostałe sekcje zachowują czytelne zbliżenie.
+- Przy pełnej szerokości biblioteki używa tego samego pomiaru co licznik, uwzględnia marginesy i pokazuje wszystkie mieszczące się kafelki. Przy szerokich ekranach uzupełnia tylko brakujące przykładowe kafelki, bez dodatkowych zapytań API.
+
 ## 0.4.308.0 — liczba kafelków w bibliotece i logiczny podział ustawień
 
 - Podgląd bibliotek pokazuje liczbę pełnych kafelków w jednym rzędzie całej biblioteki — z uwzględnieniem rzeczywistej szerokości, orientacji, rozmiaru, odstępów i marginesów. Jeśli biblioteka nie jest otwarta, wynik jest oznaczony jako przybliżony; dla innych widoków używa symulowanej szerokości. Karuzele nie pokazują licznika.

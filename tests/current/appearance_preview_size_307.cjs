@@ -33,7 +33,7 @@ for(const v of ['desktop','tablet'])for(const c of ['libraryPopup','proposalPopu
 const large={...a.defaults('desktop','libraryRail'),tile:160,orientation:'horizontal'},largePx=a.dimensions('desktop','libraryRail',large).px;
 assert(a.cssFor('desktop','libraryRail',large,true).includes('flex:0 0 '+largePx+'px!important;width:'+largePx+'px!important;max-width:'+largePx+'px!important'));
 assert(!a.cssFor('desktop','libraryRail',large,false).includes('flex:0 0 '+largePx+'px!important;width:'+largePx+'px!important;max-width:'+largePx+'px!important'));
-assert(source.includes('previewGeometry(view,cat,s,w,h,referenceWidth)'), 'production refresh uses tested geometry');
+assert(source.includes('previewGeometry(view,cat,s,w,h,referenceWidth,fullRow)'), 'production refresh uses tested geometry');
 assert(css.includes('width:min(1180px,100%)'));
 assert(css.includes('grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)'));
 assert(css.includes('grid-template-rows:minmax(180px,44%) minmax(0,1fr)'));
