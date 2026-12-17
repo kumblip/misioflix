@@ -17,11 +17,12 @@ const select=(options,value,fn)=>{const e=el('select');e.value=value;e.options=o
 const view='desktop',cat='libraryRail',cfg={tile:125},state={...a.defaults(view,cat),...cfg};
 const id='a'.repeat(32),template={id,name:'Szablon',views:{[view]:{[cat]:cfg}}},working={templates:[template],active:{[view]:id}};
 const tpl=()=>template;
-const edits=[],panels=new Map();let refreshed=0,rendered=0,finished=0;
+const edits=[],panels=new Map(),previews=[];let refreshed=0,rendered=0,finished=0;
 const ctx={
   el,button,select,view,cat,tpl,id,working,ensure:()=>true,activate:()=>true,status:{},get:()=>state,change:f=>f(),render:()=>rendered++,
   set:(k,v,g)=>{state[k]=v;edits.push([k,v,g]);},refreshPreview:()=>refreshed++,finishGesture:()=>finished++,
-  opened:'Kafelki — odstępy i zaokrąglenia',gapPreview:true,
+  opened:'Kafelki — odstępy i zaokrąglenia',gapPreview:true,previewFocus:'',selectedFrame:'',draftFrame:null,
+  previewFrameColor:(k,v)=>{previews.push([k,v]);ctx.selectedFrame=k;ctx.draftFrame=v?{[k]:v}:null;},refreshFramePreview:()=>refreshed++,
   panel:(name,fn)=>{const box=el('div','mf-ap-panel-inner');fn(box);panels.set(name,box);}
 };
 vm.createContext(ctx);
@@ -77,7 +78,7 @@ const field=key=>inputs.find(n=>n.attrs['data-mf-frame-color']===key);
 const picker=key=>inputs[inputs.indexOf(field(key))-1];
 assert.equal(field('unwatched').value,'#f4a5ce');assert.equal(field('waitingSecond').value,'#f4a5ce');
 field('unwatched').value='#ABC';field('unwatched').events.change();assert.equal(template.frameColors.unwatched,'#aabbcc');assert.equal(picker('unwatched').value,'#aabbcc');assert.equal(field('waitingSecond').value,'#aabbcc');
-picker('waitingSecond').value='#123456';picker('waitingSecond').events.input();assert.equal(field('waitingSecond').value,'#123456');assert.equal(template.frameColors.waitingSecond,undefined,'picker drag does not persist');picker('waitingSecond').events.change();assert.equal(template.frameColors.waitingSecond,'#123456');
-field('waitingFirst').value='oops';field('waitingFirst').events.change();assert.equal(field('waitingFirst').value,'#45b879');assert.equal(template.frameColors.waitingFirst,undefined);assert.match(ctx.status.textContent,/Nieprawidłowy kolor/);
+picker('waitingSecond').value='#123456';picker('waitingSecond').events.input();assert.equal(field('waitingSecond').value,'#123456');assert.equal(template.frameColors.waitingSecond,undefined,'picker drag does not persist');assert.deepEqual(previews.at(-1),['waitingSecond','#123456']);picker('waitingSecond').events.change();assert.equal(template.frameColors.waitingSecond,'#123456');
+field('waitingFirst').value='#445566';field('waitingFirst').events.input();assert.equal(picker('waitingFirst').value,'#445566');assert.deepEqual(previews.at(-1),['waitingFirst','#445566']);assert.equal(template.frameColors.waitingFirst,undefined);field('waitingFirst').value='oops';field('waitingFirst').events.change();assert.equal(field('waitingFirst').value,'#45b879');assert.equal(template.frameColors.waitingFirst,undefined);assert.match(ctx.status.textContent,/Nieprawidłowy kolor/);
 colors.children.at(-1).events.click();assert.equal(template.frameColors,undefined);assert.equal(field('unwatched').value,'#f4a5ce');assert.equal(field('waitingSecond').value,'#f4a5ce');
 console.log('PASS 299+305: actual control structure, full-width slider, inline title/description line count, accessible reset, values and edit events, group scales and disabled marker, shelf gap preview, scoped CSS');

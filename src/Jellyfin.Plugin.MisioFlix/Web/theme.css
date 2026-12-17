@@ -3892,6 +3892,53 @@ html.misioflix-skin .mf-ap-gap-info{font-size:11px;line-height:1.2;color:#dfbad3
 /* 0.4.225 – compact shared size controls, independent visibility. */
 html.misioflix-skin .mf-ap-group-toggles{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
 
+
+/* 306: editor-only status samples; reuse the real poster compositor and
+   episode edge colors. No Home card creation or image requests. */
+html.misioflix-skin #mf-appearance-preview .mf-ap-preview-frame[hidden],
+html.misioflix-skin #mf-appearance-preview .mf-ap-frame-preview[hidden]{display:none!important}
+html.misioflix-skin #mf-appearance-preview .mf-ap-frame-preview{
+  flex:1 1 0;min-height:0;width:100%;min-width:0;box-sizing:border-box;overflow:auto;overscroll-behavior:contain;
+  display:flex;align-items:center;justify-content:center;gap:8px;padding:4px;scrollbar-width:thin
+}
+html.misioflix-skin #mf-appearance-preview .mf-ap-frame-preview > select{
+  flex:1 1 0;min-width:0;max-width:260px;width:50%;font-size:12px
+}
+html.misioflix-skin #mf-appearance-preview .mf-ap-frame-sample-images{
+  display:flex;align-items:flex-end;justify-content:center;gap:10px;flex:0 0 auto;padding:4px
+}
+html.misioflix-skin #mf-appearance-preview .mf-ap-frame-example{
+  display:flex;flex-direction:column;align-items:center;gap:6px;padding:3px 0
+}
+html.misioflix-skin #mf-appearance-preview .mf-ap-frame-poster{
+  width:40px;height:53px;flex:0 0 auto;--mf-frame-width:var(--mf-ap-preview-frame-width,2px)!important
+}
+html.misioflix-skin #mf-appearance-preview .mf-ap-frame-episode{
+  display:block;width:60px;height:40px;box-sizing:border-box;border-radius:6px;
+  background:linear-gradient(var(--mf-episode-left,transparent),var(--mf-episode-left,transparent)) left / 4px 100% no-repeat,
+             linear-gradient(var(--mf-episode-bottom,transparent),var(--mf-episode-bottom,transparent)) bottom / 100% 4px no-repeat,#25182a
+}
+html.misioflix-skin #mf-appearance-preview .mf-ap-frame-episode[data-mf-preview-mal-mixed="1"]{
+  --mf-episode-left:var(--mf-frame-mal-mixed-second);--mf-episode-bottom:var(--mf-frame-mal-mixed-first);
+  background:linear-gradient(var(--mf-episode-bottom),var(--mf-episode-bottom)) bottom / 100% 4px no-repeat,
+             linear-gradient(var(--mf-episode-left),var(--mf-episode-left)) left / 4px 100% no-repeat,#25182a
+}
+html.misioflix-skin #mf-appearance-preview .mf-ap-frame-episode[data-mf-round-pending="1"]{outline:4px solid var(--mf-frame-purple);outline-offset:1px}
+html.misioflix-skin #mf-appearance-preview .mf-ap-frame-caption{font-size:10px;color:#d9bdcf;line-height:1.1}
+@media(max-width:699px), (max-height:599px){
+  html.misioflix-skin #mf-appearance-preview .mf-ap-frame-poster{width:32px;height:42px}
+  html.misioflix-skin #mf-appearance-preview .mf-ap-frame-episode{width:52px;height:32px}
+  html.misioflix-skin #mf-appearance-preview .mf-ap-frame-example{gap:4px;padding:1px 0}
+  html.misioflix-skin #mf-appearance-preview .mf-ap-frame-sample-images{gap:9px;padding:2px}
+}
+@media(min-width:700px) and (min-height:600px){
+  html.misioflix-skin #mf-appearance-preview .mf-ap-frame-preview{flex-direction:column;justify-content:flex-start;gap:14px;padding-top:12px}
+  html.misioflix-skin #mf-appearance-preview .mf-ap-frame-preview > select{flex:0 0 auto;width:100%}
+  html.misioflix-skin #mf-appearance-preview .mf-ap-frame-poster{width:80px;height:110px}
+  html.misioflix-skin #mf-appearance-preview .mf-ap-frame-episode{width:130px;height:80px}
+  html.misioflix-skin #mf-appearance-preview .mf-ap-frame-caption{font-size:12px}
+}
+
 /* 305: native color chooser and editable hexadecimal value; no extra UI on Home. */
 html.misioflix-skin .mf-ap-frame-color-group{display:grid;gap:7px}
 html.misioflix-skin .mf-ap-frame-color-row{display:flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap}

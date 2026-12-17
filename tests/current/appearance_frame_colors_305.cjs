@@ -20,6 +20,15 @@ assert.deepEqual(frameColors(state,'phonePortrait'),colors);assert.equal(frameCo
 const live=frameColorCss(state,'desktop');assert.match(live,/^html\.misioflix-skin\{/);assert(live.includes('--mf-frame-hold-first:#010203'));assert(!live.includes('url('));
 assert.match(frameColorCss(state,'desktop','default',true),/^html\.misioflix-skin #mf-appearance-preview\{/);assert(frameColorCss(state,'desktop','default',true).includes('--mf-frame-pink:#f4a5ce'));
 assert.deepEqual(normalize(state),state);
+const draft={watched:'#234567'};
+assert.equal(frameColors(state,'desktop',id,draft).waitingFirst,'#234567');
+assert.equal(frameColors(state,'desktop',id,draft).malMixedSecond,'#234567');
+assert.equal(state.templates[0].frameColors.watched,'#123456');
+assert.equal(frameColorCss(state,'desktop',id,false,draft),live);
+assert(frameColorCss(state,'desktop',id,true,draft).includes('--mf-frame-green:#234567'));
+for(const [gradient,first,second] of [['rewatch-waiting','rewatch-waiting-first','rewatch-waiting-second'],['rewatching','rewatching-first','rewatching-second'],['hold-mixed','hold-first','hold-second'],['dropped-mixed','dropped-first','dropped-second'],['mal-mixed','mal-mixed-first','mal-mixed-second']]){
+  assert(css.includes('--mf-frame-'+gradient+':linear-gradient(90deg,var(--mf-frame-'+first+') 0 50%,var(--mf-frame-'+second+') 50% 100%)'));
+}
 for(const [stateName,key] of [['rewatch-waiting','rewatch-waiting'],['rewatching','rewatching'],['on_hold','hold'],['dropped','dropped']]){
  assert(css.includes('[data-mf-round-state="'+stateName+'"]{--mf-episode-left:var(--mf-frame-'+key+'-first);--mf-episode-bottom:var(--mf-frame-'+key+'-second)')||css.includes('--mf-episode-left:var(--mf-frame-'+key+'-first);--mf-episode-bottom:var(--mf-frame-'+key+'-second)'));
 }

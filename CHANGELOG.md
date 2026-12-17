@@ -1,5 +1,11 @@
 # MisioFlix — zmiany
 
+## 0.4.306.0 — podgląd personalizacji dostosowany do sekcji
+
+- Podgląd reaguje już w chwili otwarcia sekcji, bez dodatkowego kliknięcia. Kolory ramek są widoczne na żywo podczas wyboru z palety i wpisywania poprawnego HEX, również przed zatwierdzeniem pola.
+- Jeden kompaktowy podgląd statusu pokazuje osobno plakat oraz krawędzie odcinka. Przełącza się na aktualnie edytowaną ramkę; można również samodzielnie wybrać status. Bez siatki dziewięciu ramek na komórce i bez dodatkowych zapytań lub obrazów.
+- Oznaczenia kolorów 1 i 2 odpowiadają lewej i prawej połowie plakatu. Zachowano dotychczasową kolejność krawędzi w starszym mieszanym stanie MAL/Jellyfin i opisano ją w personalizacji.
+
 ## 0.4.305.0 — personalizowane kolory ramek i legendy
 
 - Sekcja Kolory ramek statusu oglądania: 3 pojedyncze ramki, 5 dwukolorowych (każda część osobno) oraz obrys synchronizacji MAL. Natywna paleta i edytowalne pole HEX z obsługą kopiowania/wklejania, reset pojedynczego koloru i całej palety.
