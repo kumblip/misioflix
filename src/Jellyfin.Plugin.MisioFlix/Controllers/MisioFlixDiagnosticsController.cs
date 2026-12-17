@@ -39,7 +39,12 @@ public sealed class MisioFlixDiagnosticsController : ControllerBase
     [HttpGet("memory-maintenance")]
     public IActionResult MemoryMaintenance() { Response.Headers.CacheControl = "private, no-store"; return Ok(MisioFlixCatalogWarmupHostedService.MemoryMaintenanceState()); }
     [HttpPost("memory-maintenance")]
-    public IActionResult QueueMemoryMaintenance() { Response.Headers.CacheControl = "private, no-store"; return Ok(MisioFlixCatalogWarmupHostedService.RequestMemoryMaintenance()); }
+    public IActionResult QueueMemoryMaintenance([FromServices] MisioFlixCatalogWarmupHostedService maintenance,
+        CancellationToken cancel, [FromQuery] bool immediate = false)
+    {
+        Response.Headers.CacheControl = "private, no-store";
+        return Ok(immediate ? maintenance.RunMemoryMaintenanceNow(cancel) : MisioFlixCatalogWarmupHostedService.RequestMemoryMaintenance());
+    }
 
     [HttpGet]
     public IActionResult Read() { Response.Headers.CacheControl = "private, no-store"; return Ok(MisioFlixDiagnostics.Snapshot()); }

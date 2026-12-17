@@ -1,5 +1,10 @@
 # MisioFlix — zmiany
 
+## 0.4.311.0 — ręczna konserwacja pamięci RAM
+
+- Administrator może wykonać konserwację natychmiast, niezależnie od cyklu automatycznego i ostatniej aktywności panelu. Odtwarzanie (także wstrzymane), skanowanie, zadania i przygotowywanie katalogu nadal blokują wykonanie.
+- Wspólny mechanizm automatyczny i ręczny nie uruchamia równoczesnych porządkowań. Zachowano próg godziny nieużywania wpisów NFO i sezonów, bez wymuszania GC i bez czyszczenia katalogów. Panel pokazuje wynik operacji albo przyczynę odmowy.
+
 ## 0.4.310.0 — personalizacja wyszukiwarek i uporządkowanie kategorii
 
 - Wyszukiwarki anime oraz filmów i seriali otrzymują wspólną, niezależną kategorię wyglądu z podglądem pełnego rzędu i ustawieniami okna. Bez własnych ustawień zachowują dotychczasowe style.

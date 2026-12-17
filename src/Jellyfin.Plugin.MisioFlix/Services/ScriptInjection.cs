@@ -171,7 +171,8 @@ public sealed class MisioFlixServiceRegistrator : IPluginServiceRegistrator
         services.AddHostedService<MisioFlixUpdateService>(provider => provider.GetRequiredService<MisioFlixUpdateService>());
         services.AddHostedService<MisioFlixMalRefreshHostedService>();
         services.AddHostedService<MisioFlixLanguageRefreshHostedService>();
-        services.AddHostedService<MisioFlixCatalogWarmupHostedService>();
+        services.AddSingleton<MisioFlixCatalogWarmupHostedService>();
+        services.AddHostedService<MisioFlixCatalogWarmupHostedService>(sp => sp.GetRequiredService<MisioFlixCatalogWarmupHostedService>());
         services.AddSingleton<MisioFlixMalArchiveService>();
         services.AddHostedService<MisioFlixMalArchiveHostedService>();
         services.AddSingleton<MisioFlixNfoCollectionsService>();
@@ -188,3 +189,4 @@ public sealed class MisioFlixServiceRegistrator : IPluginServiceRegistrator
         });
     }
 }
+
