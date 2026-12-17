@@ -1,5 +1,10 @@
 # MisioFlix — zmiany
 
+## 0.4.307.0 — czytelny podgląd na komputerze i tablecie
+
+- Zamiast miniatur całej karuzeli podgląd pokazuje jej czytelny fragment w skali bliskiej 1:1. Rozmiary i odstępy kart nadal pochodzą z aktywnego szablonu, a skala podglądu nie zmienia się przy regulacji wielkości kafelka. Duże kafelki można przewijać.
+- Większe okno edytora na dużych ekranach, więcej miejsca na podgląd, pionowy układ na tablecie. Powiększono także próbki ramek. Nie zmieniono symulacji pełnej szerokości telefonu ani działania strony głównej.
+
 ## 0.4.306.0 — podgląd personalizacji dostosowany do sekcji
 
 - Podgląd reaguje już w chwili otwarcia sekcji, bez dodatkowego kliknięcia. Kolory ramek są widoczne na żywo podczas wyboru z palety i wpisywania poprawnego HEX, również przed zatwierdzeniem pola.

@@ -3866,6 +3866,20 @@ html.misioflix-skin .mf-ap-rewatch-count{display:none;position:absolute;left:50%
 }
 html.misioflix-skin .mf-ap-slider input:disabled{opacity:.45}
 
+/* 307: use the space available on larger screens; settings remain independently
+   scrollable. Portrait tablets get the full width of the preview and settings.
+   The original phone layouts are deliberately untouched. */
+@media(min-width:600px) and (min-height:600px){
+  html.misioflix-skin .mf-ap-dialog{width:min(1180px,100%);height:min(880px,calc(100dvh - 16px))}
+}
+@media(min-width:1050px) and (min-height:600px){
+  html.misioflix-skin .mf-ap-workspace{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}
+}
+@media(min-width:600px) and (max-width:1023px) and (orientation:portrait){
+  html.misioflix-skin .mf-ap-workspace{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(180px,44%) minmax(0,1fr)}
+}
+
+
 /* 0.4.223: unified narrow stat stack, independent marker scaling, visible phone preview frame. */
 html.misioflix-skin.misioflix-skin :is(.mf-home-stats,.mf-native-stats){flex-direction:column;align-items:flex-end;justify-content:flex-start;min-width:0!important;width:max-content!important;max-width:100%;padding-inline:3px 3px!important;gap:2px}
 html.misioflix-skin.misioflix-skin :is(.mf-home-stats,.mf-native-stats) > :is(.mf-home-stat,.mf-native-stat,.mf-home-mal-score){min-width:0!important;width:max-content;max-width:100%;align-self:flex-end!important;justify-content:flex-end!important;border:0!important;background:transparent!important;box-shadow:none!important;padding:0!important;margin:0!important;white-space:nowrap}
@@ -3931,12 +3945,16 @@ html.misioflix-skin #mf-appearance-preview .mf-ap-frame-caption{font-size:10px;c
   html.misioflix-skin #mf-appearance-preview .mf-ap-frame-example{gap:4px;padding:1px 0}
   html.misioflix-skin #mf-appearance-preview .mf-ap-frame-sample-images{gap:9px;padding:2px}
 }
-@media(min-width:700px) and (min-height:600px){
+@media(min-width:600px) and (min-height:600px){
   html.misioflix-skin #mf-appearance-preview .mf-ap-frame-preview{flex-direction:column;justify-content:flex-start;gap:14px;padding-top:12px}
   html.misioflix-skin #mf-appearance-preview .mf-ap-frame-preview > select{flex:0 0 auto;width:100%}
-  html.misioflix-skin #mf-appearance-preview .mf-ap-frame-poster{width:80px;height:110px}
-  html.misioflix-skin #mf-appearance-preview .mf-ap-frame-episode{width:130px;height:80px}
+  html.misioflix-skin #mf-appearance-preview .mf-ap-frame-poster{width:104px;height:140px}
+  html.misioflix-skin #mf-appearance-preview .mf-ap-frame-episode{width:156px;height:104px}
   html.misioflix-skin #mf-appearance-preview .mf-ap-frame-caption{font-size:12px}
+}
+@media(min-width:1050px) and (min-height:650px){
+  html.misioflix-skin #mf-appearance-preview .mf-ap-frame-poster{width:132px;height:180px}
+  html.misioflix-skin #mf-appearance-preview .mf-ap-frame-episode{width:200px;height:132px}
 }
 
 /* 305: native color chooser and editable hexadecimal value; no extra UI on Home. */
