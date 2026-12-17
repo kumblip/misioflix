@@ -133,6 +133,21 @@
     const width=phone?`min(100%,max(1px,calc((100% - ${2*gap}px) / 3 * ${s.tile/100})))`:`min(100%,${px}px)`;
     return {phone,horizontal,gap,rowGap,px,width,ratio:horizontal?'16/9':'2/3'};
   }
+  // Match repeat(auto-fill, min(100%, trackSize)) and the native flex
+  // fallback. The count is for the full library, never the editor viewport.
+  const hasOuterOverride=s=>s.outer!==100||s._explicit?.includes('outer');
+  const simulatedViewportWidth=v=>({phonePortrait:390,phoneLandscape:844,tablet:768,desktop:1440})[v];
+  const homeSidePadding=width=>width<=560?11:width<=920?16:Math.min(55,Math.max(16,width*.029));
+  function libraryRowCapacity(v,s,gridWidth,defaultPadding=0){
+    const padding=hasOuterOverride(s)?16*s.outer/100:defaultPadding;
+    const available=Math.max(1,gridWidth-padding),d=dimensions(v,'library',s);
+    const track=Math.min(available,Math.max(1,d.phone?(available-2*d.gap)/3*s.tile/100:d.px));
+    return Math.max(1,Math.floor((available+d.gap)/(track+d.gap)+1e-8));
+  }
+  function libraryCountText(count,approximate){
+    const unit=count===1?'kafelek':count%10>=2&&count%10<=4&&!(count%100>=12&&count%100<=14)?'kafelki':'kafelków';
+    return (approximate?'ok. ':'')+count+' '+unit+' w rzędzie';
+  }
   // A phone preview simulates the full device width (including three-column
   // sizing). Tablet/desktop show a readable fragment of the real list instead
   // of squeezing its entire width into the editor. Scale is independent of
@@ -267,7 +282,7 @@
     add(scope,`--mf-frame-width:${2*s.frame/100}px;--mf-frame-pending-width:${Math.max(2,4*s.malFrame/100)}px;--mf-frame-pending-offset:${s.malOffset/100}px`);
     return rules.join('\n');
   }
-  if(typeof module!=='undefined'&&module.exports){module.exports={viewFor,defaults,normalize,settings,dimensions,previewGeometry,layoutRules,cssFor,history,activate,nextRoundMode,copyCategory,homeSwitchSettings,homeSwitchCss,FRAME_GROUPS,FRAME_SIDES,FRAME_STATES,framePanel,hexColor,cleanFrameColors,frameColors,frameColorCss};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={viewFor,defaults,normalize,settings,dimensions,previewGeometry,libraryRowCapacity,libraryCountText,homeSidePadding,layoutRules,cssFor,history,activate,nextRoundMode,copyCategory,homeSwitchSettings,homeSwitchCss,FRAME_GROUPS,FRAME_SIDES,FRAME_STATES,framePanel,hexColor,cleanFrameColors,frameColors,frameColorCss};return;}
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
   const button=(text,fn)=>{const b=el('button','mf-home-button',text);b.type='button';b.addEventListener('click',fn);return b;};
   const select=(options,value,fn)=>{const n=el('select','mf-ap-select');for(const [k,t] of Object.entries(options)){const o=el('option','',t);o.value=k;n.append(o);}n.value=value;n.addEventListener('change',()=>fn(n.value));return n;};
@@ -346,7 +361,7 @@
     surface.append(pad,image,overlay,flags,play);const title=el('div','cardText-first',m.titleText(sample.title)),info=m.infoControl(el,{cls:'mf-native-info-button',label:'Informacje: '+sample.title,hint:'Pełna nazwa, plakat, gatunki i opis'});box.append(surface,title,m.cardDescription(el,{tag:'div',cls:'mf-native-description',value:sample.description,mode:'native'}),info);card.append(box);card.inert=true;return card;
   }
   function exampleCard(i,native){const sample=sampleData(i);return native?nativeExample(sample):window.MisioFlixAppearanceCard(sample,true);}
-  async function open(){if(editor)return;const ok=await sync(true);if(editor)return;if(!ok){window.alert('Nie można odczytać personalizacji profilu. Spróbuj ponownie.');return;}const opener=document.activeElement;let working=clone(state),original=clone(state);const edits=history(10);let view=currentView(),cat='libraryRail',id=working.active[view],busy=false,dirty=false,opened='',gapPreview=true;const phoneOnly=view.startsWith('phone');
+  async function open(){if(editor)return;const ok=await sync(true);if(editor)return;if(!ok){window.alert('Nie można odczytać personalizacji profilu. Spróbuj ponownie.');return;}const opener=document.activeElement;let working=clone(state),original=clone(state);const edits=history(10);let view=currentView(),cat='libraryRail',id=working.active[view],busy=false,dirty=false,opened='',gapPreview=false;const phoneOnly=view.startsWith('phone');
     const overlay=el('div','mf-ap-overlay');const dlg=el('section','mf-ap-dialog');dlg.setAttribute('role','dialog');dlg.setAttribute('aria-modal','true');dlg.setAttribute('aria-label','Personalizacja');overlay.append(dlg);document.body.append(overlay);
     const header=el('div','mf-ap-header'),title=el('strong','','Personalizacja'),status=el('small','mf-ap-status'),controls=el('div','mf-ap-top'),workspace=el('div','mf-ap-workspace'),preview=el('div','mf-ap-preview'),pane=el('div','mf-ap-settings'),footer=el('div','mf-ap-footer'),previewStyle=el('style');preview.id='mf-appearance-preview';preview.setAttribute('aria-label','Podgląd wyglądu');const previewTitle=el('div','mf-ap-preview-title','Podgląd • przykładowe dane'),previewGrid=el('div','mf-ap-preview-grid');let renderedCategory='';const previewFrame=el('div','mf-ap-preview-frame'),previewTools=window.MisioFlixAppearanceToolbar();previewTools.classList.add('mf-ap-preview-tools');previewTools.inert=true;const previewSizer=el('div','mf-ap-preview-sizer'),previewStack=el('div','mf-ap-preview-stack'),firstShelf=el('section','mf-ap-preview-shelf'),secondShelf=el('section','mf-ap-preview-shelf'),sampleHeading=el('h2','mf-ap-sample-heading'),secondHeading=el('h2','mf-ap-sample-heading'),secondGrid=el('div','mf-ap-preview-grid'),gapInfo=el('small','mf-ap-gap-info');const sampleHeader=el('div','mf-home-shelf-heading mf-home-shelf-history-heading mf-home-standard-heading'),secondHeader=sampleHeader.cloneNode();sampleHeader.append(sampleHeading,previewTools);secondHeader.append(secondHeading,previewTools.cloneNode(true));secondShelf.append(secondHeader,secondGrid);firstShelf.append(sampleHeader,previewGrid);previewStack.append(firstShelf,secondShelf);previewSizer.append(previewStack);previewFrame.append(previewSizer);preview.append(previewTitle,gapInfo,previewFrame,previewStyle);workspace.append(preview,pane);dlg.append(header,controls,workspace,status,footer);
     let gesture=null,armed=null,resizeObserver=null,switchPreview=null,framePreview=null,selectedFrame='',draftFrame=null,previewFocus='';
@@ -457,11 +472,12 @@
       refreshFramePreview();
     }
     function focusForPanel(name){
-      if(name==='Tytuł, opis i nagłówki')return 'text';
+      if(name==='Tytuł, opis i nagłówki'||name==='Tytuł i opis kafelków')return 'text';
       if(name==='Oznaczenia i liczniki na plakatach')return 'marks';
       if(name==='Flagi językowe na plakatach')return 'flags';
       if(name==='Gatunki na plakatach')return 'genres';
-      if(name==='Przyciski na kafelkach i nawigacja karuzel')return 'play';
+      if(name==='Przyciski na kafelkach')return 'play';
+      if(name==='Nagłówek i nawigacja karuzeli')return 'navigation';
       return '';
     }
     function focusCardPreview(){
@@ -481,13 +497,32 @@
       if(r.top<bounds.top+5)previewFrame.scrollTop+=r.top-bounds.top-5;
       else if(r.bottom>bounds.bottom-5)previewFrame.scrollTop+=r.bottom-bounds.bottom+5;
     }
-    function refreshPreview(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('appearance.refreshPreview');try{if(framePanel(opened)){refreshFramePreview();return;}if(framePreview)framePreview.hidden=true;previewFrame.hidden=false;if(phoneView(view)&&opened===HOME_SWITCH_PANEL){refreshSwitchPreview();return;}if(switchPreview)switchPreview.hidden=true;firstShelf.hidden=false;const s=get(),rail=cat.endsWith('Rail'),two=rail&&opened===GEOMETRY_PANEL&&gapPreview;previewStyle.textContent=cssFor(view,cat,s,true)+'\n'+frameColorCss(working,view,id,true);if(renderedCategory!==cat){renderedCategory=cat;const native=cat==='library';for(const [grid,offset] of [[previewGrid,0],[secondGrid,1]]){grid.classList.toggle('itemsContainer',native);grid.replaceChildren(...Array.from({length:cat.endsWith('Rail')?12:18},(_,i)=>exampleCard(i+offset,native)));}}preview.dataset.view=view;preview.dataset.category=cat;const phone=view.startsWith('phone');previewTitle.textContent=`Podgląd • ${opened||VIEWS[view]} • Kafelki ${s.tile}%`;previewTools.hidden=!rail;secondShelf.hidden=!two;gapInfo.hidden=!two;gapInfo.textContent=`Odstęp karuzel: ${(32*s.shelfGap/100).toLocaleString('pl-PL',{maximumFractionDigits:2})} px · fragmenty karuzel`;sampleHeading.textContent=cat==='libraryRail'?'Anime ENG':cat==='proposalRail'?'Fantasy':cat==='libraryPopup'?'Przefiltrowana biblioteka':cat==='proposalPopup'?'Wszystkie propozycje':'Filmy PL';secondHeading.textContent=cat==='libraryRail'?'Seriale PL':'Akcja';previewFrame.dataset.phone=String(phone);previewFrame.style.background='#120a14';previewStack.style.background=cat.endsWith('Popup')?`rgba(31,19,32,${s.popupOpacity/100})`:'transparent';previewStack.style.borderRadius=cat.endsWith('Popup')?`${18*s.popupRadius/100}px`:'0';
-      const w=Math.max(80,preview.clientWidth-14),h=Math.max(60,preview.clientHeight-previewTitle.offsetHeight-(two?gapInfo.offsetHeight+5:0)-16);const actual=currentView()===view;const ref=rail||phone?(actual?window.innerWidth:({phonePortrait:390,phoneLandscape:844,tablet:768,desktop:1440})[view]):w;
+    function libraryPreviewCount(s){
+      const actual=currentView()===view;
+      const paddingOf=node=>{const style=getComputedStyle(node);return (parseFloat(style.paddingLeft)||0)+(parseFloat(style.paddingRight)||0);};
+      if(actual){
+        // Only inspect a mounted library (never the sample grid). Existing
+        // live CSS remains untouched while the draft settings are edited.
+        const live=[...document.querySelectorAll('.mf-own-library-root .mf-own-library-grid,'+scopes.library+':not(#mf-appearance-preview *)')].find(n=>n.clientWidth>0&&n.getClientRects().length);
+        if(live){
+          const applied=settings(state,view,'library'),liveOverride=hasOuterOverride(applied);
+          const basePadding=liveOverride?0:paddingOf(live);
+          const approximate=Boolean(liveOverride&&!hasOuterOverride(s)&&!live.classList.contains('mf-own-library-grid'));
+          return libraryCountText(libraryRowCapacity(view,s,live.clientWidth,basePadding),approximate);
+        }
+        const home=document.querySelector('.mf-home-0412');
+        if(home?.clientWidth>0&&home.getClientRects().length)return libraryCountText(libraryRowCapacity(view,s,home.clientWidth-paddingOf(home)),true);
+      }
+      const width=actual?(document.documentElement.clientWidth||window.innerWidth):simulatedViewportWidth(view);
+      return libraryCountText(libraryRowCapacity(view,s,width-2*homeSidePadding(width)),true);
+    }
+    function refreshPreview(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('appearance.refreshPreview');try{if(framePanel(opened)){refreshFramePreview();return;}if(framePreview)framePreview.hidden=true;previewFrame.hidden=false;if(phoneView(view)&&opened===HOME_SWITCH_PANEL){refreshSwitchPreview();return;}if(switchPreview)switchPreview.hidden=true;firstShelf.hidden=false;const s=get(),rail=cat.endsWith('Rail'),two=rail&&opened===GEOMETRY_PANEL&&gapPreview;previewStyle.textContent=cssFor(view,cat,s,true)+'\n'+frameColorCss(working,view,id,true);if(renderedCategory!==cat){renderedCategory=cat;const native=cat==='library';for(const [grid,offset] of [[previewGrid,0],[secondGrid,1]]){grid.classList.toggle('itemsContainer',native);grid.replaceChildren(...Array.from({length:cat.endsWith('Rail')?12:18},(_,i)=>exampleCard(i+offset,native)));}}preview.dataset.view=view;preview.dataset.category=cat;const phone=view.startsWith('phone');previewTitle.textContent=`Podgląd • ${opened||VIEWS[view]} • Kafelki ${s.tile}%`+(cat==='library'?' • '+libraryPreviewCount(s):'');previewTools.hidden=!rail;secondShelf.hidden=!two;gapInfo.hidden=!two;gapInfo.textContent=`Odstęp karuzel: ${(32*s.shelfGap/100).toLocaleString('pl-PL',{maximumFractionDigits:2})} px · fragmenty karuzel`;sampleHeading.textContent=cat==='libraryRail'?'Anime ENG':cat==='proposalRail'?'Fantasy':cat==='libraryPopup'?'Przefiltrowana biblioteka':cat==='proposalPopup'?'Wszystkie propozycje':'Filmy PL';secondHeading.textContent=cat==='libraryRail'?'Seriale PL':'Akcja';previewFrame.dataset.phone=String(phone);previewFrame.style.background='#120a14';previewStack.style.background=cat.endsWith('Popup')?`rgba(31,19,32,${s.popupOpacity/100})`:'transparent';previewStack.style.borderRadius=cat.endsWith('Popup')?`${18*s.popupRadius/100}px`:'0';
+      const w=Math.max(80,preview.clientWidth-14),h=Math.max(60,preview.clientHeight-previewTitle.offsetHeight-(two?gapInfo.offsetHeight+5:0)-16);const actual=currentView()===view;const ref=rail||phone?(actual?window.innerWidth:simulatedViewportWidth(view)):w;
       // Match the actual rail's content width, not the outer window or the editor.
       // Hidden/missing rails use the same Home padding breakpoints as the live page.
       const liveHeading=rail&&actual?[...document.querySelectorAll(scopes[cat]+' .mf-home-standard-heading')].find(el=>el.getBoundingClientRect().width>0):null;
       const liveWidth=liveHeading?.getBoundingClientRect().width||0;
-      const railWidth=liveWidth>0?liveWidth:ref-2*(ref<=560?11:ref<=920?16:Math.min(55,Math.max(16,ref*.029)));
+      const railWidth=liveWidth>0?liveWidth:ref-2*homeSidePadding(ref);
       const referenceWidth=Math.max(80,rail?railWidth:phone?ref-12:w);
       const {z,logical,popupLogical}=previewGeometry(view,cat,s,w,h,referenceWidth);
       previewFrame.style.width=phone?`${Math.max(1,logical*z+8)}px`:'100%';previewFrame.style.borderRadius=phone?'10px':'0';// Fit only after layout: CSS zoom changes intrinsic text metrics at small
@@ -540,7 +575,7 @@
       const wrap=el('div','mf-ap-setting mf-ap-slider'),head=el('div','mf-ap-slider-head'),main=el('div','mf-ap-slider-main'),tools=el('div','mf-ap-slider-tools'),n=el('input');
       main.append(leading||el('span','mf-ap-slider-name',label));if(extra)main.append(extra);
       n.type='range';const [min,max]=LIMITS[k]||[50,160];n.min=min;n.max=max;n.step='1';n.value=get()[k];n.disabled=!enabled;n.setAttribute('aria-label',label);
-      const out=el('output','',n.value+'%'),reset=button('↺',()=>{change(()=>{if(tpl()?.views?.[view]?.[cat])delete tpl().views[view][cat][k];});render();});
+      const out=el('output','',n.value+'%'),reset=button('↺',()=>{if(opened===GEOMETRY_PANEL)gapPreview=k==='shelfGap';change(()=>{if(tpl()?.views?.[view]?.[cat])delete tpl().views[view][cat][k];});render();});
       reset.title='Przywróć domyślną wartość: '+label;reset.setAttribute('aria-label',reset.title);
       tools.append(out,reset);head.append(main,tools);wrap.append(head,n);
       const choosePreview=()=>{if(opened===GEOMETRY_PANEL&&gapPreview!==(k==='shelfGap')){gapPreview=k==='shelfGap';refreshPreview();}else if(opened===FRAME_SIZE_PANEL){const key=k==='frame'?'unwatched':'pending';if(selectedFrame!==key)previewFrameColor(key);}else {const focus={heading:'heading',sizetitle:'text',sizedescription:'text',sizecounts:'marks',sizekind:'marks',sizeyear:'marks',sizeflagPl:'flags',sizeflagOther:'flags',sizegenres:'genres',sizeplay:'play',sizeinfo:'info',sizenavigation:'navigation',sizescrollbar:'navigation'}[k];if(focus&&previewFocus!==focus){previewFocus=focus;refreshPreview();}}};
@@ -601,7 +636,7 @@
         if(!details.isConnected)return;
         if(!details.open){if(opened===name){opened='';previewFocus='';selectedFrame='';draftFrame=null;refreshPreview();}return;}
         if(opened===name&&box.children.length)return;
-        if(opened!==name&&name===GEOMETRY_PANEL)gapPreview=true;
+        if(opened!==name&&name===GEOMETRY_PANEL)gapPreview=false;
         opened=name;previewFocus=focusForPanel(name);selectedFrame='';draftFrame=null;
         for(const other of pane.querySelectorAll('details'))if(other!==details)other.open=false;
         if(!box.children.length)build(box);
@@ -612,7 +647,7 @@
       summary.addEventListener('click',event=>{event.preventDefault();details.open=!details.open;selectPanel();});
       details.addEventListener('toggle',selectPanel);pane.append(details);
     }
-    function render(){draftFrame=null;disarmConfirm();const y=pane.scrollTop;controls.replaceChildren();pane.replaceChildren();footer.replaceChildren();const allowed=Object.fromEntries(Object.entries(VIEWS).filter(([v])=>!phoneOnly||v.startsWith('phone')));controls.append(row('Widok',select(allowed,view,v=>{finishGesture();view=v;id=working.active[v];render();})),row('Kategoria',select(CATS,cat,c=>{finishGesture();cat=c;render();})),row('Szablon',select({default:'Domyślne',...Object.fromEntries(working.templates.map(t=>[t.id,t.name]))},id,v=>{change(()=>{id=v;activate(working,view,id);});render();})));const tools=el('div','mf-ap-tools');tools.append(button('+ Nowy',()=>{const name=named('Nazwa nowego szablonu');if(name){change(()=>{if(create(name,null))activate(working,view,id);});render();}}),button('Kopiuj',()=>{const t=tpl(),name=named('Nazwa kopii',t);if(name){change(()=>{if(create(name,t))activate(working,view,id);});render();}}),button('Zmień nazwę',()=>{const t=tpl();if(!t)return;const name=named('Nowa nazwa',t);if(name){change(()=>{t.name=name;});render();}}),button('Usuń',()=>{if(!tpl()||!window.confirm('Usunąć ten szablon?'))return;change(()=>{working.templates=working.templates.filter(t=>t.id!==id);for(const v of Object.keys(VIEWS))if(working.active[v]===id)working.active[v]='default';id=working.active[view];});render();}),button(working.active[view]===id?'Aktywny ✓':'Użyj dla widoku',()=>{change(()=>activate(working,view,id));render();}));controls.append(tools);
+    function render(){draftFrame=null;const rail=cat.endsWith('Rail');if(rail&&opened==='Tytuł, opis i nagłówki')opened='Tytuł i opis kafelków';else if(!rail&&opened==='Tytuł i opis kafelków')opened='Tytuł, opis i nagłówki';else if(!rail&&opened==='Nagłówek i nawigacja karuzeli'){opened='';previewFocus='';}disarmConfirm();const y=pane.scrollTop;controls.replaceChildren();pane.replaceChildren();footer.replaceChildren();const allowed=Object.fromEntries(Object.entries(VIEWS).filter(([v])=>!phoneOnly||v.startsWith('phone')));controls.append(row('Widok',select(allowed,view,v=>{finishGesture();view=v;id=working.active[v];render();})),row('Kategoria',select(CATS,cat,c=>{finishGesture();cat=c;render();})),row('Szablon',select({default:'Domyślne',...Object.fromEntries(working.templates.map(t=>[t.id,t.name]))},id,v=>{change(()=>{id=v;activate(working,view,id);});render();})));const tools=el('div','mf-ap-tools');tools.append(button('+ Nowy',()=>{const name=named('Nazwa nowego szablonu');if(name){change(()=>{if(create(name,null))activate(working,view,id);});render();}}),button('Kopiuj',()=>{const t=tpl(),name=named('Nazwa kopii',t);if(name){change(()=>{if(create(name,t))activate(working,view,id);});render();}}),button('Zmień nazwę',()=>{const t=tpl();if(!t)return;const name=named('Nowa nazwa',t);if(name){change(()=>{t.name=name;});render();}}),button('Usuń',()=>{if(!tpl()||!window.confirm('Usunąć ten szablon?'))return;change(()=>{working.templates=working.templates.filter(t=>t.id!==id);for(const v of Object.keys(VIEWS))if(working.active[v]===id)working.active[v]='default';id=working.active[view];});render();}),button(working.active[view]===id?'Aktywny ✓':'Użyj dla widoku',()=>{change(()=>activate(working,view,id));render();}));controls.append(tools);
       if(phoneView(view))panel(HOME_SWITCH_PANEL,p=>{
         p.append(el('small','','Wspólne dla Bibliotek i Propozycji w wybranym widoku telefonu.'));
         for(const [k,label] of [['wrap','Zawijaj do kolejnych rzędów'],['hideTrack','Ukryj graficzny przełącznik z lewej']]){
@@ -622,11 +657,12 @@
       });else if(opened===HOME_SWITCH_PANEL)opened='';
       panel('Kafelki — rozmiar i orientacja',p=>{const orientation=row('Orientacja plakatu',select(view==='phonePortrait'?{vertical:'Pionowa (zawsze)'}:{vertical:'Pionowa',horizontal:'Pozioma'},view==='phonePortrait'?'vertical':get().orientation,x=>set('orientation',x)));orientation.classList.add('mf-ap-setting');p.append(orientation,slider('Wielkość kafelka','tile'));});
       panel(GEOMETRY_PANEL,p=>{for(const [label,k] of [['Odstęp między kafelkami','gap'],['Odstęp między rzędami kafelków','rowGap'],[cat==='library'?'Wewnętrzny margines opisu':'Wewnętrzny margines tekstu kafelka','padding'],['Zaokrąglenie rogów kafelka i plakatu','radius'],['Margines po bokach listy kafelków','outer']])if(k!=='rowGap'||!cat.endsWith('Rail'))p.append(slider(label,k));if(cat.endsWith('Rail'))p.append(slider('Odstęp między karuzelami','shelfGap'));});
-      panel('Tytuł, opis i nagłówki',p=>{for(const k of ['title','description'])p.append(marker(k,textLines(k)));p.append(slider(cat.endsWith('Rail')?'Rozmiar nagłówka karuzeli':cat.endsWith('Popup')?'Rozmiar nagłówka okna':'Rozmiar nagłówka biblioteki','heading'));});
+      panel(cat.endsWith('Rail')?'Tytuł i opis kafelków':'Tytuł, opis i nagłówki',p=>{for(const k of ['title','description'])p.append(marker(k,textLines(k)));if(!cat.endsWith('Rail'))p.append(slider(cat.endsWith('Popup')?'Rozmiar nagłówka okna':'Rozmiar nagłówka biblioteki','heading'));});
       panel('Oznaczenia i liczniki na plakatach',p=>{for(const k of ['kind','year'])p.append(marker(k));p.append(grouped(COUNTS,'Wielkość liczników','sizecounts'));const mode=button(ROUND_LABELS[get().roundMode],()=>{set('roundMode',nextRoundMode(get().roundMode));render();});mode.classList.toggle('mf-ap-on',get().roundMode!=='off');mode.setAttribute('aria-label','Licznik na Play: '+ROUND_LABELS[get().roundMode]+' – zmień tryb');const group=el('div','mf-ap-setting mf-ap-choice');group.append(el('span','mf-ap-slider-name','Licznik obejrzeń na przycisku Play'),mode,el('small','','Rozmiar licznika zależy od wielkości Play.'));p.append(group);});
       panel('Flagi językowe na plakatach',p=>{p.append(marker('flagPl'),marker('flagOther'));});
       panel('Gatunki na plakatach',p=>{const count=select({0:'Wszystkie',1:'1',2:'2',3:'3',4:'4',5:'5'},String(get().genreCount),x=>set('genreCount',Number(x)));count.setAttribute('aria-label','Maksymalna liczba gatunków');p.append(marker('genres',row('Liczba',count)));});
-      panel('Przyciski na kafelkach i nawigacja karuzel',p=>{p.append(marker('play'),marker('info'));if(cat.endsWith('Rail'))p.append(grouped(NAV,'Wielkość sortowania i strzałek','sizenavigation'),marker('scrollbar'));});
+      panel('Przyciski na kafelkach',p=>{p.append(marker('play'),marker('info'));});
+      if(cat.endsWith('Rail'))panel('Nagłówek i nawigacja karuzeli',p=>{p.append(slider('Rozmiar nagłówka karuzeli','heading'),grouped(NAV,'Wielkość sortowania i strzałek','sizenavigation'),marker('scrollbar'));});
       panel(FRAME_PANEL,paletteControls);
       panel(FRAME_SIZE_PANEL,p=>{p.append(slider('Grubość ramki statusu','frame'),slider('Grubość obrysu MAL','malFrame'),slider('Odstęp obrysu MAL od plakatu','malOffset'),el('small','','Obrys MAL zawsze widoczny, jeśli potrzebna jest aktualizacja.'));});
       if(cat.endsWith('Popup'))panel('Okno popoutu — rozmiar i tło',p=>p.append(slider('Szerokość okna','popupWidth'),slider('Zaokrąglenie rogów okna','popupRadius'),slider('Krycie tła okna','popupOpacity')));

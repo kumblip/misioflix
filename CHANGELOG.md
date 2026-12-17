@@ -1,5 +1,11 @@
 # MisioFlix — zmiany
 
+## 0.4.308.0 — liczba kafelków w bibliotece i logiczny podział ustawień
+
+- Podgląd bibliotek pokazuje liczbę pełnych kafelków w jednym rzędzie całej biblioteki — z uwzględnieniem rzeczywistej szerokości, orientacji, rozmiaru, odstępów i marginesów. Jeśli biblioteka nie jest otwarta, wynik jest oznaczony jako przybliżony; dla innych widoków używa symulowanej szerokości. Karuzele nie pokazują licznika.
+- Otwarcie sekcji odstępów rozpoczyna podgląd od pełnej pojedynczej karuzeli. Podgląd dwóch karuzel włącza się tylko dla suwaka odstępu między karuzelami (także resetu tego suwaka).
+- Wspólny panel Nagłówek i nawigacja karuzeli obejmuje rozmiar nagłówka, sortowanie, strzałki i pasek przewijania. Przyciski Play i informacji pozostają w oddzielnej sekcji kafelków.
+
 ## 0.4.307.0 — czytelny podgląd na komputerze i tablecie
 
 - Zamiast miniatur całej karuzeli podgląd pokazuje jej czytelny fragment w skali bliskiej 1:1. Rozmiary i odstępy kart nadal pochodzą z aktywnego szablonu, a skala podglądu nie zmienia się przy regulacji wielkości kafelka. Duże kafelki można przewijać.

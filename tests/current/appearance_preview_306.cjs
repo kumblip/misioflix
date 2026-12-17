@@ -42,6 +42,10 @@ assert.equal(ctx.framePreview,grid);assert.equal(grid.children.length,2,'selecti
 click(size);assert.equal(ctx.opened,'Ramki plakatów — status i MAL');assert.equal(parts.chooser.value,'unwatched');assert.equal(parts.episode.dataset.mfRoundPending,undefined);
 click(size);assert.equal(ctx.opened,'');assert.equal(grid.hidden,true);assert.equal(previewFrame.hidden,false);assert.equal(refreshes,4);
 colors.open=true;colors.events.toggle();assert.equal(ctx.opened,'Kolory ramek statusu oglądania');assert.equal(refreshes,5);assert.equal(grid.hidden,false);
+ctx.panel('Kafelki — odstępy i zaokrąglenia',build);
+const geometry=pane.children.at(-1);
+ctx.gapPreview=true;click(geometry);assert.equal(ctx.gapPreview,false,'opening the panel starts with the first control, not the last');
+ctx.gapPreview=true;click(geometry);click(geometry);assert.equal(ctx.gapPreview,false,'reopening also starts with a single rail');
 assert(css.includes('.mf-ap-frame-preview[hidden]{display:none!important}'));
 assert(css.includes('var(--mf-ap-preview-frame-width,2px)!important'));
 assert(css.includes('--mf-episode-left:var(--mf-frame-mal-mixed-second);--mf-episode-bottom:var(--mf-frame-mal-mixed-first)'));

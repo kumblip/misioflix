@@ -46,7 +46,8 @@ tile.input.value='133';tile.input.events.input();assert.equal(tile.value.textCon
 tile.input.events.change();assert.equal(finished,1);tile.reset.events.click();assert.equal(cfg.tile,undefined);assert.equal(rendered,1);
 const geom=panels.get('Kafelki — odstępy i zaokrąglenia');assert.equal(geom.children.length,5,'rail includes shelf spacing, not row spacing');
 const space=check(geom.children.at(-1),'Odstęp między karuzelami');space.input.events.focus();assert.equal(ctx.gapPreview,true);assert.equal(refreshed,2);
-const texts=panels.get('Tytuł, opis i nagłówki');
+const gap=check(geom.children[0],'Odstęp między kafelkami');gap.input.events.focus();assert.equal(ctx.gapPreview,false);assert.equal(refreshed,3);space.reset.events.click();assert.equal(ctx.gapPreview,true);gap.reset.events.click();assert.equal(ctx.gapPreview,false);
+const texts=panels.get('Tytuł i opis kafelków');assert.equal(texts.children.length,2,'rail heading belongs to navigation');
 for(const [i,key,label,count] of [[0,'title','Tytuł',5],[1,'description','Opis',9]]){
   const c=check(texts.children[i],'Rozmiar: '+label),main=c.head.children[0];
   const [toggle,lineRow]=main.children;assert.equal(toggle.tag,'button');assert.equal(toggle.textContent,label);
@@ -58,14 +59,14 @@ for(const [i,key,label,count] of [[0,'title','Tytuł',5],[1,'description','Opis'
   const marker=vm.runInContext("marker('"+key+"',textLines('"+key+"'))",ctx);
   assert.equal(marker.find('input').disabled,true);assert(marker.find('select'),'line choice remains available');
 }
-check(texts.children[2],'Rozmiar nagłówka karuzeli');
+const nav=panels.get('Nagłówek i nawigacja karuzeli');assert.equal(nav.children.length,3);check(nav.children[0],'Rozmiar nagłówka karuzeli');check(nav.children[1],'Wielkość sortowania i strzałek');assert.equal(panels.get('Przyciski na kafelkach').children.length,2);
 const counts=panels.get('Oznaczenia i liczniki na plakatach').children[2];
 check(counts,'Wielkość liczników');assert.equal(counts.children[0].className,'mf-ap-group-toggles');assert.equal(counts.children[0].children.length,5);
 const genre=check(panels.get('Gatunki na plakatach').children[0],'Rozmiar: Gatunki');
 assert.equal(genre.head.children[0].find('select').attrs['aria-label'],'Maksymalna liczba gatunków');
 assert(!panels.has('Okno popoutu — rozmiar i tło'));
 assert(source.includes('two=rail&&opened===GEOMETRY_PANEL&&gapPreview'));
-assert(source.includes("name===GEOMETRY_PANEL)gapPreview=true"));
+assert(source.includes("name===GEOMETRY_PANEL)gapPreview=false"));
 assert(css.includes('.mf-ap-slider{display:grid;grid-template-columns:minmax(0,1fr);'));
 assert(css.includes('.mf-ap-slider input{display:block;width:100%;'));
 assert(css.includes('.mf-ap-panel-inner > .mf-ap-setting + .mf-ap-setting{border-top:1px solid'));
