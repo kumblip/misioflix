@@ -3988,17 +3988,19 @@
     const line=(parent,mark,title,desc)=>{const row=own('div','mf-home-legend-row'),copy=own('div','mf-home-legend-copy');append(copy,own('strong','',title),own('span','',desc));append(row,mark,copy);parent.appendChild(row);};
     const frames=group('Ramki oglądania');
     for(const [state,title,desc] of [
-      ['unwatched','Różowa','Nieobejrzane w pierwszej rundzie.'],
-      ['started','Złota','Rozpoczęte oglądanie.'],
-      ['watched','Zielona','Obejrzane w bieżącej rundzie.'],
-      ['rewatch-waiting','Zielono-różowa','Obejrzane wcześniej, jeszcze nieobejrzane w nowej rundzie.'],
-      ['rewatching','Zielono-złota','Ponowne oglądanie w toku.'],
-      ['on_hold','Szaro-złota','Wstrzymane (status MAL).'],
-      ['dropped','Czerwono-złota','Porzucone (status MAL).'],
+      ['unwatched','Nieobejrzane','Nieobejrzane w pierwszej rundzie.'],
+      ['started','Rozpoczęte','Rozpoczęte oglądanie.'],
+      ['watched','Obejrzane','Obejrzane w bieżącej rundzie.'],
+      ['rewatch-waiting','Nowa runda','Obejrzane wcześniej, jeszcze nieobejrzane w nowej rundzie.'],
+      ['rewatching','Ponowne oglądanie','Ponowne oglądanie w toku.'],
+      ['on_hold','Wstrzymane','Wstrzymane (status MAL).'],
+      ['dropped','Porzucone','Porzucone (status MAL).'],
     ]){const mark=own('span','mf-home-legend-frame');mark.dataset.mfRoundState=state;line(frames,mark,title,desc);}
+    const mixed=own('span','mf-home-legend-frame');mixed.dataset.mfWatch='watched';mixed.dataset.mfMalFrame='mixed';
+    line(frames,mixed,'Ukończone w MAL, rozpoczęte w Jellyfin','MAL oznacza anime jako ukończone, ale Jellyfin ma pozycję wznowienia.');
     const pending=own('span','mf-home-legend-frame');pending.dataset.mfRoundState='watched';pending.dataset.mfRoundPending='1';
-    line(frames,pending,'Fioletowy obrys','Lokalny postęp wymaga uzgodnienia z MAL. Niezależny od koloru ramki.');
-    frames.appendChild(own('p','mf-home-legend-note','Przy odcinkach pierwszy kolor jest po lewej, a drugi na dole.'));
+    line(frames,pending,'Obrys synchronizacji MAL','Lokalny postęp wymaga uzgodnienia z MAL. Niezależny od koloru ramki.');
+    frames.appendChild(own('p','mf-home-legend-note','Przy odcinkach pierwszy kolor jest po lewej, a drugi na dole (w mieszanej ramce ukończenia MAL kolejność jest odwrotna).'));
     const counters=group('Łapki i liczniki');
     for(const [value,color,title,desc] of [
       ['3',globalThis.MisioFlixMarks.colors.season,'Złota łapka','Liczba sezonów.'],['24',globalThis.MisioFlixMarks.colors.episodes,'Niebieska łapka','Liczba odcinków.'],

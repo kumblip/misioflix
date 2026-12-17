@@ -15,10 +15,11 @@ class Element {
 const el=(tag,cls,text)=>new Element(tag,cls,text),button=(text,fn)=>{const e=el('button','mf-home-button',text);e.events.click=fn;return e;};
 const select=(options,value,fn)=>{const e=el('select');e.value=value;e.options=options;e.events.change=()=>fn(e.value);return e;};
 const view='desktop',cat='libraryRail',cfg={tile:125},state={...a.defaults(view,cat),...cfg};
-const tpl=()=>({views:{[view]:{[cat]:cfg}}});
+const id='a'.repeat(32),template={id,name:'Szablon',views:{[view]:{[cat]:cfg}}},working={templates:[template],active:{[view]:id}};
+const tpl=()=>template;
 const edits=[],panels=new Map();let refreshed=0,rendered=0,finished=0;
 const ctx={
-  el,button,select,view,cat,tpl,get:()=>state,change:f=>f(),render:()=>rendered++,
+  el,button,select,view,cat,tpl,id,working,ensure:()=>true,activate:()=>true,status:{},get:()=>state,change:f=>f(),render:()=>rendered++,
   set:(k,v,g)=>{state[k]=v;edits.push([k,v,g]);},refreshPreview:()=>refreshed++,finishGesture:()=>finished++,
   opened:'Kafelki — odstępy i zaokrąglenia',gapPreview:true,
   panel:(name,fn)=>{const box=el('div','mf-ap-panel-inner');fn(box);panels.set(name,box);}
@@ -69,4 +70,14 @@ assert(css.includes('.mf-ap-slider input{display:block;width:100%;'));
 assert(css.includes('.mf-ap-panel-inner > .mf-ap-setting + .mf-ap-setting{border-top:1px solid'));
 assert(css.includes('.mf-ap-slider-head,html.misioflix-skin .mf-ap-slider-main{display:flex;flex-wrap:wrap;'));
 assert(!css.includes('.mf-ap-marker .mf-ap-slider{grid-template-columns:'),'old half-width layout must be gone');
-console.log('PASS 299: actual control structure, full-width slider, inline title/description line count, accessible reset, values and edit events, group scales and disabled marker, shelf gap preview, scoped CSS');
+// Both color picker and editable HEX field are part of the production UI.
+const colors=panels.get('Kolory ramek statusu oglądania'),inputs=colors.findAll('input');
+assert.equal(inputs.length,28);assert.equal(inputs.filter(n=>n.type==='color').length,14);
+const field=key=>inputs.find(n=>n.attrs['data-mf-frame-color']===key);
+const picker=key=>inputs[inputs.indexOf(field(key))-1];
+assert.equal(field('unwatched').value,'#f4a5ce');assert.equal(field('waitingSecond').value,'#f4a5ce');
+field('unwatched').value='#ABC';field('unwatched').events.change();assert.equal(template.frameColors.unwatched,'#aabbcc');assert.equal(picker('unwatched').value,'#aabbcc');assert.equal(field('waitingSecond').value,'#aabbcc');
+picker('waitingSecond').value='#123456';picker('waitingSecond').events.input();assert.equal(field('waitingSecond').value,'#123456');assert.equal(template.frameColors.waitingSecond,undefined,'picker drag does not persist');picker('waitingSecond').events.change();assert.equal(template.frameColors.waitingSecond,'#123456');
+field('waitingFirst').value='oops';field('waitingFirst').events.change();assert.equal(field('waitingFirst').value,'#45b879');assert.equal(template.frameColors.waitingFirst,undefined);assert.match(ctx.status.textContent,/Nieprawidłowy kolor/);
+colors.children.at(-1).events.click();assert.equal(template.frameColors,undefined);assert.equal(field('unwatched').value,'#f4a5ce');assert.equal(field('waitingSecond').value,'#f4a5ce');
+console.log('PASS 299+305: actual control structure, full-width slider, inline title/description line count, accessible reset, values and edit events, group scales and disabled marker, shelf gap preview, scoped CSS');

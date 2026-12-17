@@ -14,6 +14,23 @@ public sealed partial class MisioFlixCatalogService
         string[] categories = ["libraryRail", "libraryPopup", "proposalRail", "proposalPopup", "library"];
         string[] marks = ["kind", "year", "seasons", "episodes", "personal", "malRating", "rounds", "rewatches", "collection", "audio", "subtitles", "flagPl", "flagOther", "genres", "play", "info", "title", "description", "arrows", "sort", "scrollbar"];
         string[] scales = ["sizecounts", "sizenavigation", "tile", "gap", "rowGap", "padding", "radius", "heading", "outer", "shelfGap", "popupWidth", "popupRadius", "frame", "malFrame", "malOffset", "popupOpacity"];
+        string[] frameColorKeys = ["unwatched", "started", "watched", "waitingFirst", "waitingSecond",
+            "rewatchingFirst", "rewatchingSecond", "holdFirst", "holdSecond", "droppedFirst",
+            "droppedSecond", "malMixedFirst", "malMixedSecond", "pending"];
+        bool IsFrameColors(JsonElement value)
+        {
+            if (value.ValueKind != JsonValueKind.Object) return false;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var field in value.EnumerateObject())
+            {
+                if (!frameColorKeys.Contains(field.Name, StringComparer.Ordinal) || !seen.Add(field.Name) ||
+                    field.Value.ValueKind != JsonValueKind.String) return false;
+                var color = field.Value.GetString();
+                if (color is null || color.Length != 7 || color[0] != '#' ||
+                    !color.Skip(1).All(ch => char.IsAsciiHexDigit(ch))) return false;
+            }
+            return true;
+        }
         bool IsConfig(JsonElement value)
         {
             if (value.ValueKind != JsonValueKind.Object) return false;
@@ -38,6 +55,8 @@ public sealed partial class MisioFlixCatalogService
             if (template.ValueKind != JsonValueKind.Object || !template.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String || !Guid.TryParseExact(id.GetString(), "N", out _) || !ids.Add(id.GetString()!) ||
                 !template.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(name.GetString()) || name.GetString()!.Length > 80 ||
                 !template.TryGetProperty("views", out var settings) || settings.ValueKind != JsonValueKind.Object) throw new ArgumentException("Nieprawidłowy szablon");
+            if (template.TryGetProperty("frameColors", out var colors) && !IsFrameColors(colors))
+                throw new ArgumentException("Nieprawidłowe kolory ramek");
             foreach (var view in settings.EnumerateObject())
             {
                 if (!views.Contains(view.Name, StringComparer.Ordinal) || view.Value.ValueKind != JsonValueKind.Object) throw new ArgumentException("Nieprawidłowy widok");

@@ -3,7 +3,7 @@
  * MAL status, rating, counters, NFO and playback are never changed.
  * Isolated from Simkl CSS, attributes and JavaScript.
  */
-:root {--mf-mal-mixed-frame:linear-gradient(90deg,#e6a23c 0 50%,#45b879 50% 100%)}
+html.misioflix-skin,html.misioflix-skin #mf-appearance-preview {--mf-mal-mixed-frame:var(--mf-frame-mal-mixed)}
 
 /* Home poster frames are composed in theme.css (shared compositor). */
 
@@ -63,12 +63,12 @@ html.misioflix-skin #itemDetailPage.mf-detail-compact.mf-detail-mal-rating
 html.misioflix-skin #itemDetailPage.mf-detail-compact.mf-detail-mal-rating
   .mf-mal-episode-row[data-mf-mal-episode-watch="mixed"] > .mf-mal-episode-frame::after {
   content:"";position:absolute;left:0;right:0;bottom:0;height:4px;
-  background:#e6a23c;border-radius:0 0 12px 12px;
+  background:var(--mf-frame-mal-mixed-first);border-radius:0 0 12px 12px;
 }
-html.misioflix-skin .mf-mal-episode-row[data-mf-mal-episode-watch="unwatched"] {--mf-mal-episode-left:#f4a5ce}
-html.misioflix-skin .mf-mal-episode-row[data-mf-mal-episode-watch="started"] {--mf-mal-episode-left:#e6a23c}
-html.misioflix-skin .mf-mal-episode-row[data-mf-mal-episode-watch="watched"] {--mf-mal-episode-left:#45b879}
-html.misioflix-skin .mf-mal-episode-row[data-mf-mal-episode-watch="mixed"] {--mf-mal-episode-left:#45b879}
+html.misioflix-skin .mf-mal-episode-row[data-mf-mal-episode-watch="unwatched"] {--mf-mal-episode-left:var(--mf-frame-pink)}
+html.misioflix-skin .mf-mal-episode-row[data-mf-mal-episode-watch="started"] {--mf-mal-episode-left:var(--mf-frame-gold)}
+html.misioflix-skin .mf-mal-episode-row[data-mf-mal-episode-watch="watched"] {--mf-mal-episode-left:var(--mf-frame-green)}
+html.misioflix-skin .mf-mal-episode-row[data-mf-mal-episode-watch="mixed"] {--mf-mal-episode-left:var(--mf-frame-mal-mixed-second)}
 
 /* v0.4.64: MAL rating inline BEFORE the year in the native details metadata.
    Separate from Simkl; rating is display-only and never writes to MAL. */

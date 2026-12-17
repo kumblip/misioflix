@@ -12,14 +12,14 @@ const expected=p=>{const s=a.normalize(p);return cats.map(c=>a.cssFor('desktop',
 const drain=()=>new Promise(resolve=>setImmediate(resolve));
 function deferred(){let resolve,reject;const promise=new Promise((r,j)=>{resolve=r;reject=j;});return {promise,resolve,reject};}
 function setup({hidden=false,uid=user1,token='token-a',server=server1,pending=()=>null}={}){
-  const events=new Map(),docEvents=new Map(),requests=[],timers=[];let style,changes=0;
+  const events=new Map(),docEvents=new Map(),requests=[],timers=[];const styles=new Map();let changes=0;
   const window={innerWidth:1528,innerHeight:682,ApiClient:{getCurrentUserId:()=>uid,accessToken:()=>token,serverId:()=>server},MisioFlixPendingHomePreferences:pending,
     addEventListener:(name,fn)=>events.set(name,fn),dispatchEvent:e=>{if(e.type==='misioflix-appearance-changed')changes++;else events.get(e.type)?.(e);}};
-  const document={hidden,readyState:'complete',createElement:()=>({textContent:''}),head:{append:n=>{style=n;}},addEventListener:(n,f)=>docEvents.set(n,f)};
+  const document={hidden,readyState:'complete',createElement:()=>({textContent:'',remove(){styles.delete(this.id);}}),head:{append:n=>{styles.set(n.id,n);}},addEventListener:(n,f)=>docEvents.set(n,f)};
   const context={window,document,Event,AbortController,setTimeout:()=>1,clearTimeout:()=>{},setInterval:f=>{timers.push(f);return 1;},
     fetch:(url,opts)=>new Promise((resolve,reject)=>requests.push({url,opts,reply:p=>resolve({ok:true,json:async()=>({appearance:p})}),reject}))};
   vm.runInNewContext(code,context);
-  return {window,document,requests,timers,docEvents,get css(){return style.textContent;},get changes(){return changes;},
+  return {window,document,requests,timers,docEvents,get css(){return styles.get('mf-appearance-rules').textContent;},get palette(){return styles.get('mf-appearance-frame-colors')?.textContent||'';},get changes(){return changes;},
     setIdentity:(u,t,s=server1)=>{uid=u;token=t;server=s;window.dispatchEvent(new Event('pageshow'));}};
 }
 (async()=>{
@@ -66,6 +66,12 @@ function setup({hidden=false,uid=user1,token='token-a',server=server1,pending=()
   y.requests[5].reply(preset(125));await drain();y.requests[3].reply(preset(70));await rejected;
   assert.equal(y.css,expected(preset(125)),'old save after A/B/A must not override latest profile');
   y.requests[4].reply(null);await drain();
+  // A palette-only save or switch never rewrites geometry/dispatches Home changes.
+  const palette=setup(),one=preset(100);palette.requests[0].reply(one);await drain();
+  const colored=preset(100);colored.templates[0].frameColors={unwatched:'#123456',waitingSecond:'#234567'};
+  const oldCss=palette.css,oldChanges=palette.changes,savePalette=palette.window.MisioFlixAppearance.save(colored);assert.equal(palette.requests.length,2);palette.requests[1].reply(colored);await savePalette;
+  assert.equal(palette.css,oldCss);assert.equal(palette.changes,oldChanges);assert.match(palette.palette,/--mf-frame-pink:#123456/);assert.match(palette.palette,/--mf-frame-rewatch-waiting-second:#234567/);
+  palette.setIdentity(user2,'token-b');assert.equal(palette.palette,'','new account cannot inherit former colors');assert.equal(palette.requests.length,3);palette.requests[2].reply(null);await drain();
   // Test the production Home helper in isolation, using its real read lifecycle.
   const start=home.indexOf('  let homePreferenceRead=null;'),end=home.indexOf('  function orderedBy',start);
   assert(start>=0&&end>start);

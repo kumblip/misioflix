@@ -5,6 +5,47 @@
   const CATS={libraryRail:'Karuzele bibliotek',libraryPopup:'Popouty bibliotek',proposalRail:'Karuzele propozycji',proposalPopup:'Popouty propozycji',library:'Biblioteki'};
   const HOME_SWITCH_PANEL='Przełączniki strony głównej';
   const GEOMETRY_PANEL='Kafelki — odstępy i zaokrąglenia';
+  // One sparse palette per template, independent of device/category geometry.
+  const FRAME_COLORS={
+    unwatched:['pink','#f4a5ce'],started:['gold','#e6a23c'],watched:['green','#45b879'],
+    waitingFirst:['rewatch-waiting-first','watched'],waitingSecond:['rewatch-waiting-second','unwatched'],
+    rewatchingFirst:['rewatching-first','watched'],rewatchingSecond:['rewatching-second','started'],
+    holdFirst:['hold-first','#93939d'],holdSecond:['hold-second','started'],
+    droppedFirst:['dropped-first','#e04444'],droppedSecond:['dropped-second','started'],
+    malMixedFirst:['mal-mixed-first','started'],malMixedSecond:['mal-mixed-second','watched'],
+    pending:['purple','#d38bff']
+  };
+  const FRAME_GROUPS=[
+    ['Nieobejrzane',['unwatched']],['Rozpoczęte',['started']],['Obejrzane',['watched']],
+    ['Nowa runda — jeszcze nieobejrzane',['waitingFirst','waitingSecond']],
+    ['Ponowne oglądanie w toku',['rewatchingFirst','rewatchingSecond']],
+    ['Wstrzymane (MAL)',['holdFirst','holdSecond']],['Porzucone (MAL)',['droppedFirst','droppedSecond']],
+    ['Ukończone w MAL, rozpoczęte w Jellyfin',['malMixedFirst','malMixedSecond']],
+    ['Obrys — synchronizacja MAL',['pending']]
+  ];
+  const FRAME_PANEL='Kolory ramek statusu oglądania';
+  function hexColor(value){
+    if(typeof value!=='string')return null;
+    const hex=value.trim().replace(/^#/,'').toLowerCase();
+    if(/^[0-9a-f]{6}$/.test(hex))return '#'+hex;
+    if(/^[0-9a-f]{3}$/.test(hex))return '#'+hex.split('').map(c=>c+c).join('');
+    return null;
+  }
+  function cleanFrameColors(raw){
+    const out={};for(const k of Object.keys(FRAME_COLORS)){const value=hexColor(raw?.[k]);if(value)out[k]=value;}return out;
+  }
+  function frameColors(state,v,id=state.active[v]){
+    const raw=cleanFrameColors(state.templates.find(t=>t.id===id)?.frameColors);
+    const colors={};for(const [k,[,fallback]] of Object.entries(FRAME_COLORS))colors[k]=raw[k]||(fallback.startsWith('#')?fallback:colors[fallback]);
+    return colors;
+  }
+  function frameColorCss(state,v,id=state.active[v],preview=false){
+    const raw=cleanFrameColors(state.templates.find(t=>t.id===id)?.frameColors);
+    if(!preview&&!Object.keys(raw).length)return '';
+    const colors=frameColors(state,v,id);
+    const selector='html.misioflix-skin'+(preview?' #mf-appearance-preview':'');
+    return selector+'{'+Object.entries(FRAME_COLORS).map(([k,[name]])=>'--mf-frame-'+name+':'+colors[k]).join(';')+'}';
+  }
   const phoneView=v=>v==='phonePortrait'||v==='phoneLandscape';
   const MARKS={kind:'Rodzaj produkcji',year:'Rok',seasons:'Sezony',episodes:'Odcinki',personal:'Moja ocena Jellyfin',malRating:'Moja ocena MAL',collection:'Kolekcja',flagPl:'Polskie (PL)',flagOther:'Angielskie / inne',genres:'Gatunki',play:'Play',info:'Informacje (i)',title:'Tytuł',description:'Opis',arrows:'Strzałki',sort:'Sortowanie',scrollbar:'Pasek przewijania'};
   const COUNTS=['seasons','episodes','personal','malRating','collection'];
@@ -60,7 +101,7 @@
     if(preview)rules.push(bar+'{margin-top:0!important}');
     return rules.join('\n');
   }
-  function normalize(raw){const out=fresh();if(!raw||!Array.isArray(raw.templates))return out;for(const t of raw.templates.slice(0,20)){if(!t||!/^\w{32}$/.test(t.id)||!(/^[a-f0-9]{32}$/i.test(t.id))||typeof t.name!=='string'||!t.name.trim()||out.templates.some(x=>x.id===t.id))continue;const views={};for(const v of Object.keys(VIEWS)){for(const c of Object.keys(CATS)){const cfg=cleanConfig(t.views?.[v]?.[c]);if(Object.keys(cfg).length)(views[v]??={})[c]=cfg;}if(phoneView(v)){const switches=cleanHomeSwitches(t.views?.[v]?.homeSwitches);if(Object.keys(switches).length)(views[v]??={}).homeSwitches=switches;}}out.templates.push({id:t.id,name:t.name.trim().slice(0,80),views});}for(const v of Object.keys(VIEWS)){if(out.templates.some(t=>t.id===raw.active?.[v]))out.active[v]=raw.active[v];}return out;}
+  function normalize(raw){const out=fresh();if(!raw||!Array.isArray(raw.templates))return out;for(const t of raw.templates.slice(0,20)){if(!t||!/^\w{32}$/.test(t.id)||!(/^[a-f0-9]{32}$/i.test(t.id))||typeof t.name!=='string'||!t.name.trim()||out.templates.some(x=>x.id===t.id))continue;const views={};for(const v of Object.keys(VIEWS)){for(const c of Object.keys(CATS)){const cfg=cleanConfig(t.views?.[v]?.[c]);if(Object.keys(cfg).length)(views[v]??={})[c]=cfg;}if(phoneView(v)){const switches=cleanHomeSwitches(t.views?.[v]?.homeSwitches);if(Object.keys(switches).length)(views[v]??={}).homeSwitches=switches;}}const frameColors=cleanFrameColors(t.frameColors);out.templates.push({id:t.id,name:t.name.trim().slice(0,80),views,...(Object.keys(frameColors).length?{frameColors}:{})});}for(const v of Object.keys(VIEWS)){if(out.templates.some(t=>t.id===raw.active?.[v]))out.active[v]=raw.active[v];}return out;}
   function settings(state,v,c,id=state.active[v]){const raw=state.templates.find(t=>t.id===id)?.views?.[v]?.[c]||{};return {...defaults(v,c),...raw,_explicit:Object.keys(raw)};}
   // Copy the effective values, not just overrides. Keep the destination sparse
   // except where source defaults differ or the source explicitly set a value.
@@ -204,7 +245,7 @@
     add(scope,`--mf-frame-width:${2*s.frame/100}px;--mf-frame-pending-width:${Math.max(2,4*s.malFrame/100)}px;--mf-frame-pending-offset:${s.malOffset/100}px`);
     return rules.join('\n');
   }
-  if(typeof module!=='undefined'&&module.exports){module.exports={viewFor,defaults,normalize,settings,dimensions,layoutRules,cssFor,history,activate,nextRoundMode,copyCategory,homeSwitchSettings,homeSwitchCss};return;}
+  if(typeof module!=='undefined'&&module.exports){module.exports={viewFor,defaults,normalize,settings,dimensions,layoutRules,cssFor,history,activate,nextRoundMode,copyCategory,homeSwitchSettings,homeSwitchCss,FRAME_GROUPS,hexColor,cleanFrameColors,frameColors,frameColorCss};return;}
   const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
   const button=(text,fn)=>{const b=el('button','mf-home-button',text);b.type='button';b.addEventListener('click',fn);return b;};
   const select=(options,value,fn)=>{const n=el('select','mf-ap-select');for(const [k,t] of Object.entries(options)){const o=el('option','',t);o.value=k;n.append(o);}n.value=value;n.addEventListener('change',()=>fn(n.value));return n;};
@@ -216,13 +257,20 @@
     return {key:JSON.stringify([String(server||''),String(uid),token]),sharedKey,token};
   }catch{return null;}};
   const currentView=()=>viewFor(window.innerWidth,window.innerHeight);
-  let state=fresh(),session='',generation=0,ready=false,loading=null,saving=null,editor=null,style=null,lastView='',lastCssKey='',failedAt=0;
+  let state=fresh(),session='',generation=0,ready=false,loading=null,saving=null,editor=null,style=null,frameStyle=null,lastFrameCss='',lastView='',lastCssKey='',failedAt=0;
   const sessionCurrent=(key,serial)=>generation===serial&&session===key&&account()?.key===key;
   function styleNode(){if(!style){style=el('style');style.id='mf-appearance-rules';document.head.append(style);}return style;}
   function apply(){
     const v=currentView(),active=state.templates.find(t=>t.id===state.active[v])?.views?.[v]||{};
     // Only the active view's effective overrides affect the stylesheet.
     const key=v+':'+canonical(active);lastView=v;
+    // Palette changes touch only one root CSS rule; no geometry/event refresh.
+    const paletteCss=frameColorCss(state,v);
+    if(paletteCss!==lastFrameCss){
+      if(paletteCss){if(!frameStyle){frameStyle=el('style');frameStyle.id='mf-appearance-frame-colors';document.head.append(frameStyle);}frameStyle.textContent=paletteCss;}
+      else if(frameStyle){frameStyle.remove();frameStyle=null;}
+      lastFrameCss=paletteCss;
+    }
     if(style&&lastCssKey===key)return;
     const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('appearance.apply');
     try{styleNode().textContent=Object.keys(CATS).map(c=>cssFor(v,c,settings(state,v,c))).concat(cssFor(v,'library',settings(state,v,'library'),false,true),homeSwitchCss(v,homeSwitchSettings(state,v))).filter(Boolean).join('\n');lastCssKey=key;window.dispatchEvent(new Event('misioflix-appearance-changed'));}finally{mfPerfEnd243?.();}
@@ -310,7 +358,7 @@
     }
     function restoreSaved(){if(busy)return;finishGesture();change(()=>{working=clone(original);id=working.active[view];});render();status.textContent='Przywrócono ostatnio zapisane ustawienia';}
     const get=()=>settings(working,view,cat,id);function tpl(){return working.templates.find(t=>t.id===id);}
-    function createTemplate(name,source){if(working.templates.length>=20){status.textContent='Limit 20 szablonów.';return null;}const uuid=crypto.randomUUID?.().replace(/-/g,'')||Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');working.templates.push({id:uuid,name,views:clone(source?.views||{})});return uuid;}
+    function createTemplate(name,source){if(working.templates.length>=20){status.textContent='Limit 20 szablonów.';return null;}const uuid=crypto.randomUUID?.().replace(/-/g,'')||Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');working.templates.push({id:uuid,name,views:clone(source?.views||{}),...(source?.frameColors?{frameColors:clone(source.frameColors)}:{})});return uuid;}
     function create(name,source){const uuid=createTemplate(name,source);if(!uuid)return false;id=uuid;dirty=true;return true;}
     function named(text,source){const value=window.prompt(text,source?.name||'Mój wygląd');return value?.trim().slice(0,80)||null;}
     function ensure(){if(tpl())return true;let name='Mój wygląd',i=2;while(working.templates.some(t=>t.name===name))name='Mój wygląd '+i++;const ok=create(name,null);if(ok){const selector=controls.querySelectorAll('select')[2];if(selector){const option=el('option','',name);option.value=id;selector.append(option);selector.value=id;}working.active[view]=id;const b=controls.querySelector('.mf-ap-tools button:last-child');if(b)b.textContent='Aktywny ✓';}return ok;}
@@ -345,7 +393,7 @@
       previewFrame.dataset.phone='true';previewFrame.style.width=Math.max(1,logical*z+8)+'px';previewFrame.style.borderRadius='10px';previewFrame.style.background='#120a14';
       previewStack.style.background='transparent';previewStack.style.borderRadius='0';previewStack.style.width=logical+'px';previewStack.dataset.scale=String(z);previewStack.style.transform='scale('+z+')';previewSizer.style.width=logical*z+'px';previewSizer.style.height=Math.ceil(previewStack.getBoundingClientRect().height)+'px';
     }
-    function refreshPreview(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('appearance.refreshPreview');try{if(phoneView(view)&&opened===HOME_SWITCH_PANEL){refreshSwitchPreview();return;}if(switchPreview)switchPreview.hidden=true;firstShelf.hidden=false;const s=get(),d=dimensions(view,cat,s),rail=cat.endsWith('Rail'),two=rail&&opened===GEOMETRY_PANEL&&gapPreview;previewStyle.textContent=cssFor(view,cat,s,true);if(renderedCategory!==cat){renderedCategory=cat;const native=cat==='library';for(const [grid,offset] of [[previewGrid,0],[secondGrid,1]]){grid.classList.toggle('itemsContainer',native);grid.replaceChildren(...Array.from({length:cat.endsWith('Rail')?12:18},(_,i)=>exampleCard(i+offset,native)));}}preview.dataset.view=view;preview.dataset.category=cat;const phone=view.startsWith('phone');previewTitle.textContent=`Podgląd • ${VIEWS[view]} • ${s.tile}%`;previewTools.hidden=!rail;secondShelf.hidden=!two;gapInfo.hidden=!two;gapInfo.textContent=`Odstęp karuzel: ${(32*s.shelfGap/100).toLocaleString('pl-PL',{maximumFractionDigits:2})} px · fragmenty karuzel`;sampleHeading.textContent=cat==='libraryRail'?'Anime ENG':cat==='proposalRail'?'Fantasy':cat==='libraryPopup'?'Przefiltrowana biblioteka':cat==='proposalPopup'?'Wszystkie propozycje':'Filmy PL';secondHeading.textContent=cat==='libraryRail'?'Seriale PL':'Akcja';previewFrame.dataset.phone=String(phone);previewFrame.style.background='#120a14';previewStack.style.background=cat.endsWith('Popup')?`rgba(31,19,32,${s.popupOpacity/100})`:'transparent';previewStack.style.borderRadius=cat.endsWith('Popup')?`${18*s.popupRadius/100}px`:'0';
+    function refreshPreview(){const mfPerfEnd243=globalThis.window?.MisioFlixDiagnosticSession?.start?.('appearance.refreshPreview');try{if(phoneView(view)&&opened===HOME_SWITCH_PANEL){refreshSwitchPreview();return;}if(switchPreview)switchPreview.hidden=true;firstShelf.hidden=false;const s=get(),d=dimensions(view,cat,s),rail=cat.endsWith('Rail'),two=rail&&opened===GEOMETRY_PANEL&&gapPreview;previewStyle.textContent=cssFor(view,cat,s,true)+'\n'+frameColorCss(working,view,id,true);if(renderedCategory!==cat){renderedCategory=cat;const native=cat==='library';for(const [grid,offset] of [[previewGrid,0],[secondGrid,1]]){grid.classList.toggle('itemsContainer',native);grid.replaceChildren(...Array.from({length:cat.endsWith('Rail')?12:18},(_,i)=>exampleCard(i+offset,native)));}}preview.dataset.view=view;preview.dataset.category=cat;const phone=view.startsWith('phone');previewTitle.textContent=`Podgląd • ${VIEWS[view]} • ${s.tile}%`;previewTools.hidden=!rail;secondShelf.hidden=!two;gapInfo.hidden=!two;gapInfo.textContent=`Odstęp karuzel: ${(32*s.shelfGap/100).toLocaleString('pl-PL',{maximumFractionDigits:2})} px · fragmenty karuzel`;sampleHeading.textContent=cat==='libraryRail'?'Anime ENG':cat==='proposalRail'?'Fantasy':cat==='libraryPopup'?'Przefiltrowana biblioteka':cat==='proposalPopup'?'Wszystkie propozycje':'Filmy PL';secondHeading.textContent=cat==='libraryRail'?'Seriale PL':'Akcja';previewFrame.dataset.phone=String(phone);previewFrame.style.background='#120a14';previewStack.style.background=cat.endsWith('Popup')?`rgba(31,19,32,${s.popupOpacity/100})`:'transparent';previewStack.style.borderRadius=cat.endsWith('Popup')?`${18*s.popupRadius/100}px`:'0';
       const w=Math.max(80,preview.clientWidth-14),h=Math.max(60,preview.clientHeight-previewTitle.offsetHeight-(two?gapInfo.offsetHeight+5:0)-16);const actual=currentView()===view;const ref=rail||phone?(actual?window.innerWidth:({phonePortrait:390,phoneLandscape:844,tablet:768,desktop:1440})[view]):w;const base=dimensions(view,cat,defaults(view,cat));
       // Match the actual rail's content width, not the outer window or the editor.
       // Hidden/missing rails use the same Home padding breakpoints as the live page.
@@ -412,6 +460,43 @@
       bindSliderGesture(n,()=>{choosePreview();set(k,Number(n.value),n);out.textContent=n.value+'%';},finishGesture);
       return wrap;
     }
+    function paletteControls(p){
+      p.append(el('small','','Wspólne dla wszystkich kategorii i widoków korzystających z tego szablonu. Dwa kolory można zmieniać niezależnie.'));
+      const fields=[];
+      function updateFields(){
+        const colors=frameColors(working,view,id);
+        for(const {k,picker,hex,reset} of fields){picker.value=hex.value=colors[k];reset.disabled=!Object.hasOwn(tpl()?.frameColors||{},k);}
+      }
+      function setColor(k,value){
+        const color=hexColor(value);
+        if(!color){updateFields();status.textContent='Nieprawidłowy kolor. Wpisz np. #A1B2C3.';return;}
+        if(color!==frameColors(working,view,id)[k]){
+          change(()=>{if(!ensure())return;(tpl().frameColors??={})[k]=color;activate(working,view,id);});
+          refreshPreview();
+        }
+        updateFields();
+      }
+      function resetColor(k){
+        if(!tpl()?.frameColors)return;change(()=>{delete tpl().frameColors[k];if(!Object.keys(tpl().frameColors).length)delete tpl().frameColors;});updateFields();refreshPreview();
+      }
+      for(const [label,keys] of FRAME_GROUPS){
+        const group=el('div','mf-ap-setting mf-ap-frame-color-group');group.append(el('span','mf-ap-slider-name',label));
+        for(const [i,k] of keys.entries()){
+          const row=el('div','mf-ap-frame-color-row'),labelText=keys.length>1?'Kolor '+(i+1):'Kolor';
+          const picker=el('input','mf-ap-color-picker'),hex=el('input','mf-ap-color-hex');
+          picker.type='color';picker.setAttribute('aria-label',label+' — '+labelText+' (paleta)');
+          hex.type='text';hex.spellcheck=false;hex.autocomplete='off';hex.setAttribute('aria-label',label+' — '+labelText+' (HEX)');hex.setAttribute('data-mf-frame-color',k);hex.placeholder='#RRGGBB';
+          const reset=button('↺',()=>resetColor(k));reset.title='Przywróć domyślny lub powiązany kolor';reset.setAttribute('aria-label',label+' — '+labelText+': przywróć domyślny');
+          picker.addEventListener('input',()=>{hex.value=picker.value;});
+          picker.addEventListener('change',()=>setColor(k,picker.value));
+          hex.addEventListener('change',()=>setColor(k,hex.value));
+          hex.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();setColor(k,hex.value);}});
+          row.append(el('span','mf-ap-color-label',labelText),picker,hex,reset);group.append(row);fields.push({k,picker,hex,reset});
+        }p.append(group);
+      }
+      p.append(button('Przywróć domyślne kolory',()=>{change(()=>{if(tpl())delete tpl().frameColors;});updateFields();refreshPreview();}));
+      updateFields();
+    }
     function toggle(k){const b=button(MARKS[k],()=>{set('show'+k,!get()['show'+k]);render();});b.classList.toggle('mf-ap-on',get()['show'+k]);b.setAttribute('aria-pressed',String(get()['show'+k]));b.title=(get()['show'+k]?'Ukryj: ':'Pokaż: ')+MARKS[k];return b;}
     function grouped(keys,label,scale){const buttons=el('div','mf-ap-group-toggles');for(const k of keys)buttons.append(toggle(k));const control=slider(label,scale,{enabled:keys.some(k=>get()['show'+k])});control.prepend(buttons);return control;}
     function marker(k,extra=null){const control=slider('Rozmiar: '+MARKS[k],'size'+k,{leading:toggle(k),extra,enabled:get()['show'+k]});control.classList.add('mf-ap-marker');return control;}
@@ -432,6 +517,7 @@
       panel('Flagi językowe na plakatach',p=>{p.append(marker('flagPl'),marker('flagOther'));});
       panel('Gatunki na plakatach',p=>{const count=select({0:'Wszystkie',1:'1',2:'2',3:'3',4:'4',5:'5'},String(get().genreCount),x=>set('genreCount',Number(x)));count.setAttribute('aria-label','Maksymalna liczba gatunków');p.append(marker('genres',row('Liczba',count)));});
       panel('Przyciski na kafelkach i nawigacja karuzel',p=>{p.append(marker('play'),marker('info'));if(cat.endsWith('Rail'))p.append(grouped(NAV,'Wielkość sortowania i strzałek','sizenavigation'),marker('scrollbar'));});
+      panel(FRAME_PANEL,paletteControls);
       panel('Ramki plakatów — status i MAL',p=>{p.append(slider('Grubość ramki statusu','frame'),slider('Grubość obrysu MAL','malFrame'),slider('Odstęp obrysu MAL od plakatu','malOffset'),el('small','','Obrys MAL zawsze widoczny, jeśli potrzebna jest aktualizacja.'));});
       if(cat.endsWith('Popup'))panel('Okno popoutu — rozmiar i tło',p=>p.append(slider('Szerokość okna','popupWidth'),slider('Zaokrąglenie rogów okna','popupRadius'),slider('Krycie tła okna','popupOpacity')));
       panel('Kopiowanie wyglądu do innej kategorii lub widoku',p=>{

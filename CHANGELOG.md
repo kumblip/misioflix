@@ -1,5 +1,11 @@
 # MisioFlix — zmiany
 
+## 0.4.305.0 — personalizowane kolory ramek i legendy
+
+- Sekcja Kolory ramek statusu oglądania: 3 pojedyncze ramki, 5 dwukolorowych (każda część osobno) oraz obrys synchronizacji MAL. Natywna paleta i edytowalne pole HEX z obsługą kopiowania/wklejania, reset pojedynczego koloru i całej palety.
+- Rzadkie nadpisania kolorów w istniejącym szablonie, wspólne dla wszystkich jego widoków i kategorii. Niezmienione kolory mieszane dziedziczą kolory podstawowe. Walidacja HEX w przeglądarce i na serwerze, izolacja profili, kopiowanie i cofanie zmian.
+- Jedna reguła zmiennych CSS dla plakatów, krawędzi odcinków i legendy (również mieszany stan MAL/Jellyfin). Legenda opisuje statusy, nie konkretne barwy. Bez nowych zapytań API, pollingów lub przebudowy kafelków po zmianie samej palety.
+
 ## 0.4.304.0 — osobne przyciski Wstecz i Sezon
 
 - Natywne Wstecz nadal kieruje bezpośrednio na Home. Obok znajduje się osobny przycisk Sezon, który otwiera sezon aktualnie oglądanego odcinka (także po przejściu do następnego odcinka).
