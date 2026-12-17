@@ -1,5 +1,11 @@
 # MisioFlix — zmiany
 
+## 0.4.304.0 — osobne przyciski Wstecz i Sezon
+
+- Natywne Wstecz nadal kieruje bezpośrednio na Home. Obok znajduje się osobny przycisk Sezon, który otwiera sezon aktualnie oglądanego odcinka (także po przejściu do następnego odcinka).
+- Odczyt odcinka i jego sezonu tylko na żądanie, po kliknięciu Sezon. Bez cyklicznych zapytań lub obserwacji DOM poza odtwarzaczem. Brak sezonu nie zmienia strony ani nie zatrzymuje filmu. Zapytanie jest anulowane przy opuszczaniu odtwarzacza; zmiana materiału unieważnia odpowiedź.
+- Odczyt bieżącego odcinka nie korzysta z innych urządzeń ani z zapamiętanego zakończonego odcinka. Logika oznaczania poprzedniego odcinka jako obejrzanego pozostaje bez zmian.
+
 ## 0.4.303.0 — powrót z odtwarzacza na Home
 
 - Natywna strzałka Wstecz podczas odtwarzania przechodzi bezpośrednio na stronę główną MisioFlix, niezależnie od typu filmu/odcinka. Bez zapytań o aktualny odcinek lub sezon, historii przeglądarki, przeładowania i wymuszania zatrzymania odtwarzania.

@@ -34,6 +34,8 @@ public sealed class MisioFlixNextEpisodeWatchService : IHostedService
     {
         public string DeviceId = "";
         public ActiveEpisode? Current;
+        // Navigation requires live playback; NEXT tracking retains the last episode.
+        public bool CurrentIsPlaying;
         public ActiveEpisode? Previous;
         public DateTimeOffset ChangedUtc;
         public DateTimeOffset LastEventUtc;
@@ -152,16 +154,15 @@ public sealed class MisioFlixNextEpisodeWatchService : IHostedService
         {
             var candidates = _states.Where(p =>
                 p.Key.StartsWith(userId.ToString("N") + ":", StringComparison.OrdinalIgnoreCase) &&
-                p.Value.Current is not null &&
+                p.Value.Current is not null && p.Value.CurrentIsPlaying &&
                 p.Value.LastEventUtc >= now.AddMinutes(-15))
                 .Select(p => p.Value).ToArray();
             if (candidates.Length == 0) return null;
             if (!string.IsNullOrWhiteSpace(deviceHint))
             {
                 var matched = candidates.Where(s => s.DeviceId.Equals(deviceHint, StringComparison.OrdinalIgnoreCase)).ToArray();
-                if (matched.Length == 1) return matched[0].Current!.ItemId;
-                // No cross-device fallback when multiple sessions are active.
-                if (matched.Length > 1 || candidates.Length > 1) return null;
+                // A supplied device must match. Another device's episode is never a fallback.
+                return matched.Length == 1 ? matched[0].Current!.ItemId : null;
             }
             return candidates.Length == 1 ? candidates[0].Current!.ItemId : null;
         }
@@ -169,9 +170,21 @@ public sealed class MisioFlixNextEpisodeWatchService : IHostedService
 
     private void Record(PlaybackProgressEventArgs e, bool isStart, bool isStop)
     {
-        if (e.Item is not Episode episode || e.Users is null || e.Users.Count == 0 ||
-            episode.Id == Guid.Empty || episode.SeriesId == Guid.Empty) return;
-        if (!episode.ParentIndexNumber.HasValue || !episode.IndexNumber.HasValue) return;
+        if (e.Users is null || e.Users.Count == 0) return;
+        if (e.Item is not Episode episode || episode.Id == Guid.Empty || episode.SeriesId == Guid.Empty ||
+            !episode.ParentIndexNumber.HasValue || !episode.IndexNumber.HasValue)
+        {
+            // A film or other non-episode starting on the same device must not
+            // expose the previous episode via the read-only navigation endpoint.
+            if (isStart)
+            {
+                lock (_gate)
+                    foreach (var user in e.Users)
+                        if (_states.TryGetValue(Key(user.Id, Device(e)), out var existing))
+                            existing.CurrentIsPlaying = false;
+            }
+            return;
+        }
         var now = DateTimeOffset.UtcNow;
         foreach (var user in e.Users)
         {
@@ -186,6 +199,10 @@ public sealed class MisioFlixNextEpisodeWatchService : IHostedService
                 if (isStop && state.Current?.ItemId != episode.Id) continue;
                 if (!isStart && !isStop && state.Current?.ItemId != episode.Id && state.Current is not null)
                     continue; // Late progress from previous episode cannot revert the active item.
+
+                // Late progress after a stop must not revive the old episode.
+                if (isStop) state.CurrentIsPlaying = false;
+                else if (isStart || state.Current is null) state.CurrentIsPlaying = true;
 
                 if (isStart && state.Current?.ItemId != episode.Id)
                 {
