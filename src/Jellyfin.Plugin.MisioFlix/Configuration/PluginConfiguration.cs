@@ -23,7 +23,10 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     public bool AutoCheckUpdates { get; set; } = true;
     // Synchronize native Jellyfin BoxSets bidirectionally from <set> tags; prune only tracked links.
     public bool AutoSyncNfoCollections { get; set; } = true;
-    public bool AutoTrimIdleMemory { get; set; } = true;
+    // Keep old serialized property for compatibility; it no longer schedules trimming.
+    public bool AutoTrimIdleMemory { get; set; } = false;
+    public bool AutoRestartIdleMemory { get; set; } = false;
+    public int MemoryRestartThresholdPercent { get; set; } = 15;
     // Retired global recommendation settings: retained solely to deserialize and
     // round-trip existing plugin configurations/backups. Home uses per-user preferences.
     public List<string> RecommendationGenres { get; set; } = new();

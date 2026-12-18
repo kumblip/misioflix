@@ -247,11 +247,13 @@
   <p><small>Filtr: synchroniczna aktualizacja DOM, nie czas pobrania plakatów. Play: przekazanie do natywnego przycisku, nie pierwsza klatka. Katalog klienta: sieć i JSON; serwer: czas akcji API, bez serializacji. Cache: wyłącznie karty propozycji (zimny: brak kart w cache; ciepły: wszystkie karty w cache; mieszany: nieokreślony).</small></p>
  </details>
  <details class="mf-config-collapse" id="mf-memory-maintenance-panel">
-  <summary>Konserwacja pamięci RAM</summary>
-  <p>Co 15 minut sprawdza bezczynność wszystkich sesji Jellyfin (minimum 5 minut). Odtwarzanie, również wstrzymane, skanowanie i zadania blokują konserwację. „Wykonaj konserwację teraz” pomija wyłącznie wymaganie 5 minut bezczynności. Usuwane są wyłącznie od godziny nieużywane pełne metadane NFO i pomocnicze wpisy sezonów. Katalogi, indeksy, historia i cache przeglądarki pozostają. Bez wymuszania GC.</p>
-  <label class="mf-maintenance-toggle"><input type="checkbox" id="mf-memory-auto" checked disabled /> Automatyczne porządkowanie pamięci</label>
-  <button type="button" class="raised emby-button" id="mf-memory-request">Zleć porządkowanie przy bezczynności</button>
-  <button type="button" class="raised emby-button" id="mf-memory-now">Wykonaj konserwację teraz</button>
+  <summary>Konserwacja pamięci RAM — restart Dockera</summary>
+  <p>Co 15 minut sprawdza RAM procesu Jellyfin względem całej pamięci NAS. Po przekroczeniu progu i 40 minutach bezczynności użytkowników łagodnie zamyka proces; Docker uruchamia go ponownie. Nie częściej niż co 40 minut pracy, bez dziennego limitu. Odtwarzanie (także pauza), skanowanie, zadania i przygotowanie katalogu blokują restart. Pliki, konfiguracja, historia i indeksy na dysku pozostają bez zmian.</p>
+  <p>Wymagany kontener z <code>restart: unless-stopped</code> (lub <code>always</code>) i zmienną <code>MISIOFLIX_DOCKER_RESTART=1</code>. Ustawienie automatyczne jest domyślnie wyłączone. Aby uniknąć pętli restartów, proces musi wcześniej zejść poniżej progu po rozgrzaniu.</p>
+  <label class="mf-maintenance-toggle"><input type="checkbox" id="mf-memory-auto" disabled /> Automatyczny restart przy wysokim użyciu RAM</label>
+  <label class="mf-maintenance-toggle">Próg RAM procesu (% RAM NAS) <input type="number" id="mf-memory-threshold" min="5" max="90" step="1" value="15" disabled style="width:5em" /> %</label>
+  <button type="button" class="raised emby-button" id="mf-memory-request" disabled>Zleć restart przy 40 min bezczynności</button>
+  <button type="button" class="raised emby-button" id="mf-memory-now" disabled>Wykonaj konserwację teraz</button>
   <button type="button" class="raised emby-button" id="mf-memory-refresh">Odśwież stan</button>
   <p id="mf-memory-status" role="status" aria-live="polite">Otwórz panel, aby odczytać stan.</p>
  </details>
@@ -292,9 +294,10 @@
   const memoryMaintenance=(()=>{
    const panel=view.querySelector('#mf-memory-maintenance-panel');
    if(!panel || typeof panel.querySelector!=='function')return {activate(){}};
-   const auto=panel.querySelector('#mf-memory-auto'), requestButton=panel.querySelector('#mf-memory-request'), now=panel.querySelector('#mf-memory-now'), refresh=panel.querySelector('#mf-memory-refresh'), status=panel.querySelector('#mf-memory-status');
-   if(!auto||!requestButton||!now||!refresh||!status)return {activate(){}};
-   let busy=false;
+   const auto=panel.querySelector('#mf-memory-auto'), threshold=panel.querySelector('#mf-memory-threshold'), requestButton=panel.querySelector('#mf-memory-request'), now=panel.querySelector('#mf-memory-now'), refresh=panel.querySelector('#mf-memory-refresh'), status=panel.querySelector('#mf-memory-status');
+   if(!auto||!threshold||!requestButton||!now||!refresh||!status)return {activate(){}};
+   let busy=false, available=false, enabled=false, stopping=false;
+   const field=(data,key)=>data?.[key]??data?.[key[0].toUpperCase()+key.slice(1)];
    async function request(method,immediate=false){
     const path='MisioFlix/api/diagnostics/memory-maintenance'+(immediate?'?immediate=true':'');
     const token=typeof ApiClient?.accessToken==='function'?ApiClient.accessToken():ApiClient?.accessToken;
@@ -305,21 +308,27 @@
     if(!r.ok)throw Error('HTTP '+r.status+(r.status===401||r.status===403?' — wymagane uprawnienia administratora':''));
     return await r.json();
    }
+   function controls(){auto.disabled=threshold.disabled=requestButton.disabled=now.disabled=busy||!available||!enabled||stopping;refresh.disabled=busy;}
    function show(data){
-    auto.checked=(data.automatic??data.Automatic)!==false;
-    const queued=data.queued??data.Queued, last=data.last??data.Last;
-    const get=(a,b)=>last?.[a]??last?.[b];
-    const outcome=data.outcome??data.Outcome;
-    const message={completed:'Konserwacja wykonana. ',blocked:'Nie wykonano: odtwarzanie, skanowanie, zadania lub przygotowywanie katalogu. ',running:'Konserwacja już trwa. ',disabled:'MisioFlix jest wyłączony. ',interrupted:'Konserwację przerwano ze względu na aktywność serwera. ',failed:'Nie udało się wykonać konserwacji. '}[outcome]||'';
-    status.textContent=message+(queued?'Zlecono — oczekiwanie na bezczynność wszystkich sesji. ':'')+(last?'Ostatnie wykonanie: '+new Date(get('lastRunUtc','LastRunUtc')).toLocaleString('pl-PL')+'. Usunięte wpisy NFO: '+get('removedNfo','RemovedNfo')+', sezonów: '+get('removedSeasons','RemovedSeasons')+'. RAM przed/po: '+Math.round(get('workingSetBefore','WorkingSetBefore')/1048576)+' / '+Math.round(get('workingSetAfter','WorkingSetAfter')/1048576)+' MiB. Zwolnienie referencji nie oznacza natychmiastowego odzyskania RAM przez system.':queued?'':'Jeszcze nie wykonano.');
+    available=field(data,'available')===true;enabled=field(data,'enabled')===true;stopping=field(data,'stopping')===true;
+    auto.checked=field(data,'automatic')===true;threshold.value=String(field(data,'thresholdPercent')??15);
+    const queued=field(data,'queued'),last=field(data,'last'),outcome=field(data,'outcome'),total=field(data,'totalMemory'),percent=Number(field(data,'percent'));
+    const mib=n=>Math.round(Number(n)/1048576);
+    const message={requested:'Zlecono restart za chwilę; bezpieczeństwo będzie sprawdzone ponownie. ',queued:'Zlecono bezpieczny restart. ',playback:'Nie wykonano: trwa lub jest wstrzymane odtwarzanie. ',catalog:'Nie wykonano: skanowanie lub przygotowywanie katalogu. ',tasks:'Nie wykonano: Jellyfin wykonuje zadania. ',idle:'Oczekiwanie na 40 minut bezczynności. ',startup:'Oczekiwanie na zakończenie okresu rozruchu. ',below:'RAM poniżej progu. ',unarmed:'Blokada pętli restartów: po rozgrzaniu proces nie zszedł jeszcze poniżej progu. ',unknownMemory:'Nie można odczytać pamięci NAS; automat nie wykona restartu. ',disabled:'MisioFlix jest wyłączony. ',stopping:'Zamykanie Jellyfina; Docker powinien go uruchomić ponownie. ',expired:'Żądanie natychmiastowe wygasło — spróbuj ponownie. ',failed:'Nie udało się bezpiecznie zlecić restartu. ',unavailable:'Brak zezwolenia na restart Dockera. '}[outcome]||'';
+    const current='RAM procesu: '+mib(field(data,'workingSet'))+' MiB'+(total>0&&Number.isFinite(percent)?' ('+percent.toFixed(1)+'% z '+mib(total)+' MiB NAS)':'')+'. Praca: '+Math.floor(field(data,'uptimeMinutes')??0)+' min. Bezczynność obserwowana: '+Math.floor(field(data,'idleMinutes')??0)+' min. ';
+    const previous=last?'Ostatnie żądanie restartu: '+new Date(field(last,'requestedUtc')).toLocaleString('pl-PL')+' — RAM przed: '+mib(field(last,'workingSetBefore'))+' MiB. '+(field(data,'restarted')?'Potwierdzono nowy proces. ':'Nie potwierdzono jeszcze nowego procesu. '):'Jeszcze nie zlecano restartu. ';
+    status.textContent=(!available?'Funkcja niedostępna — wymagany PID 1 w Linux i MISIOFLIX_DOCKER_RESTART=1. ':!enabled?'MisioFlix wyłączony. ':'')+message+(queued?'Żądanie oczekuje. ':'')+current+previous;
+    controls();
    }
-   async function run(action){if(busy)return;busy=true;auto.disabled=true;requestButton.disabled=true;now.disabled=true;refresh.disabled=true;try{await action();}catch(e){status.textContent='Błąd konserwacji: '+e.message;}finally{busy=false;auto.disabled=false;requestButton.disabled=false;now.disabled=false;refresh.disabled=false;}}
+   async function run(action){if(busy)return;busy=true;controls();try{await action();}catch(e){status.textContent='Błąd konserwacji: '+e.message;}finally{busy=false;controls();}}
    const load=()=>run(async()=>show(await request('GET')));
    panel.addEventListener('toggle',()=>{if(panel.open)void load();});
    refresh.addEventListener('click',()=>void load());
-   requestButton.addEventListener('click',()=>void run(async()=>show(await request('POST'))));
-   now.addEventListener('click',()=>void run(async()=>{status.textContent='Konserwacja pamięci…';show(await request('POST',true));}));
-   auto.addEventListener('change',()=>{const selected=auto.checked;void run(async()=>{try{const config=await ApiClient.getPluginConfiguration(pluginId);config.AutoTrimIdleMemory=selected;await ApiClient.updatePluginConfiguration(pluginId,config);show(await request('GET'));}catch(e){auto.checked=!selected;throw e;}});});
+   requestButton.addEventListener('click',()=>{if(!available||!enabled||stopping||busy)return;void run(async()=>show(await request('POST')));});
+   now.addEventListener('click',()=>{if(!available||!enabled||stopping||busy)return;if(!window.confirm('Restart zamknie serwer na krótko. Odtwarzanie i zadania blokują restart, ale aktywne przeglądanie może zostać przerwane. Kontynuować?'))return;void run(async()=>show(await request('POST',true)));});
+   function saveSetting(key,value){return run(async()=>{try{const config=await ApiClient.getPluginConfiguration(pluginId);config[key]=value;await ApiClient.updatePluginConfiguration(pluginId,config);show(await request('GET'));}catch(e){try{show(await request('GET'));}catch{}throw e;}});}
+   auto.addEventListener('change',()=>{if(available&&enabled&&!stopping)void saveSetting('AutoRestartIdleMemory',auto.checked);});
+   threshold.addEventListener('change',()=>{if(available&&enabled&&!stopping){const value=Math.round(Number(threshold.value));if(!Number.isFinite(value)||value<5||value>90){void load();return;}void saveSetting('MemoryRestartThresholdPercent',value);}});
    return {activate(){if(panel.open)void load();}};
   })();
   const compatibility=(()=>{

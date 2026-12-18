@@ -1,5 +1,11 @@
 # MisioFlix — zmiany
 
+## 0.4.312.0 — konserwacja RAM poprzez restart Dockera
+
+- Zamiast porządkowania metadanych: łagodne zamknięcie procesu Jellyfin, który Docker uruchamia ponownie. Wymaga jawnego opt-in MISIOFLIX_DOCKER_RESTART=1, Linux PID 1 i polityki restartu kontenera; automat domyślnie wyłączony.
+- Próg konfigurowalny (domyślnie 15% fizycznego RAM NAS), kontrola co 15 minut, minimum 40 minut pracy oraz obserwowanej bezczynności; odtwarzanie, skanowanie, zadania i przygotowanie katalogu blokują restart. Nie ma limitu dobowego. Blokada pętli, jeśli po rozgrzaniu proces nie schodzi poniżej progu.
+- Ręczne zlecenie przy bezczynności i osobne potwierdzone zlecenie natychmiastowe (bez progu i bezczynności, nadal z kontrolami bezpieczeństwa i minimum 5 minut rozruchu). Panel podaje RAM przed restartem, aktualny RAM i potwierdzenie zmiany procesu. Bez dostępu do Docker socket, GC lub usuwania danych.
+
 ## 0.4.311.0 — ręczna konserwacja pamięci RAM
 
 - Administrator może wykonać konserwację natychmiast, niezależnie od cyklu automatycznego i ostatniej aktywności panelu. Odtwarzanie (także wstrzymane), skanowanie, zadania i przygotowywanie katalogu nadal blokują wykonanie.
