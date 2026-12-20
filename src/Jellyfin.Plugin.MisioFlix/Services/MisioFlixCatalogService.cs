@@ -263,10 +263,12 @@ public sealed partial class MisioFlixCatalogService
         var sharedEligible = allowSharedHome && light && !libraryId.HasValue && !ownIndex &&
             !carouselFacts && !watchlistMapping && config.WebHomeEnabled;
         var changes = MisioFlixCatalogWarmupHostedService.Changes;
+        if (sharedEligible) changes.ObserveScan(_library.IsScanRunning);
         var sharedTicket = sharedEligible ? changes.ReadyRevision : null;
         var sharedStamp = sharedTicket.HasValue ? SharedHomeStamp() : null;
         var sharedReadStarted = sharedTicket.HasValue && catalogDiagnostic.HasValue ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         var shared = sharedTicket.HasValue ? _sharedHomeCatalog.ReadShared(sharedStamp!, languageSnapshot.Revision) : null;
+        if (sharedTicket.HasValue) changes.ObserveScan(_library.IsScanRunning);
         var sharedReadRaced = sharedTicket.HasValue && sharedTicket != changes.ReadyRevision;
         if (sharedReadRaced) shared = null;
         if (sharedEligible && catalogDiagnostic is long attemptGen)
@@ -684,6 +686,7 @@ public sealed partial class MisioFlixCatalogService
         // Never pass a mixed generation to the caller or to the watchlist
         // transaction. If an event/reset/revision changed during the read,
         // repeat using the original authenticated path, at most once.
+        if (sharedRows is not null) changes.ObserveScan(_library.IsScanRunning);
         if (sharedRows is not null && (changes.ReadyRevision != sharedTicket ||
             sharedStamp != SharedHomeStamp() || languageSnapshot.Revision != _languageIndex.Revision))
         {

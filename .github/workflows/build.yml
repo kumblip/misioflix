@@ -2,7 +2,7 @@ name: MisioFlix — build dla Jellyfin 12.4
 on:
   workflow_dispatch:
   push:
-    branches: [main, '4.168-ulepszanie']
+    branches: [main, '4.168-ulepszanie', 'test/catalog-quiet-period']
 jobs:
   build:
     runs-on: ubuntu-latest

@@ -2,6 +2,13 @@ namespace Jellyfin.Plugin.MisioFlix.Services;
 internal static class StartupCatalogFixtures
 {
     private static void Check(bool ok,string message){if(!ok)throw new Exception(message);}
+    private sealed class ManualClock : TimeProvider
+    {
+        private long _timestamp;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => _timestamp;
+        internal void Advance(TimeSpan span) => _timestamp += span.Ticks;
+    }
     internal static void Verify(string root)
     {
         var nvme=Path.Combine(root,"preferred-cache");
@@ -82,6 +89,16 @@ internal static class StartupCatalogFixtures
             "Shared startup used stale MAL/genre/date values or modified shared state");
         Check(!shared.SaveShared(sharedGen,"cfg","lang",DateTimeOffset.UtcNow,new[]{StartupCatalogRow.From(currentA)}),
             "Private projected row accepted in shared file");
+        // A no-op delta preserves the exact saved generation and avoids a disk rewrite.
+        var oldShared=shared.ReadShared("cfg","lang")!;
+        var sameRow=publicRow with {library_ids=publicRow.library_ids.ToArray(),genres=publicRow.genres.ToArray()};
+        Check(shared.SaveShared(sharedGen,"cfg","lang",oldShared.Started.AddSeconds(1),new[]{sameRow}),"Unchanged delta rejected");
+        Check(shared.ReadShared("cfg","lang")!.Started==oldShared.Started,"Unchanged shared row rewrote the snapshot");
+        // Even when the temporary file is ready, an invalidated batch may not replace the live file.
+        var guardedRow=publicRow with {mal_id=999};
+        Check(!shared.SaveShared(sharedGen,"cfg","lang",oldShared.Started.AddSeconds(1),new[]{guardedRow},_=>false),"Invalidated batch committed");
+        Check(shared.ReadShared("cfg","lang")!.Rows.Single().mal_id==42,"Rejected commit changed shared data");
+        Check(!Directory.GetFiles(sharedFolder,"*.tmp").Any(),"Rejected commit left a temporary file");
         var loaded=new StartupCatalogStore(sharedFolder).ReadShared("cfg","lang");
         Check(loaded?.Rows.Single().Fingerprint()==publicRow.Fingerprint()&&loaded.Rows.Single().personal is null,"Shared snapshot failed round trip");
         Check(shared.ReadShared("changed","lang") is null&&shared.ReadShared("cfg","changed") is null,"Stale shared revision accepted");
@@ -105,28 +122,71 @@ internal static class StartupCatalogFixtures
         Check(!seasonRow.MatchesAuthorized("Season",Guid.NewGuid().ToString(),visible,visible),"Stale season parent accepted");
         var ordinary=publicRow with {anime=false,type="Season"};
         Check(ordinary.MatchesAuthorized("Season","",visible,hidden),"Ordinary season skip marker rejected");
-        var changes=new SharedHomeChanges();
+        var clock=new ManualClock();
+        var changes=new SharedHomeChanges(clock);
         var id=Guid.NewGuid();var other=Guid.NewGuid();
         var initial=changes.Take()!;
         Check(initial.Full&&!changes.IsReady,"Initial full preparation not gated");
+        Check(changes.TryCommit(initial,()=>{}),"Clean initial publication blocked");
+        // Events after atomic publication still invalidate the published generation.
         changes.Add(id);changes.Add(id);
         changes.Finish(initial,true);
-        Check(!changes.IsReady,"Concurrent change lost after full preparation");
+        Check(!changes.IsReady&&changes.Take() is null,"Concurrent change lost after full preparation");
+        clock.Advance(TimeSpan.FromMinutes(4));
+        changes.Add(id);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Check(changes.Take() is null,"Duplicate ID did not restart five-minute buffer");
+        clock.Advance(TimeSpan.FromMinutes(4));
         var delta=changes.Take()!;
         Check(!delta.Full&&delta.Ids.SequenceEqual(new[]{id}),"Duplicate changes not coalesced");
-        changes.Add(other);changes.Finish(delta,false);
+        changes.Add(other);
+        var committed=false;
+        Check(!changes.TryCommit(delta,()=>committed=true)&&!committed,"Change during delta allowed stale publication");
+        changes.Finish(delta,false);
+        Check(changes.Take() is null&&!changes.IsReady,"Failed delta bypassed quiet period");
+        clock.Advance(TimeSpan.FromMinutes(5));
         var retry=changes.Take()!;
         Check(retry.Ids.ToHashSet().SetEquals(new[]{id,other}),"Failed batch lost changes");
+        Check(changes.TryCommit(retry,()=>{}),"Quiet delta not accepted");
         changes.Finish(retry,true);
         Check(changes.IsReady,"Clean catalog not ready");
-        var ticket=changes.ReadyRevision;changes.Add(id);Check(changes.ReadyRevision is null,"Dirty ticket accepted");
-        changes.Finish(changes.Take()!,true);Check(changes.ReadyRevision.HasValue&&changes.ReadyRevision!=ticket,"Old ticket accepted after rebuild");
+
+        var ticket=changes.ReadyRevision;
+        changes.ObserveScan(true);
+        changes.Add(id);
+        clock.Advance(TimeSpan.FromMinutes(20));
+        Check(changes.ReadyRevision is null&&changes.Take() is null,"Active scan used/rebuilt catalog");
+        changes.ObserveScan(false);
+        clock.Advance(TimeSpan.FromMinutes(5)-TimeSpan.FromTicks(1));
+        Check(changes.Take() is null&&!changes.IsReady,"Scan end did not restart buffer");
+        clock.Advance(TimeSpan.FromTicks(1));
+        var afterScan=changes.Take()!;
+        Check(!afterScan.Full&&afterScan.Ids.SequenceEqual(new[]{id}),"Scan forced full rebuild instead of delta");
+        Check(changes.TryCommit(afterScan,()=>{}),"Post-scan publication blocked");
+        changes.Finish(afterScan,true);
+        Check(changes.ReadyRevision.HasValue&&changes.ReadyRevision!=ticket,"Old ticket accepted after rebuild");
+
+        // BoxSet/person events affect the quiet period, but cannot change the
+        // Movie/Series/Season projection by themselves.
+        changes.NoteLibraryChange();
+        Check(!changes.IsReady&&changes.Take() is null,"Non-projected library event did not suspend shared use");
+        clock.Advance(TimeSpan.FromMinutes(5));
+        Check(changes.IsReady&&changes.Take() is null,"Non-projected event caused rebuild");
         for(var i=0;i<2049;i++) changes.Add(Guid.NewGuid());
+        clock.Advance(TimeSpan.FromMinutes(4));
+        changes.Add(id); // Overflow already requested a full rebuild; still extend quiet time.
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Check(changes.Take() is null,"Overflow lost last-event timing");
+        clock.Advance(TimeSpan.FromMinutes(4));
         var overflow=changes.Take()!;
         Check(overflow.Full&&overflow.Ids.Length==0,"Overflow did not bound memory");
-        changes.RequestFull();changes.Finish(overflow,true);
-        Check(!changes.IsReady&&changes.Take()!.Full,"Structural invalidation lost during publication");
-        Console.WriteLine("PASS shared Home: bounded coalescing, concurrent invalidation and retry");
+        changes.RequestFull(libraryChange:true);
+        Check(!changes.TryCommit(overflow,()=>{}),"Structural invalidation allowed stale publication");
+        changes.Finish(overflow,false);
+        Check(!changes.IsReady&&changes.Take() is null,"Structural invalidation lost during publication");
+        clock.Advance(TimeSpan.FromMinutes(5));
+        Check(changes.Take()!.Full,"Structural rebuild lost after buffer");
+        Console.WriteLine("PASS shared Home: five-minute quiet period, scan admission, incremental changes, commit fencing and retry");
         Console.WriteLine("PASS 266: durable startup snapshots, isolation, change fingerprints, stale-write and reset guards; shared Home disk snapshot");
     }
 }

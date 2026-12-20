@@ -105,12 +105,27 @@ internal sealed class StartupCatalogStore
                 value.Rows.All(row => row.personal is null) ? value : null;
         }
     }
-    internal bool SaveShared(long generation, string stamp, string languageRevision, DateTimeOffset started, StartupCatalogRow[] rows)
+    internal bool SaveShared(long generation, string stamp, string languageRevision, DateTimeOffset started, StartupCatalogRow[] rows, Func<Action, bool>? publish = null)
     {
         if (rows.Length > MaxRows || rows.Any(row => row is null || row.personal is not null)) return false;
-        return Save(generation, new Snapshot(2, SharedScope, stamp, languageRevision, started, rows));
+        return Save(generation, new Snapshot(2, SharedScope, stamp, languageRevision, started, rows), publish);
     }
-    internal bool Save(long generation, Snapshot snapshot)
+    // Compare the actual technical rows, not their reference equality or the
+    // snapshot timestamp. A delta that changes nothing must not rewrite JSON.
+    private static bool SameSharedRows(StartupCatalogRow[] older, StartupCatalogRow[] newer)
+    {
+        if (older.Length != newer.Length) return false;
+        var previous = older.ToDictionary(row => Guid.Parse(row.id));
+        foreach (var row in newer)
+        {
+            if (!Guid.TryParse(row.id, out var id) || !previous.Remove(id, out var old) ||
+                !row.library_ids.SequenceEqual(old.library_ids, StringComparer.Ordinal) ||
+                !row.genres.SequenceEqual(old.genres, StringComparer.Ordinal) ||
+                (row with { library_ids = old.library_ids, genres = old.genres }) != old) return false;
+        }
+        return true;
+    }
+    internal bool Save(long generation, Snapshot snapshot, Func<Action, bool>? publish = null)
     {
         if (snapshot.Rows.Length > MaxRows || (snapshot.Scope == SharedScope && snapshot.Rows.Any(row => row.personal is not null))) return false;
         lock (Gate)
@@ -118,6 +133,9 @@ internal sealed class StartupCatalogStore
             if (generation != _generation) return false;
             var old = ReadCore(snapshot.Scope);
             if (old is not null && old.Started > snapshot.Started) return false;
+            if (snapshot.Scope == SharedScope && old is not null && old.Views == snapshot.Views &&
+                old.LanguageRevision == snapshot.LanguageRevision && SameSharedRows(old.Rows, snapshot.Rows))
+                return publish is null || publish(() => { });
             var path = PathFor(snapshot.Scope); var tmp = path + ".tmp";
             try
             {
@@ -130,7 +148,8 @@ internal sealed class StartupCatalogStore
                     if (stream.Length > MaxFileBytes) return false;
                 }
                 if (OperatingSystem.IsLinux()) File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-                File.Move(tmp, path, true);
+                if (publish is null) File.Move(tmp, path, true);
+                else if (!publish(() => File.Move(tmp, path, true))) return false;
                 foreach (var file in new DirectoryInfo(_folder).GetFiles("*.json").OrderByDescending(x => x.LastWriteTimeUtc).Skip(MaxFiles)) file.Delete();
                 return true;
             }

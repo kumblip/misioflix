@@ -1,11 +1,11 @@
 {
   "guid": "97d15b37-b868-492b-83da-eb67b16a0d44",
   "name": "MisioFlix",
-  "description": "MisioFlix 0.4.312: bezpieczny restart Dockera przy wysokim RAM",
+  "description": "MisioFlix 0.4.313: przyrostowy katalog po 5 minutach ciszy bibliotecznej",
   "overview": "Native Jellyfin 12.4 skin, native cards, NFO anime overlays and personalized ratings",
   "owner": "kumblip",
   "category": "General",
-  "version": "0.4.312.0",
+  "version": "0.4.313.0",
   "targetAbi": "12.4.0.0",
   "status": "Active",
   "autoUpdate": false,
@@ -13,4 +13,3 @@
     "Jellyfin.Plugin.MisioFlix.dll"
   ]
 }
-

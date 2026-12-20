@@ -65,7 +65,7 @@ public sealed partial class MisioFlixCatalogService
 
     // One technical projection shared by all profiles, with no user tokens, grants,
     // playback history or user data. HTTP consumption separately authorizes each row.
-    internal async Task<(int Rows, int Nfo, bool Saved)> PrepareSharedHomeCatalogAsync(CancellationToken cancel, Func<bool> busy)
+    internal async Task<(int Rows, int Nfo, bool Saved)> PrepareSharedHomeCatalogAsync(CancellationToken cancel, Func<bool> busy, Func<Action, bool> publish)
     {
         const int maxItems = 8192;
         cancel.ThrowIfCancellationRequested();
@@ -111,10 +111,15 @@ public sealed partial class MisioFlixCatalogService
         // reset, partial scan or cancellation.
         if (stamp != SharedHomeStamp() || languageSnapshot.Revision != _languageIndex.Revision ||
             Plugin.Instance?.Configuration is not { Enabled: true, WebHomeEnabled: true }) return (rows.Count, warmed, false);
-        var saved = _sharedHomeCatalog.SaveShared(sharedGeneration, stamp, languageSnapshot.Revision, started, rows.ToArray());
+        var saved = _sharedHomeCatalog.SaveShared(sharedGeneration, stamp, languageSnapshot.Revision, started, rows.ToArray(), commit =>
+        {
+            cancel.ThrowIfCancellationRequested();
+            return !busy() && stamp == SharedHomeStamp() && languageSnapshot.Revision == _languageIndex.Revision &&
+                Plugin.Instance?.Configuration is { Enabled: true, WebHomeEnabled: true } && publish(commit);
+        });
         return (rows.Count, warmed, saved);
     }
-    internal async Task<bool> UpdateSharedHomeCatalogAsync(Guid[] ids, CancellationToken cancel, Func<bool> busy)
+    internal async Task<bool> UpdateSharedHomeCatalogAsync(Guid[] ids, CancellationToken cancel, Func<bool> busy, Func<Action, bool> publish)
     {
         if (busy() || !_sharedHomeCatalog.CanWriteShared()) return false;
         await EnsureLanguageIndexAsync(cancel).ConfigureAwait(false);
@@ -127,6 +132,8 @@ public sealed partial class MisioFlixCatalogService
         var started = DateTimeOffset.UtcNow;
         var rows = saved.Rows.ToDictionary(row => Guid.Parse(row.id));
         var pending = ids.ToHashSet();
+        var oldSeasonsByParent = saved.Rows.Where(row => row.type == "Season" && Guid.TryParse(row.parent_series_id, out _))
+            .ToLookup(row => Guid.Parse(row.parent_series_id));
         // A series can move or disappear with its seasons. Recheck its old
         // children and its current native seasons, not the entire library.
         foreach (var id in ids)
@@ -136,9 +143,7 @@ public sealed partial class MisioFlixCatalogService
             var item = _library.GetItemById(id);
             if (item is Series || (rows.TryGetValue(id, out var previous) && previous.type == "Series"))
             {
-                foreach (var old in saved.Rows)
-                    if (old.type == "Season" && Guid.TryParse(old.parent_series_id, out var parent) && parent == id)
-                        pending.Add(Guid.Parse(old.id));
+                foreach (var old in oldSeasonsByParent[id]) pending.Add(Guid.Parse(old.id));
                 if (item is Series)
                 {
                     var seasons = _library.GetItemList(new InternalItemsQuery
@@ -168,7 +173,12 @@ public sealed partial class MisioFlixCatalogService
         cancel.ThrowIfCancellationRequested();
         if (busy() || stamp != SharedHomeStamp() || language.Revision != _languageIndex.Revision) return false;
         _technicalNfoIndex.Flush(generation);
-        return _sharedHomeCatalog.SaveShared(sharedGeneration, stamp, language.Revision, started, rows.Values.ToArray());
+        return _sharedHomeCatalog.SaveShared(sharedGeneration, stamp, language.Revision, started, rows.Values.ToArray(), commit =>
+        {
+            cancel.ThrowIfCancellationRequested();
+            return !busy() && stamp == SharedHomeStamp() && language.Revision == _languageIndex.Revision &&
+                Plugin.Instance?.Configuration is { Enabled: true, WebHomeEnabled: true } && publish(commit);
+        });
     }
 
 }
@@ -199,14 +209,22 @@ public sealed partial class MisioFlixCatalogWarmupHostedService : BackgroundServ
         _memoryRestartMarker = System.IO.Path.Combine(paths.DataPath, "misioflix", "memory-restart.json");
     }
 
-    private bool Busy() => ResetPause || _sessions.Sessions.Any(session => session.NowPlayingItem is not null);
+    private bool Busy()
+    {
+        var scan = _library.IsScanRunning;
+        Changes.ObserveScan(scan);
+        return ResetPause || _sessions.Sessions.Any(session => session.NowPlayingItem is not null) || scan || _nfo.IsBusy;
+    }
     private void OnChanged(object? sender, ItemChangeEventArgs args)
     {
         // Only enqueue identifiers; no filesystem or database work in the
-        // Jellyfin event thread. Structural folders need a fresh projection.
+        // Jellyfin event thread. BoxSets are not part of this technical projection.
+        // Unknown/structural folders can affect membership of an entire subtree.
         if (args.Item is Movie or Series or Season) Changes.Add(args.Item.Id);
         else if (args.Item is Episode episode) Changes.Add(episode.SeriesId);
-        else if (args.Item is Folder) Changes.RequestFull();
+        else if (args.Item is BoxSet) Changes.NoteLibraryChange();
+        else if (args.Item is Folder) Changes.RequestFull(libraryChange: true);
+        else Changes.NoteLibraryChange();
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -229,9 +247,12 @@ public sealed partial class MisioFlixCatalogWarmupHostedService : BackgroundServ
                     var stamp = MisioFlixCatalogService.SharedHomeStamp();
                     var language = MisioFlixCatalogService.SharedHomeLanguageRevision;
                     if (stamp != lastStamp || language != lastLanguage) Changes.RequestFull();
-                    if (DateTimeOffset.UtcNow >= retryAfter && !Busy() && Changes.Take() is { } batch)
+                    var busy = Busy(); // Observe scan end even during retry backoff.
+                    if (DateTimeOffset.UtcNow >= retryAfter && !busy && Changes.Take() is { } batch)
                     {
                         var success = false;
+                        bool Blocked() => Busy() || !Changes.CanContinue(batch);
+                        bool Publish(Action commit) => !Busy() && Changes.TryCommit(batch, commit);
                         var operation = batch.Full ? "sharedHomePrepare" : "sharedHomeUpdate";
                         var measure = MisioFlixDiagnostics.Begin(operation);
                         var workStarted = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -247,15 +268,15 @@ public sealed partial class MisioFlixCatalogWarmupHostedService : BackgroundServ
                             }
                             if (batch.Full)
                             {
-                                var result = await catalog.PrepareSharedHomeCatalogAsync(stoppingToken, Busy).ConfigureAwait(false);
+                                var result = await catalog.PrepareSharedHomeCatalogAsync(stoppingToken, Blocked, Publish).ConfigureAwait(false);
                                 success = result.Saved;
-                                _logger.LogInformation("MisioFlix shared Home preparation: {Rows} rows, {Anime} anime rows, persisted={Saved}",
+                                _logger.LogInformation("MisioFlix shared Home preparation: {Rows} rows, {Anime} anime rows, accepted={Saved}",
                                     result.Rows, result.Nfo, result.Saved);
                             }
                             else
                             {
-                                success = await catalog.UpdateSharedHomeCatalogAsync(batch.Ids, stoppingToken, Busy).ConfigureAwait(false);
-                                _logger.LogDebug("MisioFlix shared Home update: {Count} changed IDs, persisted={Saved}", batch.Ids.Length, success);
+                                success = await catalog.UpdateSharedHomeCatalogAsync(batch.Ids, stoppingToken, Blocked, Publish).ConfigureAwait(false);
+                                _logger.LogInformation("MisioFlix shared Home update: {Count} changed IDs, accepted={Saved}", batch.Ids.Length, success);
                             }
                             if (success) { lastStamp = stamp; lastLanguage = MisioFlixCatalogService.SharedHomeLanguageRevision; }
                         }
@@ -263,9 +284,12 @@ public sealed partial class MisioFlixCatalogWarmupHostedService : BackgroundServ
                         catch (Exception ex) { _logger.LogWarning(ex, "MisioFlix shared Home preparation/update failed; ordinary reads remain available"); }
                         finally
                         {
+                            // A new library event/scan is a deferral, not an I/O failure.
+                            // The queue's quiet period already controls the next attempt.
+                            var deferred = !success && Blocked();
                             Changes.Finish(batch, success);
-                            failureCount = success ? 0 : Math.Min(failureCount + 1, 5);
-                            retryAfter = success ? DateTimeOffset.MinValue : DateTimeOffset.UtcNow.AddSeconds(Math.Min(900, 60 * (1 << (failureCount - 1))));
+                            failureCount = success || deferred ? 0 : Math.Min(failureCount + 1, 5);
+                            retryAfter = success || deferred ? DateTimeOffset.MinValue : DateTimeOffset.UtcNow.AddSeconds(Math.Min(900, 60 * (1 << (failureCount - 1))));
                             if (measure is long gen)
                             {
                                 MisioFlixDiagnostics.Complete(operation, gen, System.Diagnostics.Stopwatch.GetElapsedTime(workStarted).TotalMilliseconds, !success);

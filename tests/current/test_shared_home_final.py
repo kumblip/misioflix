@@ -6,6 +6,7 @@ W=(ROOT/'Services/MisioFlixCatalogWarmupHostedService.cs').read_text()
 D=(ROOT/'Services/MisioFlixDiagnostics.cs').read_text()
 S=(ROOT/'Services/MisioFlixStartupCatalog.cs').read_text()
 STORE=(ROOT/'Services/StartupCatalogStore.cs').read_text()
+CHANGES=(ROOT/'Services/SharedHomeChanges.cs').read_text()
 class SharedHomeFinal(unittest.TestCase):
  def test_ready_rows_still_authorized_and_current_nfo(self):
   b=C.split('public async Task<CatalogResponse> ReadForAuthenticatedUserAsync(',1)[1].split('// An unknown/incomplete index',1)[0]
@@ -27,6 +28,21 @@ class SharedHomeFinal(unittest.TestCase):
   self.assertIn('ResetPause || _sessions.Sessions',W)
   for key in ('sharedHomeDiskRead','sharedHomePrepare','sharedHomeUpdate','sharedHomePublished','sharedHomeDeferredOrFailed'):
    self.assertIn(key,D)
+ def test_library_quiet_period_and_fenced_publication(self):
+  self.assertIn('TimeSpan.FromMinutes(5)',CHANGES)
+  self.assertIn('if (!QuietLocked || _working',CHANGES)
+  self.assertIn('QuietLocked && _published',CHANGES)
+  self.assertIn('if (!CanContinueLocked(batch)) return false',CHANGES)
+  self.assertIn('Changes.ObserveScan(scan)',W)
+  self.assertIn('var scan = _library.IsScanRunning',W)
+  self.assertIn('Changes.TryCommit(batch, commit)',W)
+  self.assertIn('Changes.Add(episode.SeriesId)',W)
+  self.assertIn('args.Item is BoxSet) Changes.NoteLibraryChange()',W)
+  self.assertIn('Changes.RequestFull(libraryChange: true)',W)
+  self.assertIn('UpdateSharedHomeCatalogAsync(batch.Ids',W)
+  self.assertIn('SameSharedRows(old.Rows, snapshot.Rows)',STORE)
+  self.assertIn('publish(() => File.Move(tmp, path, true))',STORE)
+  self.assertIn('changes.ObserveScan(_library.IsScanRunning)',C)
  def test_active_startup_and_refresh_can_consume_shared_rows(self):
   eligible=C.split('var sharedEligible =',1)[1].split(';',1)[0]
   self.assertNotIn('!includeStartupPersonal',eligible)
