@@ -101,6 +101,12 @@ internal static class StartupCatalogFixtures
         Check(!Directory.GetFiles(sharedFolder,"*.tmp").Any(),"Rejected commit left a temporary file");
         var loaded=new StartupCatalogStore(sharedFolder).ReadShared("cfg","lang");
         Check(loaded?.Rows.Single().Fingerprint()==publicRow.Fingerprint()&&loaded.Rows.Single().personal is null,"Shared snapshot failed round trip");
+        var inventoryRow=publicRow with { SharedNativeRevision="native-revision" };
+        Check(shared.SaveShared(sharedGen,"cfg","lang",oldShared.Started.AddSeconds(2),new[]{inventoryRow},topology:"topology"),"Inventory revision not persisted");
+        var inventorySnapshot=shared.ReadShared("cfg","lang")!;
+        Check(inventorySnapshot.SharedTopology=="topology"&&inventorySnapshot.Rows.Single().SharedNativeRevision=="native-revision","Inventory fingerprint failed round trip");
+        Check(shared.SaveShared(sharedGen,"cfg","lang",inventorySnapshot.Started.AddSeconds(1),new[]{inventoryRow},topology:"topology"),"Unchanged inventory not accepted");
+        Check(shared.ReadShared("cfg","lang")!.Started==inventorySnapshot.Started,"No-change inventory rewrote cache");
         Check(shared.ReadShared("changed","lang") is null&&shared.ReadShared("cfg","changed") is null,"Stale shared revision accepted");
         Check(!shared.SaveShared(sharedGen,"cfg","lang",DateTimeOffset.UtcNow,new StartupCatalogRow[30001]),"Oversized shared snapshot accepted");
         shared.Clear();
@@ -161,7 +167,7 @@ internal static class StartupCatalogFixtures
         Check(changes.Take() is null&&!changes.IsReady,"Scan end did not restart buffer");
         clock.Advance(TimeSpan.FromTicks(1));
         var afterScan=changes.Take()!;
-        Check(!afterScan.Full&&afterScan.Ids.SequenceEqual(new[]{id}),"Scan forced full rebuild instead of delta");
+        Check(!afterScan.Full&&afterScan.Reconcile&&afterScan.Ids.SequenceEqual(new[]{id}),"Scan forced full rebuild instead of reconciliation/delta");
         Check(changes.TryCommit(afterScan,()=>{}),"Post-scan publication blocked");
         changes.Finish(afterScan,true);
         Check(changes.ReadyRevision.HasValue&&changes.ReadyRevision!=ticket,"Old ticket accepted after rebuild");
@@ -172,6 +178,54 @@ internal static class StartupCatalogFixtures
         Check(!changes.IsReady&&changes.Take() is null,"Non-projected library event did not suspend shared use");
         clock.Advance(TimeSpan.FromMinutes(5));
         Check(changes.IsReady&&changes.Take() is null,"Non-projected event caused rebuild");
+        // Multiple folder notifications coalesce into an inventory check, not a full rebuild.
+        changes.ReconcileLibrary();
+        changes.Add(id);
+        clock.Advance(TimeSpan.FromMinutes(4));
+        changes.ReconcileLibrary();
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Check(!changes.IsReady&&changes.Take() is null,"Folder event did not restart buffer");
+        clock.Advance(TimeSpan.FromMinutes(4));
+        var folderBatch=changes.Take()!;
+        Check(!folderBatch.Full&&folderBatch.Reconcile&&folderBatch.Ids.SequenceEqual(new[]{id}),"Folder invalidated entire catalog");
+        changes.ReconcileLibrary();
+        Check(!changes.TryCommit(folderBatch,()=>{}),"Folder changed during projection but publication accepted");
+        changes.Finish(folderBatch,false);
+        clock.Advance(TimeSpan.FromMinutes(5));
+        var folderRetry=changes.Take()!;
+        Check(folderRetry.Reconcile&&!folderRetry.Full&&folderRetry.Ids.SequenceEqual(new[]{id}),"Folder reconciliation lost on retry");
+        Check(changes.TryCommit(folderRetry,()=>{}),"Quiet folder reconciliation not accepted");
+        changes.Finish(folderRetry,true);
+        Check(changes.IsReady,"Folder reconciliation did not restore readiness");
+
+        changes.ReconcileLibrary();
+        clock.Advance(TimeSpan.FromMinutes(5));
+        var onlyFolder=changes.Take()!;
+        Check(onlyFolder.Reconcile&&!onlyFolder.Full&&onlyFolder.Ids.Length==0,"Folder-only event did not request reconciliation");
+        Check(changes.TryCommit(onlyFolder,()=>{}),"Folder-only publication blocked");
+        changes.Finish(onlyFolder,true);
+        changes.ObserveScan(true);
+        changes.ObserveScan(false);
+        clock.Advance(TimeSpan.FromMinutes(5));
+        var scanOnly=changes.Take()!;
+        Check(scanOnly.Reconcile&&!scanOnly.Full&&scanOnly.Ids.Length==0,"Scan without item events skipped reconciliation");
+        Check(changes.TryCommit(scanOnly,()=>{}),"Scan-only publication blocked");
+        changes.Finish(scanOnly,true);
+
+        // A whole newly added series + eight seasons, without touching unrelated rows.
+        var existing=Enumerable.Range(0,2172).Select(_=>Guid.NewGuid()).ToArray();
+        var previousRows=existing.ToDictionary(key=>key,key=>publicRow with { id=key.ToString("N"), SharedNativeRevision="unchanged" });
+        var native=existing.ToDictionary(key=>key,_=>"unchanged");
+        var newSeries=Enumerable.Range(0,9).Select(_=>Guid.NewGuid()).ToHashSet();
+        foreach(var key in newSeries) native.Add(key,"new");
+        Check(SharedHomeChanges.ReconcileIds(previousRows,native,Array.Empty<Guid>()).SetEquals(newSeries),"New series projected unrelated rows");
+        foreach(var key in newSeries) previousRows[key]=publicRow with { id=key.ToString("N"), SharedNativeRevision="new" };
+        Check(SharedHomeChanges.ReconcileIds(previousRows,native,Array.Empty<Guid>()).Count==0,"Unchanged inventory requested projection");
+        // Removal, structural move and explicit metadata event are distinct changes.
+        native.Remove(existing[0]);
+        native[existing[1]]="moved";
+        Check(SharedHomeChanges.ReconcileIds(previousRows,native,new[]{existing[2]}).SetEquals(existing.Take(3)),"Inventory lost removal/move/explicit event");
+
         for(var i=0;i<2049;i++) changes.Add(Guid.NewGuid());
         clock.Advance(TimeSpan.FromMinutes(4));
         changes.Add(id); // Overflow already requested a full rebuild; still extend quiet time.

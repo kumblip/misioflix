@@ -23,6 +23,10 @@ public sealed record StartupCatalogRow(string id, string[] library_ids, bool ani
     string parent_series_id, string[] genres, string date_added, bool? pl_audio,
     bool? pl_subtitles, bool? en_subtitles, bool? other_audio, bool? other_subtitles, int? mal_id, StartupPersonalState? personal = null)
 {
+    // Only shared technical rows carry the opaque native inventory revision.
+    // Omit it from private/profile rows and their existing JSON fingerprints.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? SharedNativeRevision { get; init; }
     internal static StartupCatalogRow From(CatalogItem row) => new(row.id, row.library_ids.ToArray(), row.anime,
         row.type, row.parent_series_id, row.genres.ToArray(), row.date_added, row.pl_audio,
         row.pl_subtitles, row.en_subtitles, row.other_audio, row.other_subtitles, row.mal_id, row.StartupPersonal);
@@ -66,7 +70,11 @@ internal sealed class StartupCatalogStore
     private readonly string _folder;
     internal StartupCatalogStore(string folder) { _folder = folder; }
     internal sealed record Snapshot(int Schema, string Scope, string Views, string LanguageRevision,
-        DateTimeOffset Started, StartupCatalogRow[] Rows);
+        DateTimeOffset Started, StartupCatalogRow[] Rows)
+    {
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? SharedTopology { get; init; }
+    }
     internal long Begin() { lock (Gate) return _generation; }
     internal bool CanWriteShared() => CatalogCacheLocation.CanWrite(_folder);
     internal string Folder => _folder;
@@ -105,10 +113,10 @@ internal sealed class StartupCatalogStore
                 value.Rows.All(row => row.personal is null) ? value : null;
         }
     }
-    internal bool SaveShared(long generation, string stamp, string languageRevision, DateTimeOffset started, StartupCatalogRow[] rows, Func<Action, bool>? publish = null)
+    internal bool SaveShared(long generation, string stamp, string languageRevision, DateTimeOffset started, StartupCatalogRow[] rows, Func<Action, bool>? publish = null, string? topology = null)
     {
         if (rows.Length > MaxRows || rows.Any(row => row is null || row.personal is not null)) return false;
-        return Save(generation, new Snapshot(2, SharedScope, stamp, languageRevision, started, rows), publish);
+        return Save(generation, new Snapshot(2, SharedScope, stamp, languageRevision, started, rows) { SharedTopology = topology }, publish);
     }
     // Compare the actual technical rows, not their reference equality or the
     // snapshot timestamp. A delta that changes nothing must not rewrite JSON.
@@ -134,7 +142,7 @@ internal sealed class StartupCatalogStore
             var old = ReadCore(snapshot.Scope);
             if (old is not null && old.Started > snapshot.Started) return false;
             if (snapshot.Scope == SharedScope && old is not null && old.Views == snapshot.Views &&
-                old.LanguageRevision == snapshot.LanguageRevision && SameSharedRows(old.Rows, snapshot.Rows))
+                old.LanguageRevision == snapshot.LanguageRevision && old.SharedTopology == snapshot.SharedTopology && SameSharedRows(old.Rows, snapshot.Rows))
                 return publish is null || publish(() => { });
             var path = PathFor(snapshot.Scope); var tmp = path + ".tmp";
             try

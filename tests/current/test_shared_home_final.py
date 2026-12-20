@@ -38,11 +38,25 @@ class SharedHomeFinal(unittest.TestCase):
   self.assertIn('Changes.TryCommit(batch, commit)',W)
   self.assertIn('Changes.Add(episode.SeriesId)',W)
   self.assertIn('args.Item is BoxSet) Changes.NoteLibraryChange()',W)
-  self.assertIn('Changes.RequestFull(libraryChange: true)',W)
+  self.assertIn('args.Item is Folder) Changes.ReconcileLibrary()',W)
+  self.assertNotIn('args.Item is Folder) Changes.RequestFull',W)
   self.assertIn('UpdateSharedHomeCatalogAsync(batch.Ids',W)
   self.assertIn('SameSharedRows(old.Rows, snapshot.Rows)',STORE)
   self.assertIn('publish(() => File.Move(tmp, path, true))',STORE)
   self.assertIn('changes.ObserveScan(_library.IsScanRunning)',C)
+ def test_folder_reconciliation_checks_inventory_without_reprojecting_unchanged_rows(self):
+  b=W.split('UpdateSharedHomeCatalogAsync(Guid[] ids',1)[1].split('public sealed partial class MisioFlixCatalogWarmupHostedService',1)[0]
+  self.assertIn('if (reconcile)',b)
+  self.assertIn('SharedHomeChanges.ReconcileIds(rows, revisions, ids)',b)
+  self.assertIn('foreach (var id in pending)',b)
+  self.assertIn('ProjectSharedHomeRow(item, language, generation)',b)
+  self.assertIn('currentSeasonsByParent[id]',b)
+  self.assertIn('SharedTopologyStamp()',b)
+  self.assertIn('SharedNativeRevision',STORE)
+  self.assertIn('old.SharedTopology == snapshot.SharedTopology',STORE)
+  self.assertIn('_reconcile |= batch.Reconcile',CHANGES)
+  self.assertIn('!_reconcile && _ids.Count == 0',CHANGES)
+  self.assertIn('reconciled={Reconciled}, inventory={Inventory}',W)
  def test_active_startup_and_refresh_can_consume_shared_rows(self):
   eligible=C.split('var sharedEligible =',1)[1].split(';',1)[0]
   self.assertNotIn('!includeStartupPersonal',eligible)
